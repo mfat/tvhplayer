@@ -12,7 +12,7 @@ VIDEO = b'G' * 400_000
 class FakePortal:
     def __init__(self, **options):
         self.options = dict(login='', reject=False, simple=False, signed=False, relative=False, hls=False,
-                            count=3, empty_lists=0, paged=False, short=0, garbage=False, adult=0, adult_fails=False, cmd="", reply=None, endless=False, video=VIDEO)
+                            count=3, empty_lists=0, paged=False, short=0, garbage=False, adult=0, guide=None, guide_limit=999, xmltv=True, adult_fails=False, cmd="", reply=None, endless=False, video=VIDEO)
         self.options.update(options)
         self.token = 0
         self.authed = False
@@ -53,7 +53,7 @@ class FakePortal:
     def rows(self):
         return [{
             'id': str(number), 'name': f'Channel {number}', 'number': str(number), 'tv_genre_id': '1',
-            'xmltv_id': f'ch{number}.nl', 'logo': f'{number}.png',
+            'xmltv_id': f'ch{number}.nl' if self.options['xmltv'] else '', 'logo': f'{number}.png',
             'cmd': f'ffrt http://localhost/ch/{number}%3A2', 'use_http_tmp_link': '1', 'use_load_balancing': '0',
         } for number in range(1, self.options['count'] + 1)]
 
@@ -141,6 +141,10 @@ class FakePortal:
         if action == 'get_genres':
             return js([{'id': '*', 'title': 'All'}, {'id': '1', 'title': 'news'}]
                       + ([{'id': '9', 'title': 'For adults', 'censored': 1}] if opt['adult'] else []))
+        if action == 'get_epg_info':
+            if int(query['period']) > opt['guide_limit']:
+                return send(b'Fatal error: Allowed memory size exhausted', code=500)
+            return js({'data': opt['guide'] or []})
         if action == 'create_link':
             if opt['reply'] is not None:
                 return js(opt['reply'])

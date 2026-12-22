@@ -22,7 +22,11 @@ account into the built-in server on Linux.
 - A new link that has lost the channel's number, or names the portal as
   `localhost`, is repaired. When a portal gives no link, the channel's own
   address is used if it is a real one.
+- The guide comes from `get_epg_info` and is kept as the source
+  `portal:<state_id>`. The helper turns it into XMLTV; channels join it by the
+  portal's `xmltv_id`, or by an ID made from the channel's number. It asks for
+  72 hours, then 24, then 6, since a portal with many channels may run out of
+  memory over a long guide.
 
 Not supported: other servers (channels would stop when the app is closed), the
-Windows container, the portal's own programme guide, films, series, and
-HLS streams that need the login.
+Windows container, films, series, and HLS streams that need the login.

@@ -31,10 +31,12 @@ from urllib.parse import urlsplit
 
 import requests
 
+from .errors import PlaylistError
+from .guide_feeds import DOWNLOAD_FAILED, GuideError
 from .playlist import _quote, ffmpeg_input, tvh_split
 from .playlist_sync import valid_state_id
 from .proxy import configure_session
-from .stalker import Portal, PortalError, SessionEnded
+from .stalker import Portal, PortalError, SessionEnded, write_guide
 
 log = logging.getLogger('tvhplayer.portal')
 
@@ -129,6 +131,19 @@ class PortalHelper:
             if portal is None:
                 portal = self._portals[location] = self._portal_class(location, timeout=LINK_TIMEOUT)
             return portal
+
+    def write_guide(self, state_id: str, out, cancelled) -> None:
+        """Write a playlist's guide as XMLTV. Runs in the guide's own thread."""
+        with self._lock:
+            location = self._locations.get(state_id)
+        if location is None:
+            raise GuideError(DOWNLOAD_FAILED)
+        try:
+            write_guide(self.portal(location), state_id, out, cancelled)
+        except (PlaylistError, ValueError) as exc:
+            raise GuideError(str(exc) if isinstance(exc, PlaylistError) else DOWNLOAD_FAILED) from exc
+        except OSError as exc:
+            raise GuideError(DOWNLOAD_FAILED) from exc
 
     def address(self, state_id: str, cmd: str) -> str:
         return f'http://127.0.0.1:{self.port}{channel_path(state_id, cmd)}'

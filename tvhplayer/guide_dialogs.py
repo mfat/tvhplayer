@@ -333,8 +333,8 @@ class GuideSourcesDialog(QDialog):
         for source in self._sources():
             state = source_state(source, cache.summary(source.location))
             item = QListWidgetItem(f'{source.label()}\n{state}')
-            set_item_access(item, f'{source.label()}. {state}', source.location)
-            item.setToolTip(source.location)
+            set_item_access(item, f'{source.label()}. {state}', source.shown_location())
+            item.setToolTip(source.shown_location())
             self.source_list.addItem(item)
         if self.source_list.count():
             self.source_list.setCurrentRow(min(max(row, 0), self.source_list.count() - 1))

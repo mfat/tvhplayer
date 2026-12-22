@@ -40,6 +40,8 @@ TIMEOUT = (30, 180)
 SHRINK_LIMIT = 0.5
 DEFAULT_HOURS = 12
 UPDATE_HOURS = (6, 12, 24, 168, 0)
+# The guide of a Stalker portal, followed by its playlist's state_id.
+PORTAL_GUIDE = 'portal:'
 CHANNEL_PREFIX = 'tvhplayer.'
 GUIDE_SUFFIX = ' (TVHplayer guide)'
 
@@ -113,6 +115,10 @@ class GuideSource:
 
     def label(self) -> str:
         return self.name or guide_name(self.location)
+
+    def shown_location(self) -> str:
+        """The address for the user to see; a portal's guide has none."""
+        return '' if self.location.startswith(PORTAL_GUIDE) else self.location
 
     def is_due(self, now: Optional[float] = None) -> bool:
         """Whether an automatic update should download it again."""
@@ -264,7 +270,9 @@ def summarize(path: str, cancelled: Callable[[], bool] = lambda: False) -> Guide
 class GuideCache:
     """Downloaded guides and their summaries, one pair per address."""
 
-    def __init__(self, folder, work_folder=None):
+    def __init__(self, folder, work_folder=None, portal_guide=None):
+        # ``portal_guide(state_id, out, cancelled)`` writes the guide of a portal playlist.
+        self.portal_guide = portal_guide
         self.folder = Path(folder)
         self.work_folder = Path(work_folder) if work_folder is not None else self.folder
 
@@ -316,7 +324,13 @@ class GuideCache:
         handle, part = tempfile.mkstemp(prefix='download-', suffix='.part', dir=str(self.work_folder))
         try:
             with os.fdopen(handle, 'wb') as out:
-                if is_web_address(location):
+                if location.startswith(PORTAL_GUIDE):
+                    if self.portal_guide is None:
+                        raise GuideError(DOWNLOAD_FAILED)
+                    self.portal_guide(location[len(PORTAL_GUIDE):], out, cancelled)
+                    # Its length depends on how many hours the portal managed this time.
+                    previous = None
+                elif is_web_address(location):
                     _download(location, out, progress, cancelled, session)
                 else:
                     _copy(location, out)

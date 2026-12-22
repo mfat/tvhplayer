@@ -10,11 +10,12 @@ from tests.fake_portal import MAC, VIDEO, FakePortal
 from tvhplayer.core import stalker
 from tvhplayer.core.errors import PlaylistError
 from tvhplayer.core.ffmpeg_starter import HLS_PROBE, probe_options
+from tvhplayer.core.guide_feeds import GuideCache, GuideError, GuideSource
 from tvhplayer.core.playlist import STOPPED, ffmpeg_command, plan_channels
 from tvhplayer.core.playlist_sync import PlaylistSource, same_source, saved_source_key, source_key
 from tvhplayer.core.stalker import (
     LOGIN_NEEDED, LOGIN_REFUSED, NO_LIST, PORTAL_FAILED, PORTAL_REFUSED, Portal, clean_mac, decode_reply, endpoints,
-    load_portal, needs_new_link, portal_account, portal_identity, portal_location, portal_name,
+    guide_rows, load_portal, needs_new_link, portal_account, portal_identity, portal_location, portal_name,
 )
 from tvhplayer.core.stalker_helper import PortalHelper, channel_path, moved_channels, read_path
 
@@ -47,7 +48,7 @@ def location(portal, **account):
 
 
 def load(portal, **account):
-    return load_portal(Portal(location(portal, **account)), lambda cmd: f'http://local/{cmd}')
+    return load_portal(Portal(location(portal, **account)), lambda cmd: f'http://local/{cmd}', STATE)
 
 
 def serve(helper, portal):
@@ -295,8 +296,8 @@ def test_a_long_list_is_decoded_as_json_does():
         decode_reply(text[:-100])
 
 
-def test_other_threads_run_while_a_long_list_is_decoded():
-    text = big_reply()
+def longest_gap(work):
+    """The longest another thread stood still during ``work``."""
     done = threading.Event()
     gaps = []
 
@@ -310,11 +311,16 @@ def test_other_threads_run_while_a_long_list_is_decoded():
 
     watcher = threading.Thread(target=watch)
     watcher.start()
-    decode_reply(text)
+    work()
     done.set()
     watcher.join()
+    return max(gaps)
+
+
+def test_other_threads_run_while_a_long_list_is_decoded():
+    text = big_reply()
     # json.loads alone held every thread for about 200 ms.
-    assert max(gaps) < 0.1
+    assert longest_gap(lambda: decode_reply(text)) < 0.1
 
 
 # The helper
@@ -438,6 +444,101 @@ def test_ffmpeg_looks_longer_at_a_portal_channel():
     assert probe_options('http://a.example/portal/1.ts') != HLS_PROBE
 
 
+# The guide
+
+NOW = 1_800_000_000
+
+
+def programmes(count=2, **more):
+    return [dict({'name': f'Show {at}', 'descr': 'A & B', 'start_timestamp': str(NOW + at * 3600),
+                  'stop_timestamp': NOW + at * 3600 + 3600}, **more) for at in range(count)]
+
+
+@pytest.fixture
+def cache(tmp_path, helper):
+    return GuideCache(tmp_path / 'guides', portal_guide=helper.write_guide)
+
+
+def test_the_portals_guide_joins_its_channels(fake, helper, cache):
+    portal = fake(xmltv=False, guide={'1': programmes(), '3': programmes(1), '99': programmes()})
+    serve(helper, portal)
+    playlist = load(portal)
+    assert playlist.guide_url == f'portal:{STATE}'
+    summary = cache.refresh(playlist.guide_url)
+    assert summary.programmes == 3 and summary.no_zone == 0
+    ids = [entry.attrs['tvg-id'] for entry in playlist.entries]
+    assert len(set(ids)) == 3 and set(ids) == set(summary.channels)
+    first = summary.channels[ids[0]]
+    assert first == {'names': ['Channel 1'], 'programmes': 2, 'last': NOW + 2 * 3600}
+    assert '<desc>A &amp; B</desc>' in open(cache.file(playlist.guide_url), encoding='utf-8').read()
+
+
+def test_the_portals_own_guide_ids_are_kept(fake, helper, cache):
+    portal = fake(guide={'2': programmes()})
+    serve(helper, portal)
+    assert cache.refresh(f'portal:{STATE}').channels['ch2.nl']['programmes'] == 2
+    assert load(portal).entries[1].attrs['tvg-id'] == 'ch2.nl'
+
+
+def test_a_shorter_guide_when_the_portal_cannot_send_a_long_one(fake, helper, cache):
+    portal = fake(guide={'1': programmes()}, guide_limit=24)
+    serve(helper, portal)
+    assert cache.refresh(f'portal:{STATE}').programmes == 2
+    assert portal.count('get_epg_info') == 2
+
+
+@pytest.mark.parametrize('change', [
+    {'guide': None}, {'guide_limit': 1}, {'empty_lists': 9}, {'guide': {'1': [{'name': 'No times'}, 'x', None]}},
+])
+def test_a_failed_guide_keeps_the_last_one(fake, helper, cache, change):
+    portal = fake(guide={'1': programmes()})
+    serve(helper, portal)
+    cache.refresh(f'portal:{STATE}')
+    portal.options.update(change)
+    with pytest.raises(GuideError):
+        cache.refresh(f'portal:{STATE}')
+    assert cache.summary(f'portal:{STATE}').programmes == 2
+
+
+def test_a_guide_can_be_stopped_and_needs_its_playlist(fake, helper, cache):
+    serve(helper, fake(guide={'1': programmes()}))
+    with pytest.raises(GuideError) as error:
+        cache.refresh(f'portal:{STATE}', cancelled=lambda: True)
+    assert str(error.value) == STOPPED
+    with pytest.raises(GuideError):
+        cache.refresh(f"portal:{'b' * 32}")
+
+
+def test_a_guide_that_is_too_large_is_asked_for_shorter(fake, helper, cache, monkeypatch):
+    portal = fake(guide={'1': programmes(300)})
+    serve(helper, portal)
+    monkeypatch.setattr(stalker, 'MAX_REPLY_BYTES', 20_000)
+    with pytest.raises(GuideError):
+        cache.refresh(f'portal:{STATE}')
+    assert portal.count('get_epg_info') == len(stalker.GUIDE_HOURS)
+
+
+def test_characters_xml_cannot_hold_are_left_out(fake, helper, cache):
+    serve(helper, fake(guide={'1': programmes(name='Bad \x00\x0b\ud800 <name>')}))
+    assert cache.refresh(f'portal:{STATE}').programmes == 2
+
+
+def test_guide_replies_of_every_shape():
+    rows = {'1': programmes(), '2': []}
+    for reply in ({'js': {'data': rows}}, {'js': rows}):
+        assert dict(guide_rows(json.dumps(reply))) == rows
+    for reply in ({'js': {'data': []}}, {'js': []}, {'js': False}, {'js': {'data': {}}}):
+        assert list(guide_rows(json.dumps(reply))) == []
+    with pytest.raises(ValueError):
+        list(guide_rows(json.dumps({'js': {'data': rows}})[:-60]))
+
+
+def test_other_threads_run_while_a_long_guide_is_read():
+    text = json.dumps({'js': {'data': {str(at): programmes(60) for at in range(4000)}}})
+    longest = longest_gap(lambda: [None for _ in guide_rows(text)])
+    assert longest < 0.1, (len(text), longest)
+
+
 # With the built-in server
 
 def test_the_helper_lives_as_long_as_the_server(tmp_path, monkeypatch, qapp):
@@ -487,6 +588,7 @@ def test_tvheadend_plays_a_portal_channel_again_and_again(tmp_path, fake, qapp):
     from tvhplayer.builtin_supervisor import BuiltinSupervisor
     from tvhplayer.core.builtin_server import find_bundled_binary
     from tvhplayer.core.playlist_sync import ffmpeg_for_server, sync_playlist
+    from tvhplayer.core.guide_update import update_server_guide
     from tvhplayer.core.tvh_admin import TvhAdmin
 
     binary = find_bundled_binary()
@@ -495,7 +597,10 @@ def test_tvheadend_plays_a_portal_channel_again_and_again(tmp_path, fake, qapp):
     video = tmp_path / 'v.ts'
     subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=25', '-f', 'lavfi', '-i', 'sine',
                     '-t', '20', '-c:v', 'mpeg2video', '-b:v', '2M', '-c:a', 'mp2', str(video)], check=True, timeout=60)
-    portal = fake(video=video.read_bytes())
+    begun = int(time.time()) // 3600 * 3600
+    portal = fake(video=video.read_bytes(), xmltv=False, guide={
+        str(number): [{'name': f'Show {at}', 'start_timestamp': begun + at * 3600,
+                       'stop_timestamp': begun + at * 3600 + 3600} for at in range(24)] for number in (1, 2, 3)})
     source = PlaylistSource('Box', location(portal), 'builtin', source_type='stalker', state_id=STATE)
 
     def run(supervisor):
@@ -526,7 +631,7 @@ def test_tvheadend_plays_a_portal_channel_again_and_again(tmp_path, fake, qapp):
     try:
         server = run(first)
         helper = first.portals
-        playlist = load_portal(helper.portal(source.location), lambda cmd: helper.address(STATE, cmd))
+        playlist = load_portal(helper.portal(source.location), lambda cmd: helper.address(STATE, cmd), STATE)
         plans, _ = plan_channels(playlist, ffmpeg_for_server(server))
         with TvhAdmin(server) as admin:
             assert sync_playlist(admin, source, plans, check=False).added == 3
@@ -540,6 +645,11 @@ def test_tvheadend_plays_a_portal_channel_again_and_again(tmp_path, fake, qapp):
         for _ in range(2):
             assert play(server, rows[0]['key']) > 500_000
         assert portal.made >= 2
+        with TvhAdmin(server) as admin:
+            report = update_server_guide(
+                admin, server, GuideCache(tmp_path / 'guides', portal_guide=helper.write_guide),
+                [GuideSource(playlist.guide_url, 'builtin', name='Box guide')], {})
+        assert (report.channels, report.covered, report.failed) == (3, 3, {})
     finally:
         first.stop()
     again = BuiltinSupervisor(binary, tmp_path / 'config')

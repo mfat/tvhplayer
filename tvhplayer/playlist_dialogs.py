@@ -443,7 +443,7 @@ class PlaylistJob(QObject):
         # The helper's own session: a second sign-in would end the first, and what plays on it.
         portal, state_id = helper.portal(self.source.location), self.source.state_id
         self._run(lambda _task: load_portal(
-            portal, lambda cmd: helper.address(state_id, cmd), cancelled=lambda: self._cancelled,
+            portal, lambda cmd: helper.address(state_id, cmd), state_id, cancelled=lambda: self._cancelled,
         ), self._loaded)
 
     def _loaded(self, playlist):

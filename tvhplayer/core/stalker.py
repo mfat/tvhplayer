@@ -14,12 +14,15 @@ from __future__ import annotations
 import json
 import re
 import threading
-from typing import Callable, Dict, List, Optional, Tuple
+import time
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit, urlunsplit
+from xml.sax.saxutils import escape, quoteattr
 
 import requests
 
 from .errors import PlaylistError
+from .guide_feeds import PORTAL_GUIDE
 from .playlist import NO_CHANNELS, STOPPED, TOO_LARGE, Playlist, PlaylistEntry
 from .proxy import configure_session
 
@@ -32,6 +35,10 @@ NO_LIST = 'The portal sent no channels. Try again in a few minutes.'
 TIMEOUT = 20
 # A portal with 11,741 channels took 11 s to start sending its list.
 LIST_TIMEOUT = 60
+GUIDE_TIMEOUT = 120
+# Hours of guide to ask for. A portal with many channels may run out of memory
+# over a long guide, so a shorter one is asked for when it fails.
+GUIDE_HOURS = (72, 24, 6)
 MAX_REPLY_BYTES = 128 * 1024 * 1024
 MAX_PAGES = 3000
 DEFAULT_KEEP_ALIVE = 120
@@ -174,6 +181,38 @@ def decode_reply(text: str):
     return reply
 
 
+_GUIDE_DATA = re.compile(r'(?<!\\)"data"\s*:\s*\{')
+_COLON = re.compile(r'\s*:\s*')
+
+
+def guide_rows(text: str) -> Iterator[Tuple[str, List[dict]]]:
+    """``(channel's number, programmes)`` of a guide reply, one channel at a time.
+
+    A guide can be a hundred megabytes; decoded at once it would hold Python's
+    lock for a second and take several times that memory. Raises ``ValueError``
+    when the reply is cut short.
+    """
+    found = _GUIDE_DATA.search(text)
+    if found is None:
+        # An empty guide is a list, and some portals leave out ``data``.
+        js = json.loads(text).get('js')
+        rows = js.get('data', js) if isinstance(js, dict) else None
+        if isinstance(rows, dict):
+            yield from ((str(key), value) for key, value in rows.items() if isinstance(value, list))
+        return
+    decoder = json.JSONDecoder()
+    at = _BETWEEN_ROWS.match(text, found.end()).end()
+    while text[at:at + 1] != '}':
+        key, at = decoder.raw_decode(text, at)
+        colon = _COLON.match(text, at)
+        if colon is None:
+            raise ValueError('no value')
+        rows, at = decoder.raw_decode(text, colon.end())
+        if isinstance(rows, list):
+            yield str(key), rows
+        at = _BETWEEN_ROWS.match(text, at).end()
+
+
 def _flag(value) -> bool:
     return str(value).strip().lower() not in ('', '0', 'false', 'none', 'null')
 
@@ -260,8 +299,8 @@ class Portal:
             return False
         return same and not (here.scheme == 'https' and there.scheme == 'http')
 
-    def request(self, kind, action, cancelled=None, timeout=None, **params):
-        """One call to the portal: the ``js`` part of its answer."""
+    def request(self, kind, action, cancelled=None, timeout=None, decode=None, **params):
+        """One call to the portal: the ``js`` part of its answer, or what ``decode`` makes of its text."""
         cmd = params.pop('cmd', None)
         query = urlencode(dict(type=kind, action=action, **params, JsHttpRequest='1-xml'))
         if cmd is not None:
@@ -284,10 +323,12 @@ class Portal:
                             raise PlaylistError(STOPPED)
                         body += chunk
                         if len(body) > MAX_REPLY_BYTES:
-                            raise PlaylistError(TOO_LARGE)
+                            raise PortalError(TOO_LARGE)
         except requests.RequestException as exc:
             raise PortalError(PORTAL_FAILED) from exc
         try:
+            if decode is not None and body.lstrip()[:1] == b'{':
+                return decode(body.decode('utf-8', 'replace'))
             reply = decode_reply(body.decode('utf-8', 'replace'))
         except ValueError as exc:
             # A lost session is answered in plain words, with status 200.
@@ -299,17 +340,17 @@ class Portal:
             raise PortalError(PORTAL_FAILED)
         return reply['js']
 
-    def ask(self, kind, action, cancelled=None, timeout=None, **params):
+    def ask(self, kind, action, cancelled=None, timeout=None, decode=None, **params):
         """A call that signs in first when needed, and once more when the session has ended."""
         self._sign_in_after(None)
         token = self.token
         try:
-            return self.request(kind, action, cancelled, timeout, **params)
+            return self.request(kind, action, cancelled, timeout, decode, **params)
         except SessionEnded:
             if self.token_free:
                 raise
         self._sign_in_after(token)
-        return self.request(kind, action, cancelled, timeout, **params)
+        return self.request(kind, action, cancelled, timeout, decode, **params)
 
     def _sign_in_after(self, stale: Optional[str]):
         """Sign in unless another thread already replaced the ``stale`` token."""
@@ -499,6 +540,20 @@ class Portal:
                 adult[ident] = _flag(row.get('censored', 0)) or bool(_ADULT.search(name))
         return names, adult
 
+    def guide(self, cancelled: Callable[[], bool] = lambda: False) -> Iterator[Tuple[str, List[dict]]]:
+        """``(channel's number, programmes)``, for as many hours as the portal manages."""
+        problem = None
+        for hours in GUIDE_HOURS:
+            if cancelled():
+                raise PlaylistError(STOPPED)
+            try:
+                return self.ask('itv', 'get_epg_info', cancelled, GUIDE_TIMEOUT, decode=guide_rows, period=hours)
+            except (PortalRefused, SessionEnded):
+                raise
+            except PortalError as exc:
+                problem = exc
+        raise problem
+
     def logo(self, value) -> str:
         logo = str(value or '').strip()
         if not logo or logo.startswith('data:'):
@@ -509,7 +564,66 @@ class Portal:
         return urljoin(base, f'misc/logos/320/{logo}')
 
 
-def load_portal(portal: Portal, address: Callable[[str], str],
+def guide_id(state_id: str, channel_id: str, xmltv_id='') -> str:
+    """What joins a channel to its programmes: the portal's guide ID, or one made from its number."""
+    return str(xmltv_id or '').strip() or f'portal.{state_id[:12]}.{channel_id}'
+
+
+def write_guide(portal: Portal, state_id: str, out, cancelled: Callable[[], bool] = lambda: False) -> None:
+    """Write the portal's guide to the binary file ``out`` as XMLTV."""
+    ids = {}
+    out.write(b'<?xml version="1.0" encoding="UTF-8"?>\n<tv generator-info-name="TVHplayer">\n')
+    for row in portal.channels(cancelled):
+        number = str(row.get('id') or '').strip()
+        if number:
+            ids[number] = guide_id(state_id, number, row.get('xmltv_id'))
+            out.write((f'<channel id={_attribute(ids[number])}><display-name>{_text(row.get("name"))}'
+                       '</display-name></channel>\n').encode('utf-8'))
+    # Channels in two qualities often share an ID; one guide does for both.
+    written = set()
+    for number, programmes in portal.guide(cancelled):
+        if cancelled():
+            raise PlaylistError(STOPPED)
+        ident = ids.get(number)
+        if ident is None or ident in written:
+            continue
+        lines = []
+        for programme in programmes:
+            if not isinstance(programme, dict):
+                continue
+            # The times in words are in the portal's own time zone, which it does not name.
+            start, stop = _number(programme.get('start_timestamp')), _number(programme.get('stop_timestamp'))
+            title = _text(programme.get('name'))
+            if not title or not 0 < start < stop < 1 << 33:
+                continue
+            words = _text(programme.get('descr'))
+            lines.append(
+                f'<programme start="{_xmltv_time(start)}" stop="{_xmltv_time(stop)}" channel={_attribute(ident)}>'
+                f'<title>{title}</title>' + (f'<desc>{words}</desc>' if words else '') + '</programme>\n'
+            )
+        if lines:
+            written.add(ident)
+            out.write(''.join(lines).encode('utf-8'))
+    out.write(b'</tv>\n')
+
+
+# XML cannot hold these, even escaped.
+_NOT_XML = re.compile('[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]')
+
+
+def _text(value) -> str:
+    return escape(_NOT_XML.sub('', str(value or '')).strip())
+
+
+def _attribute(value) -> str:
+    return quoteattr(_NOT_XML.sub('', value))
+
+
+def _xmltv_time(stamp: int) -> str:
+    return time.strftime('%Y%m%d%H%M%S +0000', time.gmtime(stamp))
+
+
+def load_portal(portal: Portal, address: Callable[[str], str], state_id: str = '',
                 cancelled: Optional[Callable[[], bool]] = None) -> Playlist:
     """The portal's channels as a playlist.
 
@@ -531,7 +645,7 @@ def load_portal(portal: Portal, address: Callable[[str], str],
         cmd = str(row['cmd']).strip()
         attrs = {
             'portal-id': ident,
-            'tvg-id': str(row.get('xmltv_id') or '').strip(),
+            'tvg-id': guide_id(state_id, ident, row.get('xmltv_id')) if ident else '',
             'tvg-logo': portal.logo(row.get('logo')),
             'tvg-chno': str(row.get('number') or '').strip(),
         }
@@ -545,4 +659,5 @@ def load_portal(portal: Portal, address: Callable[[str], str],
     if not entries:
         raise PlaylistError(NO_CHANNELS)
     # Unknown means one: a portal ends the account's other stream when it opens one too many.
-    return Playlist(entries, max_connections=portal.max_streams or 1)
+    return Playlist(entries, guide_url=f'{PORTAL_GUIDE}{state_id}' if state_id else '',
+                    max_connections=portal.max_streams or 1)

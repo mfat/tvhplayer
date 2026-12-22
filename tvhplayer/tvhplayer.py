@@ -9469,7 +9469,9 @@ class TVHeadendClient(QMainWindow):
         return [server for server in self.import_targets() if is_local_server(server)]
 
     def guide_cache(self):
-        return GuideCache(default_cache_dir() / 'guides')
+        portals = getattr(self.builtin, 'portals', None)
+        return GuideCache(default_cache_dir() / 'guides',
+                          portal_guide=portals.write_guide if portals is not None else None)
 
     def all_guide_sources(self):
         return [GuideSource.from_dict(raw) for raw in self.config.get('guide_sources') or []]
