@@ -51,7 +51,7 @@ try:
         read_windows_builtin_tuners,
     )
     from .core.playlist import XTREAM_AUTH_FAILED, AccountError
-    from .core.playlist_sync import choose_channels, server_key
+    from .core.playlist_sync import choose_channels, find_server
     from .core.signal import SignalReadings
     from .core.stalker import PortalRefused
     from .core.tuner_setup import (
@@ -107,7 +107,7 @@ except ImportError:
         read_windows_builtin_tuners,
     )
     from core.playlist import XTREAM_AUTH_FAILED, AccountError
-    from core.playlist_sync import choose_channels, server_key
+    from core.playlist_sync import choose_channels, find_server
     from core.signal import SignalReadings
     from core.stalker import PortalRefused
     from core.tuner_setup import (
@@ -704,7 +704,7 @@ _LEFT_RUNNING = set()
 
 
 def run_unwatched(server, fn, then=None):
-    """Run ``fn(admin)`` for its effect on the server; nobody waits for it."""
+    """Run ``fn(admin)`` for its effect on the server, whether or not a window waits for it. ``then(error)`` ends it."""
     call = ServerCall(server, fn)
     _LEFT_RUNNING.add(call)
 
@@ -713,7 +713,7 @@ def run_unwatched(server, fn, then=None):
         if error:
             print(f'Debug: Clearing up on the server failed: {error}')
         if then is not None:
-            then()
+            then(error)
 
     call.done.connect(done)
     call.start()
@@ -799,6 +799,9 @@ class ScanView(QWidget):
         self._step = ''
         self._calls = Calls(self)
         self._new = None
+        self._left = False
+        # Called when the old networks are gone, or could not be removed.
+        self.replaced = None
 
     def call(self, fn, slot):
         self._calls.start(self.server, fn, slot)
@@ -832,6 +835,7 @@ class ScanView(QWidget):
         """Leave the scan. Networks made for it are deleted, with any channels; one that was there stays."""
         self._timer.stop()
         self._calls.drop()
+        self._left = True
         if not self.running:
             return
         self.running = False
@@ -954,9 +958,18 @@ class ScanView(QWidget):
             return
         old = self._replaces
         self._step = 'replace'
+        # From here on the new networks are the source: stopping must not take them away.
+        self._new = None
         announce_label(self.status, 'Removing the old channels…')
-        self.call(lambda admin: remove_networks(admin, [old]), lambda _result, error: self._finish(
-            text if not error else f'{text} The old channels could not be removed: {error}'))
+
+        def removed(error):
+            if not self._left:
+                self._finish(text if not error else f'{text} The old channels could not be removed: {error}')
+            if self.replaced is not None:
+                self.replaced()
+
+        # Seen through also when the window is closed meanwhile.
+        run_unwatched(self.server, lambda admin: remove_networks(admin, [old]), removed)
 
     def _none(self):
         """The scan came to nothing. What was made for it goes, and what was there stays."""
@@ -1206,9 +1219,12 @@ class SourcePage(_Page):
             return
         self._looking = True
         self.look_btn.setEnabled(False)
+        # Those found before may be gone, so they cannot be used until they are found again.
+        self.window_.devices = []
         self.count_label.setText('')
         self._show_found([])
         self._say('Looking for tuners, also on the network…')
+        self.changed.emit()
         read = self._reader()
 
         def discover(admin):
@@ -1343,9 +1359,15 @@ class TunerPage(_Page):
         """Show the tuners of the server chosen on the page before."""
         found = self.window_.devices
         if self._devices is found:
+            if any(tuner.kind not in self._places for device in found for tuner in device.of(self.signal())):
+                # The list of places could not be read the last time.
+                self._show()
             return
         self._devices = found
         self._places, self._reading = {}, set()
+        # A place chosen for another server means nothing on this one.
+        for picker in (self.place, *self.satellites):
+            picker.set_places([])
         first = None
         for signal in SIGNALS:
             has = any(device.of(signal) for device in found)
@@ -1431,7 +1453,8 @@ class TunerPage(_Page):
             chosen = [picker.place() for picker in self.satellites[:self.dish_group.checkedId()]]
         else:
             chosen = [self.place.place()]
-        return chosen if all(chosen) else []
+        known = all(place is not None and place in self._places.get(place.kind, ()) for place in chosen)
+        return chosen if known else []
 
     def chosen_tuners(self):
         chosen = self.chosen_places()
@@ -1557,8 +1580,7 @@ class AddSourceDialog(QDialog):
         self.closed = False
         self.calls = Calls(self)
         self.servers = [dict(target) for target in host.import_targets()]
-        keys = [server_key(target) for target in self.servers]
-        self.server_index = keys.index(server_key(server)) if server is not None and server_key(server) in keys else 0
+        self.server_index = find_server(self.servers, server) or 0
         self.devices = []
         self._job = None
         # A job the user went back from, which has not ended yet, and the request that waits for it.
@@ -1681,6 +1703,8 @@ class AddSourceDialog(QDialog):
 
     def next(self):
         page = self.page
+        if page is not self.scan_page and not page.ready():
+            return
         if page is self.source_page:
             if page.is_tuner():
                 self.tuner_page.set_destination(self.server().get('name') or 'the server')

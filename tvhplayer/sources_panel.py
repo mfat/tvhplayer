@@ -318,7 +318,9 @@ class SourcesPanel(QWidget):
 
         ``orphans`` lists the sources whose server is no longer there.
         """
-        shown = (server_key(server) if server is not None else None, (server or {}).get('url'), orphans, message)
+        # The login too: another one may see and do other things on the same server.
+        shown = (server and server_key(server), *((server or {}).get(name) for name in (
+            'url', 'username', 'password', 'protocol')), orphans, message)
         if shown == self._shown:
             return
         self._shown = shown
@@ -367,6 +369,12 @@ class SourcesPanel(QWidget):
             return []
         key = server_key(self._server)
         return [source for source in sources if source.server == key]
+
+    def _server_of(self, source):
+        """The server of a playlist, with the login chosen here when that is one of its."""
+        if self._server is not None and source.server == server_key(self._server):
+            return self._server
+        return self._host.server_for_playlist(source)
 
     @staticmethod
     def _identity(source):
@@ -540,7 +548,7 @@ class SourcesPanel(QWidget):
             self.edit_btn.setEnabled(not running)
             return
         busy = self._host.is_playlist_busy(source)
-        has_server = self._host.server_for_playlist(source) is not None
+        has_server = self._server_of(source) is not None
         self.refresh_btn.setEnabled(not running and not busy and has_server)
         self.choose_btn.setEnabled(not running and not busy and has_server)
         self.edit_btn.setEnabled(not running and has_server)
@@ -621,10 +629,10 @@ class SourcesPanel(QWidget):
         if isinstance(source, OtherSource):
             self._edit_other(source)
             return
-        server = self._host.server_for_playlist(source) if source is not None else None
+        server = self._server_of(source) if source is not None else None
         if server is None:
             return
-        editor = EditSourceDialog(self._host, source, self.window())
+        editor = EditSourceDialog(self._host, source, self.window(), server=server)
         editor.exec()
         self.reload(self._saved_copy(editor.form.source, source))
         if not editor.saved_message:
@@ -665,7 +673,7 @@ class SourcesPanel(QWidget):
                          if source.channels else f'Remove {source.name}?'):
                 self._remove_network(source)
             return
-        if self._host.server_for_playlist(source) is None:
+        if self._server_of(source) is None:
             self._host.forget_playlist_source(source.to_dict())
             self.reload()
             return
@@ -704,7 +712,7 @@ class SourcesPanel(QWidget):
 
     def _run(self, remove=False, source=None, choose=False):
         source = source or self.selected()
-        server = self._host.server_for_playlist(source) if source is not None else None
+        server = self._server_of(source) if source is not None else None
         if server is None:
             return
         ask = (lambda plans, chosen: ask_to_choose(self.window(), plans, chosen, '&Save')) if choose else None
@@ -769,7 +777,7 @@ class SourcesPanel(QWidget):
             if dialog.channels:
                 server, before = self._server, dialog.channels
                 run_unwatched(server, lambda admin: drop_empty_channels(admin, before),
-                              lambda: self._host.playlist_imported(server))
+                              lambda _error: self._host.playlist_imported(server))
         dialog.deleteLater()
 
     def _show_streams(self):
@@ -844,7 +852,16 @@ class SourcesPanel(QWidget):
         self._scanned(ScanDialog(self._server, source, _firewall_advice(self._server, tuners), self.window()))
 
     def _change_place(self):
-        self._scanned(ChangePlaceDialog(self._server, self.selected(), self.window()))
+        dialog = ChangePlaceDialog(self._server, self.selected(), self.window())
+        server = self._server
+
+        def replaced():
+            self._host.playlist_imported(server)
+            if self._server is server and not self._closed:
+                self._changed()
+
+        dialog.replaced = replaced
+        self._scanned(dialog)
 
     def _tuners(self):
         dialog = TunersDialog(self._host, self._server, self.selected(), self.window())
@@ -872,7 +889,10 @@ class SourcesPanel(QWidget):
             return False
         return True
 
+    _closed = False
+
     def close_down(self):
+        self._closed = True
         self._busy_timer.stop()
         self._calls.drop()
         self._guides.close()
@@ -1526,6 +1546,8 @@ class ScanDialog(_SourceWindow):
         super().__init__(server, source, 'Scan Again', parent)
         self.resize(600, 600)
         self.view = None
+        # Called once the old channels are gone, also after this window has closed.
+        self.replaced = None
         self.scan_btn = QPushButton('&Scan')
         self.scan_btn.setVisible(not start)
         row, self.close_btn = _footer(self, primary=self.scan_btn)
@@ -1605,4 +1627,5 @@ class ChangePlaceDialog(ScanDialog):
             made = [copy_tuners(admin, uuid, place)]
             return Prepared(made, made)
 
+        self.view.replaced = self.replaced
         self.view.start(make, replaces=uuid)

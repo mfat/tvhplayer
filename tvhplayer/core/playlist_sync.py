@@ -409,6 +409,24 @@ def server_key(server) -> str:
     return (server.get('url') or '').strip().rstrip('/')
 
 
+def find_server(servers, server):
+    """The place of ``server`` in ``servers``, or None.
+
+    Two entries can share an address and differ in their login, so the entry
+    with the same login and name is taken first. ``server_key`` alone says
+    only which server a playlist belongs to.
+    """
+    if server is None:
+        return None
+    login = ('username', 'password', 'protocol', 'htsp_port')
+    same = [index for index, entry in enumerate(servers) if server_key(entry) == server_key(server)]
+    for fields in (('name', *login), login, ()):
+        for index in same:
+            if all((servers[index].get(name) or '') == (server.get(name) or '') for name in fields):
+                return index
+    return None
+
+
 def ffmpeg_for_server(server, which=shutil.which, starter=install_starter) -> str:
     """The ffmpeg Tvheadend should run. The built-in server shares this app's PATH.
 

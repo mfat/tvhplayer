@@ -1003,7 +1003,7 @@ class EditSourceDialog(QDialog):
     only when it works.
     """
 
-    def __init__(self, host, source, parent=None):
+    def __init__(self, host, source, parent=None, server=None):
         super().__init__(parent)
         self._host = host
         self._job = None
@@ -1017,7 +1017,7 @@ class EditSourceDialog(QDialog):
         self.setMinimumWidth(560)
         self.setAccessibleName('Edit Source')
         layout = QVBoxLayout(self)
-        self.form = SourceForm(host, source, parent=self)
+        self.form = SourceForm(host, source, server=server, parent=self)
         layout.addWidget(self.form)
         self.status_label = self.form.status_label
         self.progress_bar = QProgressBar()

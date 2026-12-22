@@ -245,7 +245,7 @@ class SourceForm(QWidget):
     def server(self):
         """The server that gets the channels, or None without any."""
         if self.source is not None:
-            return self._host.server_for_playlist(self.source)
+            return self._server or self._host.server_for_playlist(self.source)
         return self._server or None
 
     def _sync(self):

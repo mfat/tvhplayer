@@ -1063,6 +1063,177 @@ def test_a_dish_gets_only_the_satellite_it_does_not_have():
     assert tvh.ports('card-dvbs') == [[astra], prepared.made]
 
 
+@pytest.mark.parametrize('fails', [False, True])
+def test_closing_while_the_old_region_is_removed_keeps_the_new_one(tvh, monkeypatch, fails):
+    # The new channels are in, and the old ones on their way out: closing deleted the new ones as well.
+    net, source = _aerial(tvh)
+    release, entered, real = threading.Event(), threading.Event(), add_source.remove_networks
+
+    def slow(admin, networks):
+        if networks == [net]:
+            entered.set()
+            release.wait(10)
+            if fails:
+                raise TvhError('refused')
+        real(admin, networks)
+
+    monkeypatch.setattr(add_source, 'remove_networks', slow)
+    dialog = sources_panel.ChangePlaceDialog(SERVER, source)
+    over = []
+    dialog.replaced = lambda: over.append(True)
+    dialog.show()
+    _until(lambda: dialog.picker.country_combo.count())
+    _choose(dialog.picker, 'Winter Hill')
+    dialog.scan_btn.click()
+    _until(lambda: tvh.scanned)
+    new = tvh.scanned[0]
+    tvh.found(new, 3)
+    _until(entered.is_set)
+    dialog.reject()
+    release.set()
+    _until(lambda: over)
+    left = {row['uuid'] for row in tvh.list_networks()}
+    assert left == ({net, new} if fails else {new})
+    assert len(tvh.channels) == (5 if fails else 3)
+
+
+FIRST = {'name': 'Admin', 'url': 'http://tv.lan:9981', 'username': 'admin', 'password': 'a'}
+SECOND = {'name': 'Guest', 'url': 'http://tv.lan:9981', 'username': 'guest', 'password': 'b'}
+
+
+def test_the_chosen_login_is_used_when_two_share_an_address(monkeypatch, tvh):
+    used = []
+    monkeypatch.setattr(add_source, 'TvhAdmin', lambda server: used.append(server['username']) or tvh)
+    window = add_source.AddSourceDialog(Host(FIRST, SECOND), server=SECOND)
+    assert window.source_page.server_combo.currentText() == 'Guest'
+    _until(lambda: used)
+    window.source_page.iptv_radio.click()
+    window.next()
+    assert window.form.server()['username'] == 'guest' and used == ['guest']
+    window.reject()
+
+
+def test_the_panel_reads_again_with_another_login_and_drops_the_old_answer(monkeypatch, tvh):
+    release, used = threading.Event(), []
+    tvh.nodes['web'] = {'class': 'iptv_network', 'networkname': 'Seen by the guest'}
+    hidden = Tvh()
+    hidden.nodes['web'] = {'class': 'iptv_network', 'networkname': 'Only for the admin'}
+
+    def admin(server):
+        used.append(server['username'])
+        if server['username'] == 'admin':
+            release.wait(10)
+            return hidden
+        return tvh
+
+    monkeypatch.setattr(add_source, 'TvhAdmin', admin)
+    panel = sources_panel.SourcesPanel(Host(FIRST, SECOND))
+    panel.show_server(FIRST)
+    _until(lambda: used == ['admin'])
+    panel.show_server(SECOND)
+    _until(lambda: panel.source_list.count())
+    release.set()
+    for _ in range(20):
+        QApplication.processEvents()
+        time.sleep(0.005)
+    assert used == ['admin', 'guest'] and panel.source_list.item(0).text() == 'Seen by the guest'
+    panel.close_down()
+
+
+def test_a_playlist_is_refreshed_and_edited_with_the_chosen_login(monkeypatch, tvh):
+    from tvhplayer.core.playlist_sync import PlaylistSource
+
+    host = Host(FIRST, SECOND)
+    source = PlaylistSource('News', 'http://x/a.m3u', FIRST['url'])
+    host.playlist_sources = lambda: [source]
+    host.playlist_job = lambda _source: None
+    host.is_playlist_busy = lambda _source: False
+    # The app itself takes the first with that address.
+    host.server_for_playlist = lambda _source: FIRST
+    monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
+    started, edited = [], []
+    monkeypatch.setattr(sources_panel.PlaylistJob, 'start', lambda job: started.append(job.server['username']))
+    monkeypatch.setattr(sources_panel.EditSourceDialog, 'exec',
+                        lambda dialog: edited.append(dialog.form.server()['username']))
+    panel = sources_panel.SourcesPanel(host)
+    panel.show_server(SECOND)
+    panel.edit_btn.click()
+    panel.refresh_btn.click()
+    assert edited == ['guest'] and started == ['guest']
+    panel.close_down()
+
+
+@pytest.mark.parametrize('answer', ['late', 'failed', 'empty'])
+def test_a_place_chosen_for_one_server_is_not_scanned_on_another(tvh, monkeypatch, answer):
+    release, real = threading.Event(), add_source.scan_regions
+    tvh.stick('usb', 'dvbt')
+    window = add_source.AddSourceDialog(Host(SERVER, OTHER))
+    _until(lambda: window.devices)
+    window.next()
+    page = window.tuner_page
+    _until(lambda: not page._reading)
+    _choose(page.place, 'Crystal Palace')
+    assert window.next_btn.isEnabled()
+
+    def regions(admin, kind, canonical=False):
+        release.wait(10)
+        if answer == 'failed':
+            raise TvhError('refused')
+        return [] if answer == 'empty' else real(admin, kind, canonical=canonical)
+
+    monkeypatch.setattr(add_source, 'scan_regions', regions)
+    window.back()
+    window.source_page.server_combo.setCurrentIndex(1)
+    _until(lambda: window.devices)
+    window.next()
+    try:
+        assert window.page is page and page._reading and not window.next_btn.isEnabled()
+        window.next()
+        assert window.scan_page is None
+    finally:
+        release.set()
+    _until(lambda: not page._reading)
+    assert not window.next_btn.isEnabled() and page.chosen_places() == []
+    if answer == 'late':
+        _choose(page.place, 'Winter Hill')
+        assert window.next_btn.isEnabled()
+    window.reject()
+
+
+@pytest.mark.parametrize('answer', ['failed', 'none', 'changed'])
+def test_looking_again_forgets_the_tuners_found_before(tvh, monkeypatch, answer):
+    release, real = threading.Event(), add_source.read_tuners
+    monkeypatch.setattr(add_source, 'DISCOVERY_WAIT_SECONDS', 0)
+    tvh.stick('usb', 'dvbt')
+    window = add_source.AddSourceDialog(Host(SERVER))
+    page = window.source_page
+    _until(lambda: window.devices)
+    assert window.next_btn.isEnabled()
+
+    def again(admin):
+        release.wait(10)
+        if answer == 'failed':
+            raise TvhError('refused')
+        return real(admin)
+
+    monkeypatch.setattr(add_source, 'read_tuners', again)
+    page.look_again()
+    page.look_again()
+    assert window.devices == [] and not window.next_btn.isEnabled()
+    window.next()
+    assert window.page is page
+    tvh.children['root'].remove('usb')
+    if answer == 'changed':
+        tvh.stick('usb 2', 'dvbt')
+    release.set()
+    _until(lambda: not page._looking)
+    assert window.next_btn.isEnabled() is (answer == 'changed')
+    if answer == 'changed':
+        window.next()
+        assert [row.device.uuid for row in window.tuner_page.device_rows] == ['usb 2']
+    window.reject()
+
+
 def test_every_source_shows_its_type(tvh):
     from tvhplayer.core.playlist_sync import PlaylistSource
 

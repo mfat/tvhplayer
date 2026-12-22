@@ -72,7 +72,7 @@ try:
     from .core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from .core.playlist import read_account
     from .core.playlist_sync import (
-        PlaylistSource, failed_channels, retest_entry, same_source, saved_source_key, server_key, source_key,
+        PlaylistSource, failed_channels, find_server, retest_entry, same_source, saved_source_key, server_key, source_key,
         account_is_due, account_state, update_is_due,
         valid_state_id,
     )
@@ -184,7 +184,7 @@ except ImportError:
     from core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from core.playlist import read_account
     from core.playlist_sync import (
-        PlaylistSource, failed_channels, retest_entry, same_source, saved_source_key, server_key, source_key,
+        PlaylistSource, failed_channels, find_server, retest_entry, same_source, saved_source_key, server_key, source_key,
         account_is_due, account_state, update_is_due,
         valid_state_id,
     )
@@ -2699,8 +2699,7 @@ class ServerDialog(QDialog):
 
     def select_server(self, server):
         """Go to the entry of ``server``, or to the removed servers with None."""
-        row = next((row for row, entry in enumerate(self.servers)
-                    if server is not None and server_key(entry) == server_key(server)), None)
+        row = find_server(self.servers, server)
         if row is None and server is None and self.server_list.count() > len(self.servers):
             row = len(self.servers)
         if row is not None:
@@ -10681,10 +10680,9 @@ class TVHeadendClient(QMainWindow):
         self.fetch_channels(keep_place=True)
 
     def show_server(self, server):
-        for index, candidate in enumerate(self.servers):
-            if self._same_server(candidate, server):
-                self.server_combo.setCurrentIndex(index)
-                return
+        index = find_server(self.servers, server)
+        if index is not None:
+            self.server_combo.setCurrentIndex(index)
 
     def open_log_folder(self):
         folder = log_dir()
