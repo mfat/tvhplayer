@@ -5054,8 +5054,8 @@ class TVHeadendClient(QMainWindow):
         view_menu.addAction(self.reload_channels_action)
 
         self.servers_action = QAction("&Servers…", self)
-        self.servers_action.setStatusTip("Servers, and where their channels come from")
-        self.servers_action.triggered.connect(lambda: self.manage_servers())
+        self.servers_action.setStatusTip("Add a server, or change its address and login")
+        self.servers_action.triggered.connect(lambda: self.manage_servers(page=ServerDialog.CONNECTION))
         file_menu.addAction(self.servers_action)
 
         self.add_source_action = QAction("&Add Source…", self)
@@ -5063,6 +5063,12 @@ class TVHeadendClient(QMainWindow):
         self.add_source_action.setStatusTip("Add channels from an aerial, cable, satellite or IPTV")
         self.add_source_action.triggered.connect(lambda: self.show_add_source())
         file_menu.addAction(self.add_source_action)
+
+        # The same window as Servers, at the page people look for when they want their playlists.
+        self.sources_action = QAction("&Manage Sources…", self)
+        self.sources_action.setStatusTip("Your playlists, aerials, cables and satellites")
+        self.sources_action.triggered.connect(lambda: self.manage_servers(page=ServerDialog.SOURCES))
+        file_menu.addAction(self.sources_action)
         file_menu.addSeparator()
         settings_action = QAction("S&ettings…", self)
         settings_action.setShortcut("Ctrl+,")
@@ -8421,14 +8427,19 @@ class TVHeadendClient(QMainWindow):
         # and can interrupt the OpenGL video surface.
         menu.popup(self.video_frame.mapToGlobal(position))
 
-    def manage_servers(self, server=None, source=None, languages=False):
-        """Open Servers, at ``server`` and its ``source``, or its ``languages``, when given."""
+    def manage_servers(self, server=None, source=None, languages=False, page=None):
+        """Open Servers, at ``server`` and its ``source``, or its ``languages``, when given.
+
+        ``page`` is the one to open on. Without it that is the page used last.
+        """
         dialog = ServerDialog(self)
         dialog.load_servers(self.servers)
         dialog.applied.connect(self._apply_servers)
         dialog.server_list.setCurrentRow(self.server_combo.currentIndex())
         if server is not None or source is not None:
             dialog.select_server(server)
+        if page is not None:
+            dialog.show_page(page)
         if source is not None and dialog.sources is not None:
             dialog.show_page(dialog.SOURCES)
             dialog.sources.reload(source)

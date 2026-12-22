@@ -7116,14 +7116,15 @@ def test_the_file_menu_has_the_servers_sources_settings_and_quit(monkeypatch, tm
     try:
         file_menu = next(menu for menu in window.findChildren(ui.QMenu) if menu.title() == '&File')
         names = [action.text() for action in file_menu.actions()]
-        assert names == ['&Servers…', '&Add Source…', '', 'S&ettings…', '', '&Quit TVHplayer']
+        assert names == ['&Servers…', '&Add Source…', '&Manage Sources…', '', 'S&ettings…', '', '&Quit TVHplayer']
         assert window.add_source_action.shortcut().toString() == 'Ctrl+I'
         opened = []
-        monkeypatch.setattr(window, 'manage_servers', lambda *args: opened.append('servers'))
+        monkeypatch.setattr(window, 'manage_servers', lambda page=None: opened.append(page))
         monkeypatch.setattr(window, 'show_add_source', lambda *args: opened.append('add'))
         window.servers_action.trigger()
         window.add_source_action.trigger()
-        assert opened == ['servers', 'add']
+        window.sources_action.trigger()
+        assert opened == ['connection', 'add', 'sources']
     finally:
         window.close()
         app.processEvents()
@@ -7399,6 +7400,35 @@ def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
                     unclear.append((type(shown).__name__, label, tip))
         assert missing == [] and unclear == []
         servers.reject()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_manage_sources_opens_on_the_sources_whichever_page_was_last(monkeypatch, tmp_path):
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    opened = []
+
+    class Dialog(ui.ServerDialog):
+        def _test_server(self, *_args, **_kwargs):
+            pass
+
+        def exec(self):
+            opened.append(self.switch.current())
+            self.reject()
+
+    try:
+        monkeypatch.setattr(ui, 'ServerDialog', Dialog)
+        monkeypatch.setattr(ui.SourcesPanel, 'read_server', lambda _panel: None)
+        window.servers = [{'name': 'tv', 'url': 'http://tv:9981'}]
+        window.config['servers_page'] = 'connection'
+        window.sources_action.trigger()
+        window.config['servers_page'] = 'sources'
+        window.servers_action.trigger()
+        # The button by the channel list goes back to where the user was.
+        window.manage_servers_btn.click()
+        assert opened == ['sources', 'connection', 'sources']
+        assert window.config['servers_page'] == 'sources'
     finally:
         window.close()
         app.processEvents()

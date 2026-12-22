@@ -32,7 +32,7 @@ Channels come from sources: an aerial, cable or satellite dish, or IPTV. Choose 
 - **Aerial, cable or satellite** uses the TV tuners of that server: USB and PCIe tuners as well as SAT>IP and HDHomeRun tuners on your network. Every tuner found is listed. **Look Again** searches again; an HDHomeRun that was just turned on can take 15 seconds to show up. Choose the signal, the tuners to use, and your country and transmitter, then **Scan**. For a dish, say how it is connected: to one satellite, or through a switch for two or four, and choose the satellite at each position. The server tries each frequency used there and adds the channels it finds; the TV guide fills in from the broadcast within minutes. Encrypted channels are left out unless you ask for them. If you cancel, nothing is added.
 - **IPTV** is described under [Adding IPTV channels](#adding-iptv-channels).
 
-The **Sources** page of the **Servers** window lists the sources of a server. Select an aerial, cable or dish to:
+**File → Manage Sources…** lists the sources of a server, on the **Sources** page of the **Servers** window. Select an aerial, cable or dish to:
 
 - **Scan…** it: **Rescan** looks for new channels, or switch to another transmitter, region or satellite, for example after a move. The old channels stay until the scan has found new ones.
 - choose which **Tuners…** receive it. A tuner you connected later is pointed out here. With more tuners you can watch and record more channels at once.
@@ -124,7 +124,7 @@ You can add internet TV channels from a playlist, an Xtream Codes provider or a 
 
 The channels appear in the channel list when they are added. Their streams are not tested. To find channels that do not work, choose **Settings → Channels → Check channels now**.
 
-The server keeps the channels, so TVHplayer does not read the playlist again by itself unless you ask it to. When your provider adds or removes channels, or changes their addresses, refresh it. To manage your playlists, choose **File → Servers…** and select one:
+The server keeps the channels, so TVHplayer does not read the playlist again by itself unless you ask it to. When your provider adds or removes channels, or changes their addresses, refresh it. To manage your playlists, choose **File → Manage Sources…** and select one:
 
 - **Refresh** reads the playlist again now: new channels are added, channels that left the playlist are removed, and existing channel addresses are updated. Previous queued stream checks for this playlist are stopped; existing channels are not automatically retested. Use **Settings → Channels → Check channels now** when you want to test them.
 - **Select Channels…** changes which of its channels are on the server.
