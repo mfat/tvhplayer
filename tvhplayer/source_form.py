@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
 )
 
 try:
-    from .a11y import announce_label, buddy_label, describe
+    from .a11y import announce_label, buddy_label, describe, explain
     from .core.playlist import playlist_name, xtream_account, xtream_playlist_url
     from .core.playlist_sync import (
         UPDATE_LABELS, UPDATE_SETTINGS, PlaylistSource, find_source, normalize_request_headers, same_source, server_key,
@@ -31,7 +31,7 @@ try:
     )
     from .core.stalker import clean_mac, portal_account, portal_location, portal_name
 except ImportError:
-    from a11y import announce_label, buddy_label, describe
+    from a11y import announce_label, buddy_label, describe, explain
     from core.playlist import playlist_name, xtream_account, xtream_playlist_url
     from core.playlist_sync import (
         UPDATE_LABELS, UPDATE_SETTINGS, PlaylistSource, find_source, normalize_request_headers, same_source, server_key,
@@ -40,7 +40,11 @@ except ImportError:
     from core.stalker import clean_mac, portal_account, portal_location, portal_name
 
 PLAYLIST, XTREAM, PORTAL = 'm3u', 'xc', 'stalker'
-KINDS = ((PLAYLIST, 'P&laylist'), (XTREAM, '&Xtream Codes'), (PORTAL, 'S&talker portal'))
+KINDS = (
+    (PLAYLIST, 'P&laylist', 'You have a web address or a file from your provider'),
+    (XTREAM, '&Xtream Codes', 'You have a server address, a user name and a password'),
+    (PORTAL, 'S&talker portal', 'You have a portal address and a MAC address'),
+)
 # Agents of common players, for providers that serve only known apps.
 USER_AGENT_PRESETS = (
     'VLC/3.0.21 LibVLC/3.0.21',
@@ -117,10 +121,11 @@ class SourceForm(QWidget):
         self.kind_group = QButtonGroup(self)
         self.kind_radios = {}
         portals = host.supports_portals() or (source is not None and source.source_type == PORTAL)
-        for kind, text in KINDS:
+        for kind, text, words in KINDS:
             if kind == PORTAL and not portals:
                 continue
             radio = QRadioButton(text)
+            explain(radio, words)
             self.kind_radios[kind] = radio
             self.kind_group.addButton(radio)
             kinds.addWidget(radio)
@@ -134,7 +139,7 @@ class SourceForm(QWidget):
         self.location_input = QLineEdit()
         self.browse_btn = QPushButton('&Browse…')
         self.browse_btn.clicked.connect(self._browse)
-        describe(self.browse_btn, 'Browse', 'Choose a playlist file on this computer.')
+        explain(self.browse_btn, 'Choose a playlist file on this computer', 'Browse')
         self.location_label = buddy_label('Web address or &file:', self.location_input)
         layout.addWidget(_field(self.location_label, self.location_input, self.browse_btn))
 
@@ -174,7 +179,7 @@ class SourceForm(QWidget):
         self.more_btn.setAutoRaise(True)
         self.more_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.more_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        describe(self.more_btn, 'More options')
+        explain(self.more_btn, 'For providers that ask for extra details', 'More options')
         layout.addWidget(self.more_btn, 0, Qt.AlignmentFlag.AlignLeft)
 
         # Editable, with common players' agents for providers that accept only those.

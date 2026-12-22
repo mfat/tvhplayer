@@ -42,7 +42,7 @@ from PyQt6.QtWidgets import (
 )
 
 try:
-    from .a11y import announce_label, buddy_label, describe, set_item_access
+    from .a11y import announce_label, buddy_label, describe, explain, set_item_access
     from .core.errors import PlaylistError, TvhAuthError
     from .core.hdhomerun import (
         firewall_allow_command,
@@ -98,7 +98,7 @@ try:
     from .source_form import PLAYLIST, PORTAL, XTREAM, SourceForm
     from .ui_theme import color as theme_color, is_active as theme_is_active, is_organic
 except ImportError:
-    from a11y import announce_label, buddy_label, describe, set_item_access
+    from a11y import announce_label, buddy_label, describe, explain, set_item_access
     from core.errors import PlaylistError, TvhAuthError
     from core.hdhomerun import (
         firewall_allow_command,
@@ -1079,7 +1079,7 @@ class SourcePage(_Page):
         rows.setContentsMargins(0, 0, 0, 0)
         self.count_label = small()
         self.look_btn = QPushButton('&Look Again')
-        describe(self.look_btn, 'Look again', 'Look for tuners again, also on the network.')
+        explain(self.look_btn, 'Search again, for example after you plugged in a tuner', 'Look again')
         self.look_btn.clicked.connect(self.look_again)
         row = QHBoxLayout()
         row.addWidget(self.count_label, 1)
@@ -1104,7 +1104,7 @@ class SourcePage(_Page):
         self.firewall_command.setReadOnly(True)
         describe(self.firewall_command, 'Command', 'The command that lets the HDHomeRun through the firewall.')
         self.copy_command_btn = QPushButton('&Copy Command')
-        describe(self.copy_command_btn, 'Copy command', 'Copy the firewall command, to paste in a terminal.')
+        explain(self.copy_command_btn, 'Copy it, to paste in a terminal window', 'Copy command')
         self.copy_command_btn.clicked.connect(
             lambda: QApplication.clipboard().setText(self.firewall_command.text()))
         firewall_rows.addWidget(self.firewall_note)
@@ -1296,7 +1296,11 @@ class SourcePage(_Page):
 class TunerPage(_Page):
     """Which tuners to use, and what they receive."""
 
-    DISHES = ((1, 'O&ne satellite'), (2, 'Switch for &2'), (4, 'Switch for &4'))
+    DISHES = (
+        (1, 'O&ne satellite', 'The dish receives a single satellite'),
+        (2, 'Switch for &2', 'A small box joins the signals of two satellites'),
+        (4, 'Switch for &4', 'A small box joins the signals of up to four satellites'),
+    )
 
     def __init__(self, window):
         super().__init__(window, 'Tuner setup')
@@ -1329,8 +1333,9 @@ class TunerPage(_Page):
         row = QHBoxLayout()
         row.setSpacing(24)
         self.dish_group = QButtonGroup(self)
-        for count, text in self.DISHES:
+        for count, text, words in self.DISHES:
             radio = QRadioButton(text)
+            explain(radio, words)
             self.dish_group.addButton(radio, count)
             row.addWidget(radio)
         row.addStretch(1)
@@ -1378,6 +1383,7 @@ class TunerPage(_Page):
         for signal in SIGNALS:
             has = any(device.of(signal) for device in found)
             self.signal_radios[signal].setEnabled(has)
+            self.signal_radios[signal].setToolTip('' if has else 'No tuner for this was found')
             first = first or (signal if has else None)
         if self.signal_radios[first].isChecked():
             self._show()
@@ -1498,8 +1504,9 @@ class WaitPage(_Page):
         self.status.setWordWrap(True)
         self.layout_.addWidget(self.status)
         self.details_btn = QPushButton('&Details…')
-        describe(self.details_btn, 'Details', 'Show the channels that were not added.')
+        explain(self.details_btn, 'See which channels were not added, and why', 'Details')
         self.show_btn = QPushButton('&Show Channels')
+        explain(self.show_btn, 'Go to the channels you just added')
         row = QHBoxLayout()
         row.addWidget(self.details_btn)
         row.addWidget(self.show_btn)
@@ -1530,6 +1537,7 @@ class FailedPage(_Page):
         self._checks.setContentsMargins(18, 14, 18, 14)
         self.layout_.addWidget(self.checks)
         self.setup_btn = QPushButton('Set &Up the Built-in Server…')
+        explain(self.setup_btn, 'See what this computer still needs to run it')
         self.setup_btn.clicked.connect(lambda: window.host.show_windows_backend_setup(parent=window))
         self.layout_.addWidget(self.setup_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.nothing = small('Nothing was added.')
@@ -1688,6 +1696,8 @@ class AddSourceDialog(QDialog):
             self.tuner_page: '&Scan', self.failed_page: '&Try Again', self.channels_page: '&Add Channels',
         }.get(page, '&Next'))
         self.next_btn.setEnabled(page.ready() if not scan else False)
+        self.next_btn.setToolTip('This takes a few minutes, and you can keep watching meanwhile'
+                                 if page is self.tuner_page else '')
         self.cancel_btn.setText('Close' if over or (wait and self._job is not None and self._job.is_checking())
                                 else 'Cancel')
 

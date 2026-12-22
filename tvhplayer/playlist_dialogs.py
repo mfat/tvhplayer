@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import (
 )
 
 try:
-    from .a11y import describe
+    from .a11y import describe, explain
     from .source_form import SourceForm
     from .core.playlist import (
         AccountError,
@@ -57,7 +57,7 @@ try:
     from .core.stalker import load_portal
     from .core.xmltv import is_local_server, load_guide
 except ImportError:
-    from a11y import describe
+    from a11y import describe, explain
     from source_form import SourceForm
     from core.playlist import (
         AccountError,
@@ -876,8 +876,8 @@ class ChannelChooser(QWidget):
         describe(self.search_input, 'Search groups and channels')
         self.all_btn = QPushButton('Select &All')
         self.none_btn = QPushButton('Select &None')
-        describe(self.all_btn, 'Select all', 'Select every channel shown.')
-        describe(self.none_btn, 'Select none', 'Clear every channel shown.')
+        explain(self.all_btn, 'Tick every channel shown', 'Select all')
+        explain(self.none_btn, 'Untick every channel shown', 'Select none')
         self.all_btn.clicked.connect(lambda: self._select_shown(Qt.CheckState.Checked))
         self.none_btn.clicked.connect(lambda: self._select_shown(Qt.CheckState.Unchecked))
         row.addWidget(self.search_input, 1)
@@ -1029,6 +1029,7 @@ class EditSourceDialog(QDialog):
         self.buttons = QDialogButtonBox()
         self.save_btn = self.buttons.addButton('&Save', QDialogButtonBox.ButtonRole.AcceptRole)
         self.details_btn = self.buttons.addButton('D&etails', QDialogButtonBox.ButtonRole.HelpRole)
+        explain(self.details_btn, 'See which channels were not added, and why')
         self.close_btn = self.buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
         self.details_btn.hide()
         self.save_btn.setDefault(True)

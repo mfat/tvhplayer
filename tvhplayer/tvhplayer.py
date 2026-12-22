@@ -269,7 +269,7 @@ try:
         announce_label,
         buddy_label,
         button_stylesheet,
-        describe,
+        describe, explain,
         find_shortcut,
         keys_text,
         prefers_high_contrast,
@@ -287,7 +287,7 @@ except ImportError:
         announce_label,
         buddy_label,
         button_stylesheet,
-        describe,
+        describe, explain,
         find_shortcut,
         keys_text,
         prefers_high_contrast,
@@ -1913,8 +1913,7 @@ class TasksPanel(QFrame):
     def _set_action(self, name, description, enabled):
         self.action_btn.setText(name)
         self.action_btn.setEnabled(enabled)
-        describe(self.action_btn, name, description)
-        self.action_btn.setToolTip("")
+        explain(self.action_btn, description.rstrip("."), name)
 
     def _set_reveal(self, enabled):
         self.reveal_btn.setEnabled(enabled)
@@ -2462,7 +2461,7 @@ class ServerDialog(QDialog):
         )
         left_layout.addWidget(self.server_list, 1)
         self.add_btn = QPushButton("+ &Add Server…")
-        describe(self.add_btn, "Add server", "Add a new server to the list")
+        explain(self.add_btn, "Add another Tvheadend server", "Add server")
         self.add_btn.clicked.connect(self.add_server)
         left_layout.addWidget(self.add_btn)
         columns.addWidget(left)
@@ -2472,7 +2471,7 @@ class ServerDialog(QDialog):
         side.setContentsMargins(8, 16, 20, 12)
         side.setSpacing(16)
         self.run_btn = QPushButton("S&tart Server")
-        describe(self.run_btn, "Start or stop the built-in server")
+        explain(self.run_btn, "Start the server that runs on this computer")
         self.run_btn.clicked.connect(self._toggle_builtin)
         self.more_btn = QToolButton()
         self.more_btn.setText("⋯")
@@ -2486,12 +2485,21 @@ class ServerDialog(QDialog):
         self.log_action = menu.addAction("Server &Log", self._show_log)
         self.duplicate_action = menu.addAction("&Duplicate", self.duplicate_server)
         self.remove_action = menu.addAction("&Remove", self.remove_server)
+        menu.setToolTipsVisible(True)
+        for action, words in ((self.open_web_action, "Open the server's own settings in your browser"),
+                              (self.log_action, "See what the server has been doing, to find a problem"),
+                              (self.duplicate_action, "Make a copy, for example to use another login"),
+                              (self.remove_action, "Take it off this list. The server itself is not changed")):
+            action.setToolTip(words)
         self.more_btn.setMenu(menu)
         # The list on the left says which server this is, and how it is.
         self.switch = SwitchRow(((self.CONNECTION, 'Conne&ction'), (self.SOURCES, 'Sou&rces'),
                                  (self.LANGUAGES, 'Lan&guages')), 'Page')
         self.switch.buttons[self.SOURCES].setVisible(self.sources is not None)
         self.switch.chosen.connect(self._page_picked)
+        for key, words in ((self.CONNECTION, "Its address and login"), (self.SOURCES, "Where its channels come from"),
+                           (self.LANGUAGES, "The languages you want to hear and read")):
+            explain(self.switch.buttons[key], words)
         self.header = QWidget()
         header = QHBoxLayout(self.header)
         header.setContentsMargins(0, 0, 0, 0)
@@ -2517,7 +2525,7 @@ class ServerDialog(QDialog):
         editor.setSpacing(12)
         editor.addWidget(self._fields())
         self.autostart = QCheckBox("Start &with TVHplayer")
-        describe(self.autostart, "Start with TVHplayer", "Start the built-in server when TVHplayer opens")
+        explain(self.autostart, "When off, you start the server here yourself", "Start with TVHplayer")
         self.autostart.toggled.connect(lambda _on: self._edited_something())
         self._form.addRow("", self.autostart)
         line = QFrame()
@@ -2527,7 +2535,7 @@ class ServerDialog(QDialog):
         editor.addWidget(line)
         footer = QHBoxLayout()
         self.test_btn = QPushButton("&Test Connection")
-        describe(self.test_btn, "Test connection", "Check that TVHplayer can reach this server")
+        explain(self.test_btn, "See whether this server answers", "Test connection")
         self.test_btn.clicked.connect(self.test_connection)
         self.test_label = QLabel()
         self.test_label.setWordWrap(True)
@@ -2628,12 +2636,11 @@ class ServerDialog(QDialog):
         self.protocol_combo = QComboBox()
         self.protocol_combo.addItem("HTSP (recommended)", PROTOCOL_HTSP)
         self.protocol_combo.addItem("HTTP / HTTPS", PROTOCOL_HTTP)
-        describe(self.protocol_combo, "Connection method",
-                 "HTSP provides live channel and recording updates. Use HTTP / HTTPS when HTSP is unavailable.")
+        explain(self.protocol_combo, "Keep HTSP, unless the connection only works with the other one", "Connection method")
         self.htsp_port_input = QSpinBox()
         self.htsp_port_input.setRange(1, 65535)
         self.htsp_port_input.setValue(9982)
-        describe(self.htsp_port_input, "HTSP port", "Usually 9982.")
+        explain(self.htsp_port_input, "Usually 9982", "HTSP port")
         self.port_label = buddy_label("&Port:", self.htsp_port_input)
         protocol_row = QHBoxLayout()
         protocol_row.addWidget(self.protocol_combo)
@@ -2878,8 +2885,13 @@ class ServerDialog(QDialog):
             setup = getattr(self._supervisor, 'setup_issue', None) is not None
             self.run_btn.setText("S&top Server" if active else ("Set &Up Server…" if setup else "S&tart Server"))
             disabled = bool(getattr(self._supervisor, 'disabled', False))
+            words = ("Its channels stop playing until you start it again" if active
+                     else "See what this computer still needs to run it" if setup
+                     else "Start the server that runs on this computer")
             if disabled:
                 self.run_btn.setText('Check &Again…')
+                words = "See whether this computer can run it now"
+            explain(self.run_btn, words, self.run_btn.text().replace('&', '').rstrip('…'))
             self.autostart.setEnabled(self._supervisor is not None and not disabled)
             self.run_btn.setEnabled(self._supervisor is not None and state != 'stopping')
             self.open_web_action.setEnabled(state == 'running')
@@ -3970,7 +3982,7 @@ class ChannelListState(QWidget):
         layout.addWidget(self.checklist)
         self.retry_btn = QPushButton("&Retry", self)
         self.retry_btn.clicked.connect(self.retry)
-        describe(self.retry_btn, description="Try to load the channel list again")
+        explain(self.retry_btn, "Try to load the channel list again")
         layout.addWidget(self.retry_btn, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addStretch(2)
 

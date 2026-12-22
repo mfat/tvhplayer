@@ -1,4 +1,5 @@
 import ast
+import re
 import os
 import json
 import sys
@@ -7335,3 +7336,69 @@ def test_the_switch_shows_one_page_as_on_and_works_from_the_keyboard(qapp, theme
     finally:
         row.close()
         ui_theme.apply(qapp, 'Fusion')
+
+
+# Buttons whose label says it all, or whose explanation stands beside them.
+SAYS_IT_ALL = {
+    'Cancel', 'Close', 'Save', 'Save and Connect', 'Back', 'Next', 'Add', 'Add Channels', 'OK',
+    'Use this source', 'Rescan', 'Aerial, cable or satellite', 'IPTV', 'Aerial', 'Cable', 'Satellite',
+    'Also add encrypted channels, which need a subscription card', 'Don’t open setup automatically',
+    'Switch to another transmitter or region',
+}
+# Words for programmers, which say nothing to the people who use the app.
+JARGON = re.compile(
+    r'\b(mux|network|service|idnode|uuid|json|api|m3u|url|ffmpeg|http|socket|daemon|xmltv|epg|config|boolean|null|'
+    r'playlist source|instance|parameter|thread|cache|scan(ned)? table|dvb-\w+)\b', re.IGNORECASE)
+
+
+def _buttons(window):
+    from PyQt6.QtWidgets import QAbstractButton
+
+    for button in window.findChildren(QAbstractButton):
+        label = (button.text() or button.accessibleName()).replace('&', '').rstrip('…').strip()
+        if label:
+            yield label, button
+
+
+def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
+    from tvhplayer import guide_dialogs, playlist_dialogs, sources_panel
+    from tvhplayer.core.playlist import ChannelPlan
+    from tvhplayer.core.playlist_sync import PlaylistSource, server_key
+    from tvhplayer.core.tuner_sources import OtherSource, TunerSource
+
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    server = {'name': 'tv', 'url': 'http://127.0.0.1:9981', 'protocol': 'http'}
+    source = PlaylistSource('News', 'http://example.com/a', server_key(server))
+    aerial, other = TunerSource('a', 'Aerial', 'aerial', 9, tuners=1), OtherSource('o', 'Mine', 1, 2)
+    monkeypatch.setattr(sources_panel._SourceWindow, 'call', lambda *_args: None)
+    monkeypatch.setattr(ui.AddSourceDialog, 'call', lambda *_args: None)
+    monkeypatch.setattr(guide_dialogs._Loader, 'start', lambda *_args: None)
+    try:
+        window.servers = [server]
+        window.store_playlist_source(source.to_dict())
+        servers, _tests = _servers_window(ui, window, monkeypatch, server)
+        opened = [
+            window, servers, ui.AddSourceDialog(window, None, server=server), sources_panel.TunersDialog(window, server, aerial),
+            sources_panel.ScanDialog(server, aerial), sources_panel.StreamsDialog(server, other),
+            sources_panel.StreamDialog(), sources_panel.EditOtherDialog(server, other),
+            sources_panel.DetailsDialog(server, aerial),
+            playlist_dialogs.ChooseChannelsDialog([ChannelPlan('a', 'A', '')], source),
+            playlist_dialogs.EditSourceDialog(window, source),
+            guide_dialogs.GuideDialog(window, server=server), guide_dialogs.MyGuidesDialog(window, server),
+            guide_dialogs.AddGuideDialog(),
+        ]
+        missing, unclear = [], []
+        for shown in opened:
+            for label, button in _buttons(shown):
+                tip = button.toolTip()
+                if not tip and label not in SAYS_IT_ALL:
+                    missing.append((type(shown).__name__, label))
+                # On a button with only an icon the tooltip is its name; elsewhere it must add something.
+                repeats = bool(button.text()) and tip.lower() == label.lower()
+                if tip and (JARGON.search(tip) or len(tip) > 90 or tip.endswith('.') or repeats):
+                    unclear.append((type(shown).__name__, label, tip))
+        assert missing == [] and unclear == []
+        servers.reject()
+    finally:
+        window.close()
+        app.processEvents()

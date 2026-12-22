@@ -38,7 +38,7 @@ from PyQt6.QtWidgets import (
 )
 
 try:
-    from .a11y import announce_label, buddy_label, describe, prefers_high_contrast, set_item_access
+    from .a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast, set_item_access
     from .add_source import (
         ADD_WAIT_SECONDS, SOURCE_ICONS, AddSourceDialog, Calls, ChoiceCard, DeviceRow, PlacePicker, ScanView, _firewall_advice, _Section, card, clear_layout,
         heading, page_area, run_unwatched, small,
@@ -64,7 +64,7 @@ try:
     )
     from .two_line_list import STATUS_ROLE, TwoLineDelegate, smaller_font, status_dot
 except ImportError:
-    from a11y import announce_label, buddy_label, describe, prefers_high_contrast, set_item_access
+    from a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast, set_item_access
     from add_source import (
         ADD_WAIT_SECONDS, SOURCE_ICONS, AddSourceDialog, Calls, ChoiceCard, DeviceRow, PlacePicker, ScanView, _firewall_advice, _Section, card, clear_layout,
         heading, page_area, run_unwatched, small,
@@ -202,7 +202,7 @@ class SourcesPanel(QWidget):
         font = QFont(self.add_btn.font())
         font.setWeight(QFont.Weight.DemiBold)
         self.add_btn.setFont(font)
-        describe(self.add_btn, 'Add source', 'Add channels to this server.')
+        explain(self.add_btn, 'Add channels from an aerial, cable, satellite or IPTV', 'Add source')
         self.add_btn.clicked.connect(self._add)
         row.addStretch(1)
         row.addWidget(self.add_btn)
@@ -262,15 +262,15 @@ class SourcesPanel(QWidget):
         self.hint_label.hide()
         detail.addWidget(self.hint_label)
         buttons = QHBoxLayout()
-        self.refresh_btn = self._button('&Refresh', 'Read the source again and update its channels.', self._refresh)
-        self.choose_btn = self._button('&Select Channels…', 'Select which channels of the source are added.',
+        self.refresh_btn = self._button('&Refresh', 'Get the latest channels from your provider', self._refresh)
+        self.choose_btn = self._button('&Select Channels…', 'Pick which channels you want in your list',
                                        lambda: self._run(choose=True))
-        self.edit_btn = self._button('&Edit…', 'Change the name, address, account and automatic updates.', self._edit)
-        self.scan_btn = self._button('Sc&an…', 'Rescan for new channels, or receive another place instead.', self._scan)
-        self.tuners_btn = self._button('T&uners…', 'Choose which tuners receive this source.', self._tuners)
-        self.details_btn = self._button('Detai&ls…', 'Show what was received on each frequency.', self._details)
-        self.remove_btn = self._button('Re&move', 'Remove the source and its channels.', self._confirm_remove)
-        self.streams_btn = self._button('Add C&hannels…', 'Choose streams of this source to make channels of.',
+        self.edit_btn = self._button('&Edit…', 'Change its name, address, login or how often it updates', self._edit)
+        self.scan_btn = self._button('Sc&an…', 'Find new channels, or switch to another transmitter or region', self._scan)
+        self.tuners_btn = self._button('T&uners…', 'Choose which tuners are used for this source', self._tuners)
+        self.details_btn = self._button('Detai&ls…', 'See how many channels were found on each frequency', self._details)
+        self.remove_btn = self._button('Re&move', 'Remove this source and all its channels', self._confirm_remove)
+        self.streams_btn = self._button('Add C&hannels…', 'Add more of its channels to your list',
                                         self._show_streams)
         self._iptv_buttons = (self.refresh_btn, self.choose_btn, self.edit_btn)
         self._tuner_buttons = (self.scan_btn, self.tuners_btn, self.details_btn)
@@ -289,7 +289,7 @@ class SourcesPanel(QWidget):
         self.guide_label = QLabel('')
         self.guide_label.setTextFormat(Qt.TextFormat.PlainText)
         self.guide_btn = QPushButton('T&V Guide Settings…')
-        describe(self.guide_btn, 'TV guide settings', 'See which channels have a TV guide, and choose one for the others.')
+        explain(self.guide_btn, 'See which channels have no TV guide, and choose one for them', 'TV guide settings')
         self.guide_btn.clicked.connect(self._guide_settings)
         row.addWidget(self.guide_label, 1)
         row.addWidget(self.guide_btn)
@@ -307,7 +307,7 @@ class SourcesPanel(QWidget):
 
     def _button(self, text, words, slot):
         button = QPushButton(text)
-        describe(button, text.replace('&', '').rstrip('…'), words)
+        explain(button, words, text.replace('&', '').rstrip('…'))
         button.clicked.connect(lambda: slot())
         button.setMinimumWidth(button.sizeHint().width())
         return button
@@ -514,21 +514,26 @@ class SourcesPanel(QWidget):
         self.remove_btn.setEnabled(not running)
         if tuner:
             self.scan_btn.setEnabled(not running and bool(source.tuners))
+            place = {'aerial': 'transmitter or region', 'cable': 'region or provider', 'satellite': 'satellite'}[source.signal]
+            explain(self.scan_btn, f'Find new channels, or switch to another {place}' if source.tuners
+                    else 'Choose a tuner for this source first')
             return
         if other:
             # The server keeps the streams of a playlist as the playlist has them; others are the user's own.
             own = not source.address
             self.streams_btn.setText('C&hannels…' if own else 'Add C&hannels…')
             self.streams_btn.setMinimumWidth(self.streams_btn.sizeHint().width())
-            describe(self.streams_btn, 'Channels' if own else 'Add channels',
-                     'Change, add and remove the channels of this source.' if own
-                     else 'Choose streams of this source to make channels of.')
+            explain(self.streams_btn, 'Change, add or remove its channels' if own
+                    else 'Add more of its channels to your list', 'Channels' if own else 'Add channels')
             self.streams_btn.setEnabled(not running and (own or source.streams > source.channels))
             self.edit_btn.setEnabled(not running)
+            explain(self.edit_btn, 'Change its name and settings')
             return
         busy = self._host.is_playlist_busy(source)
         has_server = self._server_of(source) is not None
+        explain(self.edit_btn, 'Change its name, address, login or how often it updates')
         self.refresh_btn.setEnabled(not running and not busy and has_server)
+        explain(self.refresh_btn, 'This source is being updated now' if busy else 'Get the latest channels from your provider')
         self.choose_btn.setEnabled(not running and not busy and has_server)
         self.edit_btn.setEnabled(not running and has_server)
 
@@ -542,7 +547,7 @@ class SourcesPanel(QWidget):
         # Written again only when it changed, or the link would lose the keyboard focus every second.
         if self.detail_text.text() != words:
             self.detail_text.setText(words)
-        self.detail_text.setToolTip('Show which channels do not work' if count else '')
+        self.detail_text.setToolTip('See which channels do not work' if count else '')
 
     def _detail_words(self, source):
         if isinstance(source, TunerSource):
@@ -1088,7 +1093,7 @@ class EditOtherDialog(_SourceWindow):
         self.more_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.more_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.more_btn.setArrowType(Qt.ArrowType.RightArrow)
-        describe(self.more_btn, 'More options')
+        explain(self.more_btn, 'Settings you will rarely need', 'More options')
         form.addWidget(self.more_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.more = QWidget()
         self._more = QVBoxLayout(self.more)
@@ -1270,7 +1275,10 @@ class StreamsDialog(_SourceWindow):
         self.edit_btn = QPushButton('&Edit…')
         self.make_btn = QPushButton('&Make Channel')
         self.remove_btn = QPushButton('&Remove')
-        describe(self.make_btn, 'Make channel', 'Make a channel of the selected stream.')
+        explain(self.add_btn, 'Add a channel by its web address')
+        explain(self.edit_btn, 'Change its name, number or web address')
+        explain(self.make_btn, 'Put it in your channel list', 'Make channel')
+        explain(self.remove_btn, 'Remove this channel from the server')
         for button, slot in ((self.add_btn, self._add), (self.edit_btn, self._edit), (self.make_btn, self._make),
                              (self.remove_btn, self._remove)):
             button.setAutoDefault(False)
@@ -1315,7 +1323,6 @@ class StreamsDialog(_SourceWindow):
             color = '#da4453' if stream.works is False else OK_COLOR if stream.channel else IDLE_COLOR
             item = QListWidgetItem(QIcon(status_dot(color)), stream.name)
             item.setData(STATUS_ROLE, self._words(stream))
-            item.setToolTip(stream.address)
             set_item_access(item, f'{stream.name}, {self._words(stream)}')
             self.list.addItem(item)
         rows = [stream.uuid for stream in streams]
@@ -1417,7 +1424,7 @@ class TunersDialog(_SourceWindow):
         self.look_btn = QPushButton('&Look Again')
         self.look_btn.setAutoDefault(False)
         self.save_btn = QPushButton('&Save')
-        describe(self.look_btn, 'Look again', 'Look for tuners again, also on the network.')
+        explain(self.look_btn, 'Search again, for example after you plugged in a tuner', 'Look again')
         self.look_btn.clicked.connect(lambda: self.read(look=True))
         self.save_btn.clicked.connect(self._save)
         row, self.cancel_btn = _footer(self, extra=self.look_btn, primary=self.save_btn)
@@ -1575,6 +1582,7 @@ class ScanDialog(_SourceWindow):
         self.area = page_area(self.page)
         self.layout_.addWidget(self.area, 1)
         self.scan_btn = QPushButton('&Scan')
+        explain(self.scan_btn, 'This takes a few minutes, and you can keep watching meanwhile')
         row, self.close_btn = _footer(self, primary=self.scan_btn)
         self.layout_.addLayout(row)
         self.same_radio.setChecked(True)

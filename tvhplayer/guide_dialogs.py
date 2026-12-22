@@ -31,7 +31,7 @@ from PyQt6.QtWidgets import (
 )
 
 try:
-    from .a11y import announce_label, buddy_label, describe, set_item_access
+    from .a11y import announce_label, buddy_label, describe, explain, set_item_access
     from .core.errors import TvhError
     from .core.guide_feeds import UPDATE_HOURS, GuideError, build_index, guide_name, is_web_address
     from .core.guide_match import Choice, assign, channel_country, clean_name, id_country
@@ -42,7 +42,7 @@ try:
     from .playlist_dialogs import _Task
     from .two_line_list import STATUS_ROLE, TwoLineDelegate
 except ImportError:
-    from a11y import announce_label, buddy_label, describe, set_item_access
+    from a11y import announce_label, buddy_label, describe, explain, set_item_access
     from core.errors import TvhError
     from core.guide_feeds import UPDATE_HOURS, GuideError, build_index, guide_name, is_web_address
     from core.guide_match import Choice, assign, channel_country, clean_name, id_country
@@ -365,6 +365,8 @@ class GuideDialog(QDialog):
         self.count_label.setWordWrap(True)
         self.sources_btn = QPushButton('&My Guides…')
         self.update_btn = QPushButton('&Update Now')
+        explain(self.sources_btn, 'See the guides in use, add your own or remove one')
+        explain(self.update_btn, 'Get the latest programmes')
         top = QHBoxLayout()
         top.addWidget(self.count_label, 1)
         top.addWidget(self.sources_btn)
@@ -395,12 +397,14 @@ class GuideDialog(QDialog):
         layout.addWidget(self.channel_list, 1)
 
         self.choose_btn = QPushButton('&Choose Guide…')
+        explain(self.choose_btn, 'Pick the TV guide for the selected channel')
         row = QHBoxLayout()
         row.addWidget(self.choose_btn)
         row.addStretch(1)
         layout.addLayout(row)
 
         self.find_check = QCheckBox('&Find guides for my channels automatically')
+        explain(self.find_check, 'Looks for free guides on the internet')
         self.find_check.setChecked(host.finds_guides())
         layout.addWidget(self.find_check)
 
@@ -752,6 +756,8 @@ class MyGuidesDialog(QDialog):
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         self.add_btn = box.addButton('&Add…', QDialogButtonBox.ButtonRole.ActionRole)
         self.remove_btn = box.addButton('&Remove', QDialogButtonBox.ButtonRole.ActionRole)
+        explain(self.add_btn, 'Add a guide from a web address or a file')
+        explain(self.remove_btn, 'Stop using the selected guide')
         box.rejected.connect(self.reject)
         layout.addWidget(box)
         self.source_list.currentRowChanged.connect(lambda _r: self._sync())
@@ -835,7 +841,7 @@ class AddGuideDialog(QDialog):
         row = QHBoxLayout()
         row.addWidget(self.edit, 1)
         browse = QPushButton('&Browse…')
-        describe(browse, 'Browse', 'Pick a guide file on this computer.')
+        explain(browse, 'Choose a guide file on this computer', 'Browse')
         browse.clicked.connect(self._browse)
         row.addWidget(browse)
         layout.addLayout(row)

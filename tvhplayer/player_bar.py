@@ -216,6 +216,7 @@ class PlayerBar(SqueezeRow):
         describe(self.forward_btn, "Forward 10 seconds", "Go forward 10 seconds, up to live.")
         self.forward_btn.setToolTip("Forward 10 seconds")
         self.live_btn = QPushButton("LIVE")
+        self.live_btn.setToolTip("Go to live")
         self.live_btn.setFixedHeight(32)
         self.live_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.live_btn.setStyleSheet(button_stylesheet(

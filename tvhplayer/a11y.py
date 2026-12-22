@@ -145,6 +145,16 @@ def describe(widget, name=None, description=""):
     return widget
 
 
+def explain(widget, words, name=None):
+    """Say what ``widget`` does, on hover and to screen readers.
+
+    ``words`` are for the people who use the app: what it does for them, in
+    one short sentence, and not what its label says already.
+    """
+    widget.setToolTip(keys_text(words))
+    return describe(widget, name, words)
+
+
 def buddy_label(text, widget):
     """A visible label whose mnemonic focuses widget. The label text needs '&'."""
     label = QLabel(text)
