@@ -127,10 +127,16 @@ def is_hls(url):
     return urlsplit(url).path.lower().endswith('.m3u8')
 
 
+def is_portal_channel(url):
+    """True for core/stalker_helper.py's addresses, which may lead to any kind of stream."""
+    parts = urlsplit(url)
+    return parts.hostname == '127.0.0.1' and parts.path.startswith('/portal/')
+
+
 def probe_options(url):
     """How long ffmpeg looks at ``url`` before it sends anything."""
     try:
-        return list(HLS_PROBE if is_hls(url) else SHORT_PROBE)
+        return list(HLS_PROBE if is_hls(url) or is_portal_channel(url) else SHORT_PROBE)
     except ValueError:
         return list(SHORT_PROBE)
 

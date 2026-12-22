@@ -96,6 +96,8 @@ def default_config():
         'start_at_login': False,
         'builtin_http_port': 0,
         'builtin_htsp_port': 0,
+        # Channels of Stalker portals hold this port in their addresses.
+        'portal_port': 0,
         'playlists': [],
         'channel_list': channel_list_options(None),
         'play_on_start': False,
@@ -270,7 +272,7 @@ def _normalize(data):
         profiles = cfg.get(field)
         cfg[field] = {key: value for key, value in profiles.items()
                       if isinstance(key, str) and isinstance(value, str)} if isinstance(profiles, dict) else {}
-    for key in ('builtin_http_port', 'builtin_htsp_port'):
+    for key in ('builtin_http_port', 'builtin_htsp_port', 'portal_port'):
         try:
             cfg[key] = int(cfg.get(key) or 0)
         except (TypeError, ValueError):

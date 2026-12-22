@@ -31,6 +31,7 @@ from pathlib import Path
 from .ffmpeg_starter import install_starter, starter_path
 from .playlist_sync import retarget_commands
 from .playlist_sync import guest_ffmpeg_changes
+from .stalker_helper import moved_channels
 from .tvh_admin import ADMIN_GRID_LIMIT, SAVE_BATCH
 
 BUILTIN_NAME = 'Built-in Server'
@@ -599,13 +600,15 @@ def apply_builtin_defaults(
 
 
 def use_ffmpeg_starter(
-    http_port: int, username='', password='', which=shutil.which, starter=install_starter,
+    http_port: int, username='', password='', which=shutil.which, starter=install_starter, portal_port=0,
 ) -> int:
     """Make the server's playlist channels run the app's ffmpeg stand-in.
 
     Channels imported before it existed run ffmpeg directly. When the stand-in
-    cannot be installed, channels that use it go back to ffmpeg. Returns how
-    many channels changed, or -1 when the server could not be asked.
+    cannot be installed, channels that use it go back to ffmpeg. Portal
+    channels also take the helper's port, when another program had the last
+    one. Returns how many channels changed, or -1 when the server could not be
+    asked.
     """
     ffmpeg = which('ffmpeg')
     if not ffmpeg:
@@ -616,7 +619,13 @@ def use_ffmpeg_starter(
     grid = _post_json(http_port, 'api/mpegts/mux/grid', form, username, password, timeout=30)
     if not isinstance(grid, dict):
         return -1
-    changes = retarget_commands(grid.get('entries') or [], target, others)
+    rows = grid.get('entries') or []
+    changes = retarget_commands(rows, target, others)
+    if portal_port:
+        new = {change['uuid']: change['iptv_url'] for change in changes}
+        rows = [dict(row, iptv_url=new.get(row.get('uuid'), row.get('iptv_url'))) for row in rows]
+        new.update((change['uuid'], change['iptv_url']) for change in moved_channels(rows, portal_port))
+        changes = [{'uuid': uuid, 'iptv_url': url} for uuid, url in new.items()]
     for start in range(0, len(changes), SAVE_BATCH):
         node = json.dumps(changes[start:start + SAVE_BATCH])
         if not _post(http_port, 'api/idnode/save', {'node': node}, username, password, timeout=30):

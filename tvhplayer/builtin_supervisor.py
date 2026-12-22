@@ -32,6 +32,7 @@ try:
     )
     from .core.logs import SERVER_LOGGER
     from .core.proxy import child_env
+    from .core.stalker_helper import PortalHelper
 except ImportError:
     from core.builtin_server import (
         CONFIG_LOCKED_EXIT,
@@ -56,6 +57,7 @@ except ImportError:
     )
     from core.logs import SERVER_LOGGER
     from core.proxy import child_env
+    from core.stalker_helper import PortalHelper
 
 
 log = logging.getLogger('tvhplayer.builtin')
@@ -89,6 +91,9 @@ class BuiltinSupervisor(QObject):
         self.applied_recordings_dir = None
         # Minutes early and late for recordings, given on every start; None leaves the server's own.
         self.padding = None
+        # Gives the channels of Stalker portals lasting addresses while the server runs.
+        self.portals = PortalHelper()
+        self.portal_port = 0
         self.startup_timeout = STARTUP_TIMEOUT_SECONDS
         self._deadline = 0.0
         self._status = 'stopped'
@@ -150,10 +155,21 @@ class BuiltinSupervisor(QObject):
             self._set_status('failed')
             self.failed.emit(f'Could not set up the built-in server login: {exc}')
             return
+        if self.portals.has_accounts:
+            try:
+                self.start_portals()
+            except OSError as exc:
+                # Only portal channels need it.
+                log.warning('Portal channels are not available: %s', exc)
         self._stop_requested = False
         self._attempts = 0
         self.http_port, self.htsp_port = initial_ports(self.http_port, self.htsp_port)
         self._start_attempt()
+
+    def start_portals(self) -> PortalHelper:
+        """The portal helper, listening. Its port is kept, since channels on the server hold it."""
+        self.portal_port = self.portals.start(self.portal_port)
+        return self.portals
 
     def stop(self) -> None:
         self._stop_requested = True
@@ -166,6 +182,7 @@ class BuiltinSupervisor(QObject):
                 self.process.kill()
                 self.process.waitForFinished(2000)
             self._handling_exit = False
+        self.portals.stop()
         self._set_status('stopped')
 
     def shut_down(self) -> None:
@@ -255,7 +272,8 @@ class BuiltinSupervisor(QObject):
             return
         if answered and not self._stop_requested and not defaults_verdict(failed)[0]:
             # After the window has the server: a big playlist takes a while.
-            changed = use_ffmpeg_starter(http_port, username, password)
+            changed = use_ffmpeg_starter(
+                http_port, username, password, portal_port=self.portal_port if self.portals.running else 0)
             # A server stopped meanwhile, as when the app quits right after
             # starting, does not answer; the next start does the work.
             if changed < 0 and not self._stop_requested:

@@ -69,6 +69,7 @@ try:
     )
     from .core.errors import PlaylistError, TvhError
     from .core.tvh_admin import TvhAdmin
+    from .core.stalker import clean_mac, load_portal, portal_account, portal_location, portal_name
     from .core.xmltv import is_local_server, load_guide
 except ImportError:
     from a11y import announce_label, buddy_label, describe, set_item_access
@@ -107,6 +108,7 @@ except ImportError:
     )
     from core.errors import PlaylistError, TvhError
     from core.tvh_admin import TvhAdmin
+    from core.stalker import clean_mac, load_portal, portal_account, portal_location, portal_name
     from core.xmltv import is_local_server, load_guide
 
 
@@ -132,6 +134,7 @@ class _Task(QThread):
             self.failed.emit(exc)
 
 
+PORTAL_NEEDS_BUILTIN = 'Channels from a Stalker portal can only be added to the built-in server.'
 BUSY = 'This playlist is being updated. Try again in a moment.'
 NONE_CHOSEN = 'None of the channels you chose are in this playlist any more. Use Choose Channels to pick others.'
 NO_GROUP = 'No group'
@@ -404,6 +407,9 @@ class PlaylistJob(QObject):
             self._run(self._save, self._saved)
             return
         self.status.emit('Reading the playlist…')
+        if self.source.source_type == 'stalker':
+            self._read_portal()
+            return
         location = self.source.location
         loader = load_xtream if self.source.source_type == 'xc' else load_playlist
         headers = self.source.request_headers
@@ -424,6 +430,21 @@ class PlaylistJob(QObject):
             return playlist
 
         self._run(read, self._loaded)
+
+    def _read_portal(self):
+        if not self.server.get('builtin') or not self._host.supports_portals():
+            self._stop_with(PORTAL_NEEDS_BUILTIN)
+            return
+        try:
+            helper = self._host.portal_helper()
+        except OSError as exc:
+            self._failed(exc)
+            return
+        # The helper's own session: a second sign-in would end the first, and what plays on it.
+        portal, state_id = helper.portal(self.source.location), self.source.state_id
+        self._run(lambda _task: load_portal(
+            portal, lambda cmd: helper.address(state_id, cmd), cancelled=lambda: self._cancelled,
+        ), self._loaded)
 
     def _loaded(self, playlist):
         self._playlist = playlist
@@ -1047,7 +1068,7 @@ class ImportPlaylistDialog(QDialog):
 
     def _build(self):
         layout = QVBoxLayout(self)
-        intro = QLabel('Add TV channels from an M3U playlist or an Xtream Codes provider.')
+        intro = QLabel('Add TV channels from a playlist or your TV provider.')
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
@@ -1059,6 +1080,8 @@ class ImportPlaylistDialog(QDialog):
         self.source_type_combo = QComboBox()
         self.source_type_combo.addItem('M3U playlist', 'm3u')
         self.source_type_combo.addItem('Xtream Codes', 'xc')
+        if self._host.supports_portals() or (self._source is not None and self._source.source_type == 'stalker'):
+            self.source_type_combo.addItem('Stalker portal', 'stalker')
         self.source_type_combo.currentIndexChanged.connect(self._source_type_changed)
         describe(self.source_type_combo, description='How channels are read from the provider.')
         layout.addWidget(buddy_label('Source &type:', self.source_type_combo))
@@ -1077,6 +1100,12 @@ class ImportPlaylistDialog(QDialog):
         layout.addWidget(self.location_label)
         layout.addLayout(row)
 
+        self.mac_input = QLineEdit()
+        self.mac_input.setPlaceholderText('00:1A:79:00:00:00')
+        self.mac_label = buddy_label('M&AC address:', self.mac_input)
+        layout.addWidget(self.mac_label)
+        layout.addWidget(self.mac_input)
+
         self.username_input = QLineEdit()
         self.password_input = QLineEdit()
         self.password_input.setEchoMode(QLineEdit.EchoMode.Password)
@@ -1086,6 +1115,24 @@ class ImportPlaylistDialog(QDialog):
         layout.addWidget(self.username_input)
         layout.addWidget(self.password_label)
         layout.addWidget(self.password_input)
+
+        self.serial_input = QLineEdit()
+        self.device_input = QLineEdit()
+        self.device2_input = QLineEdit()
+        self.device_note = QLabel(
+            'Fill these in only if this account already uses them in another app. '
+            'Some providers keep the first ones they get for good.'
+        )
+        self.device_note.setWordWrap(True)
+        self._portal_widgets = [self.mac_label, self.mac_input, self.device_note]
+        layout.addWidget(self.device_note)
+        for text, field in (('Seria&l number:', self.serial_input), ('Device ID &1:', self.device_input),
+                            ('Device ID &2:', self.device2_input)):
+            field.setPlaceholderText('Optional')
+            label = buddy_label(text, field)
+            layout.addWidget(label)
+            layout.addWidget(field)
+            self._portal_widgets += [label, field]
 
         # Editable, with common players' agents for providers that accept only those.
         self.user_agent_combo = QComboBox()
@@ -1098,12 +1145,14 @@ class ImportPlaylistDialog(QDialog):
             self.user_agent_combo,
             description='User-Agent sent to the provider and its streams. Type one or pick a common player.',
         )
-        layout.addWidget(buddy_label('User &agent:', self.user_agent_combo))
+        self.user_agent_label = buddy_label('User &agent:', self.user_agent_combo)
+        layout.addWidget(self.user_agent_label)
         layout.addWidget(self.user_agent_combo)
         self.headers_input = QLineEdit()
         self.headers_input.setPlaceholderText('{"Referer":"https://example.com/"}')
         describe(self.headers_input, description='Optional HTTP headers as a JSON object.')
-        layout.addWidget(buddy_label('Other &headers:', self.headers_input))
+        self.headers_label = buddy_label('Other &headers:', self.headers_input)
+        layout.addWidget(self.headers_label)
         layout.addWidget(self.headers_input)
 
         self.update_combo = QComboBox()
@@ -1167,12 +1216,25 @@ class ImportPlaylistDialog(QDialog):
         self._source_type_changed()
 
     def _source_type_changed(self):
-        xc = self.source_type_combo.currentData() == 'xc'
-        self.location_label.setText('&Server:' if xc else '&Playlist:')
-        self.location_input.setPlaceholderText('https://provider.example:8080' if xc else 'https://example.com/channels.m3u')
-        self.browse_btn.setVisible(not xc)
+        kind = self.source_type_combo.currentData()
+        portal = kind == 'stalker'
+        label, example = {
+            'xc': ('&Server:', 'https://provider.example:8080'),
+            'stalker': ('&Portal address:', 'http://provider.example:8080/c/'),
+        }.get(kind, ('&Playlist:', 'https://example.com/channels.m3u'))
+        self.location_label.setText(label)
+        self.location_input.setPlaceholderText(example)
+        describe(self.location_input, description=(
+            '' if kind != 'm3u' else 'Web address of an M3U playlist, or a playlist file.'))
+        self.browse_btn.setVisible(kind == 'm3u')
         for widget in (self.username_label, self.username_input, self.password_label, self.password_input):
-            widget.setVisible(xc)
+            widget.setVisible(kind != 'm3u')
+        for field in (self.username_input, self.password_input):
+            field.setPlaceholderText('Optional' if portal else '')
+        for widget in self._portal_widgets:
+            widget.setVisible(portal)
+        for widget in (self.user_agent_label, self.user_agent_combo, self.headers_label, self.headers_input):
+            widget.setVisible(not portal)
 
     def _fill_source(self, source):
         self.name_input.setText(source.name)
@@ -1184,6 +1246,15 @@ class ImportPlaylistDialog(QDialog):
             self.location_input.setText(base)
             self.username_input.setText(username)
             self.password_input.setText(password)
+        elif source.source_type == 'stalker':
+            server, account = portal_account(source.location)
+            self.location_input.setText(server)
+            self.mac_input.setText(account['mac'])
+            self.username_input.setText(account['login'])
+            self.password_input.setText(account['password'])
+            self.serial_input.setText(account['serial'])
+            self.device_input.setText(account['device'])
+            self.device2_input.setText(account['device2'])
         else:
             self.location_input.setText(source.location)
         headers = dict(source.request_headers)
@@ -1207,6 +1278,7 @@ class ImportPlaylistDialog(QDialog):
         for widget in (
             self.name_input, self.update_combo, self.source_type_combo, self.location_input, self.browse_btn,
             self.username_input, self.password_input, self.user_agent_combo, self.headers_input,
+            self.mac_input, self.serial_input, self.device_input, self.device2_input,
         ):
             widget.setEnabled(not running)
         if not running and self._source is not None:
@@ -1232,8 +1304,17 @@ class ImportPlaylistDialog(QDialog):
                 self._set_status('Enter the Xtream Codes server, username, and password.')
                 return
             location = xtream_playlist_url(location, self.username_input.text(), self.password_input.text())
+        if source_type == 'stalker' and location:
+            if not clean_mac(self.mac_input.text()):
+                self._set_status('Enter the MAC address your provider registered, such as 00:1A:79:00:00:00.')
+                self.mac_input.setFocus()
+                return
+            location = portal_location(
+                location, self.mac_input.text(), self.username_input.text(), self.password_input.text(),
+                self.serial_input.text(), self.device_input.text(), self.device2_input.text(),
+            )
         if not location:
-            self._set_status('Enter the provider details.' if source_type == 'xc' else 'Enter a playlist address or choose a file.')
+            self._set_status('Enter the provider details.' if source_type != 'm3u' else 'Enter a playlist address or choose a file.')
             self.location_input.setFocus()
             return
         try:
@@ -1250,6 +1331,8 @@ class ImportPlaylistDialog(QDialog):
             return
         if agent:
             headers['User-Agent'] = agent
+        if source_type == 'stalker':
+            headers = {}
         if not self._targets:
             self._set_status('Add a server first, then import the playlist.')
             return
@@ -1263,12 +1346,17 @@ class ImportPlaylistDialog(QDialog):
                 return
         else:
             server = self._targets[max(self.server_combo.currentIndex(), 0)]
+            if source_type == 'stalker' and not server.get('builtin'):
+                self._set_status(PORTAL_NEEDS_BUILTIN)
+                return
             existing = find_source(sources, location, server_key(server), source_type)
         key = server_key(server)
         if existing is not None:
             source = PlaylistSource.from_dict(existing.to_dict())
         else:
-            source = PlaylistSource(unique_name(sources, playlist_name(location), key), location, key)
+            source = PlaylistSource(unique_name(
+                sources, portal_name(location) if source_type == 'stalker' else playlist_name(location), key,
+            ), location, key)
         name = ' '.join(self.name_input.text().split())
         if name and name != source.name:
             others = [item for item in sources if existing is None or not same_source(item, existing)]

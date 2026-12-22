@@ -31,6 +31,7 @@ from urllib.parse import quote
 
 from .playlist import NO_CHANNELS, ChannelPlan, SkippedEntry, _header_args, _quote, ffmpeg_input, xtream_identity
 from .playlist import AccountInfo, has_xtream_account, tvh_split, xtream_account
+from .stalker import portal_identity
 
 BUILTIN_SERVER_KEY = 'builtin'
 # Distro packages and the common Docker images install ffmpeg here. A bare
@@ -155,6 +156,14 @@ def update_is_due(raw: dict, started: float, now: float, default: str = UPDATE_N
     return last > now or now - last >= _UPDATE_SECONDS[every]
 
 
+# An M3U playlist, an Xtream Codes account, or a Stalker portal account.
+SOURCE_TYPES = ('m3u', 'xc', 'stalker')
+
+
+def clean_source_type(value) -> str:
+    return value if value in SOURCE_TYPES else 'm3u'
+
+
 @dataclass
 class PlaylistSource:
     """An imported playlist, saved in tvhplayer.conf."""
@@ -174,7 +183,7 @@ class PlaylistSource:
     chosen_groups: Optional[List[str]] = None
     # Keys of channels left out of the chosen groups.
     left_out: List[str] = field(default_factory=list)
-    # ``m3u`` or ``xc``. Older saved sources default to M3U.
+    # One of SOURCE_TYPES. Older saved sources default to M3U.
     source_type: str = 'm3u'
     # Sent while fetching the provider and while ffmpeg opens its streams.
     request_headers: Dict[str, str] = field(default_factory=dict)
@@ -212,7 +221,7 @@ class PlaylistSource:
             max_streams=_count(data.get('max_streams')),
             chosen_groups=[str(group) for group in chosen] if isinstance(chosen, list) else None,
             left_out=[str(key) for key in data.get('left_out') or [] if key],
-            source_type='xc' if data.get('source_type') == 'xc' else 'm3u',
+            source_type=clean_source_type(data.get('source_type')),
             request_headers=normalize_request_headers(data.get('request_headers')),
             health={str(key): value for key, value in (data.get('health') or {}).items() if isinstance(value, dict)}
             if isinstance(data.get('health'), dict) else {},
@@ -556,9 +565,11 @@ def _password_swap(old_location: str, new_location: str):
 
 
 def source_identity(source_type: str, location: str):
-    """Stable identity for one provider source; XC passwords are deliberately excluded."""
+    """Stable identity for one provider source; passwords are deliberately excluded."""
     if source_type == 'xc':
         return 'xc', *xtream_identity(location)
+    if source_type == 'stalker':
+        return 'stalker', *portal_identity(location)
     return 'm3u', (location or '').strip()
 
 
@@ -570,7 +581,7 @@ def saved_source_key(data):
     """``source_key`` of a saved playlist dict, read without copying its channel map."""
     if not isinstance(data, dict):
         return None
-    source_type = 'xc' if data.get('source_type') == 'xc' else 'm3u'
+    source_type = clean_source_type(data.get('source_type'))
     return str(data.get('server') or ''), *source_identity(source_type, str(data.get('location') or ''))
 
 

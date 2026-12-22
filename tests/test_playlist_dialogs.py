@@ -112,6 +112,15 @@ class FakeHost:
         self.hide_dead = True
         self.synced = []
 
+    portals = None
+
+    def supports_portals(self):
+        return self.portals is not None
+
+    def portal_helper(self):
+        self.portals.start()
+        return self.portals
+
     def import_targets(self):
         return list(self.targets)
 
@@ -1720,3 +1729,101 @@ def test_playlist_buttons_show_their_whole_text(app):
             assert button.geometry().right() < limit, button.text()
     finally:
         dialog.close()
+
+
+# Stalker portals
+
+@pytest.fixture
+def portal_host(app, monkeypatch):
+    from tests.fake_portal import FakePortal
+    from tvhplayer.core.stalker_helper import PortalHelper
+
+    monkeypatch.setattr(dialogs, 'TvhAdmin', FakeAdmin)
+    monkeypatch.setattr(dialogs, 'ffmpeg_for_server', lambda _server: 'ffmpeg')
+    FakeAdmin.servers.clear()
+    host = FakeHost([BUILTIN, OTHER])
+    host.portals = PortalHelper()
+    host.fake = FakePortal()
+    yield host
+    host.portals.stop()
+    host.fake.close()
+
+
+def _portal_job(host, server=BUILTIN):
+    from tests.fake_portal import MAC
+    from tvhplayer.core.stalker import portal_location
+
+    source = PlaylistSource('Box', portal_location(host.fake.address, MAC), 'builtin', source_type='stalker')
+    if host.stored:
+        source = PlaylistSource.from_dict(host.stored[0])
+    job = dialogs.PlaylistJob(host, source, server)
+    ends = []
+    job.finished.connect(lambda message, _skipped: ends.append(message))
+    job.failed.connect(ends.append)
+    job.start()
+    deadline = time.monotonic() + 15
+    while not ends and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.005)
+    job.dispose()
+    return ends
+
+
+def test_a_portal_is_imported_with_local_addresses(portal_host):
+    _portal_job(portal_host)
+    saved = portal_host.stored[0]
+    muxes = list(FakeAdmin.servers[BUILTIN['url']]['muxes'].values())
+    assert len(muxes) == 3 and set(saved['muxes']) == {'portal:1', 'portal:2', 'portal:3'}
+    assert all(f"http://127.0.0.1:{portal_host.portals.port}/portal/{saved['state_id']}/" in mux['iptv_url']
+               for mux in muxes)
+    assert saved['max_streams'] == 3
+    # Nothing on the server holds the account.
+    assert not any('00:1A' in mux['iptv_url'] or '00%3A1A' in mux['iptv_url'] for mux in muxes)
+
+
+def test_a_portal_that_sends_no_channels_changes_nothing(portal_host, monkeypatch):
+    _portal_job(portal_host)
+    before = dict(portal_host.stored[0]['muxes'])
+    portal_host.fake.options['empty_lists'] = 9
+    from tvhplayer.core.stalker import NO_LIST
+    assert _portal_job(portal_host) == [NO_LIST]
+    assert portal_host.stored[0]['muxes'] == before
+
+
+def test_a_portal_cannot_go_to_another_server(portal_host):
+    assert _portal_job(portal_host, OTHER) == [dialogs.PORTAL_NEEDS_BUILTIN]
+    assert portal_host.fake.asked == []
+
+
+def test_the_portal_fields(portal_host):
+    dialog = dialogs.ImportPlaylistDialog(portal_host)
+    dialog.show()
+    assert dialog.mac_input.isHidden()
+    dialog.source_type_combo.setCurrentIndex(dialog.source_type_combo.findData('stalker'))
+    assert not dialog.mac_input.isHidden() and not dialog.password_input.isHidden()
+    assert dialog.browse_btn.isHidden() and dialog.user_agent_combo.isHidden()
+    dialog.location_input.setText('http://tv.example/c/')
+    dialog.mac_input.setText('nonsense')
+    dialog._start()
+    assert 'MAC address' in dialog.status_label.text() and dialog._job is None
+    dialog.close()
+
+
+def test_portals_are_offered_only_where_they_work(app):
+    dialog = dialogs.ImportPlaylistDialog(FakeHost([OTHER]))
+    assert dialog.source_type_combo.findData('stalker') == -1
+    dialog.close()
+
+
+def test_a_saved_portal_is_shown_for_editing(portal_host):
+    from tests.fake_portal import MAC
+    from tvhplayer.core.stalker import portal_location
+
+    source = PlaylistSource('Box', portal_location('http://tv.example/c/', MAC, 'me', 'pw', 'S', 'D1', 'D2'), 'builtin',
+                            source_type='stalker')
+    dialog = dialogs.ImportPlaylistDialog(portal_host, source=source)
+    assert [field.text() for field in (
+        dialog.location_input, dialog.mac_input, dialog.username_input, dialog.password_input, dialog.serial_input,
+        dialog.device_input, dialog.device2_input,
+    )] == ['http://tv.example/c/', MAC, 'me', 'pw', 'S', 'D1', 'D2']
+    dialog.close()

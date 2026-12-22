@@ -4557,6 +4557,9 @@ class TVHeadendClient(QMainWindow):
             if ensure_recording_dir(folder):
                 self.builtin.recordings_dir = folder
             self.builtin.padding = self.recording_padding()
+            if hasattr(self.builtin, 'portals'):
+                self.builtin.portal_port = self.config['portal_port']
+                self.builtin.portals.set_accounts(self.config.get('playlists'))
             if getattr(self.builtin, 'uses_wslc', False):
                 self.builtin.extra_dns = (
                     self.config['wslc_extra_dns_address'] if self.config['wslc_extra_dns'] else '')
@@ -9126,6 +9129,7 @@ class TVHeadendClient(QMainWindow):
         )
         self.config['builtin_http_port'] = http_port
         self.config['builtin_htsp_port'] = htsp_port
+        self.config['portal_port'] = getattr(self.builtin, 'portal_port', 0) or self.config['portal_port']
         # Only the built-in server's connection is out of date. Another server's
         # holds its channel list: dropped, the next request opened a new one
         # whose fresh start emptied the list, and nothing loaded it again.
@@ -9412,6 +9416,7 @@ class TVHeadendClient(QMainWindow):
         self.config['playlists'] = [
             raw for raw in self.config.get('playlists') or [] if saved_source_key(raw) != key
         ]
+        self._playlist_accounts_changed()
         self._playlists_revision += 1
         self._failed_marks_timer.start()
         for guide in self.all_guide_sources():
@@ -10250,6 +10255,20 @@ class TVHeadendClient(QMainWindow):
     def playlist_sources(self):
         return [PlaylistSource.from_dict(raw) for raw in self.config.get('playlists') or []]
 
+    def supports_portals(self):
+        """Stalker portals need the built-in server on this computer, not in a container."""
+        return self.builtin is not None and self.builtin.available and hasattr(self.builtin, 'portals')
+
+    def portal_helper(self):
+        """The helper that gives portal channels their addresses, started."""
+        helper = self.builtin.start_portals()
+        self.config['portal_port'] = helper.port
+        return helper
+
+    def _playlist_accounts_changed(self):
+        if self.builtin is not None and hasattr(self.builtin, 'portals'):
+            self.builtin.portals.set_accounts(self.config.get('playlists'))
+
     def store_playlist_source(self, data, replaces=None):
         """Save a playlist over its saved copy, or over ``replaces`` when its address or account changed.
 
@@ -10272,6 +10291,7 @@ class TVHeadendClient(QMainWindow):
         else:
             playlists.append(raw)
         self.config['playlists'] = playlists
+        self._playlist_accounts_changed()
         self._playlists_revision += 1
         self._failed_marks_timer.start()
         if replaced_location:

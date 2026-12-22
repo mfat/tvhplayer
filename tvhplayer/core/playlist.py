@@ -467,8 +467,10 @@ def plan_channels(
         if not url:
             skipped.append(SkippedEntry(entry.name, reason))
             continue
+        portal_id = entry.attrs.get('portal-id', '')
         plans.append(ChannelPlan(
-            key='',
+            # A portal's own number for the channel outlasts a new name.
+            key=f'portal:{portal_id}' if portal_id else '',
             name=entry.name,
             url=url,
             number=_channel_number(entry.attrs),
@@ -747,6 +749,8 @@ def _assign_keys(plans: List[ChannelPlan]) -> None:
             id_counts[plan.epg_id] = id_counts.get(plan.epg_id, 0) + 1
     seen: Dict[str, int] = {}
     for plan in plans:
+        if plan.key:
+            continue
         if plan.epg_id and id_counts[plan.epg_id] == 1:
             base = f'id:{plan.epg_id}'
         else:
