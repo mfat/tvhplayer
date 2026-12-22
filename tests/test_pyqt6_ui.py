@@ -7140,7 +7140,7 @@ def test_the_subscription_warning_opens_its_source(monkeypatch, tmp_path):
             pass
 
         def exec(self):
-            shown.append((self.title_label.text(), self.sources.selected().name))
+            shown.append((self.name_input.text(), self.sources.selected().name))
             self.reject()
 
     try:
@@ -7187,7 +7187,7 @@ def test_the_playback_menu_leads_to_the_servers_languages(monkeypatch, tmp_path)
             self.show()
             for _ in range(4):
                 app.processEvents()
-            shown.append((self.title_label.text(), self.focusWidget() is self.audio_language_combo))
+            shown.append((self.name_input.text(), self.focusWidget() is self.audio_language_combo))
             self.reject()
 
     try:
@@ -7284,9 +7284,48 @@ def test_saving_on_the_way_to_another_server_shows_that_server(monkeypatch, tmp_
         monkeypatch.setattr(ui.QMessageBox, 'exec', lambda _box: ui.QMessageBox.StandardButton.Save)
         dialog.server_list.setCurrentRow(1)
         assert [server['name'] for server in dialog.servers] == ['Changed', 'two']
-        assert dialog.title_label.text() == dialog.name_input.text() == 'two'
+        assert dialog.name_input.text() == 'two'
         assert not dialog.save_btn.isEnabled()
         dialog.reject()
     finally:
         window.close()
         app.processEvents()
+
+
+@pytest.mark.parametrize('theme', ['Organic', 'TVHplayer', 'Fusion'])
+def test_the_switch_shows_one_page_as_on_and_works_from_the_keyboard(qapp, theme):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+
+    import tvhplayer.ui_theme as ui_theme
+    from tvhplayer.switch_row import SwitchRow
+
+    ui_theme.apply(qapp, theme)
+    row = SwitchRow((('a', '&First'), ('b', '&Second')), 'Page')
+    chosen = []
+    row.chosen.connect(chosen.append)
+    try:
+        row.set_current('a')
+        row.show()
+        qapp.processEvents()
+        assert row.current() == 'a' and not chosen
+        widths = [button.width() for button in row.buttons.values()]
+
+        def middle(key):
+            button = row.buttons[key]
+            return row.grab().toImage().pixelColor(button.x() + 14, button.y() + button.height() // 2)
+
+        assert middle('a') != middle('b')
+        row.buttons['a'].setFocus()
+        QTest.keyClick(row.buttons['a'], Qt.Key.Key_Right)
+        assert row.current() == 'b' and chosen == ['b']
+        QTest.mouseClick(row.buttons['a'], Qt.MouseButton.LeftButton)
+        assert row.current() == 'a' and chosen == ['b', 'a']
+        # Nothing moves when another page is on.
+        assert [button.width() for button in row.buttons.values()] == widths
+        # Clicked again, it stays on.
+        QTest.mouseClick(row.buttons['a'], Qt.MouseButton.LeftButton)
+        assert row.current() == 'a'
+    finally:
+        row.close()
+        ui_theme.apply(qapp, 'Fusion')
