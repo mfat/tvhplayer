@@ -374,7 +374,7 @@ def copy_tuners(admin, network: str, place: Place) -> str:
     """A new network for ``place``, on the port of each tuner that has ``network``. Returns its uuid."""
     users = [tuner for tuner in read_tuners(admin) if network in tuner_networks(admin, tuner)]
     if not users:
-        raise TvhError('No tuner is set up for this source. Choose one with Tuners first.')
+        raise TvhError('No tuner assigned to this source. Choose one with Tuners first.')
     made = create_networks(admin, [place], [])[0]
     try:
         for tuner in users:

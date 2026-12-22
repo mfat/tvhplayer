@@ -547,7 +547,7 @@ class SourcesPanel(QWidget):
     def _detail_words(self, source):
         if isinstance(source, TunerSource):
             if not source.tuners:
-                return 'No tuner receives this source. Choose one with Tuners.'
+                return 'No tuner assigned to this source. Choose one with Tuners.'
             channels = channel_count(source.channels) if source.channels else 'No channels yet'
             if source.new_devices:
                 kind = {'aerial': 'aerial', 'cable': 'cable', 'satellite': 'dish'}[source.signal]
