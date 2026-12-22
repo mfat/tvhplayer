@@ -77,9 +77,10 @@ try:
         SATELLITE,
         SIGNAL_OF,
         SIGNALS,
-        create_networks,
+        Prepared,
         devices,
         places,
+        prepare_networks,
         remove_networks,
     )
     from .core.tuners import read_tuners
@@ -131,9 +132,10 @@ except ImportError:
         SATELLITE,
         SIGNAL_OF,
         SIGNALS,
-        create_networks,
+        Prepared,
         devices,
         places,
+        prepare_networks,
         remove_networks,
     )
     from core.tuners import read_tuners
@@ -705,14 +707,14 @@ class _NewNetworks:
         self.made = []
 
     def create(self, admin):
-        made = self._make(admin)
+        prepared = self._make(admin)
         with self._lock:
-            self.made = made
+            self.made = prepared.made
             stopped = self._stopped
         if stopped:
-            remove_networks(admin, made)
-            return []
-        return made
+            remove_networks(admin, prepared.made)
+            return Prepared([], [])
+        return prepared
 
     def stop(self):
         """The networks to delete now. Later ones ``create`` deletes itself."""
@@ -739,7 +741,7 @@ class ScanView(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
         layout.addWidget(heading(title))
-        intro = QLabel('This takes a few minutes. You can keep watching other channels meanwhile.')
+        intro = self.intro = QLabel('This takes a few minutes. You can keep watching other channels meanwhile.')
         intro.setObjectName('pageIntro')
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -776,7 +778,7 @@ class ScanView(QWidget):
         self._calls.start(self.server, fn, slot)
 
     def start(self, make=None, network='', encrypted=False, advice='', replaces=''):
-        """Scan the networks ``make(admin)`` makes, or the one that is there.
+        """Scan the networks ``make(admin)`` prepares, or the one that is there.
 
         ``replaces`` is the network the new one takes the place of, once it has channels.
         """
@@ -796,7 +798,7 @@ class ScanView(QWidget):
 
         def scan(admin):
             admin.scan_network(network)
-            return [network]
+            return Prepared([network], [])
 
         self.call(scan, self._created)
 
@@ -811,11 +813,13 @@ class ScanView(QWidget):
         if made:
             run_unwatched(self.server, lambda admin: remove_networks(admin, made))
 
-    def _created(self, networks, error):
+    def _created(self, prepared, error):
         if error:
             self._fail(f'Could not set up the tuners: {error}')
             return
-        self._networks = networks
+        self._networks = prepared.networks
+        if self._new is not None and not prepared.made:
+            self.intro.setText('The server has this source already, so it is scanned again for new channels.')
         self._step = 'scan'
         self._last_change = time.monotonic()
         announce_label(self.status, 'Scanning…')
@@ -931,12 +935,12 @@ class ScanView(QWidget):
     def _none(self):
         """The scan came to nothing. What was made for it goes, and what was there stays."""
         text = scan_summary(self._progress, self._plan, 0, self._advice)
-        if self._new is None:
+        made = self._new.stop() if self._new is not None else []
+        if not made:
             if not self._plan.services and self._progress.services:
                 text = 'No new channels were found.'
             self._finish(text)
             return
-        made = self._new.stop()
         run_unwatched(self.server, lambda admin: remove_networks(admin, made))
         self._finish(f'{text} The channels you had were kept.' if self._replaces else text)
 
@@ -1682,7 +1686,7 @@ class AddSourceDialog(QDialog):
         self.show_page(self.scan_page)
         self.host.remember_tuner_devices(server, [device.uuid for device in self.devices])
         self.scan_page.view.start(
-            lambda admin: create_networks(admin, chosen, tuners),
+            lambda admin: prepare_networks(admin, chosen, tuners),
             encrypted=page.encrypted_check.isChecked(), advice=_firewall_advice(server, tuners))
 
     def _scan_ended(self, added):

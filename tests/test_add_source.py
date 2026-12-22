@@ -14,16 +14,20 @@ from tvhplayer.core.errors import TvhError
 from tvhplayer.core.tuner_sources import (
     Device,
     TunerSource,
+    change_source,
     copy_tuners,
     create_networks,
     devices,
     dish_ports,
+    drop_empty_channels,
     places,
+    prepare_networks,
     read_sources,
     remove_networks,
     scan_results,
     set_devices,
     source_name,
+    unused_streams,
 )
 from tvhplayer.core.tuners import read_tuners
 
@@ -160,11 +164,15 @@ class Tvh:
                  'num_chn': len({channel for service in self.services for channel in service.get('channel') or []
                                  if any(mux['uuid'] == service['multiplex_uuid'] and mux['network_uuid'] == uuid
                                         for mux in self.muxes)}),
-                 'scanq_length': 0, **({'max_streams': 0} if node['class'] == 'iptv_network' else {})}
+                 'num_svc': sum(service['multiplex_uuid'].startswith(f'{uuid}-') for service in self.services),
+                 'scanq_length': 0, **({'max_streams': 0} if node['class'].startswith('iptv_') else {})}
                 for uuid, node in self.nodes.items() if 'networkname' in node]
 
     def node_classes(self, uuids):
         return {uuid: self.nodes[uuid]['class'] for uuid in uuids if uuid in self.nodes}
+
+    def mux_state(self, uuid):
+        return self.nodes.get(uuid, {})
 
     def list_muxes(self, uuid, fields=None):
         return [mux for mux in self.muxes if mux['network_uuid'] == uuid]
@@ -385,6 +393,7 @@ def tvh(monkeypatch):
     server = Tvh()
     monkeypatch.setattr(add_source, 'TvhAdmin', server)
     monkeypatch.setattr(add_source, 'POLL_MS', 5)
+    monkeypatch.setattr(sources_panel, 'ADD_POLL_SECONDS', 0.01)
     monkeypatch.setattr(add_source, 'home_country', lambda: 'uk')
     monkeypatch.setattr(sources_panel.ChannelGuides, 'start', lambda *_args: None)
     return server
@@ -468,8 +477,8 @@ def test_closing_during_the_scan_leaves_nothing_on_the_server(tvh, monkeypatch):
     window = _at_tuners(tvh)
     _choose(window.tuner_page.place, 'Winter Hill')
     # Closed while the server still makes the network: it comes late, and goes again.
-    release, real = threading.Event(), add_source.create_networks
-    monkeypatch.setattr(add_source, 'create_networks', lambda *args: (release.wait(10), real(*args))[1])
+    release, real = threading.Event(), add_source.prepare_networks
+    monkeypatch.setattr(add_source, 'prepare_networks', lambda *args: (release.wait(10), real(*args))[1])
     window.next()
     window.reject()
     release.set()
@@ -660,19 +669,149 @@ def test_a_login_that_may_not_change_the_server_says_so(tvh, monkeypatch):
     panel.close_down()
 
 
-def test_a_source_not_added_here_points_to_the_web_interface(tvh):
-    tvh.nodes['web'] = {'class': 'iptv_network', 'networkname': 'Cameras'}
+def _by_hand(tvh, address=''):
+    """An IPTV source made in the server's web interface: one stream is a channel, two work, one does not."""
+    tvh.nodes['web'] = {'class': 'iptv_auto_network' if address else 'iptv_network', 'networkname': 'German', 'url': address}
+    for index, result in enumerate((1, 1, 1, 2)):
+        tvh.muxes.append({'uuid': f'web-m{index}', 'network_uuid': 'web', 'iptv_sname': f'Radio {index}',
+                          'iptv_tags': 'Radio-DE', 'scan_state': 0, 'scan_result': result, 'num_svc': 1})
+        tvh.services.append({'uuid': f'web-s{index}', 'multiplex_uuid': f'web-m{index}', 'svcname': 'Service01'})
+    tvh.channel('first', 'web-s0')
     panel = sources_panel.SourcesPanel(Host(SERVER))
     panel.show_server(SERVER)
     _until(lambda: panel.source_list.count())
-    assert panel.source_list.item(0).data(sources_panel.STATUS_ROLE) == 'No channels yet'
-    assert panel.detail_text.text().startswith('This source was not added with TVHplayer.')
-    assert panel.remove_btn.isHidden() and panel.edit_btn.isHidden() and not panel.web_btn.isHidden()
+    return panel
+
+
+def test_streams_the_server_has_by_itself_become_channels(tvh, monkeypatch):
+    panel = _by_hand(tvh)
+    assert panel.source_list.item(0).data(sources_panel.STATUS_ROLE) == '1 channel'
+    assert panel.detail_text.text() == (
+        'This source was not added with TVHplayer. Some of its streams are not channels yet.')
+    assert panel.refresh_btn.isHidden() and not panel.web_btn.isHidden() and panel.streams_btn.isEnabled()
+    assert [stream.name for stream in unused_streams(tvh, 'web')] == ['Radio 1', 'Radio 2']
+    offered = []
+
+    def choose(dialog):
+        offered.append(dialog.chosen_keys())
+        model = dialog.chooser.model
+        model.setData(model.index(0, 0), Qt.CheckState.Unchecked.value, Qt.ItemDataRole.CheckStateRole)
+        return dialog.DialogCode.Accepted
+
+    monkeypatch.setattr(sources_panel.ChooseChannelsDialog, 'exec', choose)
+    panel.streams_btn.click()
+    _until(lambda: panel.status_label.text() == 'Added 1 channel from German.')
+    assert offered == [['web-s1', 'web-s2']] and len(tvh.channels) == 2
+    assert panel._host.imported == ['Living Room']
+    # Cancelled, nothing is added.
+    monkeypatch.setattr(sources_panel.ChooseChannelsDialog, 'exec', lambda dialog: dialog.DialogCode.Rejected)
+    _until(lambda: panel.streams_btn.isEnabled() and not panel._reading)
+    panel.streams_btn.click()
+    _until(lambda: panel.streams_btn.isEnabled())
+    assert len(tvh.channels) == 2
+    panel.close_down()
+
+
+def test_a_source_the_server_has_by_itself_is_edited_and_removed(tvh, monkeypatch):
+    panel = _by_hand(tvh, 'http://old.example/a.m3u')
+    source = panel.selected()
+    dialog = sources_panel.EditOtherDialog(SERVER, source)
+    assert (dialog.name_input.text(), dialog.address_input.text()) == ('German', 'http://old.example/a.m3u')
+    dialog.address_input.clear()
+    dialog.save_btn.click()
+    assert dialog.status.text() == 'Enter the web address.'
+    dialog.name_input.setText(' Radio ')
+    dialog.address_input.setText('http://new.example/a.m3u')
+    dialog.save_btn.click()
+    _until(lambda: dialog.result() == dialog.DialogCode.Accepted)
+    assert tvh.nodes['web']['networkname'] == 'Radio' and tvh.nodes['web']['url'] == 'http://new.example/a.m3u'
+
+    monkeypatch.setattr(sources_panel.SourcesPanel, '_ask', lambda *_args: True)
+    panel.remove_btn.click()
+    _until(lambda: not tvh.list_networks() and not tvh.channels)
+    panel.close_down()
+
+
+def test_only_channels_that_lost_their_stream_go_after_a_new_address(tvh):
+    _by_hand(tvh, 'http://old.example/a.m3u').close_down()
+    tvh.channel('second', 'web-s1')
+    tvh.channels.append({'uuid': 'mine', 'services': []})
+    before = change_source(tvh, 'web', 'German', 'http://new.example/a.m3u')
+    assert sorted(before) == ['ch-first', 'ch-second']
+    # Nothing has left yet, or the new address does not work.
+    assert drop_empty_channels(tvh, before, wait=0) == 0 and len(tvh.channels) == 3
+    tvh.channels[0]['services'] = []
+    assert drop_empty_channels(tvh, before, wait=0) == 1
+    # An empty channel of something else is not touched.
+    assert [channel['uuid'] for channel in tvh.channels] == ['ch-second', 'mine']
+    # A new name alone moves nothing.
+    assert change_source(tvh, 'web', 'Radio') == []
+
+
+def test_a_source_that_is_not_iptv_is_only_shown(tvh):
+    tvh.nodes['odd'] = {'class': 'dvb_network_isdb_c', 'networkname': 'Odd'}
+    panel = sources_panel.SourcesPanel(Host(SERVER))
+    panel.show_server(SERVER)
+    _until(lambda: panel.source_list.count())
+    assert panel.streams_btn.isHidden() and not panel.web_btn.isHidden()
     asked = []
     panel.web_requested.connect(lambda: asked.append(True))
     panel.web_btn.click()
     assert asked == [True]
     panel.close_down()
+
+
+def test_an_aerial_the_server_has_is_scanned_again_not_added_twice(tvh):
+    net, _source = _aerial(tvh)
+    tvh.stick('usb 2', 'dvbt')
+    window = _at_tuners(tvh)
+    _choose(window.tuner_page.place, 'Crystal Palace')
+    window.next()
+    view = window.scan_page.view
+    _until(lambda: view.finished)
+    assert view.intro.text().startswith('The server has this source already')
+    assert view.status.text() == 'No new channels were found.'
+    assert tvh.scanned == [net] and [row['uuid'] for row in tvh.list_networks()] == [net] and len(tvh.channels) == 2
+    # The tuner it did not have yet receives it too.
+    assert tvh.nodes['usb 2-dvbt']['networks'] == [net] and tvh.nodes['usb-dvbt']['networks'] == [net]
+    window.reject()
+
+
+def test_stopping_a_scan_of_a_source_that_was_there_keeps_it(tvh):
+    net, _source = _aerial(tvh)
+    tvh.muxes[0]['scan_state'] = 1
+    window = _at_tuners(tvh)
+    _choose(window.tuner_page.place, 'Crystal Palace')
+    window.next()
+    _until(lambda: tvh.scanned)
+    window.reject()
+    for _ in range(20):
+        QApplication.processEvents()
+        time.sleep(0.005)
+    assert [row['uuid'] for row in tvh.list_networks()] == [net] and len(tvh.channels) == 2
+
+
+def test_of_several_copies_the_one_with_channels_is_scanned():
+    tvh = Tvh()
+    tvh.stick('usb', 'dvbt')
+    place = _place('DVB-T', 'Crystal Palace')
+    empty, full, last = (create_networks(tvh, [place], [])[0] for _ in range(3))
+    tvh.found(full)
+    tvh.channel('a', f'{full}-s0')
+    prepared = prepare_networks(tvh, [place], read_tuners(tvh))
+    assert (prepared.networks, prepared.made) == ([full], [])
+    # A cable network of that name is another thing.
+    tvh.nodes[full]['class'] = tvh.nodes[empty]['class'] = tvh.nodes[last]['class'] = 'dvb_network_dvbc'
+    assert prepare_networks(tvh, [place], read_tuners(tvh)).made
+
+
+def test_a_dish_gets_only_the_satellite_it_does_not_have():
+    tvh = Tvh()
+    tvh.stick('card', 'dvbs')
+    [astra] = create_networks(tvh, [_place('DVB-S', 'Astra 28.2°E')], read_tuners(tvh))
+    prepared = prepare_networks(tvh, [_place('DVB-S', 'Astra 28.2°E'), _place('DVB-S', 'Hotbird 13°E')], read_tuners(tvh))
+    assert prepared.networks == [astra, *prepared.made] and len(prepared.made) == 1
+    assert tvh.ports('card-dvbs') == [[astra], prepared.made]
 
 
 def test_a_new_tuner_is_pointed_out():

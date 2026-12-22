@@ -954,14 +954,14 @@ def found_text(name, plans):
 class ChooseChannelsDialog(QDialog):
     """Choose which of a playlist's channels are on the server."""
 
-    def __init__(self, plans, source, parent=None, accept_text='A&dd Channels'):
+    def __init__(self, plans, source, parent=None, accept_text='A&dd Channels', intro_text=''):
         super().__init__(parent)
         self.setWindowTitle('Choose Channels')
         self.setModal(True)
         self.resize(600, 600)
         self.setAccessibleName('Choose Channels')
         layout = QVBoxLayout(self)
-        intro = QLabel(found_text(source.name, plans))
+        intro = QLabel(intro_text or found_text(source.name, plans))
         intro.setWordWrap(True)
         layout.addWidget(intro)
         self.chooser = ChannelChooser(plans, source, self)

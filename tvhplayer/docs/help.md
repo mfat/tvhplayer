@@ -40,7 +40,9 @@ Channels come from sources: an aerial, cable or satellite dish, or IPTV. Choose 
 - see what was received on each frequency (**Details…**).
 - **Remove** it with its channels.
 
-IPTV sources that were not added with TVHplayer are listed too. Change those in the server's web interface.
+Adding an aerial, cable or satellite that the server already has scans it again for new channels, rather than adding it twice.
+
+IPTV sources that were not added with TVHplayer are listed too. **Add Channels…** makes channels of their streams that work, **Edit…** changes the name and the playlist's web address, and **Remove** removes them with their channels. For anything else, use **Open Web Interface**.
 
 ## Using TVHPlayer
 

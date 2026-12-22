@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -24,6 +25,8 @@ from .tuner_setup import (
     FREQ_SKIPPED,
     FREQ_WAITING,
     NETWORKS,
+    RESULT_OK,
+    RESULT_PARTIAL,
     frequency_label,
     frequency_state,
     network_name,
@@ -279,6 +282,61 @@ def _tuner_settings(admin, tuner: Tuner) -> dict:
 
 # Making, changing and removing them ---------------------------------------
 
+@dataclass
+class Prepared:
+    """The networks to scan, and those of them that were made for it."""
+
+    networks: List[str]
+    made: List[str]
+
+
+def _present(admin, chosen: List[Place]) -> Dict[str, str]:
+    """``{network name: uuid}`` of the places the server has already.
+
+    Of several copies, the one with the most channels, then one with a tuner.
+    """
+    names = {place.network for place in chosen}
+    rows = [row for row in admin.list_networks() if row.get('uuid') and row.get('networkname') in names]
+    if not rows:
+        return {}
+    classes = admin.node_classes([row['uuid'] for row in rows])
+    used = {net for tuner in read_tuners(admin) for net in tuner_networks(admin, tuner)}
+    rows.sort(key=lambda row: (int(row.get('num_chn') or 0), row['uuid'] in used))
+    wanted = {(place.network, NETWORKS[place.kind][0]) for place in chosen}
+    return {row['networkname']: row['uuid'] for row in rows
+            if (row['networkname'], classes.get(row['uuid'])) in wanted}
+
+
+def prepare_networks(admin, chosen: List[Place], tuners: Iterable[Tuner]) -> Prepared:
+    """Scan the places with the tuners. One the server has already is scanned again, not made twice."""
+    tuners = [tuner for tuner in tuners if tuner.kind == chosen[0].kind]
+    present = _present(admin, chosen)
+    if not present:
+        made = create_networks(admin, chosen, tuners)
+        return Prepared(made, made)
+    missing = [place for place in chosen if place.network not in present]
+    made = create_networks(admin, missing, []) if missing else []
+    try:
+        new = iter(made)
+        networks = [present.get(place.network) or next(new) for place in chosen]
+        for tuner in tuners:
+            has = tuner_networks(admin, tuner)
+            # A dish that receives a satellite already keeps it where it is.
+            wanted = ['' if network in has else network for network in networks]
+            if any(wanted):
+                assign_networks(admin, tuner, wanted)
+        for network in networks:
+            if network not in made:
+                admin.scan_network(network)
+    except Exception:
+        try:
+            _delete_networks(admin, made)
+        except TvhError:
+            pass  # The first problem is the one to report.
+        raise
+    return Prepared(list(dict.fromkeys(networks)), made)
+
+
 def create_networks(admin, chosen: List[Place], tuners: Iterable[Tuner]) -> List[str]:
     """Make a network for each place, give them to the tuners, and start the scan.
 
@@ -429,6 +487,72 @@ class OtherSource:
     uuid: str
     name: str
     channels: int = 0
+    # Streams found so far, whether or not they are channels.
+    streams: int = 0
+    iptv: bool = True
+    # The playlist the server reads by itself, or '' when it reads none.
+    address: str = ''
+
+
+@dataclass
+class Stream:
+    """A stream that works and is no channel yet."""
+
+    uuid: str
+    name: str
+    group: str = ''
+
+
+def unused_streams(admin, network: str) -> List[Stream]:
+    muxes = {mux['uuid']: mux for mux in admin.list_muxes(network) if mux.get('uuid')}
+    found = []
+    for service in admin.list_services(muxes):
+        mux = muxes.get(service.get('multiplex_uuid')) or {}
+        if not service.get('uuid') or service.get('channel') \
+                or int(mux.get('scan_result') or 0) not in (RESULT_OK, RESULT_PARTIAL):
+            continue
+        # As the server names the channel.
+        name = mux.get('iptv_sname') or service.get('svcname') or 'Channel'
+        found.append(Stream(service['uuid'], name, (mux.get('iptv_tags') or '').split('\n')[0]))
+    return sorted(found, key=lambda stream: stream.name.casefold())
+
+
+def change_source(admin, network: str, name: str, address: str = '') -> List[str]:
+    """Rename a source, and with ``address`` have the server read its playlist from there.
+
+    Returns the channels it had before a new address, for ``drop_empty_channels``.
+    """
+    before = _channels_of(admin, network) if address else []
+    changes = {'uuid': network, 'networkname': name}
+    if address:
+        changes['url'] = address
+    admin.save([changes])
+    return before
+
+
+def _channels_of(admin, network: str) -> List[str]:
+    muxes = [mux['uuid'] for mux in admin.list_muxes(network) if mux.get('uuid')]
+    return list(dict.fromkeys(channel for row in admin.list_services(muxes) for channel in row.get('channel') or []))
+
+
+def drop_empty_channels(admin, channels: Iterable[str], wait: float = 30, poll: float = 2) -> int:
+    """Delete those of ``channels`` whose stream leaves with the old playlist.
+
+    The server reads the new one in its own time, all at once, and keeps the
+    channel of a stream that is gone, without a name and with nothing to play.
+    """
+    channels = set(channels)
+    deadline = time.monotonic() + wait
+    while channels:
+        empty = [row['uuid'] for row in admin.list_channels(['services'])
+                 if row.get('uuid') in channels and not row.get('services')]
+        if empty:
+            admin.delete(empty)
+            return len(empty)
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(poll)
+    return 0
 
 
 @dataclass
@@ -466,7 +590,7 @@ def read_sources(admin, playlist_networks: Iterable[str] = (), known: Iterable[s
     """
     mine = set(playlist_networks)
     rows = [row for row in admin.list_networks() if row.get('uuid') and row['uuid'] not in mine]
-    classes = admin.node_classes([row['uuid'] for row in rows if 'max_streams' not in row])
+    classes = admin.node_classes([row['uuid'] for row in rows])
     found = ServerSources()
     receives: Dict[str, List[str]] = {}
     boxes: List[Device] = []
@@ -479,7 +603,9 @@ def read_sources(admin, playlist_networks: Iterable[str] = (), known: Iterable[s
         channels = int(row.get('num_chn') or 0)
         kind = KIND_OF_CLASS.get(classes.get(uuid) or '')
         if kind is None:
-            found.others.append(OtherSource(uuid, name, channels))
+            address = admin.mux_state(uuid).get('url') if classes.get(uuid) == 'iptv_auto_network' else ''
+            found.others.append(OtherSource(
+                uuid, name, channels, int(row.get('num_svc') or 0), 'max_streams' in row, address or ''))
             continue
         signal = SIGNAL_OF[kind]
         used = [box for box in boxes if any(uuid in receives[tuner.uuid] for tuner in box.tuners)]
