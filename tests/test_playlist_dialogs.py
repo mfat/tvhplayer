@@ -529,7 +529,6 @@ def test_playlists_dialog_refreshes_and_removes(app, tmp_path, monkeypatch):
     assert dialog.source_list.count() == 1
     assert dialog.source_list.item(0).text() == 'news'
     assert dialog.detail_text.text().startswith('Channel check: 2 not checked yet')
-    assert dialog.health_btn.isEnabled()
     dialog.refresh_btn.click()
     _wait_job(app, dialog)
     assert dialog.status_label.text() == (
@@ -1713,6 +1712,29 @@ def test_check_results_group_the_channels_that_need_attention(app):
     assert '3 not working' in dialog.summary.text()
 
 
+def test_the_number_that_do_not_work_leads_to_the_list_of_them(app, monkeypatch):
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    source = PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin')
+    source.health = {'a': {'name': 'One', 'status': 'failed'}, 'b': {'name': 'Two', 'status': 'failed'}}
+    source.health_totals = {'working': 5, 'failed': 2}
+    source.muxes = {str(number): str(number) for number in range(7)}
+    source.expires, source.account_checked = time.time() + 86400 * 2.5, time.time()
+    host.stored = [source.to_dict()]
+    shown = []
+    monkeypatch.setattr(dialogs.CheckResultsDialog, 'exec', lambda window: shown.append(window.details.toPlainText()))
+    window = panel(host)
+    text = window.detail_text
+    assert '<a href="failed">2 not working</a>' in text.text() and '<br>Subscription: ' in text.text()
+    text.linkActivated.emit('failed')
+    assert shown and 'One' in shown[0] and 'Two' in shown[0]
+    # With nothing wrong there is nothing to open.
+    source.health, source.health_totals = {}, {'working': 7}
+    host.stored = [source.to_dict()]
+    window.reload()
+    assert '<a' not in text.text() and '7 working' in text.text() and text.textFormat() == dialogs.Qt.TextFormat.PlainText
+    window.close_down()
+
+
 def test_source_buttons_show_their_whole_text(app):
     host = FakeHost([BUILTIN], current=BUILTIN)
     host.store_playlist_source(PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin').to_dict())
@@ -1721,7 +1743,7 @@ def test_source_buttons_show_their_whole_text(app):
     dialog.resize(dialog.minimumSizeHint())
     app.processEvents()
     try:
-        buttons = [dialog.refresh_btn, dialog.choose_btn, dialog.health_btn, dialog.edit_btn, dialog.remove_btn]
+        buttons = [dialog.refresh_btn, dialog.choose_btn, dialog.edit_btn, dialog.remove_btn]
         for button, following in zip(buttons, [*buttons[1:], None]):
             assert button.width() >= button.sizeHint().width(), button.text()
             limit = following.geometry().left() if following is not None else dialog.detail.width()

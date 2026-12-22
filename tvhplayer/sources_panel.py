@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import html
+import re
 import sys
 import time
 
@@ -236,6 +238,10 @@ class SourcesPanel(QWidget):
         self.detail_title.setTextFormat(Qt.TextFormat.PlainText)
         self.detail_text = QLabel('')
         self.detail_text.setWordWrap(True)
+        # The number of channels that do not work leads to the list of them.
+        self.detail_text.setTextInteractionFlags(
+            Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        self.detail_text.linkActivated.connect(lambda _link: self._show_health())
         detail.addWidget(self.detail_title)
         detail.addWidget(self.detail_text)
         self.status_label = QLabel('')
@@ -255,8 +261,6 @@ class SourcesPanel(QWidget):
         self.refresh_btn = self._button('&Refresh', 'Read the source again and update its channels.', self._refresh)
         self.choose_btn = self._button('&Choose Channels…', 'Choose which channels of the source are added.',
                                        lambda: self._run(choose=True))
-        self.health_btn = self._button('C&hannel Status…', 'Show which channels did not work when they were last checked.',
-                                       self._show_health)
         self.edit_btn = self._button('&Edit…', 'Change the name, address, account and automatic updates.', self._edit)
         self.scan_btn = self._button('Sc&an…', 'Rescan for new channels, or receive another place instead.', self._scan)
         self.tuners_btn = self._button('T&uners…', 'Choose which tuners receive this source.', self._tuners)
@@ -264,7 +268,7 @@ class SourcesPanel(QWidget):
         self.remove_btn = self._button('Re&move', 'Remove the source and its channels.', self._confirm_remove)
         self.streams_btn = self._button('Add C&hannels…', 'Choose streams of this source to make channels of.',
                                         self._show_streams)
-        self._iptv_buttons = (self.refresh_btn, self.choose_btn, self.health_btn, self.edit_btn)
+        self._iptv_buttons = (self.refresh_btn, self.choose_btn, self.edit_btn)
         self._tuner_buttons = (self.scan_btn, self.tuners_btn, self.details_btn)
         for button in (self.streams_btn, *self._iptv_buttons, *self._tuner_buttons):
             buttons.addWidget(button)
@@ -501,7 +505,7 @@ class SourcesPanel(QWidget):
         # A removal is not a check: the health of channels on their way out would read as one.
         removing = self._stopping is not None or (
             running and self._job is not None and self._job.action == PlaylistJob.REMOVE)
-        self.detail_text.setText('' if removing else self._detail_words(source))
+        self._show_detail('' if removing else self._detail_words(source))
         self.detail_text.setVisible(bool(self.detail_text.text()))
         self.remove_btn.setEnabled(not running)
         if tuner:
@@ -523,7 +527,18 @@ class SourcesPanel(QWidget):
         self.refresh_btn.setEnabled(not running and not busy and has_server)
         self.choose_btn.setEnabled(not running and not busy and has_server)
         self.edit_btn.setEnabled(not running and has_server)
-        self.health_btn.setEnabled(not running and bool(source.health or source.health_totals))
+
+    def _show_detail(self, words):
+        """The text under the source's name, with "9 not working" as a link."""
+        count = re.search(r'[\d,]+ not working', words)
+        if count:
+            before, after = html.escape(words[:count.start()]), html.escape(words[count.end():])
+            words = f'{before}<a href="failed">{count[0]}</a>{after}'.replace('\n', '<br>')
+        self.detail_text.setTextFormat(Qt.TextFormat.RichText if count else Qt.TextFormat.PlainText)
+        # Written again only when it changed, or the link would lose the keyboard focus every second.
+        if self.detail_text.text() != words:
+            self.detail_text.setText(words)
+        self.detail_text.setToolTip('Show which channels do not work' if count else '')
 
     def _detail_words(self, source):
         if isinstance(source, TunerSource):
