@@ -1399,7 +1399,7 @@ class TunersDialog(_SourceWindow):
         self._host = host
         self._used = set()
         self.layout_.addWidget(heading(source.name))
-        intro = QLabel('Choose the tuners to use for these channels.')
+        intro = QLabel('Choose tuners to use with this source.')
         intro.setWordWrap(True)
         self.layout_.addWidget(intro)
         frame, self._rows = card()
