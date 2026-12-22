@@ -1405,8 +1405,7 @@ class TunersDialog(_SourceWindow):
         self._host = host
         self._used = set()
         self.layout_.addWidget(heading(source.name))
-        intro = QLabel('Choose the tuners to use for these channels. '
-                       'With more of them you can watch and record more channels at once.')
+        intro = QLabel('Choose the tuners to use for these channels.')
         intro.setWordWrap(True)
         self.layout_.addWidget(intro)
         frame, self._rows = card()
