@@ -22,6 +22,21 @@ finish-args:
 
 
 modules:
+  # The H.264 encoder that Convert for Editing uses. FFmpeg links to it, so it comes first.
+  - name: x264
+    config-opts:
+      - --enable-shared
+      - --enable-pic
+      - --disable-cli
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+    sources:
+      # x264 has no releases; this is the head of its stable branch.
+      - type: git
+        url: https://code.videolan.org/videolan/x264.git
+        commit: b35605ace3ddf7c1a5d67a2eb553f034aef41d55
+
   # One FFmpeg for libmpv and the ffmpeg command used for local recordings.
   - name: ffmpeg
     config-opts:
@@ -30,6 +45,7 @@ modules:
       - --disable-doc
       - --disable-static
       - --enable-gpl
+      - --enable-libx264
       - --enable-libvpx
       - --enable-libmp3lame
       - --enable-libvorbis

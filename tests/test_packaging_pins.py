@@ -102,3 +102,12 @@ def test_flatpak_does_not_build_libvlc():
     assert 'libdvbpsi' not in names
     assert 'libmpeg2' not in names
     assert 'libmpv' in names
+
+
+def test_flatpak_ffmpeg_has_the_encoder_conversions_use():
+    # Without libx264 every conversion for editing was refused in the Flatpak (#96).
+    modules = yaml.safe_load(MANIFEST.read_text(encoding='utf-8'))['modules']
+    named = {module['name']: at for at, module in enumerate(modules) if isinstance(module, dict)}
+    assert named['x264'] < named['ffmpeg']
+    options = modules[named['ffmpeg']]['config-opts']
+    assert '--enable-libx264' in options and '--enable-gpl' in options
