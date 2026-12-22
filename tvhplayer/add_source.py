@@ -1022,7 +1022,7 @@ class SourcePage(_Page):
         describe(self.tuner_radio, 'Aerial, cable or satellite', tuner_words)
         for radio in (self.tuner_radio, self.iptv_radio):
             self.group.addButton(radio)
-        self.tuner_card = ChoiceCard(self.tuner_radio, tuner_words, SourceIcon(folder, AERIAL, 'Aerial, cable or satellite'))
+        self.tuner_card = ChoiceCard(self.tuner_radio, tuner_words, SourceIcon(folder, SATELLITE, 'Aerial, cable or satellite'))
         self.iptv_card = ChoiceCard(self.iptv_radio, '', SourceIcon(folder, 'iptv', 'IPTV'))
 
         self.tuner_box = QWidget()
