@@ -1394,12 +1394,6 @@ class StreamsDialog(_SourceWindow):
 class TunersDialog(_SourceWindow):
     """Which tuners receive a source. Its channels stay as they are."""
 
-    LEAVE_OUT = {
-        'aerial': 'Leave out a tuner that has no aerial plugged in.',
-        'cable': 'Leave out a tuner that has no TV cable plugged in.',
-        'satellite': 'Leave out a tuner that is not connected to this dish.',
-    }
-
     def __init__(self, host, server, source, parent=None):
         super().__init__(server, source, 'Tuners', parent)
         self._host = host
@@ -1414,13 +1408,6 @@ class TunersDialog(_SourceWindow):
         inner = QVBoxLayout(body)
         inner.setContentsMargins(0, 0, 0, 0)
         inner.addWidget(frame)
-        self.leave_out = small(self.LEAVE_OUT[source.signal])
-        self.leave_out.hide()
-        inner.addWidget(self.leave_out)
-        self.none_label = QLabel('Without a tuner these channels cannot play.')
-        self.none_label.setWordWrap(True)
-        self.none_label.hide()
-        inner.addWidget(self.none_label)
         inner.addStretch(1)
         self._frame = frame
         self.layout_.addWidget(page_area(body), 1)
@@ -1480,17 +1467,10 @@ class TunersDialog(_SourceWindow):
             if device.uuid in free and device.uuid not in known:
                 detail = f'New. {detail}'
             row = DeviceRow(device, detail, ticked.get(device.uuid, device.uuid in self._used))
-            row.check.toggled.connect(self._sync)
             self._rows.addWidget(row)
             self.rows.append(row)
-        # With one device there is none to leave out.
-        self.leave_out.setVisible(len(self.rows) > 1)
-        self._sync()
         self.save_btn.setEnabled(bool(self.rows))
         announce_label(self.status, '' if self.rows else 'The server has no tuner for this.')
-
-    def _sync(self, *_args):
-        self.none_label.setVisible(bool(self.rows) and not any(row.check.isChecked() for row in self.rows))
 
     def _save(self):
         on = [row.device for row in self.rows if row.check.isChecked() and row.device.uuid not in self._used]
