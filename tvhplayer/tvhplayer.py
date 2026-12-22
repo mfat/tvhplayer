@@ -2404,13 +2404,13 @@ class ConnectionTest(QObject):
 
 
 class ServerDialog(QDialog):
-    """Servers: the servers on the left, the selected one on the right, with a page for its connection and one for its sources.
+    """Servers: the servers on the left, the selected one on the right, with a page for its connection, its sources and its languages.
 
     The fields of the connection are a draft, which Save keeps and gives to the
     main window with ``applied``. Everything else here takes effect at once.
     """
 
-    CONNECTION, SOURCES = 'connection', 'sources'
+    CONNECTION, SOURCES, LANGUAGES = 'connection', 'sources', 'languages'
 
     applied = pyqtSignal(list)
 
@@ -2488,7 +2488,9 @@ class ServerDialog(QDialog):
         self.remove_action = menu.addAction("&Remove", self.remove_server)
         self.more_btn.setMenu(menu)
         # The list on the left says which server this is, and how it is.
-        self.switch = SwitchRow(((self.CONNECTION, 'Conne&ction'), (self.SOURCES, 'Sou&rces')), 'Page')
+        self.switch = SwitchRow(((self.CONNECTION, 'Conne&ction'), (self.SOURCES, 'Sou&rces'),
+                                 (self.LANGUAGES, 'Lan&guages')), 'Page')
+        self.switch.buttons[self.SOURCES].setVisible(self.sources is not None)
         self.switch.chosen.connect(self._page_picked)
         self.header = QWidget()
         header = QHBoxLayout(self.header)
@@ -2544,9 +2546,11 @@ class ServerDialog(QDialog):
         editor.addLayout(footer)
         detail.addWidget(self.editor)
         # Taken at once, without Save.
-        self.language_row = QWidget()
-        languages = QHBoxLayout(self.language_row)
-        languages.setContentsMargins(0, 0, 0, 0)
+        self.language_card, language_layout = source_card()
+        language_layout.setContentsMargins(18, 16, 18, 16)
+        languages = QFormLayout()
+        languages.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        languages.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         self.audio_language_combo = QComboBox()
         self.subtitle_language_combo = QComboBox()
         for combo, key, label, extra in (
@@ -2557,24 +2561,24 @@ class ServerDialog(QDialog):
                 combo.addItem(name, value)
             for code, name in language_choices():
                 combo.addItem(name, code)
-            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            combo.setMinimumContentsLength(10)
             describe(combo, description="For this server's channels, from the next one you start.")
-            languages.addWidget(buddy_label(label, combo))
-            languages.addWidget(combo, 1)
+            languages.addRow(buddy_label(label, combo), combo)
             combo.currentIndexChanged.connect(
                 lambda _index, combo=combo, key=key: self._set_language(key, combo.currentData()))
-        self.language_card, language_layout = source_card()
-        language_layout.setContentsMargins(18, 14, 18, 14)
-        language_layout.addWidget(self.language_row)
+        language_layout.addLayout(languages)
         self.connection_page = QWidget()
         page = QVBoxLayout(self.connection_page)
         page.setContentsMargins(0, 0, 0, 0)
         page.setSpacing(16)
         page.addWidget(self.connection)
-        page.addWidget(self.language_card)
         page.addStretch(1)
         side.addWidget(self.connection_page, 1)
+        self.languages_page = QWidget()
+        page = QVBoxLayout(self.languages_page)
+        page.setContentsMargins(0, 0, 0, 0)
+        page.addWidget(self.language_card)
+        page.addStretch(1)
+        side.addWidget(self.languages_page, 1)
         if self.sources is not None:
             side.addWidget(self.sources, 1)
         # Scrolls rather than squeezing the fields, with a large font or in a small window.
@@ -2796,7 +2800,7 @@ class ServerDialog(QDialog):
     def _page_picked(self, key):
         self._page_chosen = True
         config = getattr(self.parent(), 'config', None)
-        if config is not None:
+        if config is not None and key != self.LANGUAGES:
             # The window opens on it the next time.
             config['servers_page'] = key
         self._show_page(key)
@@ -2807,10 +2811,11 @@ class ServerDialog(QDialog):
         self._show_page(key)
 
     def _show_page(self, key):
-        if self.sources is None:
+        if key == self.SOURCES and self.sources is None:
             key = self.CONNECTION
         self.switch.set_current(key)
         self.connection_page.setVisible(key == self.CONNECTION)
+        self.languages_page.setVisible(key == self.LANGUAGES)
         if self.sources is not None:
             self.sources.setVisible(key == self.SOURCES)
 
@@ -2837,9 +2842,10 @@ class ServerDialog(QDialog):
             self._drop_draft()
         if server is not None and self.draft is None:
             self._begin_edit(server)
-        for part in (self.header, self.connection, self.language_card):
+        for part in (self.header, self.connection):
             part.setVisible(server is not None)
-        self.switch.setVisible(self.sources is not None)
+        # A server that is not in the list yet has nowhere to keep its languages.
+        self.switch.buttons[self.LANGUAGES].setEnabled(not self._new)
         if not self._page_chosen:
             self._show_page(self._fitting_page(server))
         if server is None:
@@ -3022,8 +3028,6 @@ class ServerDialog(QDialog):
         self._refresh_selected()
 
     def _show_languages(self, server):
-        # A server that is not in the list yet has nowhere to keep them.
-        self.language_card.setVisible(not self._new)
         for combo, key in ((self.audio_language_combo, 'audio_language'),
                            (self.subtitle_language_combo, 'subtitle_language')):
             combo.blockSignals(True)
@@ -3042,7 +3046,7 @@ class ServerDialog(QDialog):
 
     def show_languages(self):
         """Go to the languages of the selected server."""
-        self.show_page(self.CONNECTION)
+        self.show_page(self.LANGUAGES)
         self.audio_language_combo.setFocus()
 
     def _normalize_address(self):

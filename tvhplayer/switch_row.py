@@ -64,7 +64,7 @@ class _Part(QPushButton):
                 painter.setBrush(_mix(window, ink, 0.24) if dark else palette.color(QPalette.ColorRole.Base))
                 painter.setPen(QPen(_mix(window, ink, 0.32 if dark else 0.16), 1))
             painter.drawRoundedRect(rect, radius, radius)
-        elif self.underMouse():
+        elif self.underMouse() and self.isEnabled():
             painter.setBrush(_mix(window, ink, 0.14))
             painter.drawRoundedRect(rect, radius, radius)
         if self.hasFocus():
@@ -72,7 +72,7 @@ class _Part(QPushButton):
             painter.setPen(QPen(palette.color(QPalette.ColorRole.Highlight), 2))
             painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), radius - 1, radius - 1)
         painter.setFont(self._bold() if self.isChecked() else self.font())
-        painter.setPen(ink)
+        painter.setPen(ink if self.isEnabled() else _mix(window, ink, 0.45))
         painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextShowMnemonic, self.text())
 
 

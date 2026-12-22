@@ -23,7 +23,7 @@ Click the gear button (**Servers**) beside the server picker to see its status a
 5. Enter your Tvheadend username and password, if the server asks for one.
 6. Click **Save and Connect**. A server that is off can be saved too.
 
-Servers are checked when this window opens. Each server has two pages: **Connection**, with its address, login and languages, and **Sources**, where its channels come from. **Connected** means the connection checks passed; it does not guarantee playback. **Partly connected** means live TV works but the server address does not answer. When a server **cannot be reached**, its connection is shown so you can correct it. **⋯** duplicates or removes a server. Pick a server in the picker above the channel list to load its channels; TVHplayer starts on the server you used last.
+Servers are checked when this window opens. Each server has three pages: **Connection**, with its address and login, **Sources**, where its channels come from, and **Languages**, for sound and subtitles. **Connected** means the connection checks passed; it does not guarantee playback. **Partly connected** means live TV works but the server address does not answer. When a server **cannot be reached**, its connection is shown so you can correct it. **⋯** duplicates or removes a server. Pick a server in the picker above the channel list to load its channels; TVHplayer starts on the server you used last.
 
 ### Setting up channels
 
@@ -67,7 +67,7 @@ To start the channel you watched last whenever TVHplayer starts, turn on **Setti
 
 The **Playback** menu, also at the bottom of the right-click menu on the picture, lists the playing channel's sound tracks (for example another language or audio description) and its subtitles, DVB and teletext subtitles included.
 
-To always start with your language, choose it under **Settings → Playback → Languages**. A server can have its own: choose **Languages for** the server in the **Playback** menu, or select it under **File → Servers**. It applies from the next channel you start. A track you pick from the menu holds until you change the channel.
+To always start with your language, choose it under **Settings → Playback → Languages**. A server can have its own: choose **Languages for** the server in the **Playback** menu, or use its **Languages** page under **File → Servers**. It applies from the next channel you start. A track you pick from the menu holds until you change the channel.
 
 Under **Playback → Subtitles**, **Position** moves subtitles up, **Timing** shows them earlier or later for this channel, and **Text Size** changes text subtitles; DVB subtitles are pictures and keep their size.
 

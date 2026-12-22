@@ -6667,7 +6667,8 @@ def test_server_languages_are_edited_for_every_server(monkeypatch, tmp_path):
         dialog.applied.connect(saved.append)
         dialog.server_list.setCurrentRow(0)
         # Saved at once.
-        assert not dialog.language_card.isHidden()
+        dialog.show_page(dialog.LANGUAGES)
+        assert not dialog.languages_page.isHidden() and dialog.connection_page.isHidden() and dialog.sources.isHidden()
         assert dialog.audio_language_combo.currentText() == 'As in Settings'
         assert dialog.subtitle_language_combo.currentText() == 'Automatic' and not saved
         dialog.audio_language_combo.setCurrentText('German')
@@ -6685,9 +6686,10 @@ def test_server_languages_are_edited_for_every_server(monkeypatch, tmp_path):
         assert dialog.servers[1]['name'] == 'tv' and dialog.servers[0]['audio_language'] == 'de'
         # A new server has them once it is saved.
         dialog.add_server()
-        assert dialog.language_card.isHidden() and len(saved) == 3
+        languages = dialog.switch.buttons['languages']
+        assert dialog.switch.current() == 'connection' and not languages.isEnabled() and len(saved) == 3
         dialog.cancel_btn.click()
-        assert not dialog.language_card.isHidden()
+        assert languages.isEnabled()
         dialog.reject()
     finally:
         window.close()
@@ -7217,20 +7219,24 @@ def _servers_window(ui, window, monkeypatch, *servers):
     return dialog, tests
 
 
-def test_connection_and_sources_are_two_pages(monkeypatch, tmp_path):
+def test_connection_sources_and_languages_are_pages(monkeypatch, tmp_path):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     first, second = ({'name': name, 'url': f'http://{name}:9981', 'protocol': 'http'} for name in ('one', 'two'))
     try:
         dialog, tests = _servers_window(ui, window, monkeypatch, first, second)
 
         def page():
-            shown = [dialog.connection_page.isVisible(), dialog.sources.isVisible()]
-            assert sum(shown) == 1 and dialog.switch.current() == ('connection' if shown[0] else 'sources')
+            pages = {'connection': dialog.connection_page, 'sources': dialog.sources, 'languages': dialog.languages_page}
+            assert [key for key, widget in pages.items() if widget.isVisible()] == [dialog.switch.current()]
             return dialog.switch.current()
 
         assert page() == 'sources'
         dialog.switch.buttons['connection'].click()
         assert page() == 'connection' and window.config['servers_page'] == 'connection'
+        # The languages are looked at now and then: the window does not open on them.
+        dialog.switch.buttons['languages'].click()
+        assert page() == 'languages' and window.config['servers_page'] == 'connection'
+        dialog.switch.buttons['connection'].click()
         dialog.server_list.setCurrentRow(1)
         assert page() == 'connection'
         dialog.switch.buttons['sources'].click()
