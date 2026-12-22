@@ -105,7 +105,7 @@ try:
     )
     from .add_source import AddSourceDialog, card as source_card, page_area
     from .playlist_dialogs import PlaylistJob
-    from .sources_panel import REMOVED_SERVERS, SourcesPanel
+    from .sources_panel import SourcesDialog
     from .switch_row import SwitchRow
     from .guide_dialogs import ChooseGuideDialog, GuideJob
     from .about_dialog import AboutDialog
@@ -218,7 +218,7 @@ except ImportError:
     )
     from add_source import AddSourceDialog, card as source_card, page_area
     from playlist_dialogs import PlaylistJob
-    from sources_panel import REMOVED_SERVERS, SourcesPanel
+    from sources_panel import SourcesDialog
     from switch_row import SwitchRow
     from guide_dialogs import ChooseGuideDialog, GuideJob
     from about_dialog import AboutDialog
@@ -2403,13 +2403,13 @@ class ConnectionTest(QObject):
 
 
 class ServerDialog(QDialog):
-    """Servers: the servers on the left, the selected one on the right, with a page for its connection, its sources and its languages.
+    """Servers: the servers on the left, the selected one's connection and languages on the right.
 
     The fields of the connection are a draft, which Save keeps and gives to the
     main window with ``applied``. Everything else here takes effect at once.
     """
 
-    CONNECTION, SOURCES, LANGUAGES = 'connection', 'sources', 'languages'
+    CONNECTION, LANGUAGES = 'connection', 'languages'
 
     applied = pyqtSignal(list)
 
@@ -2422,8 +2422,6 @@ class ServerDialog(QDialog):
         self.draft = None
         self._edited = None
         self._new = False
-        # Whether the user picked the page shown, or began to use it.
-        self._page_chosen = False
         self._row = -1
         # id(server) -> {'phase': 'testing'|'done', 'ok', 'ms', 'error', 'token'}
         self.test_results = {}
@@ -2432,11 +2430,9 @@ class ServerDialog(QDialog):
         self._initial_checks_started = False
         self._loading = False
         self._supervisor = getattr(parent, 'builtin', None)
-        # Without the main window there is nothing to list sources with.
-        self.sources = SourcesPanel(parent) if hasattr(parent, 'playlist_sources') else None
         self.setup_ui()
-        self.setMinimumSize(720, 480)
-        self.resize(940, 700)
+        self.setMinimumSize(720, 440)
+        self.resize(860, 520)
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
@@ -2493,11 +2489,9 @@ class ServerDialog(QDialog):
             action.setToolTip(words)
         self.more_btn.setMenu(menu)
         # The list on the left says which server this is, and how it is.
-        self.switch = SwitchRow(((self.CONNECTION, 'Conne&ction'), (self.SOURCES, 'Sou&rces'),
-                                 (self.LANGUAGES, 'Lan&guages')), 'Page')
-        self.switch.buttons[self.SOURCES].setVisible(self.sources is not None)
-        self.switch.chosen.connect(self._page_picked)
-        for key, words in ((self.CONNECTION, "Its address and login"), (self.SOURCES, "Where its channels come from"),
+        self.switch = SwitchRow(((self.CONNECTION, 'Conne&ction'), (self.LANGUAGES, 'Lan&guages')), 'Page')
+        self.switch.chosen.connect(self.show_page)
+        for key, words in ((self.CONNECTION, "Its address and login"),
                            (self.LANGUAGES, "The languages you want to hear and read")):
             explain(self.switch.buttons[key], words)
         self.header = QWidget()
@@ -2587,8 +2581,6 @@ class ServerDialog(QDialog):
         page.addWidget(self.language_card)
         page.addStretch(1)
         side.addWidget(self.languages_page, 1)
-        if self.sources is not None:
-            side.addWidget(self.sources, 1)
         # Scrolls rather than squeezing the fields, with a large font or in a small window.
         columns.addWidget(page_area(right), 1)
 
@@ -2612,8 +2604,7 @@ class ServerDialog(QDialog):
         delete.activated.connect(self.remove_server)
         if self._supervisor is not None:
             self._supervisor.status_changed.connect(self._on_builtin_status)
-        if self.sources is not None:
-            self.sources.busy_changed.connect(self._sync_busy)
+        self.show_page(self.CONNECTION)
         self._refresh_selected()
 
     def _fields(self):
@@ -2681,33 +2672,20 @@ class ServerDialog(QDialog):
         self.draft = self._edited = None
         self._list_servers(0 if self.servers else -1)
 
-    def _has_orphans(self):
-        """Whether there are sources whose server was removed."""
-        host = self.parent()
-        return self.sources is not None and any(
-            host.server_for_playlist(source) is None for source in host.playlist_sources())
-
     def _list_servers(self, row):
         self.server_list.blockSignals(True)
         self.server_list.clear()
         for index in range(len(self.servers)):
             self.server_list.addItem(QListWidgetItem())
             self._sync_item(index)
-        if self._has_orphans():
-            item = QListWidgetItem(REMOVED_SERVERS)
-            item.setData(SERVER_STATUS_ROLE, 'Their sources are still listed')
-            set_item_access(item, f'{REMOVED_SERVERS}, their sources are still listed')
-            self.server_list.addItem(item)
         self.server_list.setCurrentRow(min(row, self.server_list.count() - 1))
         self.server_list.blockSignals(False)
         self._row = self.server_list.currentRow()
         self._refresh_selected()
 
     def select_server(self, server):
-        """Go to the entry of ``server``, or to the removed servers with None."""
+        """Go to the entry of ``server``."""
         row = find_server(self.servers, server)
-        if row is None and server is None and self.server_list.count() > len(self.servers):
-            row = len(self.servers)
         if row is not None:
             self.server_list.setCurrentRow(row)
 
@@ -2721,7 +2699,7 @@ class ServerDialog(QDialog):
             return
         # Leaving a new server takes its row away.
         self._row = self.server_list.currentRow()
-        self._page_chosen = False
+        self._go_where_needed()
         self._refresh_selected()
 
     def _selected_server(self):
@@ -2731,12 +2709,6 @@ class ServerDialog(QDialog):
     def _shown_server(self):
         """The selected server as the fields have it."""
         return self.draft if self.draft is not None else self._selected_server()
-
-    def _live(self, server):
-        """The built-in server gets its address when it starts, so its entry is asked for anew."""
-        if server is None or not server.get('builtin') or self.sources is None:
-            return server
-        return next((target for target in self.parent().import_targets() if target.get('builtin')), server)
 
     # The state of a server ------------------------------------------------------
 
@@ -2804,37 +2776,16 @@ class ServerDialog(QDialog):
 
     # The two pages ------------------------------------------------------------------
 
-    def _page_picked(self, key):
-        self._page_chosen = True
-        config = getattr(self.parent(), 'config', None)
-        if config is not None and key != self.LANGUAGES:
-            # The window opens on it the next time.
-            config['servers_page'] = key
-        self._show_page(key)
-
     def show_page(self, key):
-        """Go to a page for something the user asked for, which stays until another server is chosen."""
-        self._page_chosen = True
-        self._show_page(key)
-
-    def _show_page(self, key):
-        if key == self.SOURCES and self.sources is None:
-            key = self.CONNECTION
         self.switch.set_current(key)
         self.connection_page.setVisible(key == self.CONNECTION)
         self.languages_page.setVisible(key == self.LANGUAGES)
-        if self.sources is not None:
-            self.sources.setVisible(key == self.SOURCES)
 
-    def _fitting_page(self, server):
-        """The page used last, or the connection when that is what needs the user."""
-        if server is None:
-            return self.SOURCES
-        if self._new or self._unreachable(server) or (server.get('builtin') and self._builtin_state() in (
-                'stopped', 'failed')):
-            return self.CONNECTION
-        config = getattr(self.parent(), 'config', None) or {}
-        return self.CONNECTION if config.get('servers_page') == self.CONNECTION else self.SOURCES
+    def _go_where_needed(self):
+        """A server that is new or cannot be reached needs its connection put right first."""
+        server = self._selected_server()
+        if server is not None and (self._new or self._unreachable(server)):
+            self.show_page(self.CONNECTION)
 
     def _unreachable(self, server):
         result = self.test_results.get(id(server))
@@ -2853,10 +2804,7 @@ class ServerDialog(QDialog):
             part.setVisible(server is not None)
         # A server that is not in the list yet has nowhere to keep its languages.
         self.switch.buttons[self.LANGUAGES].setEnabled(not self._new)
-        if not self._page_chosen:
-            self._show_page(self._fitting_page(server))
         if server is None:
-            self._show_sources()
             return
         self._sync_item(self.server_list.currentRow())
         shown = self.draft
@@ -2916,7 +2864,6 @@ class ServerDialog(QDialog):
         self.save_btn.setText("Sa&ve and Connect" if retry else "Sa&ve")
         self.save_btn.setEnabled(dirty or retry)
         self.cancel_btn.setVisible(dirty)
-        self._show_sources()
 
     def _show_address_problem(self, server, error):
         # An empty address of a new server is not a mistake yet.
@@ -2946,32 +2893,6 @@ class ServerDialog(QDialog):
         _text_color(self.test_label, color)
         if self.test_label.text() != text:
             announce_label(self.test_label, text)
-
-    def _show_sources(self):
-        if self.sources is None:
-            return
-        server = self._selected_server()
-        if server is None:
-            orphans = self.server_list.currentRow() >= 0
-            self.sources.show_server(None, orphans=orphans, message='' if orphans else 'Add a server to get channels.')
-            return
-        name, message = server.get('name') or 'this server', ''
-        if self._new:
-            message = 'Sources can be added once the server is connected.'
-        elif server.get('builtin'):
-            if self._builtin_state() != 'running':
-                message = f'The sources of {name} appear here once it is running.'
-        elif self._unreachable(server):
-            message = f'The sources of {name} appear here once it is connected.'
-        self.sources.show_server(self._live(server), message=message)
-
-    def _sync_busy(self):
-        busy = self.sources.is_running()
-        self.server_list.setEnabled(not busy)
-        self.add_btn.setEnabled(not busy)
-        self.connection.setEnabled(not busy)
-        if not busy and not self._has_orphans() and self.server_list.count() > len(self.servers):
-            self._list_servers(self.server_list.currentRow())
 
     # Editing ------------------------------------------------------------------------
 
@@ -3023,7 +2944,6 @@ class ServerDialog(QDialog):
 
     def _edited_something(self):
         if not self._loading and self.draft is not None:
-            self._page_chosen = True
             self._refresh_selected()
 
     def _edit(self, key, value):
@@ -3034,8 +2954,6 @@ class ServerDialog(QDialog):
         else:
             changed = self.draft.get(key) != value
         self.draft[key] = value
-        # The page does not go away under the user's hands.
-        self._page_chosen = True
         if changed and key != 'name':
             self.test_results.pop(id(self.draft), None)
         self._refresh_selected()
@@ -3171,7 +3089,7 @@ class ServerDialog(QDialog):
         self._row = row
         self._begin_edit(server)
         self._new = True
-        self._page_chosen = False
+        self._go_where_needed()
         self._refresh_selected()
         self.name_input.setFocus()
         self.name_input.selectAll()
@@ -3294,7 +3212,6 @@ class ServerDialog(QDialog):
     def _toggle_builtin(self):
         if self._supervisor is None:
             return
-        self._page_chosen = True
         if getattr(self._supervisor, 'disabled', False):
             self._supervisor.enable_and_check()
         elif self._builtin_state() in ('starting', 'installing', 'running'):
@@ -3308,12 +3225,8 @@ class ServerDialog(QDialog):
     # Closing ----------------------------------------------------------------------------
 
     def reject(self):
-        if not self._leave_edit():
-            return
-        if self.sources is not None and not self.sources.can_close():
-            self._refresh_selected()
-            return
-        super().reject()
+        if self._leave_edit():
+            super().reject()
 
     def done(self, result):
         self._closed = True
@@ -3323,8 +3236,6 @@ class ServerDialog(QDialog):
             except TypeError:
                 pass
         self._tests.clear()
-        if self.sources is not None:
-            self.sources.close_down()
         if self._supervisor is not None:
             try:
                 self._supervisor.status_changed.disconnect(self._on_builtin_status)
@@ -5059,15 +4970,14 @@ class TVHeadendClient(QMainWindow):
         self.add_source_action.triggered.connect(lambda: self.show_add_source())
         file_menu.addAction(self.add_source_action)
 
-        # The same window as Servers, at the page people look for when they want their playlists.
         self.sources_action = QAction("&Manage Sources…", self)
         self.sources_action.setStatusTip("Your playlists, aerials, cables and satellites")
-        self.sources_action.triggered.connect(lambda: self.manage_servers(page=ServerDialog.SOURCES))
+        self.sources_action.triggered.connect(lambda: self.manage_sources())
         file_menu.addAction(self.sources_action)
 
         self.servers_action = QAction("&Servers…", self)
         self.servers_action.setStatusTip("Add a server, or change its address and login")
-        self.servers_action.triggered.connect(lambda: self.manage_servers(page=ServerDialog.CONNECTION))
+        self.servers_action.triggered.connect(lambda: self.manage_servers())
         file_menu.addAction(self.servers_action)
         file_menu.addSeparator()
         settings_action = QAction("S&ettings…", self)
@@ -5442,8 +5352,8 @@ class TVHeadendClient(QMainWindow):
         for button, name in ((self.playlist_activity, "Playlist activity"), (self.playlist_warning, "Subscription")):
             button.setAutoRaise(True)
             button.setVisible(False)
-            button.setToolTip("Open Servers")
-            describe(button, name, "Open Servers.")
+            button.setToolTip("Open Manage Sources")
+            describe(button, name, "Open Manage Sources.")
         self.playlist_activity.clicked.connect(lambda: self.show_source(self._active_source()))
         self.playlist_warning.clicked.connect(lambda: self.show_source(self._warned_source))
         self._warned_source = None
@@ -8427,25 +8337,23 @@ class TVHeadendClient(QMainWindow):
         # and can interrupt the OpenGL video surface.
         menu.popup(self.video_frame.mapToGlobal(position))
 
-    def manage_servers(self, server=None, source=None, languages=False, page=None):
-        """Open Servers, at ``server`` and its ``source``, or its ``languages``, when given.
-
-        ``page`` is the one to open on. Without it that is the page used last.
-        """
+    def manage_servers(self, server=None, languages=False):
+        """Open Servers, at ``server`` and its ``languages`` when given."""
         dialog = ServerDialog(self)
         dialog.load_servers(self.servers)
         dialog.applied.connect(self._apply_servers)
         dialog.server_list.setCurrentRow(self.server_combo.currentIndex())
-        if server is not None or source is not None:
+        if server is not None:
             dialog.select_server(server)
-        if page is not None:
-            dialog.show_page(page)
-        if source is not None and dialog.sources is not None:
-            dialog.show_page(dialog.SOURCES)
-            dialog.sources.reload(source)
         if languages:
             # Once the window is up: opening it gives the focus to its first field.
             QTimer.singleShot(0, dialog.show_languages)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def manage_sources(self, server=None, source=None):
+        """Open Manage Sources at ``server``, or the one in use, with ``source`` selected when given."""
+        dialog = SourcesDialog(self, self, server=server, source=source)
         dialog.exec()
         dialog.deleteLater()
 
@@ -8477,12 +8385,12 @@ class TVHeadendClient(QMainWindow):
             self.fetch_channels()
 
     def show_source(self, raw):
-        """Open Servers at a playlist, or at the current server without one."""
+        """Open Manage Sources at a playlist, or at the server in use without one."""
         if raw is None:
-            self.manage_servers()
+            self.manage_sources()
             return
         source = PlaylistSource.from_dict(raw)
-        self.manage_servers(self.server_for_playlist(source), source)
+        self.manage_sources(self.server_for_playlist(source), source)
 
     def _active_source(self):
         """The playlist being updated or checked now, or None."""

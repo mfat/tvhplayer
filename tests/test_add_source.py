@@ -1296,6 +1296,151 @@ def test_looking_again_forgets_the_tuners_found_before(tvh, monkeypatch, answer)
     window.reject()
 
 
+class Manager(Host):
+    """A main window with saved playlists and a server in use."""
+
+    def __init__(self, *servers, current=None):
+        super().__init__(*servers)
+        self.current = current or (servers[0] if servers else None)
+        self.saved = []
+
+    def current_server(self):
+        return self.current
+
+    def playlist_sources(self):
+        return list(self.saved)
+
+    def server_for_playlist(self, source):
+        return next((server for server in self.targets if server['url'] == source.server), None)
+
+    def playlist_job(self, _source):
+        return None
+
+    def is_playlist_busy(self, _source):
+        return False
+
+    def forget_playlist_source(self, data):
+        self.saved = [source for source in self.saved if source.name != data['name']]
+
+
+def _names(dialog):
+    return [dialog.panel.source_list.item(row).text() for row in range(dialog.panel.source_list.count())]
+
+
+def test_manage_sources_starts_at_the_server_in_use_and_offers_the_others(tvh):
+    tvh.nodes['web'] = {'class': 'iptv_network', 'networkname': 'Cameras'}
+    dialog = sources_panel.SourcesDialog(Manager(SERVER, OTHER, current=OTHER))
+    assert not dialog.server_row.isHidden() and dialog.server_combo.currentText() == 'Office'
+    assert dialog.windowTitle() == 'Sources on Office'
+    _until(lambda: _names(dialog) == ['Cameras'])
+    dialog.server_combo.setCurrentIndex(0)
+    assert dialog.windowTitle() == 'Sources on Living Room' and dialog.panel._server == SERVER
+    _until(lambda: _names(dialog) == ['Cameras'])
+    dialog.reject()
+    # With one server there is nothing to choose.
+    dialog = sources_panel.SourcesDialog(Manager(SERVER))
+    assert dialog.server_row.isHidden() and dialog.windowTitle() == 'Sources on Living Room'
+    dialog.reject()
+    dialog = sources_panel.SourcesDialog(Manager())
+    assert dialog.server_row.isHidden() and 'Add a server first' in dialog.panel.note_text.text()
+    assert dialog.panel.add_btn.isHidden()
+    dialog.reject()
+
+
+def test_the_login_in_use_is_the_one_whose_sources_are_shown(tvh):
+    dialog = sources_panel.SourcesDialog(Manager(FIRST, SECOND, current=SECOND))
+    assert dialog.server_combo.currentText() == 'Guest' and dialog.panel._server['username'] == 'guest'
+    dialog.reject()
+
+
+def test_sources_of_removed_servers_are_offered_until_they_are_gone(tvh):
+    from tvhplayer.core.playlist_sync import PlaylistSource
+
+    host = Manager(SERVER)
+    left = PlaylistSource('Old', 'http://x/old.m3u', 'http://gone:9981')
+    host.saved = [left]
+    dialog = sources_panel.SourcesDialog(host)
+    assert [dialog.server_combo.itemText(row) for row in range(2)] == ['Living Room', 'Removed servers']
+    assert dialog.server_combo.currentIndex() == 0
+    dialog.reject()
+    dialog = sources_panel.SourcesDialog(host, source=left)
+    assert dialog.windowTitle() == 'Sources of Removed Servers' and _names(dialog) == ['Old']
+    dialog.panel.remove_btn.click()
+    assert host.saved == [] and dialog.server_combo.count() == 1 and dialog.server_row.isHidden()
+    assert dialog.windowTitle() == 'Sources on Living Room'
+    dialog.reject()
+
+
+def test_a_server_that_cannot_be_reached_can_be_tried_again(tvh, monkeypatch):
+    from tvhplayer.core.errors import TvhConnectionError
+    from tvhplayer.core.playlist_sync import PlaylistSource
+
+    real, down = sources_panel.read_sources, [True]
+
+    def read(*args):
+        if down[0]:
+            raise TvhConnectionError("HTTPConnectionPool(host='tv.lan', port=9981): Max retries exceeded")
+        return real(*args)
+
+    monkeypatch.setattr(sources_panel, 'read_sources', read)
+    host = Manager(SERVER)
+    dialog = sources_panel.SourcesDialog(host)
+    panel = dialog.panel
+    _until(lambda: panel.note_text.text() == 'The server cannot be reached.')
+    assert panel.note_btn.text() == '&Try Again' and not panel.note_btn.isHidden()
+    down[0] = False
+    tvh.nodes['web'] = {'class': 'iptv_network', 'networkname': 'Cameras'}
+    panel.note_btn.click()
+    assert panel.note_btn.isHidden() and panel.note_text.text() == 'Reading the sources…'
+    _until(lambda: _names(dialog) == ['Cameras'])
+    dialog.reject()
+    # Its playlists are known here all the same.
+    down[0] = True
+    host.saved = [PlaylistSource('News', 'http://x/a.m3u', SERVER['url'])]
+    dialog = sources_panel.SourcesDialog(host)
+    _until(lambda: dialog.panel.status_label.text() == 'The server cannot be reached.')
+    assert _names(dialog) == ['News']
+    dialog.reject()
+
+
+def test_the_built_in_server_is_started_from_its_sources(tvh):
+    from PyQt6.QtCore import QObject, pyqtSignal
+
+    class Supervisor(QObject):
+        status_changed = pyqtSignal(str)
+        status = 'stopped'
+
+        def is_running(self):
+            return self.status == 'running'
+
+    built_in = {'name': 'Built-in Server', 'url': '', 'builtin': True}
+    host = Manager(built_in)
+    host.builtin = Supervisor()
+    asked = []
+    host.ensure_server_ready = lambda _server, ready, failed: asked.append((ready, failed))
+    tvh.nodes['web'] = {'class': 'iptv_network', 'networkname': 'Cameras'}
+    dialog = sources_panel.SourcesDialog(host)
+    panel = dialog.panel
+    assert panel.note_text.text() == 'The sources appear here once Built-in Server is running.'
+    assert panel.note_btn.text() == '&Start Server' and panel.add_btn.isHidden()
+    panel.note_btn.click()
+    assert len(asked) == 1 and panel.note_text.text() == 'Built-in Server is starting…' and panel.note_btn.isHidden()
+    asked[0][1]('It could not start.')
+    assert panel.note_text.text() == 'It could not start.' and panel.note_btn.text() == '&Try Again'
+    panel.note_btn.click()
+    host.builtin.status = 'running'
+    host.targets = [dict(built_in, url='http://127.0.0.1:20000')]
+    asked[1][0](host.targets[0])
+    _until(lambda: _names(dialog) == ['Cameras'])
+    assert panel._server['url'] == 'http://127.0.0.1:20000'
+    dialog.reject()
+    # An answer after closing changes nothing.
+    asked[1][1]('Late.')
+    host.builtin.status_changed.emit('stopped')
+    QApplication.processEvents()
+    assert _names(dialog) == ['Cameras']
+
+
 def test_every_source_shows_its_type(tvh):
     from tvhplayer.core.playlist_sync import PlaylistSource
 

@@ -169,8 +169,6 @@ def default_config():
         'guides_removed': {},
         # Tuners the user has seen, by server; another one is offered as new.
         'tuners_seen': {},
-        # The page of the Servers window used last.
-        'servers_page': 'sources',
         # Missing from configs saved when a port-less http:// address meant port 80.
         'http_ports_pinned': True,
         # Ask GitHub about a newer release at most once a day; the time is seconds since the epoch.
@@ -219,7 +217,6 @@ def _normalize(data):
     cfg['guides_removed'] = {
         str(server): [str(location) for location in locations]
         for server, locations in removed.items() if isinstance(locations, list)} if isinstance(removed, dict) else {}
-    cfg['servers_page'] = 'connection' if data.get('servers_page') == 'connection' else 'sources'
     seen = data.get('tuners_seen')
     cfg['tuners_seen'] = {
         str(server): [str(uuid) for uuid in uuids]

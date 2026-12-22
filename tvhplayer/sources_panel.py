@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -45,7 +46,7 @@ try:
     )
     from .core.playlist import ChannelPlan
     from .core.playlist_sync import (
-        UPDATE_LABELS, PlaylistSource, account_state, find_source, health_counts, same_source, server_key,
+        UPDATE_LABELS, PlaylistSource, account_state, find_server, find_source, health_counts, same_source, server_key,
     )
     from .core.channel_edit import check_number
     from .core.source_streams import add_stream, make_channel, read_streams, remove_stream, save_stream
@@ -71,7 +72,7 @@ except ImportError:
     )
     from core.playlist import ChannelPlan
     from core.playlist_sync import (
-        UPDATE_LABELS, PlaylistSource, account_state, find_source, health_counts, same_source, server_key,
+        UPDATE_LABELS, PlaylistSource, account_state, find_server, find_source, health_counts, same_source, server_key,
     )
     from core.channel_edit import check_number
     from core.source_streams import add_stream, make_channel, read_streams, remove_stream, save_stream
@@ -174,7 +175,7 @@ class SourceDelegate(QStyledItemDelegate):
 class SourcesPanel(QWidget):
     """``host`` is the main window. ``show_server`` says whose sources to list."""
 
-    # Something here runs that the window must not be closed on.
+    # A job that changes the server started or ended.
     busy_changed = pyqtSignal()
 
     def __init__(self, host, parent=None):
@@ -182,6 +183,7 @@ class SourcesPanel(QWidget):
         self._host = host
         self._server = None
         self._message = ''
+        self._action = None
         self._shown = ()
         self._local = False
         self._read_at = 0.0
@@ -196,7 +198,7 @@ class SourcesPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
-        row = QHBoxLayout()
+        row = self.top_row = QHBoxLayout()
         self.add_btn = QPushButton('+ Add S&ource…')
         self.add_btn.setProperty('primary', True)
         font = QFont(self.add_btn.font())
@@ -208,7 +210,7 @@ class SourcesPanel(QWidget):
         row.addWidget(self.add_btn)
         layout.addLayout(row)
 
-        # A line in place of the list: nothing there yet, or only a summary while the server is edited.
+        # A line in place of the list, with what can be done about it.
         self.note, note = card()
         note.setContentsMargins(16, 12, 16, 12)
         note.setSpacing(2)
@@ -218,6 +220,11 @@ class SourcesPanel(QWidget):
         self.note_text.setWordWrap(True)
         note.addWidget(self.note_title)
         note.addWidget(self.note_text)
+        self.note_btn = QPushButton('')
+        self.note_btn.clicked.connect(lambda: self._note_action())
+        self._note_action = lambda: None
+        note.addSpacing(8)
+        note.addWidget(self.note_btn, 0, Qt.AlignmentFlag.AlignLeft)
         note_page = QWidget()
         page = QVBoxLayout(note_page)
         page.setContentsMargins(0, 0, 0, 0)
@@ -314,18 +321,20 @@ class SourcesPanel(QWidget):
 
     # What is shown ----------------------------------------------------------
 
-    def show_server(self, server, *, orphans=False, message=''):
+    def show_server(self, server, *, orphans=False, message='', action=None):
         """List the server's sources. With ``message`` there is none to list yet, and it says why.
+
+        ``action`` is a button for the message: its text, its tooltip and what it does.
 
         ``orphans`` lists the sources whose server is no longer there.
         """
         # The login too: another one may see and do other things on the same server.
         shown = (server and server_key(server), *((server or {}).get(name) for name in (
-            'url', 'username', 'password', 'protocol')), orphans, message)
+            'url', 'username', 'password', 'protocol')), orphans, message, action and action[0])
         if shown == self._shown:
             return
         self._shown = shown
-        self._server, self._orphans, self._message = server, orphans, message
+        self._server, self._orphans, self._message, self._action = server, orphans, message, action
         self._calls.drop()
         self._read, self._reading, self._read_error = ServerSources(), False, ''
         self._say('')
@@ -348,6 +357,10 @@ class SourcesPanel(QWidget):
         known = self._host.known_tuner_devices(self._server)
         self._calls.start(self._server, lambda admin: read_sources(admin, mine, known), self._server_read)
 
+    def _try_again(self):
+        self.read_server()
+        self._show_page()
+
     def _server_read(self, found, error):
         self._reading = False
         self._read_at = time.monotonic()
@@ -356,6 +369,9 @@ class SourcesPanel(QWidget):
             self._read = found
         if not same or not self.source_list.count():
             self.reload()
+            if error and self.source_list.count():
+                # The playlists are known here without the server.
+                self._say(error)
 
     def _sources(self):
         sources = self._host.playlist_sources()
@@ -409,6 +425,7 @@ class SourcesPanel(QWidget):
     def _show_page(self):
         items = [self.source_list.item(row) for row in range(self.source_list.count())]
         text = title = ''
+        action = self._action if self._message else None
         if self._message:
             text = self._message
         elif not items:
@@ -417,10 +434,18 @@ class SourcesPanel(QWidget):
             if self._orphans:
                 title = 'No sources'
                 text = ''
+            elif self._read_error and not self._reading:
+                title = ''
+                action = ('&Try Again', 'Ask the server for its sources again', self._try_again)
         self.note_title.setText(title)
         self.note_title.setVisible(bool(title))
         self.note_text.setText(text)
         self.note_text.setVisible(bool(text))
+        self.note_btn.setVisible(action is not None)
+        if action is not None:
+            self.note_btn.setText(action[0])
+            explain(self.note_btn, action[1], action[0].replace('&', ''))
+            self._note_action = action[2]
         listed = not title and not text
         self._note_page.setVisible(not listed)
         self._list_page.setVisible(listed)
@@ -674,6 +699,7 @@ class SourcesPanel(QWidget):
         if self._server_of(source) is None:
             self._host.forget_playlist_source(source.to_dict())
             self.reload()
+            self.busy_changed.emit()
             return
         busy = self._host.is_playlist_busy(source)
         if not self._ask('Remove Source', (
@@ -907,6 +933,152 @@ def _footer(dialog, *, extra=None, primary=None, close='Cancel'):
         primary.setDefault(True)
         row.addWidget(primary)
     return row, button
+
+
+class SourcesDialog(QDialog):
+    """Manage Sources: where the channels of a server come from.
+
+    It opens on ``server``, or the one in use. Only who has several servers
+    is offered another. ``source`` is the one to select.
+    """
+
+    def __init__(self, host, parent=None, server=None, source=None):
+        super().__init__(parent)
+        self._host = host
+        self._closed = False
+        self.setModal(True)
+        self.setMinimumSize(600, 460)
+        self.resize(760, 660)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        body = QWidget()
+        inner = QVBoxLayout(body)
+        inner.setContentsMargins(20, 16, 20, 12)
+        inner.setSpacing(4)
+        self.server_combo = QComboBox()
+        self.server_combo.setMinimumWidth(200)
+        describe(self.server_combo, 'Server')
+        self.server_row = QWidget()
+        row = QHBoxLayout(self.server_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(buddy_label('Ser&ver:', self.server_combo))
+        row.addWidget(self.server_combo)
+        self.panel = SourcesPanel(host)
+        # Beside the button at the top of the list, so the two take one row.
+        self.panel.top_row.insertWidget(0, self.server_row)
+        inner.addWidget(self.panel, 1)
+        layout.addWidget(page_area(body), 1)
+        footer = QFrame()
+        footer.setObjectName('dialogFooter')
+        row = QHBoxLayout(footer)
+        row.setContentsMargins(20, 12, 20, 12)
+        row.addStretch(1)
+        self.close_btn = QPushButton('&Close')
+        self.close_btn.clicked.connect(self.reject)
+        row.addWidget(self.close_btn)
+        layout.addWidget(footer)
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
+
+        self.servers = []
+        self._fill(server if server is not None else host.current_server(),
+                   orphans=source is not None and host.server_for_playlist(source) is None)
+        if source is not None:
+            self.panel.reload(source)
+        self.server_combo.currentIndexChanged.connect(lambda _index: self._show())
+        self.panel.busy_changed.connect(self._busy_changed)
+        self._supervisor = getattr(host, 'builtin', None)
+        if self._supervisor is not None:
+            self._supervisor.status_changed.connect(self._builtin_changed)
+
+    def _has_orphans(self):
+        return any(self._host.server_for_playlist(source) is None for source in self._host.playlist_sources())
+
+    def _fill(self, server, orphans=False):
+        """Offer the servers, and those of removed ones that still have sources."""
+        self.servers = list(self._host.import_targets())
+        index = find_server(self.servers, server)
+        if self._has_orphans():
+            self.servers.append(None)
+            if orphans or len(self.servers) == 1:
+                index = len(self.servers) - 1
+        self.server_combo.blockSignals(True)
+        self.server_combo.clear()
+        for entry in self.servers:
+            self.server_combo.addItem(REMOVED_SERVERS if entry is None else entry.get('name') or 'Server')
+        self.server_combo.setCurrentIndex((index or 0) if self.servers else -1)
+        self.server_combo.blockSignals(False)
+        self.server_row.setVisible(len(self.servers) > 1)
+        self._show()
+
+    def server(self):
+        """The chosen server as it is now, or None for the removed ones and without any."""
+        index = self.server_combo.currentIndex()
+        chosen = self.servers[index] if 0 <= index < len(self.servers) else None
+        if chosen is not None and chosen.get('builtin'):
+            # It gets its address when it starts.
+            return next((target for target in self._host.import_targets() if target.get('builtin')), chosen)
+        return chosen
+
+    def _show(self):
+        server = self.server()
+        name = (server.get('name') or 'Server') if server is not None else REMOVED_SERVERS
+        title = f'Sources on {name}' if server is not None else 'Sources of Removed Servers' if self.servers else 'Sources'
+        self.setWindowTitle(title)
+        self.setAccessibleName(title)
+        if server is None:
+            self.panel.show_server(None, orphans=bool(self.servers),
+                                   message='' if self.servers else 'Add a server first, under File → Servers.')
+            return
+        supervisor = getattr(self._host, 'builtin', None)
+        if not server.get('builtin') or supervisor is None or supervisor.is_running():
+            self.panel.show_server(server)
+        elif supervisor.status in ('starting', 'installing'):
+            self.panel.show_server(server, message=f'{name} is starting…')
+        else:
+            self.panel.show_server(
+                server, message=f'The sources appear here once {name} is running.',
+                action=('&Start Server', 'Start the server that runs on this computer', self._start))
+
+    def _start(self):
+        server = self.server()
+        if server is None:
+            return
+
+        def failed(message):
+            if not self._closed and self.server() is not None and self.server().get('builtin'):
+                self.panel.show_server(self.server(), message=message, action=(
+                    '&Try Again', 'Start the server that runs on this computer', self._start))
+
+        self.panel.show_server(server, message=f"{server.get('name') or 'The server'} is starting…")
+        self._host.ensure_server_ready(server, lambda _server: None if self._closed else self._show(), failed)
+
+    def _builtin_changed(self, _status):
+        server = self.server()
+        if server is not None and server.get('builtin') and self._supervisor.status != 'failed':
+            # Later: the main window takes the new address on the same signal.
+            QTimer.singleShot(0, lambda: None if self._closed else self._show())
+
+    def _busy_changed(self):
+        busy = self.panel.is_running()
+        self.server_combo.setEnabled(not busy)
+        if not busy and None in self.servers and not self._has_orphans():
+            self._fill(self.server())
+
+    def reject(self):
+        if self.panel.can_close():
+            super().reject()
+
+    def done(self, result):
+        self._closed = True
+        self.panel.close_down()
+        if self._supervisor is not None:
+            try:
+                self._supervisor.status_changed.disconnect(self._builtin_changed)
+            except TypeError:
+                pass
+        super().done(result)
 
 
 class _SourceWindow(QDialog):

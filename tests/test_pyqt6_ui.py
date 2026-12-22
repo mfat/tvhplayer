@@ -6669,7 +6669,7 @@ def test_server_languages_are_edited_for_every_server(monkeypatch, tmp_path):
         dialog.server_list.setCurrentRow(0)
         # Saved at once.
         dialog.show_page(dialog.LANGUAGES)
-        assert not dialog.languages_page.isHidden() and dialog.connection_page.isHidden() and dialog.sources.isHidden()
+        assert not dialog.languages_page.isHidden() and dialog.connection_page.isHidden()
         assert dialog.audio_language_combo.currentText() == 'As in Settings'
         assert dialog.subtitle_language_combo.currentText() == 'Automatic' and not saved
         dialog.audio_language_combo.setCurrentText('German')
@@ -6768,7 +6768,7 @@ def test_the_status_bar_says_how_far_a_channel_check_is(monkeypatch, tmp_path):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     server = {'name': 'tv', 'url': 'http://tv'}
     opened = []
-    monkeypatch.setattr(window, 'manage_servers', lambda *_a: opened.append(True))
+    monkeypatch.setattr(window, 'manage_sources', lambda *_a: opened.append(True))
 
     def job(name, action, running=True):
         made = ui.PlaylistJob(window, PlaylistSource(name, f'http://example.com/{name}', 'http://tv'), server, action=action)
@@ -7119,12 +7119,13 @@ def test_the_file_menu_has_the_servers_sources_settings_and_quit(monkeypatch, tm
         assert names == ['&Add Source…', '&Manage Sources…', '&Servers…', '', 'S&ettings…', '', '&Quit TVHplayer']
         assert window.add_source_action.shortcut().toString() == 'Ctrl+I'
         opened = []
-        monkeypatch.setattr(window, 'manage_servers', lambda page=None: opened.append(page))
+        monkeypatch.setattr(window, 'manage_servers', lambda: opened.append('servers'))
+        monkeypatch.setattr(window, 'manage_sources', lambda: opened.append('sources'))
         monkeypatch.setattr(window, 'show_add_source', lambda *args: opened.append('add'))
         window.servers_action.trigger()
         window.add_source_action.trigger()
         window.sources_action.trigger()
-        assert opened == ['connection', 'add', 'sources']
+        assert opened == ['servers', 'add', 'sources']
     finally:
         window.close()
         app.processEvents()
@@ -7133,23 +7134,25 @@ def test_the_file_menu_has_the_servers_sources_settings_and_quit(monkeypatch, tm
 def test_the_subscription_warning_opens_its_source(monkeypatch, tmp_path):
     import time
 
+    from tvhplayer import sources_panel
+
     from tvhplayer.core.playlist_sync import PlaylistSource, server_key
 
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     server = {'name': 'tv', 'url': 'http://tv:9981', 'protocol': 'http'}
     shown = []
 
-    class Dialog(ui.ServerDialog):
+    class Dialog(ui.SourcesDialog):
         def showEvent(self, event):
             pass
 
         def exec(self):
-            shown.append((self.name_input.text(), self.sources.selected().name))
+            shown.append((self.server_combo.currentText(), self.panel.selected().name))
             self.reject()
 
     try:
-        monkeypatch.setattr(ui, 'ServerDialog', Dialog)
-        monkeypatch.setattr(ui.SourcesPanel, 'read_server', lambda _panel: None)
+        monkeypatch.setattr(ui, 'SourcesDialog', Dialog)
+        monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
         window.servers = [{'name': 'first', 'url': 'http://first:9981'}, server]
         for name in ('Fine', 'Ending'):
             source = PlaylistSource(name, f'http://example.com/{name}', server_key(server))
@@ -7196,7 +7199,6 @@ def test_the_playback_menu_leads_to_the_servers_languages(monkeypatch, tmp_path)
 
     try:
         monkeypatch.setattr(ui, 'ServerDialog', Dialog)
-        monkeypatch.setattr(ui.SourcesPanel, 'read_server', lambda _panel: None)
         first, second = ({'name': name, 'url': f'http://{name}:9981'} for name in ('one', 'R&D'))
         window.servers = [first, second]
         window.current_server = lambda: second
@@ -7212,7 +7214,6 @@ def test_the_playback_menu_leads_to_the_servers_languages(monkeypatch, tmp_path)
 
 
 def _servers_window(ui, window, monkeypatch, *servers):
-    monkeypatch.setattr(ui.SourcesPanel, 'read_server', lambda _panel: None)
     tests = []
     monkeypatch.setattr(ui.ConnectionTest, 'start', lambda test: tests.append(test))
     dialog = ui.ServerDialog(window)
@@ -7221,62 +7222,38 @@ def _servers_window(ui, window, monkeypatch, *servers):
     return dialog, tests
 
 
-def test_connection_sources_and_languages_are_pages(monkeypatch, tmp_path):
+def test_connection_and_languages_are_pages(monkeypatch, tmp_path):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     first, second = ({'name': name, 'url': f'http://{name}:9981', 'protocol': 'http'} for name in ('one', 'two'))
     try:
         dialog, tests = _servers_window(ui, window, monkeypatch, first, second)
 
         def page():
-            pages = {'connection': dialog.connection_page, 'sources': dialog.sources, 'languages': dialog.languages_page}
+            pages = {'connection': dialog.connection_page, 'languages': dialog.languages_page}
             assert [key for key, widget in pages.items() if widget.isVisible()] == [dialog.switch.current()]
             return dialog.switch.current()
 
-        assert page() == 'sources'
-        dialog.switch.buttons['connection'].click()
-        assert page() == 'connection' and window.config['servers_page'] == 'connection'
-        # The languages are looked at now and then: the window does not open on them.
-        dialog.switch.buttons['languages'].click()
-        assert page() == 'languages' and window.config['servers_page'] == 'connection'
-        dialog.switch.buttons['connection'].click()
-        dialog.server_list.setCurrentRow(1)
-        assert page() == 'connection'
-        dialog.switch.buttons['sources'].click()
+        assert page() == 'connection' and list(dialog.switch.buttons) == ['connection', 'languages']
         # A changed field stays a draft while the other page is looked at.
-        dialog.switch.buttons['connection'].click()
         dialog.name_input.setText('Changed')
-        dialog.switch.buttons['sources'].click()
+        dialog.switch.buttons['languages'].click()
+        assert page() == 'languages'
         dialog.switch.buttons['connection'].click()
         assert dialog.name_input.text() == 'Changed'
         dialog.cancel_edit()
-        dialog.switch.buttons['sources'].click()
-
-        # One that cannot be reached opens on its connection, unless the user is on the other page already.
+        dialog.switch.buttons['languages'].click()
         by_name = {test._server['name']: test for test in tests}
+        by_name['two'].done.emit(by_name['two']._token, True, 5, '')
         by_name['one'].done.emit(by_name['one']._token, False, 5, 'Nothing answers.')
-        by_name['two'].done.emit(by_name['two']._token, False, 5, 'Nothing answers.')
-        assert page() == 'sources' and 'once it is connected' in dialog.sources.note_text.text()
+        assert page() == 'languages'
+        # The page stays from one server to the next, unless that one needs its connection put right.
+        dialog.server_list.setCurrentRow(1)
+        assert page() == 'languages'
         dialog.server_list.setCurrentRow(0)
         assert page() == 'connection' and dialog.problem_label.text() == 'Nothing answers.'
         dialog.add_server()
         assert page() == 'connection'
         dialog.cancel_edit()
-        dialog.reject()
-        # That page was the app's choice, not the user's: the last one used is remembered.
-        assert window.config['servers_page'] == 'sources'
-    finally:
-        window.close()
-        app.processEvents()
-
-
-def test_the_servers_window_opens_on_the_page_used_last(monkeypatch, tmp_path):
-    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
-    try:
-        window.config['servers_page'] = 'connection'
-        window.config_store.save()
-        assert ui.ConfigStore().data['servers_page'] == 'connection'
-        dialog, _tests = _servers_window(ui, window, monkeypatch, {'name': 'one', 'url': 'http://one:9981'})
-        assert dialog.connection_page.isVisible() and not dialog.sources.isVisible()
         dialog.reject()
     finally:
         window.close()
@@ -7374,12 +7351,13 @@ def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
     monkeypatch.setattr(sources_panel._SourceWindow, 'call', lambda *_args: None)
     monkeypatch.setattr(ui.AddSourceDialog, 'call', lambda *_args: None)
     monkeypatch.setattr(guide_dialogs._Loader, 'start', lambda *_args: None)
+    monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
     try:
         window.servers = [server]
         window.store_playlist_source(source.to_dict())
         servers, _tests = _servers_window(ui, window, monkeypatch, server)
         opened = [
-            window, servers, ui.AddSourceDialog(window, None, server=server), sources_panel.TunersDialog(window, server, aerial),
+            window, servers, ui.SourcesDialog(window, server=server), ui.AddSourceDialog(window, None, server=server), sources_panel.TunersDialog(window, server, aerial),
             sources_panel.ScanDialog(server, aerial), sources_panel.StreamsDialog(server, other),
             sources_panel.StreamDialog(), sources_panel.EditOtherDialog(server, other),
             sources_panel.DetailsDialog(server, aerial),
@@ -7405,30 +7383,24 @@ def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
         app.processEvents()
 
 
-def test_manage_sources_opens_on_the_sources_whichever_page_was_last(monkeypatch, tmp_path):
+def test_manage_sources_opens_at_the_server_in_use(monkeypatch, tmp_path):
+    from tvhplayer import sources_panel
+
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     opened = []
 
-    class Dialog(ui.ServerDialog):
-        def _test_server(self, *_args, **_kwargs):
-            pass
-
+    class Dialog(ui.SourcesDialog):
         def exec(self):
-            opened.append(self.switch.current())
+            opened.append(self.windowTitle())
             self.reject()
 
     try:
-        monkeypatch.setattr(ui, 'ServerDialog', Dialog)
-        monkeypatch.setattr(ui.SourcesPanel, 'read_server', lambda _panel: None)
-        window.servers = [{'name': 'tv', 'url': 'http://tv:9981'}]
-        window.config['servers_page'] = 'connection'
+        monkeypatch.setattr(ui, 'SourcesDialog', Dialog)
+        monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
+        window.servers = [{'name': name, 'url': f'http://{name}:9981'} for name in ('one', 'two')]
+        window.current_server = lambda: window.servers[1]
         window.sources_action.trigger()
-        window.config['servers_page'] = 'sources'
-        window.servers_action.trigger()
-        # The button by the channel list goes back to where the user was.
-        window.manage_servers_btn.click()
-        assert opened == ['sources', 'connection', 'sources']
-        assert window.config['servers_page'] == 'sources'
+        assert opened == ['Sources on two']
     finally:
         window.close()
         app.processEvents()

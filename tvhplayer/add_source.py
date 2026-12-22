@@ -43,7 +43,7 @@ from PyQt6.QtWidgets import (
 
 try:
     from .a11y import announce_label, buddy_label, describe, explain, set_item_access
-    from .core.errors import PlaylistError, TvhAuthError
+    from .core.errors import PlaylistError, TvhAuthError, TvhConnectionError
     from .core.hdhomerun import (
         firewall_allow_command,
         firewall_blocked_devices,
@@ -99,7 +99,7 @@ try:
     from .ui_theme import color as theme_color, is_active as theme_is_active, is_organic
 except ImportError:
     from a11y import announce_label, buddy_label, describe, explain, set_item_access
-    from core.errors import PlaylistError, TvhAuthError
+    from core.errors import PlaylistError, TvhAuthError, TvhConnectionError
     from core.hdhomerun import (
         firewall_allow_command,
         firewall_blocked_devices,
@@ -355,6 +355,9 @@ class ServerCall(QObject):
                 result = self._fn(admin)
         except TvhAuthError:
             error = "This server's login is not allowed to change its settings."
+        except TvhConnectionError as exc:
+            print(f'Debug: {exc}')
+            error = 'The server cannot be reached.'
         except Exception as exc:
             error = str(exc) or type(exc).__name__
         try:
