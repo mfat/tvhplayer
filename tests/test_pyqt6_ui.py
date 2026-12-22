@@ -633,6 +633,7 @@ def test_video_context_menu_and_double_click(monkeypatch, tmp_path):
             'Stream Pro&file',
             '&Audio Track',
             '&Subtitles',
+            'Lan&guages for Remote…',
             '&Deinterlace',
         ]
         enabled = {
@@ -4363,7 +4364,7 @@ def test_playback_menu_lists_tracks_and_deinterlace(monkeypatch, tmp_path):
         assert fake_player.deinterlace() == 'off'
         # Filled again when it opens, so the list follows the stream.
         window._fill_playback_menu(menu)
-        assert len(menu.actions()) == len(window.playback_actions) + 5
+        assert len(menu.actions()) == len(window.playback_actions) + 6
         assert menu.actions()[0] is window.playback_actions[0]
     finally:
         window.close()
@@ -6661,23 +6662,31 @@ def test_server_languages_are_edited_for_every_server(monkeypatch, tmp_path):
             {'name': 'Built-in Server', 'builtin': True, 'url': '', 'subtitle_language': ''},
             {'name': 'tv', 'url': 'http://tv:9981', 'protocol': 'http', 'audio_language': 'fr'},
         ])
+        saved = []
+        dialog.applied.connect(saved.append)
         dialog.server_list.setCurrentRow(0)
-        dialog.edit_server()
+        # In sight without Edit, and saved at once.
+        assert dialog.editor.isHidden() and not dialog.language_row.isHidden()
         assert dialog.audio_language_combo.currentText() == 'As in Settings'
-        assert dialog.subtitle_language_combo.currentText() == 'Automatic'
-        assert not dialog.save_btn.isEnabled()
+        assert dialog.subtitle_language_combo.currentText() == 'Automatic' and not saved
         dialog.audio_language_combo.setCurrentText('German')
-        assert dialog.save_btn.isEnabled()
-        dialog.save_btn.click()
-        assert dialog.servers[0]['audio_language'] == 'de'
+        assert dialog.servers[0]['audio_language'] == 'de' and saved[-1][0]['audio_language'] == 'de'
         dialog.server_list.setCurrentRow(1)
+        assert dialog.audio_language_combo.currentText() == 'French' and len(saved) == 1
+        # Also while the other fields are edited, which stay a draft.
         dialog.edit_server()
-        assert dialog.audio_language_combo.currentText() == 'French'
+        dialog.name_input.setText('Changed')
         dialog.subtitle_language_combo.setCurrentText('Off')
+        assert saved[-1][1]['subtitle_language'] == 'off' and saved[-1][1]['name'] == 'tv'
         dialog.audio_language_combo.setCurrentText('As in Settings')
-        dialog.save_btn.click()
+        dialog.cancel_btn.click()
         assert dialog.servers[1]['subtitle_language'] == 'off' and dialog.servers[1]['audio_language'] is None
-        assert dialog.servers[0]['audio_language'] == 'de'
+        assert dialog.servers[1]['name'] == 'tv' and dialog.servers[0]['audio_language'] == 'de'
+        # A new server has them once it is saved.
+        dialog.add_server()
+        assert dialog.language_row.isHidden() and len(saved) == 3
+        dialog.cancel_btn.click()
+        assert not dialog.language_row.isHidden()
         dialog.reject()
     finally:
         window.close()
@@ -7160,6 +7169,38 @@ def test_tuners_seen_are_remembered_by_server(monkeypatch, tmp_path):
         assert window.known_tuner_devices({'url': 'http://other:9981'}) == []
         window.config_store.save()
         assert ui.ConfigStore().data['tuners_seen'] == {'http://tv:9981': ['a', 'b']}
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_playback_menu_leads_to_the_servers_languages(monkeypatch, tmp_path):
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    shown = []
+
+    class Dialog(ui.ServerDialog):
+        def _test_server(self, *_args, **_kwargs):
+            pass
+
+        def exec(self):
+            self.show()
+            for _ in range(4):
+                app.processEvents()
+            shown.append((self.title_label.text(), self.focusWidget() is self.audio_language_combo))
+            self.reject()
+
+    try:
+        monkeypatch.setattr(ui, 'ServerDialog', Dialog)
+        monkeypatch.setattr(ui.SourcesPanel, 'read_server', lambda _panel: None)
+        first, second = ({'name': name, 'url': f'http://{name}:9981'} for name in ('one', 'R&D'))
+        window.servers = [first, second]
+        window.current_server = lambda: second
+        menu = ui.QMenu()
+        window._fill_playback_menu(menu)
+        item = next(action for action in menu.actions() if 'guages' in action.text())
+        assert item.text() == 'Lan&guages for R&&D…'
+        item.trigger()
+        assert shown == [('R&D', True)]
     finally:
         window.close()
         app.processEvents()

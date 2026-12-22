@@ -68,7 +68,7 @@ To start the channel you watched last whenever TVHplayer starts, turn on **Setti
 
 The **Playback** menu, also at the bottom of the right-click menu on the picture, lists the playing channel's sound tracks (for example another language or audio description) and its subtitles, DVB and teletext subtitles included.
 
-To always start with your language, choose it under **Settings → Playback → Languages**. A server can have its own in the **Servers** window, under **Edit Connection**. A track you pick from the menu holds until you change the channel.
+To always start with your language, choose it under **Settings → Playback → Languages**. A server can have its own: choose **Languages for** the server in the **Playback** menu, or select it under **File → Servers**. It applies from the next channel you start. A track you pick from the menu holds until you change the channel.
 
 Under **Playback → Subtitles**, **Position** moves subtitles up, **Timing** shows them earlier or later for this channel, and **Text Size** changes text subtitles; DVB subtitles are pictures and keep their size.
 

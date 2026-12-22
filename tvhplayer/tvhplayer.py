@@ -2524,16 +2524,10 @@ class ServerDialog(QDialog):
         self.problem_label.setWordWrap(True)
         detail.addWidget(self.problem_label)
 
-        self.editor = QWidget()
-        editor = QVBoxLayout(self.editor)
-        editor.setContentsMargins(0, 0, 0, 0)
-        editor.setSpacing(12)
-        editor.addWidget(self._fields())
-        self.autostart = QCheckBox("Start &with TVHplayer")
-        describe(self.autostart, "Start with TVHplayer", "Start the built-in server when TVHplayer opens")
-        self.autostart.toggled.connect(lambda _on: self._edited_something())
-        self._form.addRow("", self.autostart)
-        languages = QHBoxLayout()
+        # Always in sight, and taken at once: under Edit nobody found them.
+        self.language_row = QWidget()
+        languages = QHBoxLayout(self.language_row)
+        languages.setContentsMargins(0, 0, 0, 0)
         self.audio_language_combo = QComboBox()
         self.subtitle_language_combo = QComboBox()
         for combo, key, label, extra in (
@@ -2546,13 +2540,22 @@ class ServerDialog(QDialog):
                 combo.addItem(name, code)
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(10)
-            if key == 'audio_language':
-                self._form.addRow(buddy_label(label, combo), languages)
-            else:
-                languages.addWidget(buddy_label(label, combo))
+            describe(combo, description="For this server's channels, from the next one you start.")
+            languages.addWidget(buddy_label(label, combo))
             languages.addWidget(combo, 1)
             combo.currentIndexChanged.connect(
-                lambda _index, combo=combo, key=key: self._edit_language(key, combo.currentData()))
+                lambda _index, combo=combo, key=key: self._set_language(key, combo.currentData()))
+        detail.addWidget(self.language_row)
+
+        self.editor = QWidget()
+        editor = QVBoxLayout(self.editor)
+        editor.setContentsMargins(0, 0, 0, 0)
+        editor.setSpacing(12)
+        editor.addWidget(self._fields())
+        self.autostart = QCheckBox("Start &with TVHplayer")
+        describe(self.autostart, "Start with TVHplayer", "Start the built-in server when TVHplayer opens")
+        self.autostart.toggled.connect(lambda _on: self._edited_something())
+        self._form.addRow("", self.autostart)
         line = QFrame()
         line.setObjectName('rowSeparator')
         line.setFrameShape(QFrame.Shape.HLine)
@@ -2838,6 +2841,7 @@ class ServerDialog(QDialog):
             announce_label(self.status_label, text)
         self.address_label.setText(self._address_words(server))
         self.address_label.setVisible(not editing and not builtin)
+        self._show_languages(server)
         self.run_btn.setVisible(builtin)
         self.quick_test_btn.setVisible(not builtin and not editing)
         self.edit_btn.setVisible(not editing)
@@ -2969,9 +2973,6 @@ class ServerDialog(QDialog):
                 self.htsp_port_input.setValue(9982)
             self.username_input.setText(server.get('username') or '')
             self.password_input.setText(server.get('password') or '')
-            for combo, key in ((self.audio_language_combo, 'audio_language'),
-                               (self.subtitle_language_combo, 'subtitle_language')):
-                combo.setCurrentIndex(max(combo.findData(server.get(key)), 0) if server.get(key) is not None else 0)
             self.autostart.setChecked(self._saved_autostart())
         finally:
             self._loading = False
@@ -3013,11 +3014,28 @@ class ServerDialog(QDialog):
             self.test_results.pop(id(self.draft), None)
         self._refresh_selected()
 
-    def _edit_language(self, key, value):
-        if self._loading or self.draft is None:
+    def _show_languages(self, server):
+        # A server that is not in the list yet has nowhere to keep them.
+        self.language_row.setVisible(not self._new)
+        for combo, key in ((self.audio_language_combo, 'audio_language'),
+                           (self.subtitle_language_combo, 'subtitle_language')):
+            combo.blockSignals(True)
+            combo.setCurrentIndex(max(combo.findData(server.get(key)), 0) if server.get(key) is not None else 0)
+            combo.blockSignals(False)
+
+    def _set_language(self, key, value):
+        """Taken at once, also while the server's other fields are being edited."""
+        server = self._selected_server()
+        if server is None:
             return
-        self.draft[key] = value
-        self._refresh_selected()
+        server[key] = value
+        if self.draft is not None:
+            self.draft[key] = value
+        self._emit()
+
+    def show_languages(self):
+        """Go to the languages of the selected server."""
+        self.audio_language_combo.setFocus()
 
     def _normalize_address(self):
         if self.draft is None or self.draft.get('builtin'):
@@ -8229,6 +8247,12 @@ class TVHeadendClient(QMainWindow):
         if player is not None:
             self._add_subtitle_adjustments(subtitles, player, bool(tracks), generation)
 
+        server = self.current_server()
+        if server is not None:
+            name = (server.get('name') or UNTITLED_SERVER).replace('&', '&&')
+            languages = menu.addAction(f"Lan&guages for {name}…")
+            languages.triggered.connect(lambda: self.manage_servers(server, languages=True))
+
         deinterlace = menu.addMenu("&Deinterlace")
         group = QActionGroup(deinterlace)
         mode = self.config['deinterlace']
@@ -8363,8 +8387,8 @@ class TVHeadendClient(QMainWindow):
         # and can interrupt the OpenGL video surface.
         menu.popup(self.video_frame.mapToGlobal(position))
 
-    def manage_servers(self, server=None, source=None):
-        """Open Servers, at ``server`` and its ``source`` when given."""
+    def manage_servers(self, server=None, source=None, languages=False):
+        """Open Servers, at ``server`` and its ``source``, or its ``languages``, when given."""
         dialog = ServerDialog(self)
         dialog.load_servers(self.servers)
         dialog.applied.connect(self._apply_servers)
@@ -8373,6 +8397,9 @@ class TVHeadendClient(QMainWindow):
             dialog.select_server(server)
         if source is not None and dialog.sources is not None:
             dialog.sources.reload(source)
+        if languages:
+            # Once the window is up: opening it gives the focus to its first field.
+            QTimer.singleShot(0, dialog.show_languages)
         dialog.exec()
         dialog.deleteLater()
 
