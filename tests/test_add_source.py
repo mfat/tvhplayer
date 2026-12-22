@@ -167,7 +167,7 @@ class Tvh:
         self.scanned.append(uuid)
 
     def list_networks(self):
-        return [{'uuid': uuid, 'networkname': node['networkname'],
+        return [{'uuid': uuid, 'enabled': node.get('enabled', True), 'networkname': node['networkname'],
                  'num_chn': len({channel for service in self.services for channel in service.get('channel') or []
                                  if any(mux['uuid'] == service['multiplex_uuid'] and mux['network_uuid'] == uuid
                                         for mux in self.muxes)}),
@@ -765,16 +765,31 @@ def test_streams_the_server_has_by_itself_become_channels(tvh, monkeypatch):
 def test_a_source_the_server_has_by_itself_is_edited_and_removed(tvh, monkeypatch):
     panel = _by_hand(tvh, 'http://old.example/a.m3u')
     source = panel.selected()
+    tvh.nodes['web'].update(max_streams=0, max_timeout=15, enabled=True, refetch_period=45)
     dialog = sources_panel.EditOtherDialog(SERVER, source)
+    assert not dialog.fields.isEnabled() and not dialog.save_btn.isEnabled()
+    _until(lambda: dialog.fields.isEnabled())
+    assert dialog.streams_spin.text() == 'No limit' and dialog.wait_spin.value() == 15
+    # A time set on the server that is not among the choices is kept.
+    assert dialog.reread_combo.currentText() == 'Every 45 minutes' and dialog.enabled_check.isChecked()
     assert (dialog.name_input.text(), dialog.address_input.text()) == ('German', 'http://old.example/a.m3u')
     dialog.address_input.clear()
     dialog.save_btn.click()
     assert dialog.status.text() == 'Enter the web address.'
     dialog.name_input.setText(' Radio ')
     dialog.address_input.setText('http://new.example/a.m3u')
+    dialog.streams_spin.setValue(2)
+    dialog.reread_combo.setCurrentText('Every day')
+    dialog.enabled_check.setChecked(False)
+    # Changed on the server meanwhile, and not here.
+    tvh.nodes['web']['max_timeout'] = 40
     dialog.save_btn.click()
     _until(lambda: dialog.result() == dialog.DialogCode.Accepted)
     assert tvh.nodes['web']['networkname'] == 'Radio' and tvh.nodes['web']['url'] == 'http://new.example/a.m3u'
+    assert [tvh.nodes['web'][key] for key in ('max_streams', 'max_timeout', 'enabled', 'refetch_period')] == [
+        2, 40, False, 1440]
+    panel._changed()
+    _until(lambda: 'Turned off' in panel.source_list.item(0).data(sources_panel.STATUS_ROLE))
 
     monkeypatch.setattr(sources_panel.SourcesPanel, '_ask', lambda *_args: True)
     panel.remove_btn.click()
@@ -902,7 +917,7 @@ def test_only_channels_that_lost_their_stream_go_after_a_new_address(tvh):
     _by_hand(tvh, 'http://old.example/a.m3u').close_down()
     tvh.channel('second', 'web-s1')
     tvh.channels.append({'uuid': 'mine', 'services': []})
-    before = change_source(tvh, 'web', 'German', 'http://new.example/a.m3u')
+    before = change_source(tvh, 'web', {'networkname': 'German', 'url': 'http://new.example/a.m3u'})
     assert sorted(before) == ['ch-first', 'ch-second']
     # Nothing has left yet, or the new address does not work.
     assert drop_empty_channels(tvh, before, wait=0) == 0 and len(tvh.channels) == 3
@@ -911,7 +926,33 @@ def test_only_channels_that_lost_their_stream_go_after_a_new_address(tvh):
     # An empty channel of something else is not touched.
     assert [channel['uuid'] for channel in tvh.channels] == ['ch-second', 'mine']
     # A new name alone moves nothing.
-    assert change_source(tvh, 'web', 'Radio') == []
+    assert change_source(tvh, 'web', {'networkname': 'Radio'}) == []
+
+
+def test_a_source_without_a_playlist_has_its_settings_too(tvh, monkeypatch):
+    _own_streams(tvh, monkeypatch)
+    [source] = read_sources(tvh).others
+    dialog = sources_panel.EditOtherDialog(SERVER, source)
+    _until(lambda: dialog.fields.isEnabled())
+    dialog.save_btn.click()
+    # Nothing was changed.
+    assert dialog.result() == dialog.DialogCode.Rejected and not dialog.message
+    dialog = sources_panel.EditOtherDialog(SERVER, source)
+    _until(lambda: dialog.fields.isEnabled())
+    dialog.streams_spin.setValue(4)
+    dialog.save_btn.click()
+    _until(lambda: dialog.result() == dialog.DialogCode.Accepted)
+    assert tvh.nodes['irib']['max_streams'] == 4 and 'url' not in tvh.nodes['irib']
+
+
+def test_settings_that_cannot_be_read_are_not_saved_over(tvh, monkeypatch):
+    _own_streams(tvh, monkeypatch)
+    [source] = read_sources(tvh).others
+    del tvh.nodes['irib']
+    dialog = sources_panel.EditOtherDialog(SERVER, source)
+    _until(lambda: dialog.status.text().startswith('Could not read'))
+    assert not dialog.save_btn.isEnabled() and not dialog.fields.isEnabled()
+    dialog.reject()
 
 
 def test_a_source_that_is_not_iptv_is_only_shown(tvh):

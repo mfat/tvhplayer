@@ -492,6 +492,7 @@ class OtherSource:
     iptv: bool = True
     # The playlist the server reads by itself, or '' when it reads none.
     address: str = ''
+    enabled: bool = True
 
 
 @dataclass
@@ -517,16 +518,21 @@ def unused_streams(admin, network: str) -> List[Stream]:
     return sorted(found, key=lambda stream: stream.name.casefold())
 
 
-def change_source(admin, network: str, name: str, address: str = '') -> List[str]:
-    """Rename a source, and with ``address`` have the server read its playlist from there.
+def source_settings(admin, network: str) -> dict:
+    """The settings of a source as the server has them, by the server's names."""
+    settings = admin.mux_state(network)
+    if not settings:
+        raise TvhError('The source is no longer on the server')
+    return settings
+
+
+def change_source(admin, network: str, changes: dict) -> List[str]:
+    """Save these settings of a source. With a new ``url`` the server reads its playlist from there.
 
     Returns the channels it had before a new address, for ``drop_empty_channels``.
     """
-    before = _channels_of(admin, network) if address else []
-    changes = {'uuid': network, 'networkname': name}
-    if address:
-        changes['url'] = address
-    admin.save([changes])
+    before = _channels_of(admin, network) if changes.get('url') else []
+    admin.save([dict(changes, uuid=network)])
     return before
 
 
@@ -605,7 +611,8 @@ def read_sources(admin, playlist_networks: Iterable[str] = (), known: Iterable[s
         if kind is None:
             address = admin.mux_state(uuid).get('url') if classes.get(uuid) == 'iptv_auto_network' else ''
             found.others.append(OtherSource(
-                uuid, name, channels, int(row.get('num_svc') or 0), 'max_streams' in row, address or ''))
+                uuid, name, channels, int(row.get('num_svc') or 0), 'max_streams' in row, address or '',
+                bool(row.get('enabled', True))))
             continue
         signal = SIGNAL_OF[kind]
         used = [box for box in boxes if any(uuid in receives[tuner.uuid] for tuner in box.tuners)]

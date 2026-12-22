@@ -10,6 +10,8 @@ from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
+    QComboBox,
     QDialog,
     QHBoxLayout,
     QHeaderView,
@@ -20,6 +22,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSpinBox,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -42,7 +45,7 @@ try:
     from .core.tuner_setup import discover_satip, follow_new_channels, map_services, scan_regions
     from .core.tuner_sources import (
         KIND_OF_CLASS, SATELLITE, OtherSource, Prepared, ServerSources, TunerSource, change_source, copy_tuners, devices,
-        drop_empty_channels, places, read_sources, remove_networks, scan_results, set_devices, tuner_networks, unused_streams,
+        drop_empty_channels, places, read_sources, remove_networks, scan_results, set_devices, source_settings, tuner_networks, unused_streams,
     )
     from .core.tuners import read_tuners
     from .core.xmltv import is_local_server
@@ -66,7 +69,7 @@ except ImportError:
     from core.tuner_setup import discover_satip, follow_new_channels, map_services, scan_regions
     from core.tuner_sources import (
         KIND_OF_CLASS, SATELLITE, OtherSource, Prepared, ServerSources, TunerSource, change_source, copy_tuners, devices,
-        drop_empty_channels, places, read_sources, remove_networks, scan_results, set_devices, tuner_networks, unused_streams,
+        drop_empty_channels, places, read_sources, remove_networks, scan_results, set_devices, source_settings, tuner_networks, unused_streams,
     )
     from core.tuners import read_tuners
     from core.xmltv import is_local_server
@@ -433,6 +436,8 @@ class SourcesPanel(QWidget):
                 OK_COLOR if source.channels and source.tuners else IDLE_COLOR
             return color, source.words()
         if isinstance(source, OtherSource):
+            if not source.enabled:
+                return IDLE_COLOR, f'{channel_count(source.channels)}. Turned off'
             return (OK_COLOR, channel_count(source.channels)) if source.channels else (IDLE_COLOR, 'No channels yet')
         job = self._job
         if job is None or not job.is_running() or not same_source(job.source, source):
@@ -905,25 +910,54 @@ class _SourceWindow(QDialog):
         super().done(result)
 
 
+REREAD_CHOICES = ((60, 'Every hour'), (360, 'Every 6 hours'), (720, 'Every 12 hours'), (1440, 'Every day'),
+                  (10080, 'Every week'))
+
+
 class EditOtherDialog(_SourceWindow):
-    """The name of an IPTV source the server has by itself, and the address of its playlist if it reads one."""
+    """The settings of an IPTV source the server has by itself."""
 
     def __init__(self, server, source, parent=None):
         super().__init__(server, source, f'Edit {source.name}', parent)
         self.setMinimumSize(460, 0)
-        self.resize(520, 0)
+        self.resize(540, 0)
         self.message = ''
         # Those it had, when its playlist is another one now.
         self.channels = []
+        self._before = None
+        self.fields = QWidget()
+        form = QVBoxLayout(self.fields)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setSpacing(8)
         self.name_input = QLineEdit(source.name)
         self.address_input = QLineEdit(source.address)
         self.address_input.setCursorPosition(0)
-        self.layout_.addWidget(buddy_label('&Name:', self.name_input))
-        self.layout_.addWidget(self.name_input)
+        self.reread_combo = QComboBox()
+        self.streams_spin = QSpinBox()
+        self.streams_spin.setRange(0, 999)
+        self.streams_spin.setSpecialValueText('No limit')
+        self.wait_spin = QSpinBox()
+        self.wait_spin.setRange(0, 600)
+        self.wait_spin.setSpecialValueText('As the server is set')
+        self.wait_spin.setSuffix(' seconds')
+        self.enabled_check = QCheckBox('&Use this source')
+        form.addWidget(buddy_label('&Name:', self.name_input))
+        form.addWidget(self.name_input)
         if source.address:
-            self.layout_.addWidget(buddy_label('Web &address:', self.address_input))
-            self.layout_.addWidget(self.address_input)
-            self.layout_.addWidget(small('Channels that are not at a new address are removed.'))
+            form.addWidget(buddy_label('Web &address:', self.address_input))
+            form.addWidget(self.address_input)
+            form.addWidget(small('Channels that are not at a new address are removed.'))
+            form.addWidget(buddy_label('&Read the playlist again:', self.reread_combo))
+            form.addWidget(self.reread_combo)
+        form.addWidget(buddy_label('Streams at the same &time:', self.streams_spin))
+        form.addWidget(self.streams_spin)
+        form.addWidget(small('As many as your provider allows.'))
+        form.addWidget(buddy_label('&Wait for a stream to start:', self.wait_spin))
+        form.addWidget(self.wait_spin)
+        form.addSpacing(4)
+        form.addWidget(self.enabled_check)
+        form.addWidget(small('When off, its channels stay in the list but do not play.'))
+        self.layout_.addWidget(self.fields)
         self.status = QLabel('')
         self.status.setWordWrap(True)
         self.layout_.addWidget(self.status)
@@ -931,30 +965,72 @@ class EditOtherDialog(_SourceWindow):
         self.save_btn.clicked.connect(self._save)
         self.layout_.addStretch(1)
         self.layout_.addLayout(_footer(self, primary=self.save_btn)[0])
+        self._set_busy('Reading the settings…')
+        self.call(lambda admin: source_settings(admin, source.uuid), self._read)
+
+    def _set_busy(self, text):
+        self.fields.setEnabled(False)
+        self.save_btn.setEnabled(False)
+        announce_label(self.status, text)
+
+    def _read(self, settings, error):
+        if error:
+            announce_label(self.status, f'Could not read the settings: {error}')
+            return
+        self.streams_spin.setValue(int(settings.get('max_streams') or 0))
+        self.wait_spin.setValue(int(settings.get('max_timeout') or 0))
+        self.enabled_check.setChecked(bool(settings.get('enabled', True)))
+        self.reread_combo.clear()
+        minutes = int(settings.get('refetch_period') or 0)
+        choices = dict(REREAD_CHOICES)
+        if minutes not in choices:
+            choices[minutes] = 'Every minute' if minutes < 2 else f'Every {minutes:,} minutes'
+        for value in sorted(choices):
+            self.reread_combo.addItem(choices[value], value)
+        self.reread_combo.setCurrentIndex(self.reread_combo.findData(minutes))
+        self._before = self._values()
+        self.fields.setEnabled(True)
+        self.save_btn.setEnabled(True)
+        announce_label(self.status, '')
+        self.name_input.setFocus()
+
+    def _values(self):
+        """The fields by the server's names for them."""
+        values = {
+            'networkname': ' '.join(self.name_input.text().split()),
+            'max_streams': self.streams_spin.value(),
+            'max_timeout': self.wait_spin.value(),
+            'enabled': self.enabled_check.isChecked(),
+        }
+        if self._source.address:
+            values.update(url=self.address_input.text().strip(), refetch_period=self.reread_combo.currentData())
+        return values
 
     def _save(self):
-        name, address = ' '.join(self.name_input.text().split()), self.address_input.text().strip()
-        for field, text, problem in ((self.name_input, name, 'Give this source a name.'),
-                                     (self.address_input, address or not self._source.address, 'Enter the web address.')):
-            if not text:
+        values = self._values()
+        for field, key, problem in ((self.name_input, 'networkname', 'Give this source a name.'),
+                                    (self.address_input, 'url', 'Enter the web address.')):
+            if values.get(key) == '':
                 announce_label(self.status, problem)
                 field.setFocus()
                 return
-        moved = address if address != self._source.address else ''
-        if name == self._source.name and not moved:
+        # Only what was changed here: the rest may have been changed on the server meanwhile.
+        changes = {key: value for key, value in values.items() if value != self._before[key]}
+        if not changes:
             self.reject()
             return
-        self.save_btn.setEnabled(False)
-        announce_label(self.status, 'Saving…')
+        self._set_busy('Saving…')
         uuid = self._source.uuid
-        self.message = 'Saved. The server reads the new address by itself, which can take a while.' if moved else 'Saved.'
-        self.call(lambda admin: change_source(admin, uuid, name, moved), self._saved)
+        self.message = 'Saved.' if 'url' not in changes else \
+            'Saved. The server reads the new address by itself, which can take a while.'
+        self.call(lambda admin: change_source(admin, uuid, changes), self._saved)
 
     def _saved(self, channels, error):
         if not error:
             self.channels = channels or []
             self.accept()
             return
+        self.fields.setEnabled(True)
         self.save_btn.setEnabled(True)
         announce_label(self.status, f'Could not save: {error}')
 

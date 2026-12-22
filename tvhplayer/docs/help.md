@@ -42,7 +42,7 @@ The **Servers** window lists the sources of each server. Select an aerial, cable
 
 Adding an aerial, cable or satellite that the server already has scans it again for new channels, rather than adding it twice.
 
-IPTV sources that were not added with TVHplayer are listed too. For a playlist, **Add Channels…** makes channels of its streams that work. For streams entered by hand, **Channels…** changes a channel's name, number and stream address, and adds and removes channels. **Edit…** changes the source's name and the playlist's web address, and **Remove** removes the source with its channels. For anything else, use **Open Web Interface**.
+IPTV sources that were not added with TVHplayer are listed too. For a playlist, **Add Channels…** makes channels of its streams that work. For streams entered by hand, **Channels…** changes a channel's name, number and stream address, and adds and removes channels. **Edit…** changes the source's name, the playlist's web address and how often it is read again, how many streams may run at the same time, how long to wait for a stream to start, and whether the source is used at all, and **Remove** removes the source with its channels. For anything else, use **Open Web Interface**.
 
 ## Using TVHPlayer
 
