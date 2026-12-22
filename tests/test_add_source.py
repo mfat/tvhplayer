@@ -520,6 +520,33 @@ def test_the_tuners_are_those_of_the_chosen_server(monkeypatch, tvh):
     window.reject()
 
 
+def test_every_tuner_found_is_listed_on_the_first_step(tvh):
+    tvh.stick('usb', 'dvbt', 'dvbc', 'isdb_s')
+    tvh.add('hdhr', 'tvhdhomerun_client', 'HDHomeRun(1240C1F5) - 192.168.8.148')
+    for index in range(4):
+        tvh.add(f'h{index}', 'tvhdhomerun_frontend_dvbt', f'HDHomeRun DVB-T Tuner #{index} (192.168.8.148)', 'hdhr', networks=[])
+    window = add_source.AddSourceDialog(Host(SERVER, OTHER))
+    window.show()
+    page = window.source_page
+    _until(lambda: window.devices)
+    rows = page.found.findChildren(add_source.TunerRow)
+    assert [(row.name.text(), row.detail.text()) for row in rows] == [
+        ('usb dvbt', 'Aerial'), ('usb dvbc', 'Cable'),
+        ('usb isdb_s', 'TVHplayer cannot set up this kind yet'),
+        *[(f'HDHomeRun DVB-T Tuner #{index} (192.168.8.148)', 'Aerial') for index in range(4)]]
+    assert page.count_label.text() == '7 tuners found'
+    # Also while IPTV is chosen, and each with its whole name.
+    page.iptv_radio.click()
+    _until(lambda: all(row.isVisible() and row.name.height() >= row.name.heightForWidth(row.name.width()) for row in rows))
+    # Another server has its own.
+    tvh.children['root'].remove('hdhr')
+    page.server_combo.setCurrentIndex(1)
+    assert page.found.isHidden()
+    _until(lambda: len(window.devices) == 1)
+    assert page.count_label.text() == '3 tuners found'
+    window.reject()
+
+
 def test_a_late_answer_of_another_server_is_dropped(tvh, monkeypatch):
     release = threading.Event()
     slow = Tvh()
@@ -561,9 +588,7 @@ def test_a_firewall_that_hides_an_hdhomerun(tvh, monkeypatch):
     assert page.firewall_note.text() == (
         'Found an HDHomeRun at 192.168.8.148, but a firewall on this computer blocks it from the built-in '
         'server. To allow it, run this in a terminal, then choose Look Again:')
-    for _ in range(3):
-        QApplication.processEvents()
-    assert page.firewall_note.height() >= page.firewall_note.heightForWidth(page.firewall_note.width())
+    _until(lambda: page.firewall_note.height() >= page.firewall_note.heightForWidth(page.firewall_note.width()))
     page.copy_command_btn.click()
     assert QApplication.clipboard().text() == 'sudo ufw allow from 192.168.8.148 proto udp'
     blocked.clear()

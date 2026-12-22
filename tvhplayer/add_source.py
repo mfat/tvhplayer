@@ -76,6 +76,7 @@ try:
         CABLE,
         SATELLITE,
         SIGNAL_OF,
+        SIGNAL_WORDS,
         SIGNALS,
         Prepared,
         devices,
@@ -131,6 +132,7 @@ except ImportError:
         CABLE,
         SATELLITE,
         SIGNAL_OF,
+        SIGNAL_WORDS,
         SIGNALS,
         Prepared,
         devices,
@@ -639,6 +641,30 @@ class DeviceRow(QWidget):
         super().showEvent(event)
 
 
+class TunerRow(QWidget):
+    """One tuner the server found: its whole name, then what it receives and the device it is in."""
+
+    def __init__(self, tuner):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.name = QLabel(tuner.name)
+        self.name.setTextFormat(Qt.TextFormat.PlainText)
+        self.name.setWordWrap(True)
+        signal = SIGNAL_OF.get(tuner.kind)
+        words = [SIGNAL_WORDS[signal] if signal else 'TVHplayer cannot set up this kind yet']
+        hardware = (tuner.hardware or '').strip()
+        # Network tuners carry the address of their device in their own name.
+        address = hardware.rpartition(' - ')[2]
+        if hardware and not hardware.startswith('/') and hardware not in tuner.name and address not in tuner.name:
+            words.append(hardware)
+        self.detail = small(', '.join(words))
+        self.detail.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.name)
+        layout.addWidget(self.detail)
+
+
 def clear_layout(layout):
     while layout.count():
         widget = layout.takeAt(0).widget()
@@ -1040,6 +1066,12 @@ class SourcePage(_Page):
         row.addWidget(self.count_label, 1)
         row.addWidget(self.look_btn)
         rows.addLayout(row)
+        self.found = QWidget()
+        self._found = QVBoxLayout(self.found)
+        self._found.setContentsMargins(0, 0, 0, 0)
+        self._found.setSpacing(8)
+        self.found.hide()
+        rows.addWidget(self.found)
         self.status = QLabel('')
         self.status.setWordWrap(True)
         rows.addWidget(self.status)
@@ -1074,7 +1106,6 @@ class SourcePage(_Page):
         self._looking = False
         self._picked = False
         self.iptv_radio.setChecked(True)
-        self.tuner_box.hide()
         self.tuner_radio.toggled.connect(self._kind_changed)
         for radio in (self.tuner_radio, self.iptv_radio):
             radio.clicked.connect(self._pick)
@@ -1094,9 +1125,14 @@ class SourcePage(_Page):
     def _pick(self, *_args):
         self._picked = True
 
-    def _kind_changed(self, on):
-        self.tuner_box.setVisible(on)
+    def _kind_changed(self, _on):
         self.changed.emit()
+
+    def _show_found(self, tuners):
+        clear_layout(self._found)
+        for tuner in tuners:
+            self._found.addWidget(TunerRow(tuner))
+        self.found.setVisible(bool(tuners))
 
     def is_tuner(self):
         return self.tuner_radio.isChecked()
@@ -1121,6 +1157,7 @@ class SourcePage(_Page):
         self._blocked = []
         self.firewall.hide()
         self.count_label.setText('')
+        self._show_found([])
         self.look_btn.setEnabled(False)
         chosen = window.servers[index]
         run = self._run = object()
@@ -1170,6 +1207,7 @@ class SourcePage(_Page):
         self._looking = True
         self.look_btn.setEnabled(False)
         self.count_label.setText('')
+        self._show_found([])
         self._say('Looking for tuners, also on the network…')
         read = self._reader()
 
@@ -1187,8 +1225,9 @@ class SourcePage(_Page):
         self._looking = False
         self.look_btn.setEnabled(True)
         found = self.window_.devices = devices(tuners or [])
-        count = sum(len(device.tuners) for device in found)
-        self.count_label.setText(f"{_plural(count, 'tuner', 'tuners')} found" if found else '')
+        count = len(tuners or [])
+        self.count_label.setText(f"{_plural(count, 'tuner', 'tuners')} found" if count else '')
+        self._show_found(tuners or [])
         if error:
             self._blocked = []
             self._say(f'Could not look for tuners: {error}')
