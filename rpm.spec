@@ -11,7 +11,7 @@
 %global mpv_wheel_sha256 dcf77f612e3f5ce49bd89393f37d286de7ac290db6b0800f1fdcfe0aeb5ba9b8
 
 Name:           tvhplayer
-Version:        4.8.0
+Version:        4.8.1
 Release:        1%{?dist}
 Summary:        Tvheadend desktop client with a built-in server
 
@@ -119,6 +119,17 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.mfat.tvhpla
 %{_metainfodir}/io.github.mfat.tvhplayer.metainfo.xml
 
 %changelog
+* Tue Dec 22 2026 mFat <newmfat@gmail.com> - 4.8.1-1
+- Casting works on more TVs, starts faster and keeps the original picture size
+- Casting no longer stops what someone else is watching on the TV
+- New cast menu that shows TVs as they are found and when one is connecting
+- See how far a channel check has got, and when a playlist's subscription expires
+- Choose how often all playlists are updated in Settings
+- Editing a playlist saves right away
+- Clearer Playlists window and icons in Settings
+- Fixed cut-off fields in Server Management
+- Bug fixes and improvements
+
 * Tue Dec 22 2026 mFat <newmfat@gmail.com> - 4.8.0-1
 - Playlists can have custom names and update automatically
 - Choose your preferred audio and subtitle language, for all servers or each one

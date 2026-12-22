@@ -43,6 +43,21 @@
   <url type="bugtracker">https://github.com/mfat/tvhplayer/issues</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="4.8.1" date="2026-12-22">
+      <description>
+        <ul>
+          <li>Casting works on more TVs, starts faster and keeps the original picture size</li>
+          <li>Casting no longer stops what someone else is watching on the TV</li>
+          <li>New cast menu that shows TVs as they are found and when one is connecting</li>
+          <li>See how far a channel check has got, and when a playlist's subscription expires</li>
+          <li>Choose how often all playlists are updated in Settings</li>
+          <li>Editing a playlist saves right away</li>
+          <li>Clearer Playlists window and icons in Settings</li>
+          <li>Fixed cut-off fields in Server Management</li>
+          <li>Bug fixes and improvements</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.8.0" date="2026-12-22">
       <description>
         <ul>
