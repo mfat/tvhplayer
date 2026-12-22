@@ -11,7 +11,7 @@
 %global mpv_wheel_sha256 dcf77f612e3f5ce49bd89393f37d286de7ac290db6b0800f1fdcfe0aeb5ba9b8
 
 Name:           tvhplayer
-Version:        4.7.6
+Version:        4.8.0
 Release:        1%{?dist}
 Summary:        Tvheadend desktop client with a built-in server
 
@@ -119,6 +119,17 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.mfat.tvhpla
 %{_metainfodir}/io.github.mfat.tvhplayer.metainfo.xml
 
 %changelog
+* Tue Dec 22 2026 mFat <newmfat@gmail.com> - 4.8.0-1
+- Playlists can have custom names and update automatically
+- Choose your preferred audio and subtitle language, for all servers or each one
+- Move, resize and shift subtitles
+- Channels and recordings keep all their audio languages
+- Fixed missing sound on some internet channels
+- Fixed long MP4 recordings being damaged when stopped
+- Fixed converting recordings for editing in the Flatpak
+- The Tasks panel and pane sizes are remembered
+- Bug fixes and improvements
+
 * Thu Nov 19 2026 mFat <newmfat@gmail.com> - 4.7.6-1
 - Added more limpv decoder options
 - Added custom DNS settings

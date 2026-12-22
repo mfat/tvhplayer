@@ -43,6 +43,21 @@
   <url type="bugtracker">https://github.com/mfat/tvhplayer/issues</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="4.8.0" date="2026-12-22">
+      <description>
+        <ul>
+          <li>Playlists can have custom names and update automatically</li>
+          <li>Choose your preferred audio and subtitle language, for all servers or each one</li>
+          <li>Move, resize and shift subtitles</li>
+          <li>Channels and recordings keep all their audio languages</li>
+          <li>Fixed missing sound on some internet channels</li>
+          <li>Fixed long MP4 recordings being damaged when stopped</li>
+          <li>Fixed converting recordings for editing in the Flatpak</li>
+          <li>The Tasks panel and pane sizes are remembered</li>
+          <li>Bug fixes and improvements</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.7.6" date="2026-11-19">
       <description>
         <ul>
