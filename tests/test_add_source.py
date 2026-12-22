@@ -674,7 +674,8 @@ def _aerial(tvh, services=2):
 @pytest.mark.parametrize('finds', [True, False])
 def test_another_region_replaces_the_channels_only_when_it_has_some(tvh, finds):
     net, source = _aerial(tvh)
-    dialog = sources_panel.ChangePlaceDialog(SERVER, source)
+    dialog = sources_panel.ScanDialog(SERVER, source)
+    dialog.other_radio.click()
     dialog.show()
     _until(lambda: dialog.picker.country_combo.count())
     assert not dialog.scan_btn.isEnabled()
@@ -696,16 +697,45 @@ def test_another_region_replaces_the_channels_only_when_it_has_some(tvh, finds):
 def test_scanning_again_adds_only_what_is_new(tvh):
     net, source = _aerial(tvh)
     dialog = sources_panel.ScanDialog(SERVER, source)
+    assert dialog.same_radio.isChecked() and dialog.choice.isHidden()
+    dialog.scan_btn.click()
     _until(lambda: dialog.view.finished)
     assert dialog.view.status.text() == 'No new channels were found.'
     tvh.services.append({'uuid': 'extra', 'multiplex_uuid': f'{net}-m', 'svcname': 'New'})
     dialog = sources_panel.ScanDialog(SERVER, source)
+    assert dialog.same_radio.isChecked() and dialog.choice.isHidden()
+    dialog.scan_btn.click()
     _until(lambda: dialog.view.finished)
     assert dialog.view.added == 1 and len(tvh.channels) == 3
     # Stopped, the source and its channels stay.
     dialog = sources_panel.ScanDialog(SERVER, source)
+    assert dialog.same_radio.isChecked() and dialog.choice.isHidden()
+    dialog.scan_btn.click()
     dialog.reject()
     assert len(tvh.list_networks()) == 1 and len(tvh.channels) == 3
+
+
+def test_choosing_the_place_it_has_already_replaces_nothing(tvh):
+    net, source = _aerial(tvh)
+    dialog = sources_panel.ScanDialog(SERVER, source)
+    dialog.other_radio.click()
+    assert not dialog.choice.isHidden() and not dialog.scan_btn.isEnabled()
+    _until(lambda: dialog.picker.country_combo.count())
+    _choose(dialog.picker, 'Crystal Palace')
+    dialog.scan_btn.click()
+    _until(lambda: dialog.view.finished)
+    assert tvh.scanned == [net] and [row['uuid'] for row in tvh.list_networks()] == [net] and len(tvh.channels) == 2
+    dialog.reject()
+
+
+@pytest.mark.parametrize('signal, words', [('aerial', 'transmitter'), ('cable', 'provider'), ('satellite', 'satellite')])
+def test_what_can_be_switched_to(tvh, monkeypatch, signal, words):
+    monkeypatch.setattr(sources_panel.ScanDialog, 'call', lambda *_args: None)
+    dialog = sources_panel.ScanDialog(SERVER, TunerSource('n', 'Mine', signal, 0, tuners=1))
+    assert words in dialog.other_radio.text() and dialog.same_radio.text() == '&Rescan'
+    # The list of places need not be there to look for new channels.
+    assert dialog.scan_btn.isEnabled()
+    dialog.reject()
 
 
 def test_choosing_the_tuners_of_a_source(tvh):
@@ -1109,7 +1139,8 @@ def test_closing_while_the_old_region_is_removed_keeps_the_new_one(tvh, monkeypa
         real(admin, networks)
 
     monkeypatch.setattr(add_source, 'remove_networks', slow)
-    dialog = sources_panel.ChangePlaceDialog(SERVER, source)
+    dialog = sources_panel.ScanDialog(SERVER, source)
+    dialog.other_radio.click()
     over = []
     dialog.replaced = lambda: over.append(True)
     dialog.show()

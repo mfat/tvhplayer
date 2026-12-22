@@ -34,9 +34,8 @@ Channels come from sources: an aerial, cable or satellite dish, or IPTV. Choose 
 
 The **Sources** page of the **Servers** window lists the sources of a server. Select an aerial, cable or dish to:
 
-- **Scan Again** for new channels.
+- **Scan…** it: **Rescan** looks for new channels, or switch to another transmitter, region or satellite, for example after a move. The old channels stay until the scan has found new ones.
 - choose which **Tuners…** receive it. A tuner you connected later is pointed out here. With more tuners you can watch and record more channels at once.
-- **Change Region…** after a move, or **Change Satellite…**. The old channels stay until the scan has found new ones.
 - see what was received on each frequency (**Details…**).
 - **Remove** it with its channels.
 

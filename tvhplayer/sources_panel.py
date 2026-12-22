@@ -10,6 +10,7 @@ from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -22,6 +23,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QRadioButton,
     QSpinBox,
     QStyle,
     QStyledItemDelegate,
@@ -36,7 +38,7 @@ from PyQt6.QtWidgets import (
 try:
     from .a11y import announce_label, buddy_label, describe, prefers_high_contrast, set_item_access
     from .add_source import (
-        ADD_WAIT_SECONDS, SOURCE_ICONS, AddSourceDialog, Calls, DeviceRow, PlacePicker, ScanView, _firewall_advice, _Section, card, clear_layout,
+        ADD_WAIT_SECONDS, SOURCE_ICONS, AddSourceDialog, Calls, ChoiceCard, DeviceRow, PlacePicker, ScanView, _firewall_advice, _Section, card, clear_layout,
         heading, page_area, run_unwatched, small,
     )
     from .core.playlist import ChannelPlan
@@ -60,7 +62,7 @@ try:
 except ImportError:
     from a11y import announce_label, buddy_label, describe, prefers_high_contrast, set_item_access
     from add_source import (
-        ADD_WAIT_SECONDS, SOURCE_ICONS, AddSourceDialog, Calls, DeviceRow, PlacePicker, ScanView, _firewall_advice, _Section, card, clear_layout,
+        ADD_WAIT_SECONDS, SOURCE_ICONS, AddSourceDialog, Calls, ChoiceCard, DeviceRow, PlacePicker, ScanView, _firewall_advice, _Section, card, clear_layout,
         heading, page_area, run_unwatched, small,
     )
     from core.playlist import ChannelPlan
@@ -256,15 +258,14 @@ class SourcesPanel(QWidget):
         self.health_btn = self._button('Chec&k Results…', 'Show which channels did not work in the last check.',
                                        self._show_health)
         self.edit_btn = self._button('&Edit…', 'Change the name, address, account and automatic updates.', self._edit)
-        self.scan_btn = self._button('Scan A&gain', 'Look for new channels.', self._scan)
+        self.scan_btn = self._button('Sc&an…', 'Rescan for new channels, or receive another place instead.', self._scan)
         self.tuners_btn = self._button('T&uners…', 'Choose which tuners receive this source.', self._tuners)
-        self.region_btn = self._button('Change &Region…', 'Receive another transmitter or region.', self._change_place)
         self.details_btn = self._button('Detai&ls…', 'Show what was received on each frequency.', self._details)
         self.remove_btn = self._button('Re&move', 'Remove the source and its channels.', self._confirm_remove)
         self.streams_btn = self._button('Add C&hannels…', 'Choose streams of this source to make channels of.',
                                         self._show_streams)
         self._iptv_buttons = (self.refresh_btn, self.choose_btn, self.health_btn, self.edit_btn)
-        self._tuner_buttons = (self.scan_btn, self.tuners_btn, self.region_btn, self.details_btn)
+        self._tuner_buttons = (self.scan_btn, self.tuners_btn, self.details_btn)
         for button in (self.streams_btn, *self._iptv_buttons, *self._tuner_buttons):
             buttons.addWidget(button)
         buttons.addStretch(1)
@@ -504,13 +505,7 @@ class SourcesPanel(QWidget):
         self.detail_text.setVisible(bool(self.detail_text.text()))
         self.remove_btn.setEnabled(not running)
         if tuner:
-            dish = source.signal == SATELLITE
-            self.region_btn.setText('Change &Satellite…' if dish else 'Change &Region…')
-            self.region_btn.setMinimumWidth(self.region_btn.sizeHint().width())
-            describe(self.region_btn, 'Change satellite' if dish else 'Change region',
-                     'Receive another satellite.' if dish else 'Receive another transmitter or region.')
-            for button in (self.scan_btn, self.region_btn):
-                button.setEnabled(not running and bool(source.tuners))
+            self.scan_btn.setEnabled(not running and bool(source.tuners))
             return
         if other:
             # The server keeps the streams of a playlist as the playlist has them; others are the user's own.
@@ -825,10 +820,7 @@ class SourcesPanel(QWidget):
     def _scan(self):
         source = self.selected()
         tuners = [tuner for device in source.devices for tuner in device.tuners]
-        self._scanned(ScanDialog(self._server, source, _firewall_advice(self._server, tuners), self.window()))
-
-    def _change_place(self):
-        dialog = ChangePlaceDialog(self._server, self.selected(), self.window())
+        dialog = ScanDialog(self._server, source, _firewall_advice(self._server, tuners), self.window())
         server = self._server
 
         def replaced():
@@ -1516,92 +1508,104 @@ class DetailsDialog(_SourceWindow):
 
 
 class ScanDialog(_SourceWindow):
-    """Scans a source again for new channels."""
+    """Scan an aerial, cable or dish: again for new channels, or for another place it is to receive instead."""
 
-    def __init__(self, server, source, advice='', parent=None, start=True):
-        super().__init__(server, source, 'Scan Again', parent)
+    OTHER = {
+        'aerial': 'Switch to another transmitter or re&gion',
+        'cable': 'Switch to another re&gion or provider',
+        'satellite': 'Switch to another &satellite',
+    }
+
+    def __init__(self, server, source, advice='', parent=None):
+        super().__init__(server, source, f'Scan {source.name}', parent)
         self.resize(600, 600)
         self.view = None
+        self._advice = advice
+        # What the server calls the place it receives now.
+        self._current = ''
         # Called once the old channels are gone, also after this window has closed.
         self.replaced = None
-        self.scan_btn = QPushButton('&Scan')
-        self.scan_btn.setVisible(not start)
-        row, self.close_btn = _footer(self, primary=self.scan_btn)
-        if start:
-            self._show_scan()
-            self.view.start(network=source.uuid, advice=advice)
-        self.layout_.addLayout(row)
-
-    def _show_scan(self):
-        self.view = ScanView(self._server)
-        self.view.ended.connect(lambda _added: self.close_btn.setText('Close'))
-        self.layout_.insertWidget(0, self.view, 1)
-
-    def done(self, result):
-        if self.view is not None:
-            self.view.stop()
-        super().done(result)
-
-
-class ChangePlaceDialog(ScanDialog):
-    """Receive another transmitter, region or satellite with the same tuners."""
-
-    def __init__(self, server, source, parent=None):
-        super().__init__(server, source, parent=parent, start=False)
         dish = source.signal == SATELLITE
-        title = 'Change Satellite' if dish else 'Change Region'
-        self.setWindowTitle(title)
-        self.setAccessibleName(title)
         self.page = QWidget()
         page = QVBoxLayout(self.page)
         page.setContentsMargins(0, 0, 0, 0)
         page.setSpacing(14)
-        page.addWidget(heading('Satellite' if dish else 'Location'))
+        self.same_radio = QRadioButton('&Rescan')
+        self.other_radio = QRadioButton(self.OTHER[source.signal])
+        self.group = QButtonGroup(self)
+        for radio in (self.same_radio, self.other_radio):
+            self.group.addButton(radio)
+        page.addWidget(ChoiceCard(self.same_radio, 'Looks for new channels. Existing channels stay.'))
+        other = ChoiceCard(self.other_radio, (
+            f'Replaces the {channel_count(source.channels)} from {source.name}. They stay until the scan has found '
+            'new ones. Recordings scheduled on them may need to be set again.') if source.channels
+            else f'Replaces {source.name}.')
+        page.addWidget(other)
+        self.choice = QWidget()
+        choice = QVBoxLayout(self.choice)
+        choice.setContentsMargins(0, 0, 0, 0)
         self.picker = PlacePicker(satellite=dish)
-        page.addWidget(self.picker)
-        if source.channels:
-            frame, note = card()
-            note.setContentsMargins(16, 12, 16, 12)
-            title = _Section(f'This replaces the {channel_count(source.channels)} from {source.name}.')
-            title.setWordWrap(True)
-            text = QLabel('They stay until the scan has found new ones. '
-                          'Recordings scheduled on them may need to be set again.')
-            text.setWordWrap(True)
-            note.addWidget(title)
-            note.addWidget(text)
-            page.addWidget(frame)
+        choice.addWidget(self.picker)
         self.status = QLabel('')
         self.status.setWordWrap(True)
-        page.addWidget(self.status)
+        choice.addWidget(self.status)
+        self.choice.hide()
+        other.body.addWidget(self.choice)
         page.addStretch(1)
-        self.layout_.insertWidget(0, self.page, 1)
-        self.scan_btn.setEnabled(False)
+        self.area = page_area(self.page)
+        self.layout_.addWidget(self.area, 1)
+        self.scan_btn = QPushButton('&Scan')
+        row, self.close_btn = _footer(self, primary=self.scan_btn)
+        self.layout_.addLayout(row)
+        self.same_radio.setChecked(True)
+        self.same_radio.toggled.connect(lambda _on: self._sync())
+        self.picker.changed.connect(self._sync)
         self.scan_btn.clicked.connect(self._scan)
-        self.picker.changed.connect(lambda: self.scan_btn.setEnabled(self.picker.place() is not None))
         announce_label(self.status, 'Reading the list of satellites…' if dish else 'Reading the list of places…')
         uuid = source.uuid
         canonical = sys.platform == 'win32' and bool(server.get('builtin'))
 
         def read(admin):
             kind = KIND_OF_CLASS[admin.node_classes([uuid])[uuid]]
-            return places(kind, scan_regions(admin, kind, canonical=canonical))
+            name = next((row.get('networkname') for row in admin.list_networks() if row.get('uuid') == uuid), '')
+            return places(kind, scan_regions(admin, kind, canonical=canonical)), name
 
         self.call(read, self._places_read)
 
-    def _places_read(self, found, error):
+    def _places_read(self, result, error):
+        found, self._current = result or ([], '')
         announce_label(self.status, f'Could not read the list: {error}' if error else '')
-        self.picker.set_places(found or [])
+        self.picker.set_places(found)
+        self._sync()
+
+    def _sync(self):
+        other = self.other_radio.isChecked()
+        self.choice.setVisible(other)
+        self.scan_btn.setEnabled(not other or self.picker.place() is not None)
 
     def _scan(self):
-        place, uuid = self.picker.place(), self._source.uuid
-        if place is None:
+        place = self.picker.place() if self.other_radio.isChecked() else None
+        if self.other_radio.isChecked() and place is None:
             return
-        self.page.hide()
+        uuid = self._source.uuid
+        self.area.hide()
         self.scan_btn.hide()
-        self._show_scan()
+        self.view = ScanView(self._server)
+        self.view.ended.connect(lambda _added: self.close_btn.setText('Close'))
+        self.layout_.insertWidget(0, self.view, 1)
+        if place is None or place.network == self._current:
+            # The place it has already is only looked through again.
+            self.view.start(network=uuid, advice=self._advice)
+            return
+
         def make(admin):
             made = [copy_tuners(admin, uuid, place)]
             return Prepared(made, made)
 
         self.view.replaced = self.replaced
-        self.view.start(make, replaces=uuid)
+        self.view.start(make, advice=self._advice, replaces=uuid)
+
+    def done(self, result):
+        if self.view is not None:
+            self.view.stop()
+        super().done(result)
