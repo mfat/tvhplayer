@@ -371,6 +371,10 @@ class PlayerBar(SqueezeRow):
 
         layout.addStretch(1)
 
+        self._cast_lit = False
+        self._cast_blink = QTimer(self)
+        self._cast_blink.setInterval(600)
+        self._cast_blink.timeout.connect(self._blink_cast)
         self.cast_btn = QPushButton()
         self.cast_btn.setFixedSize(32, 32)
         self.cast_btn.setIconSize(QSize(24, 24))
@@ -501,6 +505,12 @@ class PlayerBar(SqueezeRow):
         """Open a menu just above a control, where it does not hide the bar."""
         hint = menu.sizeHint()
         menu.popup(anchor.mapToGlobal(QPoint(0, -hint.height() - 6)))
+
+    def keep_above(self, menu, anchor):
+        """Put an open menu that changed its height back just above its control."""
+        menu.adjustSize()
+        place = anchor.mapToGlobal(QPoint(0, -menu.height() - 6))
+        menu.move(menu.x(), max(place.y(), menu.screen().availableGeometry().top()))
 
     def set_playing(self, playing):
         self._playing = bool(playing)
@@ -668,18 +678,37 @@ class PlayerBar(SqueezeRow):
             name = 'volume_up.svg'
         self.mute_btn.setIcon(file_icon(self._icons_dir / name, self._icon_color(), 24))
 
-    def set_casting(self, casting, name=''):
-        casting = bool(casting)
+    def set_casting(self, casting, name='', connecting=False):
+        """Show whether channels play on a receiver, or that it is being connected to."""
+        casting, connecting = bool(casting), bool(connecting)
         self.cast_btn.setChecked(casting)
-        color = CAST_ACTIVE if casting and not self._contrast else self._icon_color()
-        self.cast_btn.setIcon(file_icon(self._icons_dir / 'cast.svg', color, 24))
-        if casting:
+        if not connecting:
+            self._cast_blink.stop()
+        elif not self._cast_blink.isActive():
+            self._cast_lit = True
+            self._cast_blink.start()
+        self._draw_cast_icon(casting, connecting)
+        if connecting:
+            label = f'Connecting to {name}…'
+            describe(self.cast_btn, label, 'Choose another Chromecast or stop connecting.')
+        elif casting:
             label = f'Casting to {name}' if name else 'Casting'
-            describe(self.cast_btn, label, 'Choose another Chromecast or disconnect.')
-            self.cast_btn.setToolTip(label)
+            describe(self.cast_btn, label, 'Choose another Chromecast or stop casting.')
         else:
+            label = 'Cast to a TV'
             describe(self.cast_btn, 'Cast', 'Play channels on a Chromecast or Cast-enabled television.')
-            self.cast_btn.setToolTip('Cast to a device')
+        self.cast_btn.setToolTip(label)
+
+    def _draw_cast_icon(self, casting, connecting):
+        lit = casting or (connecting and self._cast_lit)
+        color = CAST_ACTIVE if lit and not self._contrast else self._icon_color()
+        # The shape changes too: color is not the only cue.
+        name = 'cast_connected.svg' if lit else 'cast.svg'
+        self.cast_btn.setIcon(file_icon(self._icons_dir / name, color, 24))
+
+    def _blink_cast(self):
+        self._cast_lit = not self._cast_lit
+        self._draw_cast_icon(self.cast_btn.isChecked(), True)
 
     def set_fullscreen(self, fullscreen):
         self.fullscreen_btn.setChecked(bool(fullscreen))

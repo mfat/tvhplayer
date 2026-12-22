@@ -18,6 +18,7 @@ from PyQt6.QtGui import (
     QFont, QFontDatabase, QFontMetrics, QKeySequence, QPalette, QValidator, QTextCursor,
 )
 import html
+import ipaddress
 import json
 import re
 try:
@@ -364,6 +365,31 @@ class AccountCheck(QThread):
             print(f"Debug: Could not read a playlist's account: {type(error).__name__}")
             account = None
         self.done.emit(account)
+
+
+class StayOpenMenu(QMenu):
+    """A menu that stays open when an entry marked STAYS is chosen, to show what it did."""
+
+    STAYS = 'stays_open'
+
+    def _chosen(self):
+        action = self.activeAction()
+        return action if action is not None and action.isEnabled() and action.property(self.STAYS) else None
+
+    def mouseReleaseEvent(self, event):
+        action = self._chosen()
+        if action is not None and self.actionAt(event.position().toPoint()) is action:
+            action.trigger()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            action = self._chosen()
+            if action is not None:
+                action.trigger()
+                return
+        super().keyPressEvent(event)
 
 
 class LocalJob:
@@ -7159,12 +7185,15 @@ class TVHeadendClient(QMainWindow):
 
     def _bind_chromecast(self):
         """Connect the player-bar Cast menu to background discovery and playback."""
-        self.cast_menu = QMenu(self)
+        self.cast_menu = StayOpenMenu(self)
+        self._cast_more = None
+        self._cast_search_asked = False
         self.cast_menu.setAccessibleName("Chromecast devices")
         self.cast_btn.clicked.connect(self._show_cast_menu)
         manager = self.cast_manager
         manager.devices_changed.connect(self._cast_devices_changed)
         manager.discovery_failed.connect(self._on_cast_discovery_failed)
+        manager.connecting.connect(self._on_cast_connecting)
         manager.connected.connect(self._on_cast_connected)
         manager.disconnected.connect(self._on_cast_disconnected)
         manager.playing.connect(self._on_cast_playing)
@@ -7185,50 +7214,140 @@ class TVHeadendClient(QMainWindow):
             self.cast_btn.setToolTip(manager.unavailable_reason)
             describe(self.cast_btn, "Cast unavailable", manager.unavailable_reason)
 
+    def _sync_cast_button(self):
+        manager = self.cast_manager
+        connecting = manager.connecting_name
+        self.controls_bar.set_casting(manager.is_connected, connecting or manager.connected_name, bool(connecting))
+
     def _show_cast_menu(self):
         manager = self.cast_manager
-        self.controls_bar.set_casting(manager.is_connected, manager.connected_name)
+        self._sync_cast_button()
         if not manager.available:
             self.statusbar.showMessage(manager.unavailable_reason)
             return
-        if not manager.devices and not manager.discovering:
-            manager.discover()
+        # Every time: a TV turned on since the last search is found too.
+        manager.discover(force=True)
         if self.current_server() is not None:
             self._prefetch_stream_profiles()
         self._fill_cast_menu()
         self.controls_bar.popup_above(self.cast_menu, self.cast_btn)
 
+    def _refill_cast_menu(self):
+        """Bring the open menu up to date, where it is and on the same entry."""
+        menu = self.cast_menu
+        if not menu.isVisible():
+            return
+        if self._cast_more is not None and self._cast_more.isVisible():
+            # Its entries are being used; it is refilled once that closes.
+            return
+        active = menu.activeAction().data() if menu.activeAction() is not None else None
+        self._fill_cast_menu()
+        self.controls_bar.keep_above(menu, self.cast_btn)
+        for action in menu.actions():
+            if active is not None and action.data() == active:
+                menu.setActiveAction(action)
+
     def _fill_cast_menu(self):
         menu = self.cast_menu
         menu.clear()
         manager = self.cast_manager
-        if manager.is_connected:
-            action = menu.addAction(f"Disconnect from {manager.connected_name}")
-            action.triggered.connect(self._disconnect_cast)
-            menu.addSeparator()
-        for device in manager.devices:
-            label = device.name + (f" — {device.model}" if device.model else '')
-            action = menu.addAction(label)
+        title = menu.addAction("Play channels on")
+        title.setEnabled(False)
+        group = QActionGroup(menu)
+        group.setExclusive(True)
+        chosen = manager.connecting_uuid or manager.connected_uuid
+        busy = manager.is_connected or bool(manager.connecting_name)
+
+        def choice(label, data, checked, choose):
+            action = menu.addAction(label.replace('&', '&&'))
             action.setCheckable(True)
-            action.setChecked(manager.is_connected and device.uuid == manager.connected_uuid)
-            action.triggered.connect(
-                lambda _checked=False, uuid=device.uuid: self._select_cast_device(uuid)
-            )
-        if not manager.devices:
-            waiting = menu.addAction("Searching…" if manager.discovering else "No devices found")
-            waiting.setEnabled(False)
+            action.setChecked(checked)
+            action.setData(data)
+            group.addAction(action)
+            action.triggered.connect(lambda _checked=False: choose())
+
+        choice("This computer", 'computer', not busy, self._cast_to_this_computer)
+        names = [device.name for device in manager.devices]
+        listed = False
+        for device in manager.devices:
+            label = device.name
+            if names.count(device.name) > 1:
+                # Two alike are told apart by model and address.
+                label += f" — {device.model or device.host}" if device.model else f" — {device.host}"
+            if device.uuid == manager.connecting_uuid:
+                label += " (connecting…)"
+            listed = listed or device.uuid == chosen
+            choice(label, device.uuid, busy and device.uuid == chosen,
+                   lambda uuid=device.uuid: self._select_cast_device(uuid))
+        if busy and not listed:
+            # Reached by its address, so no search lists it.
+            name = manager.connecting_name or manager.connected_name
+            choice(f"{name} (connecting…)" if manager.connecting_name else name, 'current', True, lambda: None)
+        if manager.discovering:
+            search = menu.addAction("Searching…")
+            search.setEnabled(False)
+        else:
+            if not manager.devices:
+                nothing = menu.addAction("No TV found. Is it on, and on the same network?")
+                nothing.setEnabled(False)
+            search = menu.addAction("Search Again")
+            search.setProperty(StayOpenMenu.STAYS, True)
+            search.triggered.connect(self._refresh_cast_devices)
+        search.setData('search')
         menu.addSeparator()
-        refresh = menu.addAction("Search again")
-        refresh.triggered.connect(lambda: self._refresh_cast_devices())
-        address = menu.addAction("Connect by IP address…")
+        if manager.is_connected:
+            stop = menu.addAction("Stop Casting")
+            stop.setData('stop')
+            stop.triggered.connect(self._disconnect_cast)
+        more = menu.addMenu("&More Options")
+        more.menuAction().setData('more')
+        address = more.addAction("Connect by &IP Address…")
         address.triggered.connect(self._cast_by_address)
-        self._add_stream_profile_menu(menu, cast=True)
+        self._add_stream_profile_menu(more, cast=True)
+        more.aboutToHide.connect(lambda: QTimer.singleShot(0, self._refill_cast_menu))
+        self._cast_more = more
 
     def _cast_by_address(self):
-        host, accepted = QInputDialog.getText(self, "Connect to Chromecast", "Receiver IP address:")
-        if accepted and host.strip():
-            self.statusbar.showMessage("Connecting to Chromecast…")
-            self.cast_manager.connect_host(host)
+        prompt, host = "IP address of the TV or Chromecast:", ''
+        while True:
+            host, accepted = QInputDialog.getText(
+                self, "Connect to Chromecast", prompt, QLineEdit.EchoMode.Normal, host)
+            if not accepted or not host.strip():
+                return
+            try:
+                ipaddress.ip_address(host.strip())
+                break
+            except ValueError:
+                prompt = "That is not an IP address. It looks like 192.168.1.20:"
+        self.cast_manager.connect_host(host)
+
+    def _cast_notice(self, message):
+        """A message that also shows in fullscreen, where the status bar is hidden."""
+        self.statusbar.showMessage(message)
+        if not self.is_fullscreen:
+            return
+        if self._playback_active and not self.cast_manager.is_connected:
+            self._show_on_picture(message)
+        elif not self._awaiting_playback and not self._playback_active:
+            self._show_playback_problem(message)
+
+    def _on_cast_connecting(self, name):
+        self._sync_cast_button()
+        self._refill_cast_menu()
+        self.statusbar.showMessage(f"Connecting to {name}…")
+        self._show_on_picture(f"Connecting to {name}…")
+
+    def _cast_to_this_computer(self):
+        """Bring the channel back from the receiver, or give up connecting to one."""
+        manager = self.cast_manager
+        if not manager.is_connected and not manager.connecting_name:
+            return
+        # While still connecting, the channel plays here already.
+        moves = self._cast_target and (self._playback_active or self._awaiting_playback) and self._playing_listed_here()
+        channel = self._playback_channel if moves else None
+        manager.disconnect()
+        if channel is not None:
+            self.play_channel_by_data(channel)
 
     def _prefetch_stream_profiles(self, force=False):
         server = self.current_server()
@@ -7330,30 +7449,28 @@ class TVHeadendClient(QMainWindow):
         self.save_config()
 
     def _refresh_cast_devices(self):
-        self.statusbar.showMessage("Searching for Chromecast devices…")
+        self._cast_search_asked = True
         self.cast_manager.discover(force=True)
-        self._fill_cast_menu()
+        # Later: the entry that was clicked is still being handled.
+        QTimer.singleShot(0, self._refill_cast_menu)
 
     def _cast_devices_changed(self, devices):
-        if self.cast_menu.isVisible():
-            self._fill_cast_menu()
+        self._refill_cast_menu()
+        if self.cast_manager.discovering or not self._cast_search_asked:
+            # Opening the menu searches too; its result is in the menu.
+            return
+        self._cast_search_asked = False
         count = len(devices)
-        if count:
-            self.statusbar.showMessage(f"Found {count} Cast device{'s' if count != 1 else ''}")
-        else:
-            self.statusbar.showMessage("No Chromecast devices found on this network")
+        self.statusbar.showMessage(
+            f"Found {count} TV{'s' if count != 1 else ''} to cast to" if count else "No TV to cast to was found")
 
     def _on_cast_discovery_failed(self, message):
-        if self.cast_menu.isVisible():
-            self._fill_cast_menu()
+        self._refill_cast_menu()
         self.statusbar.showMessage(message)
 
     def _select_cast_device(self, uuid):
-        if self.cast_manager.connected_uuid == uuid:
+        if uuid in (self.cast_manager.connected_uuid, self.cast_manager.connecting_uuid):
             return
-        device = next((item for item in self.cast_manager.devices if item.uuid == uuid), None)
-        if device is not None:
-            self.statusbar.showMessage(f"Connecting to {device.name}…")
         self.cast_manager.connect_to(uuid)
 
     def _on_cast_connected(self, _uuid, name):
@@ -7361,7 +7478,8 @@ class TVHeadendClient(QMainWindow):
         if not self._cast_target:
             self._cast_saved_audio = (self.config['volume'], self.player.is_muted())
         self._cast_target = True
-        self.controls_bar.set_casting(True, name)
+        self._sync_cast_button()
+        self._refill_cast_menu()
         self._on_cast_audio_changed(manager.volume, manager.is_muted)
         channel = self._playback_channel if (self._playback_active or self._awaiting_playback) else None
         if channel is not None:
@@ -7375,13 +7493,14 @@ class TVHeadendClient(QMainWindow):
             self.stop_playback()
         self.cast_manager.disconnect()
         if name:
-            self.statusbar.showMessage(f"Disconnecting from {name}…")
+            self.statusbar.showMessage(f"Stopped casting to {name}")
 
     def _on_cast_disconnected(self):
         if self._cast_target:
             self._clear_cast_playback("Chromecast disconnected")
-        self._cast_target = False
-        self.controls_bar.set_casting(False)
+        was_casting, self._cast_target = self._cast_target, False
+        self._sync_cast_button()
+        self._refill_cast_menu()
         if self._cast_saved_audio is not None:
             volume, muted = self._cast_saved_audio
             self._cast_saved_audio = None
@@ -7391,7 +7510,7 @@ class TVHeadendClient(QMainWindow):
             self.player.set_volume(volume)
             self.player.set_muted(muted)
             self._update_mute_button(muted)
-        self.statusbar.showMessage("Chromecast disconnected")
+        self.statusbar.showMessage("Chromecast disconnected" if was_casting else "Not casting")
 
     def _on_cast_audio_changed(self, volume, muted):
         if not self.cast_manager.is_connected:
@@ -7408,7 +7527,7 @@ class TVHeadendClient(QMainWindow):
         self.mute_btn.setToolTip(f"{label} (M)")
 
     def _on_cast_operation_failed(self, message):
-        self.statusbar.showMessage(f"Chromecast: {message}")
+        self._cast_notice(f"Chromecast: {message}")
 
     def _on_cast_playing(self):
         if not self.cast_manager.is_connected or not self._awaiting_playback:
@@ -8089,6 +8208,9 @@ class TVHeadendClient(QMainWindow):
         print(f"Debug: Volume changed to {value}")
         if self.cast_manager.is_connected:
             self.cast_manager.set_volume(value)
+        elif self._cast_target:
+            # Between two receivers: the slider is neither's, nor this computer's.
+            return
         else:
             self.player.set_volume(value)
             self.config['volume'] = value

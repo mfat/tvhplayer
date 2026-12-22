@@ -62,6 +62,16 @@ Under **Playback → Subtitles**, **Position** moves subtitles up, **Timing** sh
 
 **Deinterlace** smooths broadcasts sent as interlaced video, such as 1080i HD channels. **Automatic** does it for streams marked as interlaced, **Always** for every stream, and **Off** shows the picture as sent.
 
+### Watching on a TV with Chromecast
+
+The cast button in the player bar plays channels on a Chromecast or a TV with Google Cast built in. The TV must be on and on the same network as this computer.
+
+1. Click the button. The menu searches each time it opens and lists the TVs it finds.
+2. Choose one. The channel you are watching moves there, and channels you choose next play there too. The volume and mute controls then work the TV.
+3. Choose **This computer** to bring the channel back, or **Stop Casting** to end it.
+
+If your TV is not listed, choose **Search Again**, or **More Options → Connect by IP Address…**. If a channel does not play on the TV, try another **Stream Profile** there; **Automatic** tries them in turn and remembers which one worked. TVHplayer has to stay open while you cast: the channel reaches the TV through it.
+
 ### Customizing the channel list
 
 Besides the channel name, the list can show the channel number, the program on now (with a bar showing how far it has got), the program on next, the channel type (Radio, SD, HD, UHD, Encrypted), and a status column that says when a channel is playing or recording.

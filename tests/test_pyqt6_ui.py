@@ -3833,7 +3833,9 @@ def test_player_bar_casts_the_selected_channel_and_routes_audio(monkeypatch, tmp
     class FakeCastManager(QObject):
         devices_changed = pyqtSignal(object)
         discovery_failed = pyqtSignal(str)
+        connecting = pyqtSignal(str)
         connected = pyqtSignal(str, str)
+        connecting_name = connecting_uuid = ''
         disconnected = pyqtSignal()
         playing = pyqtSignal()
         stopped = pyqtSignal()
@@ -6795,5 +6797,177 @@ def test_settings_choose_when_playlists_are_updated(monkeypatch, tmp_path):
         assert started == ['Shared']
     finally:
         window._playlist_jobs.clear()
+        window.close()
+        app.processEvents()
+
+
+def _cast_window(monkeypatch, tmp_path):
+    from tvhplayer.core.chromecast import CastDevice
+
+    app, ui, window, player = _make_player(monkeypatch, tmp_path)
+    _use_remote_server(window)
+    manager = window.cast_manager
+    manager._backend = types.SimpleNamespace()
+    searches = []
+
+    def discover(force=False):
+        searches.append(force)
+        manager._discovering = True
+
+    monkeypatch.setattr(manager, 'discover', discover)
+    monkeypatch.setattr(window, '_prefetch_stream_profiles', lambda force=False: None)
+    devices = [CastDevice('a', 'Tom & Jerry TV', 'BRAVIA', '192.0.2.1'), CastDevice('b', 'Bedroom', '', '192.0.2.2')]
+    window.resize(1100, 700)
+    window.show()
+    app.processEvents()
+    return app, ui, window, player, manager, searches, devices
+
+
+class _CastClient:
+    def __init__(self, status):
+        self.status = status
+
+
+def _cast_entries(window):
+    return [action.text() for action in window.cast_menu.actions() if not action.isSeparator()]
+
+
+def test_the_cast_menu_stays_right_while_it_searches(monkeypatch, tmp_path):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+
+    app, _ui, window, _player, manager, searches, devices = _cast_window(monkeypatch, tmp_path)
+    menu = window.cast_menu
+
+    def above_button():
+        app.processEvents()
+        top = window.cast_btn.mapToGlobal(window.cast_btn.rect().topLeft()).y()
+        return menu.geometry().bottom() < top
+
+    try:
+        window.cast_btn.click()
+        assert searches == [True] and menu.isVisible() and above_button()
+        assert _cast_entries(window) == ['Play channels on', 'This computer', 'Searching…', '&More Options']
+        before = window.status_label.text()
+        manager._devices = devices
+        manager.devices_changed.emit(devices)
+        assert above_button()
+        assert _cast_entries(window)[1:4] == ['This computer', 'Tom && Jerry TV', 'Bedroom']
+        manager._discovering = False
+        manager.devices_changed.emit(devices)
+        assert above_button() and 'Search Again' in _cast_entries(window)
+        # Found by opening the menu, which shows it: no message on top.
+        assert window.status_label.text() == before
+
+        # Asked for, a search keeps the menu open and says what it found.
+        menu.setActiveAction(next(a for a in menu.actions() if a.text() == 'Search Again'))
+        QTest.keyClick(menu, Qt.Key.Key_Return)
+        app.processEvents()
+        assert menu.isVisible() and len(searches) == 2 and 'Searching…' in _cast_entries(window)
+        manager._devices, manager._discovering = [], False
+        manager.devices_changed.emit([])
+        assert 'No TV found. Is it on, and on the same network?' in _cast_entries(window)
+        assert window.status_label.text() == 'No TV to cast to was found'
+        menu.close()
+        window.cast_btn.click()
+        assert len(searches) == 3
+        menu.close()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_cast_button_and_menu_say_when_it_connects(monkeypatch, tmp_path):
+    app, _ui, window, _player, manager, _searches, devices = _cast_window(monkeypatch, tmp_path)
+    submitted = []
+    monkeypatch.setattr(manager, '_submit', lambda function, *args, worker=None: submitted.append(function.__name__))
+    try:
+        manager._devices = devices
+        window._select_cast_device('b')
+        assert window.cast_btn.toolTip() == 'Connecting to Bedroom…' and window.controls_bar._cast_blink.isActive()
+        window._fill_cast_menu()
+        checked = [a.text() for a in window.cast_menu.actions() if a.isChecked()]
+        assert checked == ['Bedroom (connecting…)']
+        # Chosen again it goes on connecting.
+        window._select_cast_device('b')
+        assert submitted == ['_connect']
+
+        status = types.SimpleNamespace(volume_level=0.4, volume_muted=False)
+        manager._connected(manager._connection, _CastClient(status), devices[1])
+        assert window.cast_btn.toolTip() == 'Casting to Bedroom' and window.cast_btn.isChecked()
+        assert not window.controls_bar._cast_blink.isActive()
+        window._fill_cast_menu()
+        assert [a.text() for a in window.cast_menu.actions() if a.isChecked()] == ['Bedroom']
+        assert 'Stop Casting' in _cast_entries(window)
+
+        window._disconnect_cast()
+        assert window.status_label.text() == 'Stopped casting to Bedroom'
+        assert window.cast_btn.toolTip() == 'Cast to a TV' and not window.cast_btn.isChecked()
+        window._fill_cast_menu()
+        assert [a.text() for a in window.cast_menu.actions() if a.isChecked()] == ['This computer']
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_this_computer_brings_the_channel_back(monkeypatch, tmp_path):
+    from tvhplayer.core.models import Channel
+
+    app, _ui, window, _player, manager, _searches, devices = _cast_window(monkeypatch, tmp_path)
+    monkeypatch.setattr(manager, '_submit', lambda *_args, worker=None: None)
+    played = []
+    monkeypatch.setattr(window, 'play_channel_by_data', lambda channel: played.append((channel.name, manager.is_connected)))
+    monkeypatch.setattr(window, '_playing_listed_here', lambda: True)
+    try:
+        manager._devices = devices
+        # While it still connects, the channel plays here and is left alone.
+        window._playback_channel, window._playback_active = Channel(uuid='n', name='News'), True
+        window._select_cast_device('a')
+        window._cast_to_this_computer()
+        assert played == [] and window._playback_active and not manager.connecting_name
+
+        window._select_cast_device('a')
+        status = types.SimpleNamespace(volume_level=0.4, volume_muted=False)
+        manager._connected(manager._connection, _CastClient(status), devices[0])
+        assert played == [('News', True)]
+        window._cast_to_this_computer()
+        assert played[1:] == [('News', False)] and window.config['volume'] != 40
+    finally:
+        window._playback_active = False
+        window.close()
+        app.processEvents()
+
+
+def test_cast_errors_show_in_fullscreen(monkeypatch, tmp_path):
+    app, _ui, window, _player, manager, _searches, _devices = _cast_window(monkeypatch, tmp_path)
+    shown = []
+    monkeypatch.setattr(window, '_show_playback_problem', shown.append)
+    try:
+        manager.operation_failed.emit('Could not connect to TV.')
+        assert shown == [] and window.status_label.text() == 'Chromecast: Could not connect to TV.'
+        window.is_fullscreen = True
+        manager.operation_failed.emit('Could not connect to TV.')
+        assert shown == ['Chromecast: Could not connect to TV.']
+    finally:
+        window.is_fullscreen = False
+        window.close()
+        app.processEvents()
+
+
+def test_a_mistyped_cast_address_can_be_corrected(monkeypatch, tmp_path):
+    app, ui, window, _player, manager, _searches, _devices = _cast_window(monkeypatch, tmp_path)
+    prompts, answers, connected = [], [('192.168.1', True), ('192.168.1.20', True)], []
+
+    def ask(_parent, _title, prompt, _echo, text):
+        prompts.append((prompt, text))
+        return answers.pop(0)
+
+    monkeypatch.setattr(ui.QInputDialog, 'getText', ask)
+    monkeypatch.setattr(manager, 'connect_host', connected.append)
+    try:
+        window._cast_by_address()
+        assert connected == ['192.168.1.20'] and prompts[1][0].startswith('That is not an IP address')
+        assert prompts[1][1] == '192.168.1'
+    finally:
         window.close()
         app.processEvents()

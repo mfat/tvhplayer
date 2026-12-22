@@ -282,7 +282,7 @@ class QueuedExecutor:
 def test_stop_cancels_a_load_still_in_the_worker_queue(casting):
     manager, clients = casting
     executor = QueuedExecutor()
-    manager._executor = executor
+    manager._control = manager._streams = executor
     manager.play('http://localhost:9981/live', 'News')
     manager.stop()
     executor.drain()
@@ -496,3 +496,178 @@ def test_cancel_during_legacy_blocking_launch_does_not_send_load(casting):
     manager.play('http://localhost/live', 'News')
     assert not cast.media_controller.played
 
+
+
+def test_a_receiver_playing_something_else_is_never_stopped(casting):
+    # Connecting and disconnecting ended the video someone was watching in another app.
+    manager, clients = casting
+    first = clients[0]
+    first.media_controller.status = SimpleNamespace(content_id='someones-video')
+    manager.stop()
+    manager.disconnect()
+    assert first.disconnected and first.media_controller.stops == 0
+
+    # Ours at first, then someone starts another app on it.
+    manager.connect_to(manager.devices[0].uuid)
+    second = clients[1]
+    manager.play('http://localhost:9981/live', 'News')
+    second.media_controller.status = SimpleNamespace(content_id='someones-video')
+    manager.disconnect()
+    assert second.media_controller.stops == 0
+
+    manager.connect_to(manager.devices[0].uuid)
+    third = clients[2]
+    manager.play('http://localhost:9981/live', 'News')
+    third.media_controller.status = SimpleNamespace(content_id=manager._expected_url)
+    manager.disconnect()
+    assert third.media_controller.stops == 1
+
+
+def _pump(qapp, until, seconds=5):
+    import time
+
+    end = time.monotonic() + seconds
+    while not until():
+        assert time.monotonic() < end, 'it did not happen'
+        qapp.processEvents()
+        time.sleep(0.005)
+
+
+def _threaded(qapp, client, relay=FakeRelay, search=None):
+    info = client.cast_info
+    backend = SimpleNamespace(
+        discovery=SimpleNamespace(discover_chromecasts=search or (lambda **_kwargs: ([info], FakeBrowser()))),
+        get_chromecast_from_host=lambda *_args, **_kwargs: client)
+    manager = CastManager(backend=backend, relay_factory=relay)
+    manager.discover()
+    _pump(qapp, lambda: manager.devices)
+    return manager
+
+
+def test_dragging_the_volume_sends_the_latest_and_the_slider_stays(qapp):
+    import time
+
+    client = FakeCast(str(UUID(int=1)), 'TV')
+
+    def slow(value):
+        time.sleep(0.03)
+        client.volumes.append(value)
+        client.receiver_listener.new_cast_status(SimpleNamespace(volume_level=value, volume_muted=False))
+
+    client.set_volume = slow
+    manager = _threaded(qapp, client)
+    manager.VOLUME_SETTLE_MS = 1
+    try:
+        manager.connect_to(client.cast_info.uuid)
+        _pump(qapp, lambda: manager.is_connected)
+        manager._volume_settle.setInterval(200)
+        shown = []
+        for value in range(50, 90):
+            manager.set_volume(value)
+        manager.audio_changed.connect(lambda volume, _muted: shown.append(volume))
+        _pump(qapp, lambda: client.volumes and client.volumes[-1] == 0.89)
+        assert len(client.volumes) <= 3
+        _pump(qapp, lambda: not manager._volume_settle.isActive())
+        assert set(shown) <= {89} and manager.volume == 89
+        # The TV's own remote is followed again after that.
+        client.receiver_listener.new_cast_status(SimpleNamespace(volume_level=0.2, volume_muted=False))
+        _pump(qapp, lambda: manager.volume == 20)
+    finally:
+        manager.close()
+
+
+def test_a_slow_server_or_search_does_not_hold_up_the_receiver(qapp):
+    import threading
+    import time
+
+    gate = threading.Event()
+
+    class SlowRelay(FakeRelay):
+        def inspect(self):
+            gate.wait(10)
+            return 'video/mp2t'
+
+    client = FakeCast(str(UUID(int=1)), 'TV')
+    searches = []
+
+    def search(**_kwargs):
+        searches.append(True)
+        if len(searches) > 1:
+            gate.wait(10)
+        return [client.cast_info], FakeBrowser()
+
+    manager = _threaded(qapp, client, SlowRelay, search)
+    try:
+        manager.discover(force=True)
+        started = time.monotonic()
+        manager.connect_to(client.cast_info.uuid)
+        assert manager.connecting_name == 'TV' and not manager.is_connected
+        _pump(qapp, lambda: manager.is_connected)
+        assert manager.discovering and manager.connecting_name == ''
+        manager.play('http://localhost:9981/live', 'News')
+        manager.set_muted(True)
+        _pump(qapp, lambda: client.mutes)
+        assert time.monotonic() - started < 2
+    finally:
+        gate.set()
+        manager.close()
+
+
+def test_closing_does_not_wait_for_a_connection_attempt(qapp):
+    import threading
+    import time
+
+    client = FakeCast(str(UUID(int=1)), 'TV')
+    gate = threading.Event()
+    client.wait = lambda timeout=None: gate.wait(10)
+    manager = _threaded(qapp, client)
+    manager.CLOSE_SECONDS = 0.2
+    manager.connect_to(client.cast_info.uuid)
+    started = time.monotonic()
+    manager.close()
+    assert time.monotonic() - started < 1
+    assert all(worker._thread is None or worker._thread.daemon
+               for worker in (manager._control, manager._streams, manager._search))
+    gate.set()
+
+
+def test_a_search_shows_devices_as_they_answer_and_keeps_the_one_in_use(qapp):
+    import time
+
+    client = FakeCast(str(UUID(int=1)), 'TV')
+    other = FakeCast(str(UUID(int=2)), 'Bedroom')
+    browsers = []
+
+    class Browser(FakeBrowser):
+        def __init__(self, listener, _zeroconf):
+            self.listener, self.devices = listener, {}
+            browsers.append(self)
+
+        def start_discovery(self):
+            pass
+
+        def answer(self, info):
+            self.devices[info.uuid] = info
+            self.listener()
+
+    manager = CastManager(backend=SimpleNamespace(
+        discovery=SimpleNamespace(CastBrowser=Browser, SimpleCastListener=lambda add, _remove, _update: add),
+        get_chromecast_from_host=lambda *_args, **_kwargs: client))
+    manager.SEARCH_SECONDS = 1.5
+    try:
+        manager.discover()
+        _pump(qapp, lambda: browsers)
+        started = time.monotonic()
+        browsers[0].answer(client.cast_info)
+        _pump(qapp, lambda: manager.devices)
+        assert manager.discovering and time.monotonic() - started < 1
+        manager.connect_to(client.cast_info.uuid)
+        _pump(qapp, lambda: manager.is_connected and not manager.discovering)
+        assert browsers[0].stopped
+        manager.discover(force=True)
+        _pump(qapp, lambda: len(browsers) == 2)
+        browsers[1].answer(other.cast_info)
+        _pump(qapp, lambda: not manager.discovering)
+        assert [device.name for device in manager.devices] == ['Bedroom', 'TV']
+    finally:
+        manager.close()

@@ -1,11 +1,12 @@
 """Google Cast discovery and playback with Qt-owned state and scoped loads."""
 
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from types import SimpleNamespace
 from uuid import UUID
 import ipaddress
+import queue
 import threading
+import time
 from urllib.parse import urlsplit
 
 from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal
@@ -88,9 +89,48 @@ class _MediaListener:
         pass
 
 
+class _Worker:
+    """Runs calls one after another on a daemon thread.
+
+    ThreadPoolExecutor's threads are waited for as Python exits, which kept a
+    closed app running until a connection attempt gave up.
+    """
+
+    def __init__(self, name):
+        self._name = name
+        self._calls = queue.SimpleQueue()
+        self._thread = None
+        self._lock = threading.Lock()
+
+    def submit(self, function, *args):
+        with self._lock:
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, name=self._name, daemon=True)
+                self._thread.start()
+        self._calls.put((function, args))
+
+    def _run(self):
+        while True:
+            function, args = self._calls.get()
+            if function is None:
+                return
+            try:
+                function(*args)
+            except Exception as error:
+                print(f'Debug: Cast worker: {type(error).__name__}')
+
+    def shutdown(self, wait=0.0):
+        """Let what is queued finish, waiting at most ``wait`` seconds for it."""
+        self._calls.put((None, ()))
+        thread = self._thread
+        if wait and thread is not None:
+            thread.join(wait)
+
+
 class CastManager(QObject):
     devices_changed = pyqtSignal(object)
     discovery_failed = pyqtSignal(str)
+    connecting = pyqtSignal(str)
     connected = pyqtSignal(str, str)
     disconnected = pyqtSignal()
     playing = pyqtSignal()
@@ -103,19 +143,37 @@ class CastManager(QObject):
     automatic_profile_worked = pyqtSignal(str, str)
     _dispatch = pyqtSignal(object)
     START_TIMEOUT_MS = 30000
+    SEARCH_SECONDS = 5
+    # A receiver reports every step of a volume change; its reports wait this long after the last one asked for.
+    VOLUME_SETTLE_MS = 1000
+    # How long closing waits for the receiver to be told to stop.
+    CLOSE_SECONDS = 2.0
 
     def __init__(self, parent=None, backend=None, executor=None, relay_factory=CastRelay, known_profiles=None):
         super().__init__(parent)
         self._backend = _pychromecast if backend is None else backend
-        self._executor = executor or ThreadPoolExecutor(max_workers=1, thread_name_prefix='tvh-cast')
+        # A slow search or server must not hold up a stop, so each has a thread. Everything
+        # sent to the receiver goes through one, in order: a stop never overtakes a later channel.
+        self._control = executor or _Worker('tvh-cast')
+        self._streams = executor or _Worker('tvh-cast-stream')
+        self._search = executor or _Worker('tvh-cast-search')
         self._relay_factory = relay_factory
         self._devices = []
-        self._cast = self._device = self._relay = None
+        self._cast = self._device = self._relay = self._connecting = None
+        # Addresses this app sent to the connected receiver: only those are ever stopped.
+        self._sent = set()
         self._discovering = self._playing = self._muted = self._closed = False
         self._connection = self._request = 0
         self._expected_url = ''
         self._session_id = None
         self._volume = 50
+        self._wanted_volume = None
+        self._volume_lock = threading.Lock()
+        self._late_audio = None
+        self._volume_settle = QTimer(self)
+        self._volume_settle.setSingleShot(True)
+        self._volume_settle.setInterval(self.VOLUME_SETTLE_MS)
+        self._volume_settle.timeout.connect(self._volume_settled)
         self._working_profiles = dict(known_profiles or {})
         self._auto_context = None
         self._resource_lock = threading.Lock()
@@ -154,6 +212,14 @@ class CastManager(QObject):
         return self._device.uuid if self._device else ''
 
     @property
+    def connecting_name(self):
+        return self._connecting.name if self._connecting else ''
+
+    @property
+    def connecting_uuid(self):
+        return self._connecting.uuid if self._connecting else ''
+
+    @property
     def is_playing(self):
         return self._playing
 
@@ -176,9 +242,9 @@ class CastManager(QObject):
             self._dispatch.emit(lambda: cleanup() if self._closed and cleanup else
                                 (None if self._closed else function()))
 
-    def _submit(self, function, *args):
+    def _submit(self, function, *args, worker=None):
         if not self._closed:
-            self._executor.submit(function, *args)
+            (worker or self._control).submit(function, *args)
 
     def discover(self, force=False):
         if not self.available:
@@ -187,15 +253,37 @@ class CastManager(QObject):
         if self._discovering or (self._devices and not force):
             return
         self._discovering = True
-        self._submit(self._discover)
+        self._submit(self._discover, worker=self._search)
+
+    @staticmethod
+    def _described(infos):
+        return [CastDevice(str(info.uuid), info.friendly_name or 'Chromecast',
+                           info.model_name or '', info.host, info.port or 8009)
+                for info in infos if info.cast_type not in ('audio', 'group')]
 
     def _discover(self):
         browser = None
         try:
-            infos, browser = self._backend.discovery.discover_chromecasts(timeout=5)
-            devices = [CastDevice(str(info.uuid), info.friendly_name or 'Chromecast',
-                                  info.model_name or '', info.host, info.port or 8009)
-                       for info in infos if info.cast_type not in ('audio', 'group')]
+            discovery = self._backend.discovery
+            if hasattr(discovery, 'CastBrowser'):
+                import zeroconf
+
+                changed = threading.Event()
+                listener = discovery.SimpleCastListener(
+                    lambda *_args: changed.set(), lambda *_args: changed.set(), lambda *_args: changed.set())
+                browser = discovery.CastBrowser(listener, zeroconf.Zeroconf())
+                browser.start_discovery()
+                # Most receivers answer within two seconds: show each as it is found.
+                end = time.monotonic() + self.SEARCH_SECONDS
+                while not self._closed and time.monotonic() < end:
+                    if changed.wait(0.2):
+                        changed.clear()
+                        found = self._described(list(browser.devices.values()))
+                        self._post(lambda found=found: self._found(found))
+                infos = list(browser.devices.values())
+            else:
+                infos, browser = discovery.discover_chromecasts(timeout=self.SEARCH_SECONDS)
+            devices = self._described(infos)
             self._post(lambda: self._discovered(devices))
         except Exception:
             self._post(lambda: self._discovery_error('Could not search for Chromecast devices.'))
@@ -203,9 +291,22 @@ class CastManager(QObject):
             if browser is not None:
                 browser.stop_discovery()
 
+    def _keep(self, devices, kept):
+        merged = {device.uuid: device for device in kept}
+        merged.update({device.uuid: device for device in devices})
+        return sorted(merged.values(), key=lambda device: device.name.casefold())
+
+    def _found(self, devices):
+        """Some of a search's devices, while it goes on."""
+        merged = self._keep(devices, self._devices)
+        if merged != self._devices:
+            self._devices = merged
+            self.devices_changed.emit(self.devices)
+
     def _discovered(self, devices):
         self._discovering = False
-        self._devices = sorted(devices, key=lambda device: device.name.casefold())
+        # The receiver in use stays listed though it missed this search.
+        self._devices = self._keep(devices, [item for item in (self._device, self._connecting) if item and item.uuid])
         self.devices_changed.emit(self.devices)
 
     def _discovery_error(self, message):
@@ -230,16 +331,18 @@ class CastManager(QObject):
     def _begin_connect(self, device):
         self._connection += 1
         connection = self._connection
-        old = self._cast
+        old, sent = self._cast, self._sent
         self._cast = self._device = None
+        self._connecting, self._sent = device, set()
         self._cancel_load()
-        self._submit(self._connect, connection, device, old)
+        self.connecting.emit(device.name)
+        self._submit(self._connect, connection, device, old, sent)
 
-    def _connect(self, connection, device, old):
+    def _connect(self, connection, device, old, sent=()):
         cast = None
         try:
             if old is not None:
-                self._release(old, stop=True)
+                self._release(old, sent)
             if self._closed or connection != self._connection:
                 return
             if not device.uuid:
@@ -272,6 +375,7 @@ class CastManager(QObject):
 
     def _connect_failed(self, connection, name):
         if connection == self._connection:
+            self._connecting = None
             self.disconnected.emit()
             self.operation_failed.emit(f'Could not connect to {name}. Check the receiver and network.')
 
@@ -281,7 +385,8 @@ class CastManager(QObject):
         if connection != self._connection:
             self._submit(self._release, cast)
             return
-        self._cast, self._device = cast, device
+        self._cast, self._device, self._connecting = cast, device, None
+        self._volume_settle.stop()
         status = cast.status
         self._audio_status(connection, int(round(status.volume_level * 100)), status.volume_muted)
         self.connected.emit(device.uuid, device.name)
@@ -298,7 +403,7 @@ class CastManager(QObject):
         request, connection = self._request, self._connection
         self._expected_url = 'pending'
         self._watchdog.start(self.START_TIMEOUT_MS)
-        self._submit(self._prepare, connection, request, self._cast, self._device, url, title)
+        self._submit(self._prepare, connection, request, self._cast, self._device, url, title, worker=self._streams)
         return True
 
     def play_channel(self, server, channel, profile=AUTO_PROFILE):
@@ -310,7 +415,7 @@ class CastManager(QObject):
         self._expected_url = 'pending'
         self._watchdog.start(self.START_TIMEOUT_MS)
         self._submit(self._prepare_channel, self._connection, self._request,
-                     self._cast, self._device, dict(server), channel, profile)
+                     self._cast, self._device, dict(server), channel, profile, worker=self._streams)
         return True
 
     def _prepare_channel(self, connection, request, cast, device, server, channel, profile, candidates=None):
@@ -468,6 +573,7 @@ class CastManager(QObject):
             # The compatibility path can synchronously launch the receiver.
             if not self._current(connection, request):
                 return
+            self._sent.add(url)
             player.play_media(
                 url, kind, title=title, stream_type='LIVE', callback_function=loaded)
         except Exception:
@@ -514,13 +620,13 @@ class CastManager(QObject):
             context = self._auto_context
             self._cancel_load()
             if cast is not None:
-                self._submit(self._command, connection, cast.media_controller.stop)
+                self._submit(self._command, connection, self._stop_ours, cast, self._sent)
             if cast is not None and context is not None and len(context[2]) > 1:
                 server, channel, candidates, _key = context
                 self._expected_url = 'pending'
                 self._watchdog.start(self.START_TIMEOUT_MS)
                 self._submit(self._prepare_channel, connection, self._request, cast,
-                             self._device, server, channel, AUTO_PROFILE, candidates[1:])
+                             self._device, server, channel, AUTO_PROFILE, candidates[1:], worker=self._streams)
                 return
             self.failed.emit(message)
 
@@ -538,17 +644,28 @@ class CastManager(QObject):
     def stop(self):
         self._cancel_load()
         if self._cast is not None:
-            self._submit(self._command, self._connection, self._cast.media_controller.stop)
+            self._submit(self._command, self._connection, self._stop_ours, self._cast, self._sent)
 
     def _audio_status(self, connection, volume, muted):
         if connection != self._connection or self._cast is None:
             return
-        self._volume = max(0, min(100, volume))
+        volume = max(0, min(100, volume))
         self._muted = bool(muted)
+        if self._volume_settle.isActive():
+            # An earlier step of the change under way: it would pull the slider back.
+            self._late_audio = volume
+        else:
+            self._volume = volume
         self.audio_changed.emit(self._volume, self._muted)
 
+    def _volume_settled(self):
+        late, self._late_audio = self._late_audio, None
+        if late is not None and self._cast is not None and late != self._volume:
+            self._volume = late
+            self.audio_changed.emit(self._volume, self._muted)
+
     def request_profiles(self, server, key):
-        self._submit(self._read_profiles, server, key)
+        self._submit(self._read_profiles, server, key, worker=self._streams)
 
     def _read_profiles(self, server, key):
         from .backend import create_backend
@@ -576,9 +693,22 @@ class CastManager(QObject):
             self.operation_failed.emit('The Chromecast did not respond to the control command.')
 
     def set_volume(self, value):
-        if self._cast is not None:
-            self._submit(self._command, self._connection, self._cast.set_volume,
-                         max(0, min(100, int(value))) / 100.0)
+        if self._cast is None:
+            return
+        self._volume = max(0, min(100, int(value)))
+        self._volume_settle.start()
+        with self._volume_lock:
+            waiting = self._wanted_volume is not None
+            self._wanted_volume = self._volume
+        if not waiting:
+            # Dragging the slider asks for dozens of values; only the latest is sent when the receiver is free.
+            self._submit(self._command, self._connection, self._send_volume, self._cast)
+
+    def _send_volume(self, cast):
+        with self._volume_lock:
+            volume, self._wanted_volume = self._wanted_volume, None
+        if volume is not None:
+            cast.set_volume(volume / 100.0)
 
     def set_muted(self, muted):
         if self._cast is not None:
@@ -593,19 +723,31 @@ class CastManager(QObject):
         self._connection += 1
         self._cancel_load()
         cast, self._cast = self._cast, None
-        self._device = None
+        sent, self._sent = self._sent, set()
+        self._device = self._connecting = None
+        self._volume_settle.stop()
+        with self._volume_lock:
+            self._wanted_volume = None
         if cast is not None:
-            self._submit(self._release, cast, True)
+            self._submit(self._release, cast, sent)
         self.disconnected.emit()
 
-    def _release(self, cast, stop=False):
+    @staticmethod
+    def _stop_ours(cast, sent):
+        """Stop the receiver only while it plays something this app sent, never someone's video."""
+        if not sent:
+            return
+        playing = getattr(getattr(cast.media_controller, 'status', None), 'content_id', None)
+        if playing is None or playing in sent:
+            cast.media_controller.stop()
+
+    def _release(self, cast, sent=()):
         with self._resource_lock:
             self._pending_resources.discard(('cast', cast))
-        if stop:
-            try:
-                cast.media_controller.stop()
-            except Exception:
-                pass
+        try:
+            self._stop_ours(cast, sent)
+        except Exception:
+            pass
         try:
             cast.disconnect(timeout=2)
         except Exception:
@@ -623,8 +765,11 @@ class CastManager(QObject):
             if kind == 'relay':
                 resource.close()
             else:
-                self._executor.submit(self._release, resource)
-        self._executor.shutdown(wait=False)
+                self._control.submit(self._release, resource)
+        self._control.shutdown(wait=self.CLOSE_SECONDS)
+        for worker in (self._streams, self._search):
+            if worker is not self._control:
+                worker.shutdown(wait=0)
 
 
 __all__ = ['CastDevice', 'CastManager', 'cast_media_type', 'cast_url_error']
