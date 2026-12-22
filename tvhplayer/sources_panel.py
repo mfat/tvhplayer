@@ -44,7 +44,9 @@ try:
         heading, page_area, run_unwatched, small,
     )
     from .core.playlist import ChannelPlan
-    from .core.playlist_sync import UPDATE_LABELS, PlaylistSource, account_state, find_source, same_source, server_key
+    from .core.playlist_sync import (
+        UPDATE_LABELS, PlaylistSource, account_state, find_source, health_counts, same_source, server_key,
+    )
     from .core.channel_edit import check_number
     from .core.source_streams import add_stream, make_channel, read_streams, remove_stream, save_stream
     from .core.tuner_setup import discover_satip, follow_new_channels, map_services, scan_regions
@@ -68,7 +70,9 @@ except ImportError:
         heading, page_area, run_unwatched, small,
     )
     from core.playlist import ChannelPlan
-    from core.playlist_sync import UPDATE_LABELS, PlaylistSource, account_state, find_source, same_source, server_key
+    from core.playlist_sync import (
+        UPDATE_LABELS, PlaylistSource, account_state, find_source, health_counts, same_source, server_key,
+    )
     from core.channel_edit import check_number
     from core.source_streams import add_stream, make_channel, read_streams, remove_stream, save_stream
     from core.tuner_setup import discover_satip, follow_new_channels, map_services, scan_regions
@@ -555,7 +559,10 @@ class SourcesPanel(QWidget):
                 text += ' Some of its streams are not channels yet.'
             return text
         words = account_state(vars(source), time.time())[1]
-        lines = [f'Channel check: {health_text(source)}']
+        counts = health_counts(source)
+        # Before any check there is nothing to say: "170 not checked yet" sounded like something to put right.
+        checked = counts['working'] or counts['failed'] or counts['checking']
+        lines = [f'Channel check: {health_text(source)}'] if checked else []
         if words:
             lines.append(f'Subscription: {words}')
         return '\n'.join(lines)

@@ -528,7 +528,8 @@ def test_playlists_dialog_refreshes_and_removes(app, tmp_path, monkeypatch):
     dialog = panel(host)
     assert dialog.source_list.count() == 1
     assert dialog.source_list.item(0).text() == 'news'
-    assert dialog.detail_text.text().startswith('Channel check: 2 not checked yet')
+    # Not checked yet is nothing to point out.
+    assert dialog.detail_text.text() == '' and dialog.detail_text.isHidden()
     dialog.refresh_btn.click()
     _wait_job(app, dialog)
     assert dialog.status_label.text() == (
@@ -1727,6 +1728,11 @@ def test_the_number_that_do_not_work_leads_to_the_list_of_them(app, monkeypatch)
     assert '<a href="failed">2 not working</a>' in text.text() and '<br>Subscription: ' in text.text()
     text.linkActivated.emit('failed')
     assert shown and 'One' in shown[0] and 'Two' in shown[0]
+    # Part of them checked, the rest is said.
+    source.health, source.health_totals = {}, {'working': 5, 'untested': 2}
+    host.stored = [source.to_dict()]
+    window.reload()
+    assert '5 working, 2 not checked yet' in text.text()
     # With nothing wrong there is nothing to open.
     source.health, source.health_totals = {}, {'working': 7}
     host.stored = [source.to_dict()]
