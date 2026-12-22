@@ -128,6 +128,24 @@ def test_ffmpeg_takes_a_short_look_at_every_stream():
         assert ffmpeg_input(' '.join(args)) == (url, {})
 
 
+def test_ffmpeg_looks_longer_at_hls_whose_sound_may_start_late():
+    for url in ('https://cdn.tv/a/master.m3u8', 'https://cdn.tv/LIVE.M3U8?token=1'):
+        args = tvh_split(ffmpeg_command('ffmpeg', url)[7:])
+        at = args.index('-analyzeduration')
+        assert args[at:at + 4] == ['-analyzeduration', '3000000', '-probesize', '5000000']
+        # Every quality on the list has the same sound: ffmpeg picks one.
+        assert '-map' not in args
+
+
+def test_a_channel_keeps_every_language():
+    args = tvh_split(ffmpeg_command('ffmpeg', 'http://example.com/a.ts', name='News')[7:])
+    maps = [args[at + 1] for at, arg in enumerate(args) if arg == '-map']
+    assert maps == ['0:V:0?', '0:a?', '0:s?']
+    assert args.index('-i') < args.index('-map') < args.index('-c')
+    assert ffmpeg_input(' '.join(args)) == ('http://example.com/a.ts', {})
+    assert '-map' not in tvh_split(ffmpeg_command('ffmpeg', 'udp://@239.0.0.1:1234')[7:])
+
+
 def test_reconnect_options_only_for_web_streams():
     assert '-reconnect' in ffmpeg_command('ffmpeg', 'http://example.com/a.ts')
     udp = ffmpeg_command('ffmpeg', 'udp://@239.0.0.1:1234', {'Referer': 'x'})

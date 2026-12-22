@@ -11,7 +11,8 @@ The installed script is this file run by the app's Python, so it uses the
 standard library only. Anything unexpected passes ffmpeg its arguments unchanged.
 
 It also gives channels imported before SHORT_PROBE existed that short look at
-the stream, so they start as fast as newly imported ones.
+the stream, so they start as fast as newly imported ones, and HLS channels
+imported with the short look the longer one they need.
 """
 
 import os
@@ -19,7 +20,7 @@ import re
 import sys
 import urllib.request
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 FETCH_TIMEOUT = 8
 MAX_LIST_BYTES = 1024 * 1024
@@ -30,6 +31,11 @@ DEFAULT_USER_AGENT = 'Lavf/60.16.100'
 # instead of its own 5 s or 5 MB. Six channels of one provider sent their first
 # data after 1.3-4.2 s instead of 3.3-6.2 s, with the same picture and sound found.
 SHORT_PROBE = ['-analyzeduration', '1000000', '-probesize', '1000000']
+# HLS comes in segments, and a segment may hold over a second of picture before
+# its first sound. With the short look ffmpeg then sent no sound at all (#97:
+# 1.5 s missed it, 2 s found it). Segments download faster than they play, so
+# the longer look costs less than it would on a continuous stream.
+HLS_PROBE = ['-analyzeduration', '3000000', '-probesize', '5000000']
 
 _ATTRIBUTE = re.compile(r'([A-Z0-9-]+)=("[^"]*"|[^,]*)')
 
@@ -116,14 +122,32 @@ def with_best_variant(args, fetch=fetch_list):
     return args[:position] + [variant] + args[position + 1:]
 
 
+def is_hls(url):
+    """True when the address names an HLS playlist."""
+    return urlsplit(url).path.lower().endswith('.m3u8')
+
+
+def probe_options(url):
+    """How long ffmpeg looks at ``url`` before it sends anything."""
+    try:
+        return list(HLS_PROBE if is_hls(url) else SHORT_PROBE)
+    except ValueError:
+        return list(SHORT_PROBE)
+
+
 def with_short_probe(args):
-    """ffmpeg arguments with SHORT_PROBE, unless the command sets its own or reads no address."""
+    """ffmpeg arguments with ``probe_options``, unless the command sets its own or reads no address."""
     inputs = [index for index, arg in enumerate(args) if arg == '-i']
     if len(inputs) != 1 or inputs[0] + 1 >= len(args) or '://' not in args[inputs[0] + 1]:
         return args
+    probe = probe_options(args[inputs[0] + 1])
+    for at in range(inputs[0]):
+        # What the app itself wrote for every channel before HLS_PROBE existed.
+        if args[at:at + len(SHORT_PROBE)] == SHORT_PROBE:
+            return args[:at] + probe + args[at + len(SHORT_PROBE):]
     if any(option in args for option in ('-analyzeduration', '-probesize')):
         return args
-    return args[:inputs[0]] + SHORT_PROBE + args[inputs[0]:]
+    return args[:inputs[0]] + probe + args[inputs[0]:]
 
 
 def main(ffmpeg, args):

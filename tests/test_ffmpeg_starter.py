@@ -11,6 +11,7 @@ import pytest
 from tvhplayer.core import builtin_server
 from tvhplayer.core.ffmpeg_starter import (
     DEFAULT_USER_AGENT,
+    HLS_PROBE,
     SHORT_PROBE,
     best_variant,
     install_starter,
@@ -95,6 +96,16 @@ def test_channels_imported_earlier_get_the_short_look():
     assert with_short_probe(remux) == remux
 
 
+def test_hls_channels_imported_with_the_short_look_get_the_longer_one():
+    # The short look ended before the first sound of a segment, and the channel had none (#97).
+    old = ['-nostdin', *SHORT_PROBE, '-i', 'https://cdn.tv/master.m3u8?a=1', '-c', 'copy', 'pipe:1']
+    new = with_short_probe(old)
+    assert new == ['-nostdin', *HLS_PROBE, '-i', 'https://cdn.tv/master.m3u8?a=1', '-c', 'copy', 'pipe:1']
+    assert with_short_probe(new) == new
+    own = ['-probesize', '32', '-i', 'https://cdn.tv/master.m3u8']
+    assert with_short_probe(own) == own
+
+
 def test_inputs_that_are_not_web_addresses_are_not_fetched():
     def fetch(*_args):
         raise AssertionError('fetched')
@@ -139,7 +150,7 @@ def test_the_installed_stand_in_runs_ffmpeg_on_the_best_quality(tmp_path, web, f
     args = ['-nostdin', '-i', f'{web}/index.m3u8', '-c', 'copy', '-f', 'mpegts', 'pipe:1']
     output = subprocess.run([starter] + args, capture_output=True, text=True, timeout=20, env={})
     assert output.stdout.split('\n')[:-1] == [
-        '-nostdin', *SHORT_PROBE, '-i', f'{web}/01.m3u8', '-c', 'copy', '-f', 'mpegts', 'pipe:1',
+        '-nostdin', *HLS_PROBE, '-i', f'{web}/01.m3u8', '-c', 'copy', '-f', 'mpegts', 'pipe:1',
     ]
 
 
@@ -149,7 +160,7 @@ def test_the_stand_in_passes_the_command_on_when_the_list_cannot_be_read(tmp_pat
     for url in (f'{web}/stream.ts', 'http://127.0.0.1:1/index.m3u8'):
         args = ['-i', url, 'pipe:1']
         output = subprocess.run([starter] + args, capture_output=True, text=True, timeout=20)
-        assert output.stdout.split('\n')[:-1] == SHORT_PROBE + args
+        assert output.stdout.split('\n')[:-1] == (HLS_PROBE if url.endswith('.m3u8') else SHORT_PROBE) + args
 
 
 def test_the_stand_in_is_written_once_and_only_where_python_can_run_it(tmp_path, monkeypatch):

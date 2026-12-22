@@ -19,7 +19,7 @@ from urllib.request import url2pathname
 import requests
 
 from .errors import PlaylistError
-from .ffmpeg_starter import SHORT_PROBE
+from .ffmpeg_starter import is_hls, probe_options
 from .proxy import configure_session
 
 NOT_A_PLAYLIST = 'This file is not a TV playlist.'
@@ -422,8 +422,9 @@ def plan_channels(
 
 def ffmpeg_command(ffmpeg: str, url: str, headers=None, name: str = '', provider: str = '') -> str:
     """A ``pipe://`` command that remuxes ``url`` to MPEG-TS with program 1."""
-    args = [ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', *SHORT_PROBE]
-    if url.split(':', 1)[0].lower() in ('http', 'https'):
+    args = [ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', *probe_options(url)]
+    web = url.split(':', 1)[0].lower() in ('http', 'https')
+    if web:
         args += [
             '-reconnect', '1',
             '-reconnect_streamed', '1',
@@ -431,9 +432,22 @@ def ffmpeg_command(ffmpeg: str, url: str, headers=None, name: str = '', provider
             '-reconnect_delay_max', '5',
         ]
         args += _header_args(headers)
-    args += ['-i', url, '-c', 'copy']
+    args += ['-i', url]
+    if web and not _reads_hls(url):
+        # On its own ffmpeg keeps one sound track, so a channel lost its other
+        # languages (#100). An HLS list of qualities has the same sound once per
+        # quality, and a multicast may hold several channels: ffmpeg picks there.
+        args += ['-map', '0:V:0?', '-map', '0:a?', '-map', '0:s?']
+    args += ['-c', 'copy']
     args += _output_args(name, provider)
     return 'pipe://' + ' '.join(_quote(arg) for arg in args)
+
+
+def _reads_hls(url: str) -> bool:
+    try:
+        return is_hls(url)
+    except ValueError:
+        return False
 
 
 def shell_command(ffmpeg: str, command_args: List[str], name: str = '', provider: str = '') -> str:
