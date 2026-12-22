@@ -326,6 +326,8 @@ PLAYLIST_WATCH_MS = 1000
 # After a server starts, its guide loads this long after the channel list, or after this at the latest.
 GUIDE_AFTER_CHANNELS_MS = 3000
 GUIDE_START_FALLBACK_MS = 60000
+# When the channel list asks for programmes after a guide was loaded into the server.
+GUIDE_SHOWN_MS = (1000, 8000, 25000, 60000)
 # A country's free guides are looked at again after this long, for channels still without one.
 GUIDE_SEARCH_SECONDS = 30 * 86400
 # How long a server's tuner count and channel muxes are trusted before reading them again.
@@ -9626,6 +9628,8 @@ class TVHeadendClient(QMainWindow):
     def _guide_done(self, job, automatic):
         if self._closing:
             return
+        if job.ok and not getattr(job.report, 'unchanged', False):
+            self._programmes_changed(job.server)
         if automatic and job.ok and job.report is not None and job.report.unchanged:
             return
         if automatic and not job.ok:
@@ -9633,6 +9637,26 @@ class TVHeadendClient(QMainWindow):
             print(f"Debug: Guide update for {job.server.get('name', '')}: {job.message}")
             return
         self.statusbar.showMessage(job.message)
+
+    def _programmes_changed(self, server):
+        """Show a guide just loaded into ``server`` in the channel list and the guide window.
+
+        The server takes in what it was sent in its own time, seconds to a
+        minute for a large guide, so it is asked a few times.
+        """
+        key = server_key(server)
+        for wait in GUIDE_SHOWN_MS:
+            QTimer.singleShot(wait, lambda last=wait == GUIDE_SHOWN_MS[-1]: self._show_new_programmes(key, last))
+
+    def _show_new_programmes(self, key, last):
+        current = self.current_server()
+        if self._closing or not current or server_key(current) != key:
+            return
+        if self._channels and self._wants_now_next():
+            self._start_now_next_fetch()
+        guide = getattr(self, '_guide', None)
+        if last and guide is not None:
+            guide.programmes_changed()
 
     def _update_due_guides(self, started=None):
         """Load the guides of servers on this computer when one of them is due.

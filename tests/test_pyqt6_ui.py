@@ -110,6 +110,42 @@ def test_an_import_loads_guides_even_when_there_are_none_yet(monkeypatch, tmp_pa
         app.processEvents()
 
 
+def test_a_loaded_guide_shows_in_the_channel_list_without_a_reload(monkeypatch, tmp_path):
+    from tvhplayer.core.guide_update import GuideReport
+
+    app, ui, window, player = _make_player(monkeypatch, tmp_path)
+    try:
+        server = {'name': 'Built-in Server', 'builtin': True, 'url': 'http://127.0.0.1:24111'}
+        monkeypatch.setattr(ui, 'GUIDE_SHOWN_MS', (0, 30))
+        monkeypatch.setattr(window, 'current_server', lambda: server)
+        monkeypatch.setattr(window, '_wants_now_next', lambda: True)
+        window._channels = [object()]
+        reads, shown = [], []
+        monkeypatch.setattr(window, '_start_now_next_fetch', lambda: reads.append(True))
+        window._guide = types.SimpleNamespace(programmes_changed=lambda: shown.append(True), shutdown=lambda: None)
+
+        def ended(report, ok=True, of=server):
+            job = types.SimpleNamespace(ok=ok, report=report, message='', server=of)
+            window._guide_done(job, True)
+
+        ended(GuideReport(channels=3, covered=2))
+        # The server may still be taking the guide in, so it is asked again.
+        assert _wait_until(app, lambda: len(reads) == 2 and shown, 'the programmes') is None
+        for report, ok, of in ((GuideReport(unchanged=True), True, server), (None, False, server),
+                               (GuideReport(), True, {'name': 'x', 'url': 'http://other:9981'})):
+            ended(report, ok, of)
+        import time
+        end = time.monotonic() + 0.2
+        while time.monotonic() < end:
+            app.processEvents()
+        assert len(reads) == 2
+    finally:
+        window._guide = None
+        window._channels = []
+        window.close()
+        app.processEvents()
+
+
 def test_choosing_a_guide_from_the_channel_list_loads_it(monkeypatch, tmp_path):
     from PyQt6.QtWidgets import QDialog
 
