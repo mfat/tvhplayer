@@ -28,7 +28,7 @@ from test_pyqt6_ui import _load_channels, _make_background_player as _make_playe
 # How long the fake server takes to answer.
 SERVER_DELAY = 1.0
 # GitHub's machines are shared and have few cores: work that takes 0.1-0.2 s on
-# a desktop took 0.5-0.7 s there. The budgets for a big list are
+# a desktop took 0.5-1.2 s there. The budgets for a big list are
 # wider on them, still well under what the same machines need without the fixes.
 SHARED_MACHINE = bool(os.environ.get('CI'))
 # The longest pause allowed while waiting for a server: well under its delay,
@@ -48,7 +48,7 @@ SEARCH_BUDGET = 0.2
 # Thousands of changes at once, as on the hour: rare, so a longer pause is
 # allowed. They take 35-115 ms alone and up to 160 ms during the whole test
 # run; looking through every row for each change took over a second.
-LIST_BURST_BUDGET = 1.0 if SHARED_MACHINE else 0.25
+LIST_BURST_BUDGET = 1.5 if SHARED_MACHINE else 0.25
 BIG_LIST = 60_000
 
 
