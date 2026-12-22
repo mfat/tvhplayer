@@ -132,7 +132,7 @@ The server keeps the channels, so TVHplayer does not read the playlist again by 
 - **Settings → Channels → Update playlists** reads your playlists again by themselves, from every 6 hours to every week or when TVHplayer starts, while TVHplayer is open. **Update automatically**, under **Edit…**, gives one playlist its own choice. The built-in server is not started just for this.
 - While channels are checked or a playlist is updated, the status bar and the list say how far it has got. Click it in the status bar to open that playlist.
 - If your provider uses Xtream Codes accounts, as many M3U links do, the list says when a subscription has expired or is about to, and the status bar warns you. Other playlists do not tell when they end.
-- **Check Results…** lists the channels that did not work in the last check, and those not checked yet.
+- **Channel Status…** lists the channels that did not work in the last check, and those not checked yet.
 - **Remove** removes the playlist and its channels.
 
 ### TV guide for internet channels

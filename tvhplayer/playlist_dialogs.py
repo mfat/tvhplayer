@@ -173,7 +173,7 @@ class CheckResultsDialog(QDialog):
 
     def __init__(self, source, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f'Check Results: {source.name}')
+        self.setWindowTitle(f'Channel Status: {source.name}')
         layout = QVBoxLayout(self)
         self.summary = QLabel(health_text(source))
         self.summary.setWordWrap(True)
