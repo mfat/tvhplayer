@@ -1,7 +1,12 @@
 import threading
 import time
 
+import pytest
+
 from tvhplayer import spinner_debug
+
+# Reports are written by a thread of their own, which a busy machine can hold up.
+REPORT_SECONDS = 20
 
 
 def test_off_unless_asked(monkeypatch):
@@ -29,7 +34,7 @@ def test_faulthandler_dump_comes_with_the_late_tick():
     time.sleep(spinner_debug.FAULT_SECONDS + 0.05)
     watch.tick()
     watch.stopped()
-    deadline = time.monotonic() + 2
+    deadline = time.monotonic() + REPORT_SECONDS
     while time.monotonic() < deadline and not any('stopped after' in line for line in out):
         time.sleep(0.01)
     report = next(line for line in out if line.startswith('tick late'))
@@ -41,13 +46,18 @@ def test_on_time_ticks_are_not_reported():
     out = []
     watch = spinner_debug.SpinnerWatch(out=out.append)
     watch.started()
+    slowest, last = 0.0, time.perf_counter()
     for _ in range(5):
         time.sleep(0.016)
         watch.tick()
+        now = time.perf_counter()
+        slowest, last = max(slowest, now - last), now
     watch.stopped()
-    deadline = time.monotonic() + 2
+    deadline = time.monotonic() + REPORT_SECONDS
     while time.monotonic() < deadline and not any('stopped after' in line for line in out):
         time.sleep(0.01)
+    if slowest > spinner_debug.LATE_SECONDS * 0.8:
+        pytest.skip('the machine was too busy to tick on time')
     assert not any(line.startswith('tick late') for line in out)
     assert '0 late' in out[-1]
 
@@ -74,7 +84,7 @@ def test_a_stall_that_ends_with_the_stop_is_reported():
     watch.tick()
     time.sleep(spinner_debug.FAULT_SECONDS + 0.05)
     watch.stopped()
-    deadline = time.monotonic() + 2
+    deadline = time.monotonic() + REPORT_SECONDS
     while time.monotonic() < deadline and not any('stopped after' in line for line in out):
         time.sleep(0.01)
     report = next((line for line in out if line.startswith('tick late')), None)

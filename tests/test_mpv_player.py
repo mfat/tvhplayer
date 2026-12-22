@@ -756,7 +756,10 @@ def test_every_stream_starts_from_the_chosen_languages(engine):
 
 @pytest.mark.skipif(not shutil.which('ffmpeg'), reason='needs ffmpeg')
 def test_real_mpv_picks_the_chosen_languages(tmp_path):
-    mpv = pytest.importorskip('mpv')
+    try:
+        import mpv  # noqa: F401
+    except (ImportError, OSError):
+        pytest.skip('libmpv is not installed')
     from tvhplayer.core.mpv_player import MpvPlayer
 
     srt = tmp_path / 'a.srt'

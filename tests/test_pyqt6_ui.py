@@ -5483,18 +5483,20 @@ def test_the_window_narrows_to_half_a_1080p_screen_at_125_percent(monkeypatch, t
     # Issue #58: the row over the channel list and the player bar kept every
     # control at full size, so the window could not be narrower than 865 px
     # idle and 1081 px while playing with timeshift and a recording. Half of a
-    # 1080p screen at 125% is 768 px.
+    # 1080p screen at 125% is 768 px. The exact widths depend on the system's font:
+    # 540 and 653 px on Ubuntu, 642 px idle on Windows.
+    half_screen = 768
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     bar = window.controls_bar
     try:
         window.resize(1400, 700)
         window.show()
         _settle(app)
-        assert window.minimumSizeHint().width() <= 560
+        assert window.minimumSizeHint().width() <= half_screen
         bar.set_timeshift((False, 30, 600))
         bar.set_recording(True, False)
         _settle(app)
-        assert window.minimumSizeHint().width() <= 680
+        assert window.minimumSizeHint().width() <= half_screen
         # Wide, everything shows at full size.
         assert bar.squeeze.level == 0
         assert bar.volume_slider.isVisibleTo(bar) and bar.back_btn.isVisibleTo(bar)
@@ -5502,7 +5504,7 @@ def test_the_window_narrows_to_half_a_1080p_screen_at_125_percent(monkeypatch, t
 
         window.resize(300, 500)
         _settle(app)
-        assert window.width() <= 680
+        assert window.width() <= half_screen
         # Narrow: the extras are hidden, Record keeps its icon.
         assert not bar.volume_slider.isVisibleTo(bar)
         assert not bar.prev_btn.isVisibleTo(bar) and not bar.back_btn.isVisibleTo(bar)
@@ -5558,12 +5560,21 @@ def test_long_group_and_server_names_do_not_widen_the_channel_pane(monkeypatch, 
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     try:
         # The groups arrive before the row first shows, when the list sizes itself.
+        combos = window.tag_combo, window.server_combo
+        for combo in combos:
+            combo.blockSignals(True)
+            combo.clear()
         window.tag_combo.addItem("Persian satellite channels in high definition (123)", "x")
         window.server_combo.addItem("A very long server name for testing purposes")
         window.tag_row.setVisible(True)
         window.show()
         _settle(app)
-        assert window.left_pane.minimumSizeHint().width() <= 280
+        long = window.left_pane.minimumSizeHint().width()
+        for combo in combos:
+            combo.clear()
+            combo.addItem("TV")
+        _settle(app)
+        assert long <= window.left_pane.minimumSizeHint().width() + 10
     finally:
         window.close()
         app.processEvents()
@@ -6314,7 +6325,8 @@ def test_tasks_and_pane_widths_are_remembered(monkeypatch, tmp_path):
     for _ in range(5):
         app.processEvents()
     assert window.tasks_pane.isVisible() and window.tasks_action.isChecked()
-    assert abs(window.splitter.sizes()[0] - left) <= 2 and abs(window.splitter.sizes()[2] - tasks) <= 2
+    # Fonts decide how narrow the panes can get, so a few pixels may be missing; the default is 300 and 260.
+    assert abs(window.splitter.sizes()[0] - left) <= 8 and abs(window.splitter.sizes()[2] - tasks) <= 8
     # Dragged while Tasks is closed, the channel list's width is kept and Tasks keeps its own.
     window.tasks_pane.close_btn.click()
     window._remember_pane_widths()

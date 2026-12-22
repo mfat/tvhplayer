@@ -15,6 +15,7 @@ Two kinds of work are measured:
 Run with ``-s`` to see the measured pauses.
 """
 
+import os
 import threading
 import time
 import types
@@ -26,6 +27,10 @@ from test_pyqt6_ui import _load_channels, _make_background_player as _make_playe
 
 # How long the fake server takes to answer.
 SERVER_DELAY = 1.0
+# GitHub's machines are shared and have few cores: work that takes 0.1-0.2 s on
+# a desktop took 0.5-0.7 s there. The two budgets that keep every core busy are
+# wider on them, still well under what the same machines need without the fixes.
+SHARED_MACHINE = bool(os.environ.get('CI'))
 # The longest pause allowed while waiting for a server: well under its delay,
 # well over what a busy test machine adds by itself.
 SERVER_BUDGET = 0.3
@@ -36,14 +41,14 @@ LIST_BUDGET = 0.05
 LIST_BUSY_BUDGET = 0.2
 # Continuous imports include decoding thousands of messages on a Python
 # worker as well as applying them; the UI must still be free most of the time.
-IMPORT_BUSY_BUDGET = 0.5
+IMPORT_BUSY_BUDGET = 0.8 if SHARED_MACHINE else 0.5
 # Typing a search: most keys take under 10 ms with 60,000 channels and the
 # slowest 40-100 ms, so this only catches searching getting slower.
 SEARCH_BUDGET = 0.2
 # Thousands of changes at once, as on the hour: rare, so a longer pause is
 # allowed. They take 35-115 ms alone and up to 160 ms during the whole test
 # run; looking through every row for each change took over a second.
-LIST_BURST_BUDGET = 0.25
+LIST_BURST_BUDGET = 1.0 if SHARED_MACHINE else 0.25
 BIG_LIST = 60_000
 
 
