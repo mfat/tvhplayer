@@ -152,6 +152,8 @@ class SourcesPanel(QWidget):
 
     # Something here runs that the window must not be closed on.
     busy_changed = pyqtSignal()
+    # The user wants the web interface of the server shown.
+    web_requested = pyqtSignal()
 
     def __init__(self, host, parent=None):
         super().__init__(parent)
@@ -248,9 +250,11 @@ class SourcesPanel(QWidget):
         self.region_btn = self._button('Change &Region…', 'Receive another transmitter or region.', self._change_place)
         self.details_btn = self._button('Detai&ls…', 'Show what was received on each frequency.', self._details)
         self.remove_btn = self._button('Re&move', 'Remove the source and its channels.', self._confirm_remove)
+        self.web_btn = self._button('Open &Web Interface', 'Open the web interface of the server in the browser.',
+                                    self.web_requested.emit)
         self._iptv_buttons = (self.refresh_btn, self.choose_btn, self.health_btn, self.edit_btn)
         self._tuner_buttons = (self.scan_btn, self.tuners_btn, self.region_btn, self.details_btn)
-        for button in (*self._iptv_buttons, *self._tuner_buttons):
+        for button in (*self._iptv_buttons, *self._tuner_buttons, self.web_btn):
             buttons.addWidget(button)
         buttons.addStretch(1)
         buttons.addWidget(self.remove_btn)
@@ -418,7 +422,7 @@ class SourcesPanel(QWidget):
                 OK_COLOR if source.channels and source.tuners else IDLE_COLOR
             return color, source.words()
         if isinstance(source, OtherSource):
-            return IDLE_COLOR, f'{channel_count(source.channels)}. Set up on the server itself'
+            return (OK_COLOR, channel_count(source.channels)) if source.channels else (IDLE_COLOR, 'No channels yet')
         job = self._job
         if job is None or not job.is_running() or not same_source(job.source, source):
             job = self._host.playlist_job(source)
@@ -482,6 +486,7 @@ class SourcesPanel(QWidget):
         for button in self._tuner_buttons:
             button.setVisible(tuner)
         self.remove_btn.setVisible(not other)
+        self.web_btn.setVisible(other)
         self.detail_title.setText(source.name)
         # A removal is not a check: the health of channels on their way out would read as one.
         removing = self._stopping is not None or (
@@ -517,7 +522,7 @@ class SourcesPanel(QWidget):
                 return f'{channels}. A new tuner can be used with this {kind}.'
             return channels
         if isinstance(source, OtherSource):
-            return 'Set up on the server itself. Change it in the server\'s web interface.'
+            return 'This source was not added with TVHplayer. You can change it in the server\'s web interface.'
         words = account_state(vars(source), time.time())[1]
         lines = [f'Channel check: {health_text(source)}']
         if words:

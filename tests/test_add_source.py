@@ -660,6 +660,21 @@ def test_a_login_that_may_not_change_the_server_says_so(tvh, monkeypatch):
     panel.close_down()
 
 
+def test_a_source_not_added_here_points_to_the_web_interface(tvh):
+    tvh.nodes['web'] = {'class': 'iptv_network', 'networkname': 'Cameras'}
+    panel = sources_panel.SourcesPanel(Host(SERVER))
+    panel.show_server(SERVER)
+    _until(lambda: panel.source_list.count())
+    assert panel.source_list.item(0).data(sources_panel.STATUS_ROLE) == 'No channels yet'
+    assert panel.detail_text.text().startswith('This source was not added with TVHplayer.')
+    assert panel.remove_btn.isHidden() and panel.edit_btn.isHidden() and not panel.web_btn.isHidden()
+    asked = []
+    panel.web_requested.connect(lambda: asked.append(True))
+    panel.web_btn.click()
+    assert asked == [True]
+    panel.close_down()
+
+
 def test_a_new_tuner_is_pointed_out():
     source = TunerSource('n', 'Aerial, Berlin', 'aerial', 3, tuners=1, new_devices=[Device('d', 'usb')])
     words = sources_panel.SourcesPanel._detail_words(None, source)

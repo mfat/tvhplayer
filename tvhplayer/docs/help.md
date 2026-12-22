@@ -40,6 +40,8 @@ Channels come from sources: an aerial, cable or satellite dish, or IPTV. Choose 
 - see what was received on each frequency (**Details…**).
 - **Remove** it with its channels.
 
+IPTV sources that were not added with TVHplayer are listed too. Change those in the server's web interface.
+
 ## Using TVHPlayer
 
 ### Watching live TV

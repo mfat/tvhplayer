@@ -2604,6 +2604,7 @@ class ServerDialog(QDialog):
             self._supervisor.status_changed.connect(self._on_builtin_status)
         if self.sources is not None:
             self.sources.busy_changed.connect(self._sync_busy)
+            self.sources.web_requested.connect(self._open_web)
         self._show_selected()
 
     def _fields(self):
