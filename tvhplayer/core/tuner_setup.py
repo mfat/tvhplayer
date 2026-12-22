@@ -5,7 +5,7 @@ The steps the first-run wizard runs, in order:
 1. ``read_tuners`` finds the tuners (``tuners.py``).
 2. ``scan_regions`` lists the server's scan tables for the tuner type, from
    the dtv-scan-tables built into Tvheadend.
-3. ``create_tuner_network`` makes a network with the chosen table, gives it
+3. ``tuner_sources.create_networks`` makes a network with the chosen table, gives it
    the chosen tuners, and starts the scan.
 4. ``scan_progress`` follows the muxes until each has a result, and what
    the tuners saw on each.
@@ -29,7 +29,6 @@ from .errors import TvhError
 from .guide import parse_input_status
 from .playback_status import SIGNAL_FAIR, SIGNAL_GOOD, SIGNAL_NONE, SIGNAL_POOR, signal_report
 from .signal import SignalReadings, better as better_signal, signal_readings
-from .tuners import Tuner
 
 # Tuner type -> (network class, scan table type).
 NETWORKS = {
@@ -97,52 +96,6 @@ def network_name(kind: str, region_label: str) -> str:
     return f'{kind} {region}'.strip()
 
 
-def tuner_node_for_networks(admin, tuner: Tuner) -> str:
-    """The node that takes the tuner's networks.
-
-    A satellite tuner gives its networks to the dish settings below it, when
-    the server made them; other tuners take them themselves.
-    """
-    if tuner.kind != 'DVB-S':
-        return tuner.uuid
-    for node in admin.hardware_tree(tuner.uuid):
-        params = {p.get('id'): p.get('value') for p in node.get('params') or [] if isinstance(p, dict)}
-        if 'networks' in params and node.get('uuid'):
-            return node['uuid']
-        for child in admin.hardware_tree(node.get('uuid') or '') if not node.get('leaf') else []:
-            params = {p.get('id'): p.get('value') for p in child.get('params') or [] if isinstance(p, dict)}
-            if 'networks' in params and child.get('uuid'):
-                return child['uuid']
-    return tuner.uuid
-
-
-def create_tuner_network(admin, kind: str, scanfile: str, name: str, tuners: Iterable[Tuner]) -> str:
-    """Make the network, hand it the tuners, and start the scan. Returns the network's uuid."""
-    network_class, _table = NETWORKS[kind]
-    data = admin.request(
-        'api/mpegts/network/create',
-        data={'class': network_class, 'conf': json.dumps({
-            'networkname': name,
-            'scanfile': scanfile,
-        })},
-    )
-    uuid = data.get('uuid') if isinstance(data, dict) else ''
-    if not uuid:
-        raise ValueError('The server did not create the network')
-    nodes = []
-    for tuner in tuners:
-        nodes.append({'uuid': tuner.uuid, 'enabled': True})
-        target = tuner_node_for_networks(admin, tuner)
-        networks = list(dict.fromkeys([*tuner.networks, uuid]))
-        if target == tuner.uuid:
-            nodes[-1]['networks'] = networks
-        else:
-            nodes.append({'uuid': target, 'enabled': True, 'networks': [uuid]})
-    admin.save(nodes)
-    admin.scan_network(uuid)
-    return uuid
-
-
 # What a frequency came to, in the scan.
 FREQ_WAITING = 'waiting'        # not scanned yet
 FREQ_SCANNING = 'scanning'      # a tuner is on it now
@@ -207,7 +160,7 @@ def _better(old: Optional[Reception], new: Reception) -> Reception:
     return Reception(best.level, best.words, old.data or new.data, better_signal(old.signal, new.signal))
 
 
-def _frequency_state(mux: dict, reception: Optional[Reception]) -> str:
+def frequency_state(mux: dict, reception: Optional[Reception]) -> str:
     state = int(mux.get('scan_state') or 0)
     result = int(mux.get('scan_result') or 0)
     if state != SCAN_IDLE:
@@ -226,15 +179,22 @@ def _frequency_state(mux: dict, reception: Optional[Reception]) -> str:
     return FREQ_NO_SIGNAL
 
 
-def scan_progress(admin, network_uuid: str, seen: Optional[dict] = None) -> ScanProgress:
+def _muxes(admin, networks) -> List[dict]:
+    """The muxes of one network's uuid, or of several."""
+    networks = [networks] if isinstance(networks, str) else networks
+    return [mux for network in networks for mux in admin.list_muxes(network)]
+
+
+def scan_progress(admin, network_uuid, seen: Optional[dict] = None) -> ScanProgress:
     """Where the scan is, frequency by frequency.
 
+    ``network_uuid`` is a network, or the list of a dish's networks.
     ``seen`` keeps, across calls, what the tuners reported for each frequency
     while it was scanned: a frequency that failed with a good signal but no
     data points at the network between tuner and server, not at the aerial.
     """
     seen = {} if seen is None else seen
-    muxes = admin.list_muxes(network_uuid)
+    muxes = _muxes(admin, network_uuid)
     if any(int(mux.get('scan_state') or 0) == SCAN_ACTIVE for mux in muxes):
         _note_reception(admin, muxes, seen)
     progress = ScanProgress()
@@ -252,7 +212,7 @@ def scan_progress(admin, network_uuid: str, seen: Optional[dict] = None) -> Scan
             uuid=uuid,
             label=frequency_label(mux),
             frequency=int(mux.get('frequency') or 0),
-            state=_frequency_state(mux, seen.get(uuid)),
+            state=frequency_state(mux, seen.get(uuid)),
             services=int(mux.get('num_svc') or 0),
             reception=seen.get(uuid),
         ))
@@ -295,14 +255,14 @@ class ChannelPlan:
     silent: int = 0
 
 
-def plan_channels(admin, network_uuid: str, include_encrypted: bool = False) -> ChannelPlan:
+def plan_channels(admin, network_uuid, include_encrypted: bool = False) -> ChannelPlan:
     """The services to make channels of.
 
     A service without a name is taken only when it carries picture or sound:
     a real channel whose name table did not arrive in the scan, rather than
     a data or update service. ``follow_new_channels`` names it afterwards.
     """
-    muxes = [mux['uuid'] for mux in admin.list_muxes(network_uuid) if mux.get('uuid')]
+    muxes = [mux['uuid'] for mux in _muxes(admin, network_uuid) if mux.get('uuid')]
     plan = ChannelPlan()
     for service in admin.list_services(muxes):
         if not service.get('uuid'):
@@ -351,7 +311,7 @@ def fallback_name(mux: dict, sid) -> str:
     return f'Channel {sid}' if program else 'Channel'
 
 
-def follow_new_channels(admin, network_uuid: str, services: Iterable[str], named: set) -> Tuple[int, int]:
+def follow_new_channels(admin, network_uuid, services: Iterable[str], named: set) -> Tuple[int, int]:
     """``(made, waiting)``: services of ``services`` that have a channel now, and those still without.
 
     The server makes the channels a few seconds after it is asked to, when
@@ -363,7 +323,7 @@ def follow_new_channels(admin, network_uuid: str, services: Iterable[str], named
     renamed so far, so each is renamed once.
     """
     wanted = set(services)
-    muxes = {mux['uuid']: mux for mux in admin.list_muxes(network_uuid) if mux.get('uuid')}
+    muxes = {mux['uuid']: mux for mux in _muxes(admin, network_uuid) if mux.get('uuid')}
     nodes = []
     made = waiting = 0
     for service in admin.list_services(muxes):
@@ -416,7 +376,7 @@ def scan_summary(progress: ScanProgress, plan: ChannelPlan, made: int, advice: s
                          'and that you chose the right region or satellite.')
         else:
             lines.append('Check that the aerial, cable, or dish is connected to the tuner, '
-                         'or run Set Up Channels again with another region.')
+                         'or try another region.')
     if plan.silent:
         lines.append(f"{_count(plan.silent, 'channel has', 'channels have')} no picture or sound information "
                      'from the scan and may not play.')

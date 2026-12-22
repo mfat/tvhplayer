@@ -1,0 +1,496 @@
+"""The aerials, cables and dishes set up on a server: what they are, their tuners, and changing them. No Qt imports.
+
+Each is a DVB network on the server. An aerial or cable tuner takes its
+networks itself. A satellite tuner takes them on the ports of its dish:
+
+* a Linux DVB tuner has one dish setup below it, whose type says which switch
+  is used and whose ``network…`` settings are the switch's ports;
+* a SAT>IP tuner has a number of positions, each a node below it with its own
+  ``networks``.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Dict, Iterable, List, Optional, Tuple
+
+from .errors import TvhError
+from .tuner_setup import (
+    FREQ_CHANNELS,
+    FREQ_EMPTY,
+    FREQ_SCANNING,
+    FREQ_SKIPPED,
+    FREQ_WAITING,
+    NETWORKS,
+    frequency_label,
+    frequency_state,
+    network_name,
+)
+from .tuners import Tuner, read_tuners
+
+AERIAL, CABLE, SATELLITE = 'aerial', 'cable', 'satellite'
+SIGNALS = (AERIAL, CABLE, SATELLITE)
+SIGNAL_WORDS = {AERIAL: 'Aerial', CABLE: 'Cable', SATELLITE: 'Satellite'}
+SIGNAL_OF = {
+    'DVB-T': AERIAL, 'ATSC-T': AERIAL, 'ISDB-T': AERIAL,
+    'DVB-C': CABLE, 'ATSC-C': CABLE,
+    'DVB-S': SATELLITE,
+}
+KIND_OF_CLASS = {network_class: kind for kind, (network_class, _table) in NETWORKS.items()}
+# Ports of a switch -> the Linux dish setup with that many (linuxdvb_satconf.c).
+SWITCHES = ((1, 'simple'), (2, '2port'), (4, '4port'))
+PORT_FIELD = re.compile(r'^network(s|_[a-d]{1,2})$')
+GENERIC = '--Generic--'
+DISH_BY_HAND = "This tuner's dish was set up on the server by hand. Add the satellite there."
+
+
+# Places and satellites ----------------------------------------------------
+
+@dataclass(frozen=True)
+class Place:
+    """Somewhere to receive TV: a transmitter or region, or a satellite."""
+
+    kind: str
+    # Every scan table for it; satellites at one position have a table each.
+    keys: Tuple[str, ...]
+    country: str
+    code: str
+    label: str
+    # What the server's network is called.
+    network: str
+
+
+def _words(name: str) -> str:
+    """``CrystalPalace`` as ``Crystal Palace``."""
+    name = re.sub(r'(?<=[a-zäöüßéè])(?=[A-Z])', ' ', name)
+    return ' '.join(name.replace('_', ' ').replace('-', ' ').split())
+
+
+def region_words(name: str) -> str:
+    """A scan table's name in words: ``uk-CrystalPalace`` as ``Crystal Palace``."""
+    _code, dash, rest = name.partition('-')
+    if not dash or len(_code) > 4:
+        rest = name
+    if rest == 'All':
+        return 'Whole country'
+    return _words(rest) or name
+
+
+def satellite_position(label: str) -> Optional[Tuple[float, str]]:
+    """``(28.2, 'E')`` and the rest from ``> 28.2E:Astra-2``, or None."""
+    found = re.match(r'^[<>]?\s*(\d+(?:\.\d+)?)([EW]):(.*)$', label.strip())
+    return (float(found[1]), found[2]) if found else None
+
+
+def _satellite_family(label: str) -> str:
+    name = label.split(':', 1)[-1]
+    name = re.sub(r'^hot-?bird', 'Hotbird', name, flags=re.IGNORECASE)
+    return _words(re.sub(r'-?\d.*$', '', name)) or _words(name)
+
+
+def _satellites(rows) -> List[Place]:
+    positions: Dict[tuple, list] = {}
+    places = []
+    for key, label in rows:
+        position = satellite_position(label)
+        if position is None:
+            places.append(Place('DVB-S', (key,), '', '', label, network_name('DVB-S', label)))
+            continue
+        positions.setdefault(position, []).append((key, _satellite_family(label)))
+    for (degrees, side), found in positions.items():
+        families = list(dict.fromkeys(family for _key, family in found if family))
+        label = f"{' / '.join(families[:2])} {degrees:g}°{side}".strip()
+        keys = tuple(dict.fromkeys(key for key, _family in found))
+        places.append(Place('DVB-S', keys, '', '', label, f'DVB-S {label}'))
+    return sorted(places, key=lambda place: place.label.casefold())
+
+
+def places(kind: str, rows: Iterable[Tuple[str, str]]) -> List[Place]:
+    """The scan tables of ``scan_regions`` as places with readable names."""
+    if kind == 'DVB-S':
+        return _satellites(rows)
+    found = []
+    for key, label in rows:
+        country, _colon, name = label.partition(':')
+        name = name.strip() or label
+        parts = key.split('/')
+        code = parts[1].lower() if len(parts) > 2 else ''
+        found.append(Place(kind, (key,), '' if country == GENERIC else country.strip(), code,
+                           region_words(name), network_name(kind, label)))
+    return found
+
+
+# Tuners by the device they are in -----------------------------------------
+
+@dataclass
+class Device:
+    """A stick, card or network box with one or more tuners."""
+
+    uuid: str
+    name: str
+    tuners: List[Tuner] = field(default_factory=list)
+    on_network: bool = False
+
+    def of(self, signal: str) -> List[Tuner]:
+        return [tuner for tuner in self.tuners if SIGNAL_OF.get(tuner.kind) == signal]
+
+    def detail(self, signal: str) -> str:
+        signals = [name for name in SIGNALS if self.of(name)]
+        if len(signals) > 1 and not self.on_network:
+            words = [SIGNAL_WORDS[name].lower() for name in signals]
+            return f"{' or '.join(words)}, one at a time".capitalize()
+        count = len(self.of(signal))
+        text = '1 tuner' if count == 1 else f'{count} tuners'
+        return f'{text} on your network' if self.on_network else text
+
+
+def _device_name(text: str) -> str:
+    found = re.match(r'^HDHomeRun\((\w+)\) - (\S+)$', text)
+    return f'HDHomeRun {found[1]}' if found else text
+
+
+def devices(tuners: Iterable[Tuner]) -> List[Device]:
+    """The tuners TVHplayer can set up, by device, in the server's order."""
+    found: Dict[str, Device] = {}
+    for tuner in tuners:
+        if tuner.kind not in SIGNAL_OF:
+            continue
+        key = tuner.device or tuner.uuid
+        device = found.get(key)
+        if device is None:
+            device = found[key] = Device(
+                key, _device_name(tuner.hardware or tuner.name),
+                on_network=tuner.device_class.startswith(('satip', 'tvhdhomerun')))
+        device.tuners.append(tuner)
+    return list(found.values())
+
+
+# Which networks a tuner receives ------------------------------------------
+
+@dataclass
+class _Port:
+    node: str
+    field: str
+    networks: List[str]
+
+
+def _params(node) -> dict:
+    return {param.get('id'): param.get('value') for param in node.get('params') or [] if isinstance(param, dict)}
+
+
+def _ports_of(node) -> List[_Port]:
+    params = _params(node)
+    return [_Port(node['uuid'], name, [net for net in params.get(name) or [] if isinstance(net, str)])
+            for name in sorted(params) if PORT_FIELD.match(name or '')]
+
+
+def dish_ports(admin, tuner: Tuner) -> List[_Port]:
+    """The places a satellite tuner takes networks, first port first."""
+    found = []
+    children = [node for node in admin.hardware_tree(tuner.uuid) if isinstance(node, dict) and node.get('uuid')]
+    children.sort(key=lambda node: _params(node).get('position') or 0)
+    for node in children:
+        ports = _ports_of(node)
+        if not ports and not node.get('leaf'):
+            for child in admin.hardware_tree(node['uuid']):
+                if isinstance(child, dict) and child.get('uuid'):
+                    ports += _ports_of(child)
+        found += ports
+    return found
+
+
+def tuner_networks(admin, tuner: Tuner) -> List[str]:
+    if tuner.kind != 'DVB-S':
+        return list(tuner.networks)
+    return list(dict.fromkeys(net for port in dish_ports(admin, tuner) for net in port.networks))
+
+
+def _save_ports(admin, ports: List[_Port]) -> None:
+    nodes: Dict[str, dict] = {}
+    for port in ports:
+        nodes.setdefault(port.node, {'uuid': port.node, 'enabled': True})[port.field] = port.networks
+    _save_each(admin, nodes.values())
+
+
+def _save_each(admin, nodes) -> None:
+    """One node a request: the server skips a node of another kind than the first in a list, without an error."""
+    for node in nodes:
+        admin.save([node])
+
+
+def assign_networks(admin, tuner: Tuner, networks: List[str]) -> None:
+    """Have the tuner receive ``networks`` too. For a dish, one for each position, the first position first.
+
+    '' leaves a position as it is.
+    """
+    on = {'uuid': tuner.uuid, 'enabled': True}
+    if tuner.kind != 'DVB-S':
+        admin.save([dict(on, networks=list(dict.fromkeys(net for net in [*tuner.networks, *networks] if net)))])
+        return
+    ports = dish_ports(admin, tuner)
+    if len(ports) < len(networks):
+        old = [port.networks for port in ports]
+        settings = _tuner_settings(admin, tuner)
+        if 'positions' in settings:
+            admin.save([dict(on, positions=len(networks))])
+        elif settings.get('satconf') in {name for _count, name in SWITCHES}:
+            # A new type is a new dish setup, so what the old one received is given to it again.
+            admin.save([dict(on, satconf=next(name for count, name in SWITCHES if count >= len(networks)))])
+        else:
+            raise TvhError(DISH_BY_HAND)
+        ports = dish_ports(admin, tuner)
+        if len(ports) < len(networks):
+            raise TvhError(DISH_BY_HAND)
+        for port, before in zip(ports, old):
+            port.networks = list(dict.fromkeys([*before, *port.networks]))
+    for port, network in zip(ports, networks):
+        if network and network not in port.networks:
+            port.networks = [*port.networks, network]
+    _save_each(admin, [on])
+    _save_ports(admin, ports)
+
+
+def unassign_network(admin, tuner: Tuner, network: str) -> None:
+    if tuner.kind != 'DVB-S':
+        admin.save([{'uuid': tuner.uuid, 'networks': [net for net in tuner.networks if net != network]}])
+        return
+    ports = [port for port in dish_ports(admin, tuner) if network in port.networks]
+    for port in ports:
+        port.networks = [net for net in port.networks if net != network]
+    if ports:
+        _save_ports(admin, ports)
+
+
+def _tuner_settings(admin, tuner: Tuner) -> dict:
+    entries = admin.request('api/idnode/load', params={'uuid': tuner.uuid}).get('entries') or []
+    return _params(entries[0]) if entries else {}
+
+
+# Making, changing and removing them ---------------------------------------
+
+def create_networks(admin, chosen: List[Place], tuners: Iterable[Tuner]) -> List[str]:
+    """Make a network for each place, give them to the tuners, and start the scan.
+
+    Several places are the positions of one dish. When a step fails, the
+    networks made so far are deleted again.
+    """
+    tuners = [tuner for tuner in tuners if tuner.kind == chosen[0].kind]
+    made = []
+    try:
+        for place in chosen:
+            network_class, _table = NETWORKS[place.kind]
+            data = admin.request('api/mpegts/network/create', data={'class': network_class, 'conf': json.dumps({
+                'networkname': place.network, 'scanfile': place.keys[0]})})
+            uuid = data.get('uuid') if isinstance(data, dict) else ''
+            if not uuid:
+                raise TvhError('The server did not create the network')
+            made.append(uuid)
+            for key in place.keys[1:]:
+                # Each table set adds its frequencies to those there.
+                admin.save([{'uuid': uuid, 'scanfile': key}])
+        for tuner in tuners:
+            assign_networks(admin, tuner, made)
+        for uuid in made:
+            admin.scan_network(uuid)
+    except Exception:
+        try:
+            _delete_networks(admin, made)
+        except TvhError:
+            pass  # The first problem is the one to report.
+        raise
+    return made
+
+
+def copy_tuners(admin, network: str, place: Place) -> str:
+    """A new network for ``place``, on the port of each tuner that has ``network``. Returns its uuid."""
+    users = [tuner for tuner in read_tuners(admin) if network in tuner_networks(admin, tuner)]
+    if not users:
+        raise TvhError('No tuner is set up for this source. Choose one with Tuners first.')
+    made = create_networks(admin, [place], [])[0]
+    try:
+        for tuner in users:
+            if tuner.kind != 'DVB-S':
+                assign_networks(admin, tuner, [made])
+                continue
+            ports = [port for port in dish_ports(admin, tuner) if network in port.networks]
+            for port in ports:
+                port.networks = [*port.networks, made]
+            _save_ports(admin, ports)
+        admin.scan_network(made)
+    except Exception:
+        try:
+            _delete_networks(admin, [made])
+        except TvhError:
+            pass
+        raise
+    return made
+
+
+def set_devices(admin, network: str, signal: str, on: Iterable[Device], off: Iterable[Device]) -> None:
+    """Give the network to every tuner of the devices ``on``, and take it from those ``off``."""
+    kind = KIND_OF_CLASS.get(admin.node_classes([network]).get(network) or '')
+    # A dish added later has the satellite where the others have it.
+    position = _position(admin, network) if kind == 'DVB-S' else 0
+    for device in on:
+        for tuner in device.of(signal):
+            if tuner.kind == kind and network not in tuner_networks(admin, tuner):
+                assign_networks(admin, tuner, [''] * position + [network])
+    for device in off:
+        for tuner in device.of(signal):
+            if network in tuner_networks(admin, tuner):
+                unassign_network(admin, tuner, network)
+
+
+def _position(admin, network: str) -> int:
+    for tuner in read_tuners(admin):
+        if tuner.kind == 'DVB-S':
+            for index, port in enumerate(dish_ports(admin, tuner)):
+                if network in port.networks:
+                    return index
+    return 0
+
+
+def _delete_networks(admin, networks: List[str]) -> None:
+    """Take the networks from every dish, then delete them.
+
+    A SAT>IP dish keeps pointing at a network that was deleted, and the
+    server then reads freed memory.
+    """
+    if not networks:
+        return
+    if any(KIND_OF_CLASS.get(name or '') == 'DVB-S' for name in admin.node_classes(networks).values()):
+        for tuner in read_tuners(admin):
+            if tuner.kind == 'DVB-S':
+                for network in networks:
+                    unassign_network(admin, tuner, network)
+    admin.delete(networks)
+
+
+def remove_networks(admin, networks: Iterable[str]) -> None:
+    """Delete the networks, and the channels that have nothing else to play."""
+    networks = [uuid for uuid in networks if uuid]
+    if not networks:
+        return
+    muxes = [mux['uuid'] for network in networks for mux in admin.list_muxes(network) if mux.get('uuid')]
+    services = {}
+    if muxes:
+        services = {row['uuid']: row for row in admin.list_services(muxes) if row.get('uuid')}
+    mapped = {channel for row in services.values() for channel in row.get('channel') or []}
+    gone = []
+    if mapped:
+        gone = [row['uuid'] for row in admin.list_channels(['services'])
+                if row.get('uuid') in mapped and set(row.get('services') or []) <= set(services)]
+    admin.delete(gone)
+    _delete_networks(admin, networks)
+
+
+# What a server has --------------------------------------------------------
+
+@dataclass
+class TunerSource:
+    uuid: str
+    name: str
+    signal: str
+    channels: int = 0
+    scanning: bool = False
+    devices: List[Device] = field(default_factory=list)
+    tuners: int = 0
+    new_devices: List[Device] = field(default_factory=list)
+
+    def words(self) -> str:
+        """The line under its name."""
+        channels = '1 channel' if self.channels == 1 else f'{self.channels:,} channels'
+        if not self.channels:
+            channels = 'No channels yet'
+        tuners = 'no tuner' if not self.tuners else '1 tuner' if self.tuners == 1 else f'{self.tuners} tuners'
+        text = f'{channels}, {tuners}'
+        if self.scanning:
+            return f'{text}. Scanning…'
+        if self.new_devices:
+            return f'{text}. New tuner found'
+        return text
+
+
+@dataclass
+class OtherSource:
+    """Channels set up on the server some other way, such as in its web interface."""
+
+    uuid: str
+    name: str
+    channels: int = 0
+
+
+@dataclass
+class ServerSources:
+    tuners: List[TunerSource] = field(default_factory=list)
+    others: List[OtherSource] = field(default_factory=list)
+
+
+def source_name(network: str, kind: str) -> str:
+    """``DVB-T uk-CrystalPalace`` as ``Aerial, Crystal Palace``; a name given by hand as it is."""
+    signal = SIGNAL_WORDS[SIGNAL_OF[kind]]
+    prefix = f'{kind} '
+    if not network.startswith(prefix):
+        return network or signal
+    rest = network[len(prefix):].strip()
+    if kind == 'DVB-S':
+        return f'{signal}, {rest}'
+    if re.match(r'^[a-z]{2,4}-', rest):
+        return f'{signal}, {region_words(rest)}'
+    return network
+
+
+def read_sources(admin, playlist_networks: Iterable[str] = (), known: Iterable[str] = ()) -> ServerSources:
+    """The server's networks, apart from the playlists' own.
+
+    ``known`` are the devices the user has seen and decided on: one of them
+    without a network is not new.
+    """
+    mine = set(playlist_networks)
+    rows = [row for row in admin.list_networks() if row.get('uuid') and row['uuid'] not in mine]
+    classes = admin.node_classes([row['uuid'] for row in rows if 'max_streams' not in row])
+    found = ServerSources()
+    receives: Dict[str, List[str]] = {}
+    boxes: List[Device] = []
+    if any(classes.get(row['uuid']) in KIND_OF_CLASS for row in rows):
+        boxes = devices(read_tuners(admin))
+        receives = {tuner.uuid: tuner_networks(admin, tuner) for box in boxes for tuner in box.tuners}
+    known = set(known)
+    for row in rows:
+        uuid, name = row['uuid'], row.get('networkname') or ''
+        channels = int(row.get('num_chn') or 0)
+        kind = KIND_OF_CLASS.get(classes.get(uuid) or '')
+        if kind is None:
+            found.others.append(OtherSource(uuid, name, channels))
+            continue
+        signal = SIGNAL_OF[kind]
+        used = [box for box in boxes if any(uuid in receives[tuner.uuid] for tuner in box.tuners)]
+        new = [box for box in boxes if box.uuid not in known
+               and any(tuner.kind == kind for tuner in box.tuners)
+               and not any(receives[tuner.uuid] for tuner in box.tuners)]
+        found.tuners.append(TunerSource(
+            uuid, source_name(name, kind), signal, channels, bool(int(row.get('scanq_length') or 0)), used,
+            sum(1 for box in used for tuner in box.tuners if uuid in receives[tuner.uuid]), new))
+    found.tuners.sort(key=lambda source: source.name.casefold())
+    found.others.sort(key=lambda source: source.name.casefold())
+    return found
+
+
+def scan_results(admin, network: str) -> List[Tuple[str, str]]:
+    """``(frequency, what was received)`` for each of the network's frequencies, in order."""
+    muxes = sorted(admin.list_muxes(network), key=lambda mux: int(mux.get('frequency') or 0))
+    results = []
+    for mux in muxes:
+        state = frequency_state(mux, None)
+        count = int(mux.get('num_svc') or 0)
+        words = {
+            FREQ_CHANNELS: '1 channel' if count == 1 else f'{count} channels',
+            FREQ_EMPTY: 'No channels',
+            FREQ_SCANNING: 'Scanning…',
+            FREQ_WAITING: 'Not scanned yet',
+            FREQ_SKIPPED: 'Skipped',
+        }.get(state, 'No signal')
+        results.append((re.sub(r'(?<=\d)(?=MHz)', ' ', frequency_label(mux)), words))
+    return results

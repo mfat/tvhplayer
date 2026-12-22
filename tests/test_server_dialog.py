@@ -28,6 +28,25 @@ def ui(monkeypatch):
     return module
 
 
+def _answer(monkeypatch, ui, *names):
+    """Answer the questions asked, in order, by the name of the button."""
+    answers, asked = list(names), []
+
+    def answer(box):
+        asked.append(box.text())
+        return ui.QMessageBox.StandardButton[answers.pop(0)]
+
+    monkeypatch.setattr(ui.QMessageBox, 'exec', answer)
+    return asked
+
+
+def _editing(ui, *servers):
+    dialog = ui.ServerDialog()
+    dialog.load_servers(list(servers) or [_remote()])
+    dialog.edit_server()
+    return dialog
+
+
 def _remote(name='UK', url='http://192.168.1.20:9981', **extra):
     server = {'name': name, 'url': url, 'username': '', 'password': '', 'protocol': 'http', 'htsp_port': 9982}
     server.update(extra)
@@ -61,90 +80,99 @@ def test_address_check_messages(ui):
     assert check('http://127.0.0.1:9981') == ""
 
 
-def test_edits_are_drafts_and_ok_saves_them(ui):
-    original = [_remote()]
+def test_an_edit_is_a_draft_until_saved(ui):
     dialog = ui.ServerDialog()
-    dialog.load_servers(original)
-    assert dialog.pages.currentIndex() == 0
+    dialog.load_servers([_remote(username='tv')])
+    saved = []
+    dialog.applied.connect(saved.append)
+    assert dialog.editor.isHidden() and dialog.address_label.text() == '192.168.1.20:9981, HTTP, user tv'
+    dialog.edit_btn.click()
+    assert not dialog.editor.isHidden() and dialog.edit_btn.isHidden() and dialog.address_label.isHidden()
+    assert not dialog.save_btn.isEnabled()
     dialog.name_input.setText('Home')
-    assert dialog.servers[0]['name'] == 'Home'
-    assert dialog.server_list.item(0).text() == 'Home'
-    assert dialog.title_label.text() == 'Home'
-    # The caller's list changes only through dialog.servers.
-    assert original[0]['name'] == 'UK'
+    assert dialog.title_label.text() == 'Home' and dialog.save_btn.isEnabled()
+    assert dialog.servers[0]['name'] == 'UK' and dialog.server_list.item(0).text() == 'UK'
 
     dialog.protocol_combo.setCurrentIndex(dialog.protocol_combo.findData('htsp'))
-    assert dialog.servers[0]['protocol'] == 'htsp'
     assert not dialog.htsp_port_input.isHidden()
     dialog.protocol_combo.setCurrentIndex(dialog.protocol_combo.findData('http'))
     assert dialog.htsp_port_input.isHidden()
 
-    dialog.accept()
-    assert dialog.result() == ui.QDialog.DialogCode.Accepted
+    dialog.save_btn.click()
+    assert dialog.editor.isHidden()
+    assert saved[0][0]['name'] == dialog.servers[0]['name'] == dialog.server_list.item(0).text() == 'Home'
+    # Changed back to what it was, there is nothing to save.
+    dialog.edit_server()
+    dialog.name_input.setText('Changed')
+    dialog.name_input.setText('Home')
+    assert not dialog.save_btn.isEnabled()
+    dialog.reject()
+    assert len(saved) == 1
 
 
-def test_apply_saves_without_closing_and_cancel_discards_later_edits(ui):
-    dialog = ui.ServerDialog()
-    dialog.load_servers([_remote()])
+def test_cancel_forgets_the_edit(ui):
+    dialog = _editing(ui)
     saved = []
     dialog.applied.connect(saved.append)
-    dialog.show()
-    assert not dialog.apply_btn.isEnabled()
-    dialog.name_input.setText('Home')
-    assert dialog.apply_btn.isEnabled()
-    dialog.apply_btn.click()
-    assert dialog.isVisible()
-    assert saved[0][0]['name'] == 'Home'
-    assert not dialog.apply_btn.isEnabled()
-    dialog.name_input.setText('Unsaved')
+    dialog.url_input.setText('ftp://invalid')
+    dialog.cancel_btn.click()
+    assert dialog.editor.isHidden() and dialog.servers == [_remote()] and not saved
+    dialog.edit_server()
+    assert dialog.url_input.text() == _remote()['url']
     dialog.reject()
     assert dialog.result() == ui.QDialog.DialogCode.Rejected
-    assert dialog.servers[0]['name'] == 'Home'
-    assert len(saved) == 1
 
 
-def test_close_discards_invalid_draft_without_saving(ui):
-    dialog = ui.ServerDialog()
-    dialog.load_servers([_remote()])
-    saved = []
-    dialog.applied.connect(saved.append)
+@pytest.mark.parametrize('leave', ['close', 'other server'])
+def test_leaving_an_edit_asks_about_it(ui, monkeypatch, leave):
+    dialog = _editing(ui, _remote(), _remote('B', 'http://other:9981'))
     dialog.show()
-    dialog.url_input.setText('ftp://invalid')
-    dialog.apply_btn.click()
-    assert dialog.isVisible()
-    assert not saved
-    dialog.close()
-    assert not dialog.isVisible()
-    assert dialog.servers == [_remote()]
-
-
-def test_reverting_edits_disables_apply_and_ok_does_not_resave(ui):
-    dialog = ui.ServerDialog()
-    dialog.load_servers([_remote()])
     saved = []
     dialog.applied.connect(saved.append)
-    dialog.name_input.setText('Changed')
-    dialog.name_input.setText('UK')
-    assert not dialog.apply_btn.isEnabled()
-    dialog.add_server()
-    assert dialog.apply_btn.isEnabled()
-    dialog.remove_server()
-    assert not dialog.apply_btn.isEnabled()
-    dialog.name_input.setText('Saved')
-    dialog.apply_btn.click()
-    dialog.accept()
-    assert len(saved) == 1
+
+    def go():
+        dialog.reject() if leave == 'close' else dialog.server_list.setCurrentRow(1)
+
+    dialog.name_input.setText('Home')
+    asked = _answer(monkeypatch, ui, 'Cancel', 'Save')
+    go()
+    # Stayed, with the edit as it was.
+    assert dialog.isVisible() and dialog.server_list.currentRow() == 0 and dialog.name_input.text() == 'Home'
+    assert not saved
+    go()
+    assert asked == ['Save the changes to Home?'] * 2
+    assert [server['name'] for server in saved[0]] == ['Home', 'B']
+    if leave == 'close':
+        assert not dialog.isVisible()
+    else:
+        assert dialog.server_list.currentRow() == 1 and dialog.title_label.text() == 'B'
+        dialog.server_list.setCurrentRow(0)
+        dialog.edit_server()
+        dialog.name_input.setText('Unsaved')
+        _answer(monkeypatch, ui, 'Discard')
+        go()
+        assert dialog.servers[0]['name'] == 'Home' and len(saved) == 1
+        dialog.reject()
 
 
-def test_portless_address_is_normalized_on_edit_and_close(ui):
-    dialog = ui.ServerDialog()
-    dialog.load_servers([_remote(url='http://tvh.example/tvh')])
+def test_an_invalid_edit_is_not_saved_on_the_way_to_another_server(ui, monkeypatch):
+    dialog = _editing(ui, _remote(), _remote('B', 'http://other:9981'))
+    dialog.url_input.setText('ftp://invalid')
+    _answer(monkeypatch, ui, 'Save')
+    dialog.server_list.setCurrentRow(1)
+    assert dialog.server_list.currentRow() == 0 and dialog.url_input.text() == 'ftp://invalid'
+    dialog.cancel_edit()
+    dialog.reject()
+
+
+def test_portless_address_is_normalized_on_edit_and_save(ui):
+    dialog = _editing(ui, _remote(url='http://tvh.example/tvh'))
     dialog.url_input.editingFinished.emit()
     assert dialog.url_input.text() == 'http://tvh.example:9981/tvh'
-    assert dialog.servers[0]['url'] == 'http://tvh.example:9981/tvh'
     dialog.url_input.setText('http://other.example')
-    dialog.accept()
+    assert dialog.save_edit()
     assert dialog.servers[0]['url'] == 'http://other.example:9981'
+    dialog.reject()
 
 
 @pytest.mark.parametrize('address, expected', [
@@ -158,75 +186,81 @@ def test_portless_address_is_normalized_on_edit_and_close(ui):
     ('https://[2001:db8::1]/tvh', 'https://[2001:db8::1]/tvh'),
 ])
 def test_scheme_is_normalized_on_focus_loss_and_apply(ui, address, expected):
-    dialog = ui.ServerDialog()
-    dialog.load_servers([_remote()])
+    dialog = _editing(ui)
     dialog.url_input.setText(address)
     dialog.url_input.editingFinished.emit()
     assert dialog.url_input.text() == expected
     dialog.url_input.setText(address)
-    assert dialog.apply_changes()
+    assert dialog.save_edit()
     assert dialog.servers[0]['url'] == expected
-    assert dialog.url_input.text() == expected
+    dialog.reject()
 
 
 @pytest.mark.parametrize('address', ['myserver?x=1', 'http://host#frag', 'host?', 'host#'])
 def test_query_and_fragment_are_rejected_without_rewriting(ui, address):
-    dialog = ui.ServerDialog()
-    dialog.load_servers([_remote()])
+    dialog = _editing(ui)
     dialog.url_input.setText(address)
     dialog.url_input.editingFinished.emit()
     assert dialog.url_input.text() == address
     assert not dialog.test_btn.isEnabled()
-    assert not dialog.apply_changes()
+    assert not dialog.save_edit()
     assert 'query or fragment' in dialog.url_hint.text()
 
 
-def test_bad_address_is_flagged_and_blocks_closing(ui):
-    dialog = ui.ServerDialog()
-    dialog.load_servers([_remote()])
+def test_bad_address_is_flagged_and_not_saved(ui):
+    dialog = _editing(ui)
     dialog.url_input.setText('ftp://192.168.1.20:9981')
     assert dialog.url_hint.text() == "Use http:// or https://"
     assert dialog.status_label.text() == "Address needs fixing"
     assert not dialog.test_btn.isEnabled()
-    assert not dialog.open_web_btn.isEnabled()
-    assert dialog.server_list.item(0).data(ui.SERVER_STATUS_ROLE) == "Address needs fixing"
-
-    dialog.show()
-    dialog.accept()
-    assert dialog.isVisible()
-    dialog.url_input.setText('http://192.168.1.20:9981')
-    assert dialog.url_hint.text() == ui.URL_HINT
-    assert dialog.test_btn.isEnabled()
-    dialog.accept()
-    assert not dialog.isVisible()
+    assert not dialog.open_web_action.isEnabled()
+    dialog.save_btn.click()
+    assert not dialog.editor.isHidden() and dialog.servers == [_remote()]
+    dialog.url_input.setText('http://192.168.1.21:9981')
+    assert dialog.url_hint.text() == '' and dialog.test_btn.isEnabled()
+    dialog.save_btn.click()
+    assert dialog.editor.isHidden()
+    dialog.reject()
 
 
-def test_add_duplicate_and_remove(ui):
+def test_add_duplicate_and_remove(ui, monkeypatch):
     dialog = ui.ServerDialog()
     dialog.load_servers([_remote('A'), _remote('B')])
+    saved = []
+    dialog.applied.connect(lambda servers: saved.append([server['name'] for server in servers]))
 
     dialog.add_server()
     assert dialog.server_list.currentRow() == 2
-    assert dialog.servers[2]['name'] == 'New server'
     assert dialog.name_input.selectedText() == 'New server'
-    assert dialog.servers[2]['protocol'] == 'htsp'
     assert dialog.protocol_combo.currentData() == 'htsp'
-    assert dialog.status_label.text() == "Address needs fixing"
+    # An empty address is not called wrong yet.
+    assert dialog.status_label.text() == "Not set up yet" and dialog.url_hint.text() == ''
+    dialog.cancel_btn.click()
+    assert dialog.server_list.count() == len(dialog.servers) == 2 and not saved
+    dialog.add_server()
+    dialog.url_input.setText('new.local')
+    dialog.save_btn.click()
+    assert saved == [['A', 'B', 'New server']] and dialog.servers[2]['url'] == 'http://new.local:9981'
 
     dialog.server_list.setCurrentRow(0)
     dialog.duplicate_server()
-    assert [s['name'] for s in dialog.servers] == ['A', 'A (copy)', 'B', 'New server']
-    assert dialog.server_list.currentRow() == 1
+    assert dialog.server_list.currentRow() == 1 and dialog.name_input.text() == 'A (copy)'
+    assert len(saved) == 1
+    dialog.save_btn.click()
+    assert saved[-1] == ['A', 'A (copy)', 'B', 'New server']
     assert dialog.servers[1] is not dialog.servers[0]
 
     dialog.server_list.setCurrentRow(3)
+    asked = _answer(monkeypatch, ui, 'No', 'Yes', 'Yes')
     dialog.remove_server()
-    assert [s['name'] for s in dialog.servers] == ['A', 'A (copy)', 'B']
-    assert dialog.server_list.currentRow() == 2
+    assert len(dialog.servers) == 4
+    dialog.remove_server()
+    assert asked == ['Remove New server from the list?'] * 2
+    assert saved[-1] == ['A', 'A (copy)', 'B'] and dialog.server_list.currentRow() == 2
     dialog.server_list.setCurrentRow(0)
     dialog.remove_server()
-    assert dialog.server_list.currentRow() == 0
-    assert dialog.name_input.text() == 'A (copy)'
+    assert dialog.server_list.currentRow() == 0 and dialog.title_label.text() == 'A (copy)'
+    dialog.reject()
 
 
 def test_opening_checks_all_valid_remote_servers_once(ui, monkeypatch):
@@ -253,25 +287,28 @@ def test_opening_checks_all_valid_remote_servers_once(ui, monkeypatch):
     dialog.show()
     assert [test.server['name'] for test in started] == ['A', 'B']
     assert dialog.server_list.currentRow() == 0
-    assert dialog.server_list.item(1).data(ui.SERVER_STATUS_ROLE) == 'Testing…'
+    assert dialog.server_list.item(1).data(ui.SERVER_STATUS_ROLE) == 'Connecting…'
     dialog.test_connection()
     assert len(started) == 2
     started[0].done.emit(started[0].token, True, 10, '')
     started[1].done.emit(started[1].token, False, 10, 'unreachable')
     assert dialog.server_list.item(0).data(ui.SERVER_STATUS_ROLE) == 'Connected'
-    assert dialog.server_list.item(1).data(ui.SERVER_STATUS_ROLE) == 'Unreachable'
+    assert dialog.server_list.item(1).data(ui.SERVER_STATUS_ROLE) == 'Cannot be reached'
     dialog.hide()
     dialog.show()
     assert len(started) == 2
+    dialog.edit_server()
     dialog.test_connection()
     assert len(started) == 3
+    # For what the fields said before they changed.
     dialog.username_input.setText('Edited')
     started[2].done.emit(started[2].token, True, 10, '')
     assert dialog.status_label.text() == 'Not checked'
+    dialog.cancel_edit()
     dialog.reject()
 
 
-def test_connection_test_reports_result(ui, monkeypatch):
+def test_a_server_that_cannot_be_reached_opens_for_editing(ui, monkeypatch):
     class Backend:
         def __init__(self, server):
             self.server = server
@@ -285,23 +322,43 @@ def test_connection_test_reports_result(ui, monkeypatch):
 
     monkeypatch.setattr(ui, 'create_backend', Backend)
     dialog = ui.ServerDialog()
-    dialog.load_servers([_remote(), _remote('Bad', 'http://bad.local:9981')])
+    dialog.load_servers([_remote(), _remote('Cabin', 'http://bad.local:9981')])
     assert dialog.status_label.text() == "Not checked"
-
-    dialog.test_connection()
+    dialog.quick_test_btn.click()
     assert _wait(lambda: dialog.status_label.text() == "Connected")
-    assert dialog.test_label.text().startswith("Connected to Tvheadend in ")
-    assert dialog.server_list.item(0).data(ui.SERVER_STATUS_ROLE) == "Connected"
+    assert dialog.editor.isHidden()
+    dialog.edit_server()
+    assert dialog.test_label.text().startswith("Connected in ")
+    dialog.cancel_edit()
 
     dialog.server_list.setCurrentRow(1)
-    dialog.test_connection()
-    assert _wait(lambda: dialog.status_label.text() == "Unreachable")
-    assert dialog.test_label.text() == "Could not connect: connection timed out."
+    assert dialog.editor.isHidden()
+    dialog.quick_test_btn.click()
+    assert _wait(lambda: dialog.status_label.text() == "Cannot be reached")
+    assert not dialog.editor.isHidden() and dialog.cancel_btn.isHidden()
+    assert dialog.problem_label.text().startswith('Nothing answers at this address.')
+    assert 'timed out' not in dialog.problem_label.text()
+    assert dialog.save_btn.text().replace('&', '') == 'Save and Connect' and dialog.save_btn.isEnabled()
+    # Nothing was changed, so nothing is asked.
+    dialog.server_list.setCurrentRow(0)
+    dialog.server_list.setCurrentRow(1)
 
-    # Editing a server forgets its result.
-    dialog.username_input.setText('admin')
-    assert dialog.status_label.text() == "Not checked"
-    assert dialog.test_label.text() == "Not tested yet."
+    # The right address connects.
+    dialog.url_input.setText('http://good.local:9981')
+    assert dialog.status_label.text() == "Not checked" and dialog.problem_label.text() == ''
+    dialog.save_btn.click()
+    assert _wait(lambda: dialog.status_label.text() == "Connected")
+    assert dialog.editor.isHidden()
+    dialog.reject()
+
+
+def test_connection_problems_in_plain_words(ui):
+    from tvhplayer.core.errors import TvhAuthError, TvhConnectionError, TvhProtocolError
+
+    assert 'username and password' in ui.connection_problem(TvhAuthError('HTTP 401'))
+    for error in (TvhConnectionError('x'), OSError('x'), TimeoutError('x')):
+        assert ui.connection_problem(error).startswith('Nothing answers')
+    assert 'could not be understood' in ui.connection_problem(TvhProtocolError('bad json'))
 
 
 @pytest.mark.parametrize('http_error', [None, 'TLS handshake failed'])
@@ -333,16 +390,15 @@ def test_htsp_connection_requires_working_http_endpoint(ui, monkeypatch, http_er
     assert server['protocol'] == 'htsp'
     assert results[0][1] is True
     if http_error:
-        assert 'HTSP connected' in results[0][3]
-        assert http_error in results[0][3]
+        assert results[0][3].startswith('Live TV works') and http_error not in results[0][3]
         dialog = ui.ServerDialog()
         dialog.load_servers([server])
         dialog.test_results[id(dialog.servers[0])] = {
             'phase': 'done', 'ok': True, 'ms': 10, 'error': results[0][3],
         }
         dialog._refresh_selected()
-        assert dialog.status_label.text() == 'Partially connected'
-        assert 'Playback has not been verified' in dialog.test_label.text()
+        assert dialog.status_label.text() == 'Partly connected'
+        assert dialog.problem_label.text().startswith('Live TV works')
 
 
 @pytest.mark.parametrize('change, reloads, selected', [
@@ -356,6 +412,7 @@ def test_apply_persists_and_only_reloads_changed_active_connection(ui, monkeypat
 
     class Window(QWidget):
         current_server = ui.TVHeadendClient.current_server
+        _apply_servers = ui.TVHeadendClient._apply_servers
 
         def __init__(self):
             super().__init__()
@@ -418,6 +475,7 @@ def test_normalizing_address_keeps_connection_result(ui):
     dialog.load_servers([_remote(url='http://tvh.example')])
     result = {'phase': 'done', 'ok': True, 'ms': 10, 'error': ''}
     dialog.test_results[id(dialog.servers[0])] = result
+    dialog.edit_server()
     dialog.url_input.editingFinished.emit()
     assert dialog.url_input.text() == 'http://tvh.example:9981'
     assert dialog.status_label.text() == 'Connected'
@@ -430,8 +488,10 @@ def test_name_edit_keeps_connection_result(ui):
     dialog.load_servers([_remote()])
     result = {'phase': 'done', 'ok': True, 'ms': 10, 'error': ''}
     dialog.test_results[id(dialog.servers[0])] = result
+    dialog.edit_server()
     dialog.name_input.setText('Renamed')
     assert dialog.status_label.text() == 'Connected'
+    assert dialog.save_edit() and dialog.status_label.text() == 'Connected'
     assert dialog.test_results[id(dialog.servers[0])] is result
 
 
@@ -545,32 +605,34 @@ def test_builtin_server_page(ui):
     dialog = ui.ServerDialog(window)
     builtin = {'name': 'Built-in server', 'url': 'http://127.0.0.1:9981', 'builtin': True}
     dialog.load_servers([builtin, _remote()])
-    assert dialog.pages.currentIndex() == 1
-    assert dialog.duplicate_btn.isHidden() and dialog.remove_btn.isHidden()
+    assert not dialog.duplicate_action.isVisible() and not dialog.remove_action.isVisible()
+    assert dialog.quick_test_btn.isHidden() and not dialog.run_btn.isHidden()
     assert dialog.status_label.text() == "Stopped"
-    assert not dialog.open_web_btn.isEnabled()
-    assert dialog.autostart.isChecked()
+    assert not dialog.open_web_action.isEnabled()
 
     dialog.run_btn.click()
-    assert dialog.status_label.text() == "Running on this computer"
+    assert dialog.status_label.text() == "Running"
     assert dialog.run_btn.text() == "S&top Server"
-    assert dialog.open_web_btn.isEnabled()
-    assert dialog.server_list.item(0).data(ui.SERVER_STATUS_ROLE) == "Running on this computer"
+    assert dialog.open_web_action.isEnabled()
+    assert dialog.server_list.item(0).data(ui.SERVER_STATUS_ROLE) == "Running"
 
+    dialog.edit_btn.click()
+    assert dialog.autostart.isChecked() and dialog.test_btn.isHidden()
+    assert not dialog._form.isRowVisible(dialog.url_input) and dialog._form.isRowVisible(dialog.autostart)
     dialog.autostart.setChecked(False)
     assert window.config['builtin_autostart'] is True
     applied = []
     dialog.applied.connect(applied.append)
-    dialog.apply_btn.click()
+    dialog.save_btn.click()
     assert len(applied) == 1
     assert window.config['builtin_autostart'] is False
+    dialog.edit_server()
     dialog.autostart.setChecked(True)
-    dialog.reject()
+    dialog.cancel_btn.click()
     assert window.config['builtin_autostart'] is False
 
     dialog.remove_server()
     assert len(dialog.servers) == 2
-
     dialog.server_list.setCurrentRow(1)
-    assert dialog.pages.currentIndex() == 0
-    assert not dialog.duplicate_btn.isHidden()
+    assert dialog.duplicate_action.isVisible() and dialog.run_btn.isHidden()
+    dialog.reject()

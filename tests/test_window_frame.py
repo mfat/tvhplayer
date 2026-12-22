@@ -259,7 +259,7 @@ def test_a_card_of_a_closed_setup_window_raises_no_error(qapp):
     from PyQt6.QtCore import QEvent
     from PyQt6.QtWidgets import QRadioButton
 
-    from tvhplayer.setup_wizard import ChoiceCard
+    from tvhplayer.add_source import ChoiceCard
 
     radio = QRadioButton('One')
     card = ChoiceCard(radio, 'About it')

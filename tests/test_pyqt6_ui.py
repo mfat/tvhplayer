@@ -28,9 +28,10 @@ def test_onboarding_cancel_is_not_completion_and_explicit_dismissal_is_saved(mon
         window.server_combo.setCurrentIndex(0)
         window.server_combo.blockSignals(False)
         monkeypatch.setattr(window, 'ensure_server_ready', lambda server, ready, failed: ready(server))
-        monkeypatch.setattr(ui.SetupWizard, 'call', lambda *args: None)
-        window.show_setup_wizard()
-        wizard = window._setup_wizard
+        monkeypatch.setattr(ui.AddSourceDialog, 'call', lambda *args: None)
+        monkeypatch.setattr(window, 'import_targets', lambda: [server])
+        window.show_add_source(automatic=True)
+        wizard = window._add_source
         assert window.config['setup_started']
         assert not window.config['setup_completed']
         wizard.dismiss_automatic.setChecked(dismiss)
@@ -39,7 +40,7 @@ def test_onboarding_cancel_is_not_completion_and_explicit_dismissal_is_saved(mon
         saved = ui.ConfigStore().data
         assert saved['setup_dismissed'] is dismiss
         assert not saved['setup_completed']
-        assert window._setup_wizard is None
+        assert window._add_source is None
     finally:
         window.close()
         app.processEvents()
@@ -185,7 +186,7 @@ def test_legacy_offered_flag_does_not_suppress_incomplete_onboarding(monkeypatch
         window.server_combo.addItem('Built-in Server')
         window.config['setup_offered'] = True
         offers = []
-        monkeypatch.setattr(window, 'show_setup_wizard', lambda: offers.append(True))
+        monkeypatch.setattr(window, 'show_add_source', lambda automatic: offers.append(automatic))
         _onboarding_channels(ui, window, server, [])
         app.processEvents()
         assert offers == [True]
@@ -232,6 +233,7 @@ def test_ui_module_uses_pyqt6(monkeypatch):
         'protocol': 'htsp',
         'htsp_port': 9982,
     }])
+    server_dialog.edit_server()
     assert server_dialog.protocol_combo.currentData() == 'htsp'
     assert server_dialog.htsp_port_input.value() == 9982
 
@@ -1405,7 +1407,7 @@ def test_accessibility_names_keyboard_and_contrast(monkeypatch, tmp_path):
         assert window.record_more_btn.accessibleName() == "Start another recording"
         assert window.mute_btn.accessibleName() == "Mute"
         assert window.fullscreen_btn.accessibleName() == "Fullscreen"
-        assert window.manage_servers_btn.accessibleName() == "Manage servers"
+        assert window.manage_servers_btn.accessibleName() == "Servers and Sources"
         assert window.volume_slider.accessibleName() == "Volume"
         assert window.video_frame.accessibleName() == "Video player"
         assert window.channel_list.accessibleName() == "Channels"
@@ -6660,15 +6662,20 @@ def test_server_languages_are_edited_for_every_server(monkeypatch, tmp_path):
             {'name': 'tv', 'url': 'http://tv:9981', 'protocol': 'http', 'audio_language': 'fr'},
         ])
         dialog.server_list.setCurrentRow(0)
+        dialog.edit_server()
         assert dialog.audio_language_combo.currentText() == 'As in Settings'
         assert dialog.subtitle_language_combo.currentText() == 'Automatic'
-        assert not dialog.apply_btn.isEnabled()
+        assert not dialog.save_btn.isEnabled()
         dialog.audio_language_combo.setCurrentText('German')
-        assert dialog.servers[0]['audio_language'] == 'de' and dialog.apply_btn.isEnabled()
+        assert dialog.save_btn.isEnabled()
+        dialog.save_btn.click()
+        assert dialog.servers[0]['audio_language'] == 'de'
         dialog.server_list.setCurrentRow(1)
+        dialog.edit_server()
         assert dialog.audio_language_combo.currentText() == 'French'
         dialog.subtitle_language_combo.setCurrentText('Off')
         dialog.audio_language_combo.setCurrentText('As in Settings')
+        dialog.save_btn.click()
         assert dialog.servers[1]['subtitle_language'] == 'off' and dialog.servers[1]['audio_language'] is None
         assert dialog.servers[0]['audio_language'] == 'de'
         dialog.reject()
@@ -6748,9 +6755,7 @@ def test_the_status_bar_says_how_far_a_channel_check_is(monkeypatch, tmp_path):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     server = {'name': 'tv', 'url': 'http://tv'}
     opened = []
-    monkeypatch.setattr(window, 'show_playlists', lambda *_a: opened.append(True))
-    window.playlist_activity.clicked.disconnect()
-    window.playlist_activity.clicked.connect(window.show_playlists)
+    monkeypatch.setattr(window, 'manage_servers', lambda *_a: opened.append(True))
 
     def job(name, action, running=True):
         made = ui.PlaylistJob(window, PlaylistSource(name, f'http://example.com/{name}', 'http://tv'), server, action=action)
@@ -6874,6 +6879,8 @@ def test_server_management_leaves_every_field_its_whole_height(monkeypatch, tmp_
         font.setStretch(stretch)
         dialog.setFont(font)
         dialog.load_servers([{'name': 'tv', 'url': 'http://tv:9981', 'protocol': 'http'}])
+        dialog.edit_server()
+        dialog.url_input.setText('ftp://tv')
         dialog.show()
         for _ in range(4):
             app.processEvents()
@@ -6883,6 +6890,7 @@ def test_server_management_leaves_every_field_its_whole_height(monkeypatch, tmp_
             assert field.height() >= field.minimumSizeHint().height(), field.accessibleName()
         assert dialog.url_hint.height() >= dialog.url_hint.heightForWidth(dialog.url_hint.width())
     finally:
+        dialog.cancel_edit()
         dialog.reject()
         window.close()
         app.processEvents()
@@ -7085,6 +7093,73 @@ def test_a_mistyped_cast_address_can_be_corrected(monkeypatch, tmp_path):
         window._cast_by_address()
         assert connected == ['192.168.1.20'] and prompts[1][0].startswith('That is not an IP address')
         assert prompts[1][1] == '192.168.1'
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_file_menu_has_the_servers_sources_settings_and_quit(monkeypatch, tmp_path):
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    try:
+        file_menu = next(menu for menu in window.findChildren(ui.QMenu) if menu.title() == '&File')
+        names = [action.text() for action in file_menu.actions()]
+        assert names == ['&Servers and Sources…', '&Add Source…', '', 'S&ettings…', '', '&Quit TVHplayer']
+        assert window.add_source_action.shortcut().toString() == 'Ctrl+I'
+        opened = []
+        monkeypatch.setattr(window, 'manage_servers', lambda *args: opened.append('servers'))
+        monkeypatch.setattr(window, 'show_add_source', lambda *args: opened.append('add'))
+        window.servers_action.trigger()
+        window.add_source_action.trigger()
+        assert opened == ['servers', 'add']
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_subscription_warning_opens_its_source(monkeypatch, tmp_path):
+    import time
+
+    from tvhplayer.core.playlist_sync import PlaylistSource, server_key
+
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    server = {'name': 'tv', 'url': 'http://tv:9981', 'protocol': 'http'}
+    shown = []
+
+    class Dialog(ui.ServerDialog):
+        def showEvent(self, event):
+            pass
+
+        def exec(self):
+            shown.append((self.title_label.text(), self.sources.selected().name))
+            self.reject()
+
+    try:
+        monkeypatch.setattr(ui, 'ServerDialog', Dialog)
+        monkeypatch.setattr(ui.SourcesPanel, 'read_server', lambda _panel: None)
+        window.servers = [{'name': 'first', 'url': 'http://first:9981'}, server]
+        for name in ('Fine', 'Ending'):
+            source = PlaylistSource(name, f'http://example.com/{name}', server_key(server))
+            if name == 'Ending':
+                source.expires, source.account_checked = time.time() + 86400 * 2.5, time.time()
+            window.store_playlist_source(source.to_dict())
+        window._show_playlist_warning()
+        window.playlist_warning.click()
+        assert shown == [('tv', 'Ending')]
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_tuners_seen_are_remembered_by_server(monkeypatch, tmp_path):
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    try:
+        server = {'name': 'tv', 'url': 'http://tv:9981'}
+        window.remember_tuner_devices(server, ['a'])
+        window.remember_tuner_devices(server, ['a', 'b'])
+        assert window.known_tuner_devices(server) == ['a', 'b']
+        assert window.known_tuner_devices({'url': 'http://other:9981'}) == []
+        window.config_store.save()
+        assert ui.ConfigStore().data['tuners_seen'] == {'http://tv:9981': ['a', 'b']}
     finally:
         window.close()
         app.processEvents()

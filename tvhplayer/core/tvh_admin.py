@@ -117,6 +117,18 @@ class TvhAdmin:
         data = self._request('api/idnode/load', params={'uuid': uuid})
         return bool(data.get('entries'))
 
+    def list_networks(self) -> List[dict]:
+        """Every network, with its name, how many channels it has, and how much is left to scan."""
+        return self._grid('api/mpegts/network/grid')
+
+    def node_classes(self, uuids) -> dict:
+        """``{uuid: class}`` of these nodes."""
+        uuids = list(uuids)
+        if not uuids:
+            return {}
+        data = self._request('api/idnode/load', data={'uuid': json.dumps(uuids)})
+        return {entry.get('uuid'): entry.get('class') for entry in data.get('entries') or []}
+
     def has_network_bouquets(self, network_uuid: str) -> bool:
         """Whether the network can map its services to channels with a bouquet.
 

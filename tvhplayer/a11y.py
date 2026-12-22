@@ -70,7 +70,7 @@ Menus
   Alt+V            View menu
   Alt+P            Playback menu: play, volume, recording, sound track, subtitles
   Alt+H            Help menu
-  Ctrl+I           Import a playlist
+  Ctrl+I           Add a source of channels
   Ctrl+Q           Quit
 """
 

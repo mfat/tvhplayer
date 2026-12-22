@@ -150,10 +150,10 @@ must be enabled manually. Settings and restart progress are stored in AppData,
 including for the ZIP version. Installing ordinary WSL does not by itself confirm
 that WSL Containers can start on your Windows version.
 
-After the built-in server starts with no channels, Set Up Channels offers a tuner
-or an IPTV playlist. Closing it lets it appear again next launch; select
+After the built-in server starts with no channels, Add Source offers a tuner
+or IPTV. Closing it lets it appear again next launch; select
 **Don’t open setup automatically** to stop automatic offers. It remains available
-from File > Set Up Channels. Setup is complete when the server actually has channels.
+from File > Add Source. Setup is complete when the server actually has channels.
 
 Startup shows separate stages for checking Windows support, verifying/importing
 the server image, preparing settings and storage, and testing the server connection.

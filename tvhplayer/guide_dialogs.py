@@ -37,7 +37,7 @@ try:
     from .core.guide_match import Choice, assign, channel_country, clean_name, id_country
     from .core.guide_update import server_channels
     from .core.guide_process import run_guide_update
-    from .core.playlist_sync import error_message, server_key
+    from .core.playlist_sync import error_message
     from .core.tvh_admin import TvhAdmin
     from .playlist_dialogs import _Task
     from .two_line_list import STATUS_ROLE, TwoLineDelegate
@@ -48,7 +48,7 @@ except ImportError:
     from core.guide_match import Choice, assign, channel_country, clean_name, id_country
     from core.guide_update import server_channels
     from core.guide_process import run_guide_update
-    from core.playlist_sync import error_message, server_key
+    from core.playlist_sync import error_message
     from core.tvh_admin import TvhAdmin
     from playlist_dialogs import _Task
     from two_line_list import STATUS_ROLE, TwoLineDelegate
@@ -223,8 +223,9 @@ class GuideJob(QObject):
 class _Loader:
     """Reads a server's channels and their guides off the UI thread, for a dialog that may close meanwhile."""
 
-    def __init__(self, dialog, host, done, failed):
+    def __init__(self, dialog, host, done, failed, finish=lambda channels, index: (channels, index)):
         self._dialog, self._host, self._done, self._failed = dialog, host, done, failed
+        self._finish = finish
         self._task = None
         self._closed = False
         self._run = 0
@@ -247,7 +248,7 @@ class _Loader:
             with TvhAdmin(server) as admin:
                 channels = server_channels(admin)
             channels.sort(key=lambda channel: channel.name.casefold())
-            return channels, build_index(cache, sources)
+            return self._finish(channels, build_index(cache, sources))
 
         task = _Task(work, self._dialog)
         task.succeeded.connect(self._done)
@@ -259,6 +260,37 @@ class _Loader:
         self._closed = True
         _let_finish(self._task)
         self._task = None
+
+
+def channel_guides(channels, index, choices):
+    """``{uuid: guide}`` of the channels that have one."""
+    guides = {uuid: found.channel.name for uuid, found in assign(channels, index, choices).items()}
+    for channel in channels:
+        if channel.broadcast and channel.uuid not in guides:
+            guides[channel.uuid] = 'Guide from the broadcast'
+    return guides
+
+
+class ChannelGuides:
+    """Reads which of a server's channels have a guide, for a line in a window: ``done(channels, guides)``.
+
+    Matching the names of tens of thousands of channels takes a while, so it is done off the UI thread too.
+    """
+
+    def __init__(self, dialog, host, done, failed):
+        self._host, self._server = host, None
+        self._loader = _Loader(dialog, host, lambda result: done(*result), failed, self._match)
+
+    def start(self, server):
+        self._server = server
+        self._choices = self._host.guide_choices(server)
+        self._loader.start(server)
+
+    def _match(self, channels, index):
+        return channels, channel_guides(channels, index, self._choices)
+
+    def close(self):
+        self._loader.close()
 
 
 class _ChannelModel(QAbstractListModel):
@@ -303,12 +335,14 @@ class GuideDialog(QDialog):
         self._channels = []
         self._index = None
         self._guides = {}
-        self._servers = list(host.guide_servers())
+        self._servers = [server] if server is not None else list(host.guide_servers())
         self._loader = _Loader(self, host, self._loaded, self._status)
-        self.setWindowTitle('TV Guide Settings')
+        title = f"TV Guide for {server.get('name') or 'the Server'}" if server is not None else 'TV Guide Settings'
+        self.setWindowTitle(title)
         self.setModal(True)
         self.setMinimumSize(520, 520)
-        self.setAccessibleName('TV Guide Settings')
+        self.resize(640, 620)
+        self.setAccessibleName(title)
         layout = QVBoxLayout(self)
 
         self.server_combo = QComboBox()
@@ -329,7 +363,13 @@ class GuideDialog(QDialog):
         font.setPointSizeF(font.pointSizeF() * 1.2)
         self.count_label.setFont(font)
         self.count_label.setWordWrap(True)
-        layout.addWidget(self.count_label)
+        self.sources_btn = QPushButton('&My Guides…')
+        self.update_btn = QPushButton('&Update Now')
+        top = QHBoxLayout()
+        top.addWidget(self.count_label, 1)
+        top.addWidget(self.sources_btn)
+        top.addWidget(self.update_btn)
+        layout.addLayout(top)
 
         filters = QHBoxLayout()
         self.show_combo = QComboBox()
@@ -374,15 +414,9 @@ class GuideDialog(QDialog):
         layout.addWidget(self.progress_bar)
 
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        self.update_btn = box.addButton('&Update Now', QDialogButtonBox.ButtonRole.ActionRole)
-        self.sources_btn = box.addButton('&My Guides…', QDialogButtonBox.ButtonRole.ActionRole)
         box.rejected.connect(self.reject)
         layout.addWidget(box)
 
-        if server is not None:
-            for index, item in enumerate(self._servers):
-                if server_key(item) == server_key(server):
-                    self.server_combo.setCurrentIndex(index)
         self.server_combo.currentIndexChanged.connect(lambda _i: self._server_chosen())
         self.show_combo.currentIndexChanged.connect(lambda _i: self._fill())
         self._filter_timer = QTimer(self)
@@ -426,11 +460,7 @@ class GuideDialog(QDialog):
 
     def _assign(self):
         choices = self._host.guide_choices(self._server())
-        self._guides = {uuid: found.channel.name
-                        for uuid, found in assign(self._channels, self._index, choices).items()}
-        for channel in self._channels:
-            if channel.broadcast and channel.uuid not in self._guides:
-                self._guides[channel.uuid] = 'Guide from the broadcast'
+        self._guides = channel_guides(self._channels, self._index, choices)
         total, have = len(self._channels), len(self._guides)
         if not total:
             text = 'This server has no channels yet.'

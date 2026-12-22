@@ -291,19 +291,19 @@ def test_existing_tuners_do_not_trigger_host_discovery(monkeypatch):
 
 def test_wizard_uses_host_fallback_only_for_windows_builtin(monkeypatch):
     pytest.importorskip('PyQt6')
-    from tvhplayer.setup_wizard import SourcePage, read_tuners, read_windows_builtin_tuners
+    from tvhplayer.add_source import SourcePage, read_tuners, read_windows_builtin_tuners
     local = object()
-    page = types.SimpleNamespace(_wizard=types.SimpleNamespace(server={'builtin': True}), _read_local_tuners=local)
+    page = types.SimpleNamespace(window_=types.SimpleNamespace(server=lambda: {'builtin': True}), _read_local=local)
     monkeypatch.setattr('sys.platform', 'win32')
-    assert SourcePage._tuner_reader(page) is read_windows_builtin_tuners
-    page._wizard.server = {'name': 'googlerouter'}
-    assert SourcePage._tuner_reader(page) is read_tuners
+    assert SourcePage._reader(page) is read_windows_builtin_tuners
+    page.window_.server = lambda: {'name': 'googlerouter'}
+    assert SourcePage._reader(page) is read_tuners
     # On Linux the built-in server's reader also checks for a firewall on this computer.
-    page._wizard.server = {'builtin': True}
+    page.window_.server = lambda: {'builtin': True}
     monkeypatch.setattr('sys.platform', 'linux')
-    assert SourcePage._tuner_reader(page) is local
-    page._wizard.server = {'name': 'googlerouter'}
-    assert SourcePage._tuner_reader(page) is read_tuners
+    assert SourcePage._reader(page) is local
+    page.window_.server = lambda: {'name': 'googlerouter'}
+    assert SourcePage._reader(page) is read_tuners
 
 
 def test_directed_search_finds_a_device_a_firewall_hides_from_broadcasts(monkeypatch):

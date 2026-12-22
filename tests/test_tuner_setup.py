@@ -10,7 +10,6 @@ from tvhplayer.core.tuner_setup import (
     ChannelPlan,
     Frequency,
     ScanProgress,
-    create_tuner_network,
     fallback_name,
     follow_new_channels,
     frequency_label,
@@ -24,7 +23,6 @@ from tvhplayer.core.tuner_setup import (
     services_to_map,
     us_rf_channel,
 )
-from tvhplayer.core.tuners import Tuner
 
 
 class Admin:
@@ -105,29 +103,6 @@ def test_regions_are_sorted_and_named():
     assert [label for _key, label in regions] == ['--Generic--: auto-Default', 'United Kingdom: uk-CrystalPalace']
     assert admin.requests[0][2] == {'type': 'dvbt'}
     assert network_name('DVB-T', 'United Kingdom: uk-CrystalPalace') == 'DVB-T uk-CrystalPalace'
-
-
-def test_network_is_created_given_to_tuners_and_scanned():
-    admin = Admin()
-    tuner = Tuner(uuid='fe0', name='DVB-T #0', kind='DVB-T', enabled=False, networks=['old'])
-    assert create_tuner_network(admin, 'DVB-T', 'dvbt/uk/x', 'DVB-T x', [tuner]) == 'net'
-    path, data, _params = admin.requests[0]
-    assert path == 'api/mpegts/network/create'
-    assert data['class'] == 'dvb_network_dvbt'
-    assert json.loads(data['conf']) == {'networkname': 'DVB-T x', 'scanfile': 'dvbt/uk/x'}
-    assert admin.saved == [{'uuid': 'fe0', 'enabled': True, 'networks': ['old', 'net']}]
-    assert admin.scanned == ['net']
-
-
-def test_satellite_networks_go_to_the_dish_settings():
-    admin = Admin()
-    admin.tree = {
-        'fe0': [{'uuid': 'satconf', 'leaf': 0, 'params': []}],
-        'satconf': [{'uuid': 'ele', 'leaf': 1, 'params': [{'id': 'networks', 'value': []}]}],
-    }
-    tuner = Tuner(uuid='fe0', name='DVB-S #0', kind='DVB-S', enabled=True)
-    create_tuner_network(admin, 'DVB-S', 'dvbs/geo/x', 'DVB-S x', [tuner])
-    assert admin.saved == [{'uuid': 'fe0', 'enabled': True}, {'uuid': 'ele', 'enabled': True, 'networks': ['net']}]
 
 
 def test_scan_progress_and_services():
@@ -230,7 +205,7 @@ def test_scan_progress_tells_why_each_frequency_failed():
     assert states == {'a': FREQ_SCANNING, 'b': FREQ_SCANNING, 'c': FREQ_SCANNING, 'd': FREQ_WAITING}
     assert progress.frequencies[0].label == 'RF 14 (473MHz)'
     assert progress.frequencies[0].reception.words.startswith('Signal good')
-    from tvhplayer.setup_wizard import _frequency_access, _frequency_text
+    from tvhplayer.add_source import _frequency_access, _frequency_text
     assert _frequency_text(progress.frequencies[0]) == 'RF 14 (473MHz): scanning'
     assert _frequency_access(progress.frequencies[0]) == (
         'RF 14 (473MHz): scanning. Strength 46% (fair), quality 84% (good)')
@@ -250,7 +225,7 @@ def test_scan_progress_tells_why_each_frequency_failed():
 
 
 def test_scan_counts_line():
-    from tvhplayer.setup_wizard import _scan_counts
+    from tvhplayer.add_source import _scan_counts
     assert _scan_counts(ScanProgress(muxes=57, scanned=46, services=76)) == (
         'Checked 46 of 57 frequencies. 76 channels found so far.')
     assert _scan_counts(ScanProgress(muxes=1, scanned=0, services=1)) == (
@@ -258,7 +233,7 @@ def test_scan_counts_line():
 
 
 def test_scan_activity_line():
-    from tvhplayer.setup_wizard import _scan_activity
+    from tvhplayer.add_source import _scan_activity
     scanning = [Frequency('a', 'a', state=FREQ_SCANNING), Frequency('b', 'b', state=FREQ_SCANNING)]
     assert _scan_activity(ScanProgress(muxes=3, frequencies=scanning)) == 'Scanning…'
     assert _scan_activity(ScanProgress(muxes=3, scanned=1, frequencies=[Frequency('a', 'a', state=FREQ_CHANNELS)])) == (
@@ -297,200 +272,16 @@ def test_scan_summary_says_what_went_wrong():
         'The server did not add any of the 2 channels found.')
 
 
-def test_wizard_scans_a_tuner_and_adds_channels(monkeypatch):
-    import os
+def test_a_dish_with_several_networks_is_followed_as_one_scan():
+    class Two(Admin):
+        def list_muxes(self, network_uuid):
+            return [mux for mux in self.muxes if mux['network'] == network_uuid]
 
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    from PyQt6.QtWidgets import QApplication, QWizard
-
-    from tvhplayer import setup_wizard
-
-    app = QApplication.instance() or QApplication([])
-    admin = Admin()
-    admin.tree = {
-        'root': [{'uuid': 'ad0', 'text': 'Adapter 0', 'class': 'linuxdvb_adapter', 'leaf': 0}],
-        'ad0': [{'uuid': 'fe0', 'text': 'DVB-T #0', 'class': 'linuxdvb_frontend_dvbt', 'leaf': 1,
-                 'params': [{'id': 'enabled', 'value': True}]}],
-    }
+    admin = Two()
     admin.muxes = [
-        {'uuid': 'm1', 'scan_state': 0, 'scan_result': 1, 'num_svc': 3, 'name': '506MHz', 'frequency': 506000000},
-        {'uuid': 'm2', 'scan_state': 0, 'scan_result': 2, 'num_svc': 0, 'name': '514MHz', 'frequency': 514000000},
+        {'uuid': 'a', 'network': 'n1', 'scan_state': 0, 'scan_result': 1, 'num_svc': 2},
+        {'uuid': 'b', 'network': 'n2', 'scan_state': 0, 'scan_result': 2, 'num_svc': 0},
+        {'uuid': 'c', 'network': 'other', 'scan_state': 1, 'scan_result': 0},
     ]
-    admin.services = [{'uuid': 's1', 'svcname': 'One'}, {'uuid': 's2', 'svcname': 'Two'},
-                      {'uuid': 's3', 'multiplex_uuid': 'm1', 'sid': 9}]
-    admin.streams = {'s1': ['H264', 'AAC'], 's2': ['H264', 'AAC'], 's3': ['MPEG2VIDEO', 'MPEG2AUDIO']}
-    monkeypatch.setattr(setup_wizard.SetupWizard, 'call', lambda self, fn, slot: slot(fn(admin), ''))
-    done, iptv = [], []
-    wizard = setup_wizard.SetupWizard({'name': 'Built-in'}, iptv.append, done.append)
-    wizard.show()
-    page = wizard.source_page
-    assert page.tuner_radio.isChecked()
-    assert 'DVB-T #0' in page.status.text()
-    assert any(label.text() == 'DVB-T #0' for label in page.findChildren(type(page.status)))
-    wizard.next()
-    tuners = wizard.tuner_page
-    assert tuners.kind() == 'DVB-T'
-    assert len(tuners.chosen_tuners()) == 1
-    assert not tuners.isComplete()
-    tuners.region_filter.setText('crystal')
-    assert tuners.region_list.count() == 1
-    tuners.region_list.setCurrentRow(0)
-    assert tuners.isComplete()
-    wizard.next()
-    scan = wizard.scan_page
-    scan._poll()
-    from PyQt6.QtCore import Qt
-    rows = [scan.frequency_list.item(row) for row in range(scan.frequency_list.count())]
-    assert [row.data(Qt.ItemDataRole.AccessibleTextRole) for row in rows] == ['506MHz: 3 channels', '514MHz: no station']
-    assert [scan.frequency_list.itemWidget(row).text.text() for row in rows] == ['506MHz: 3 channels', '514MHz: no station']
-    # No reading came in, so no meter.
-    assert not scan.frequency_list.itemWidget(rows[0]).meter.isVisibleTo(scan)
-    assert scan.counts.text() == (
-        'Checked 2 of 2 frequencies. 3 channels found so far.')
-    # The server makes the channels a moment after it is asked to.
-    scan._poll()
-    assert not scan.isComplete()
-    for service, channel in zip(admin.services, ('c1', 'c2', 'c3')):
-        service['channel'] = [channel]
-    scan._poll()
-    assert scan.isComplete()
-    assert scan.status.text().startswith('Added 3 channels.')
-    assert scan.added == 3
-    assert admin.saved[0] == {'uuid': 'fe0', 'enabled': True, 'networks': ['net']}
-    assert admin.saved[-1] == {'uuid': 'c3', 'name': '506MHz – 9'}
-    wizard.done(QWizard.DialogCode.Accepted)
-    assert done == [{'name': 'Built-in'}] and iptv == []
-    app.processEvents()
-
-
-def test_wizard_picks_which_server_receives_the_channels(monkeypatch):
-    import os
-
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    from PyQt6.QtWidgets import QApplication
-
-    from tvhplayer import setup_wizard
-
-    app = QApplication.instance() or QApplication([])
-    servers = [
-        {'name': 'Built-in', 'builtin': True},
-        {'name': 'Living room', 'url': 'http://tv.local:9981'},
-    ]
-    seen = []
-
-    def fake_call(self, fn, slot):
-        seen.append(self.server['name'])
-        slot([], '')
-
-    monkeypatch.setattr(setup_wizard.SetupWizard, 'call', fake_call)
-    wizard = setup_wizard.SetupWizard(servers[0], lambda _server: None, lambda _server: None, servers=servers)
-    wizard.show()
-    page = wizard.source_page
-    assert page.server_combo.count() == 2
-    assert page.server_combo.currentText() == 'Built-in'
-    assert any(label.text().replace('&', '') == 'Channels will be added to' for label in page.findChildren(type(page.status)))
-    page.server_combo.setCurrentIndex(1)
-    assert wizard.server['name'] == 'Living room'
-    assert seen[-1] == 'Living room'
-    app.processEvents()
-
-
-def test_wizard_hands_iptv_to_the_playlist_import(monkeypatch):
-    import os
-
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    from PyQt6.QtWidgets import QApplication, QWizard
-
-    from tvhplayer import setup_wizard
-
-    app = QApplication.instance() or QApplication([])
-    admin = Admin()
-    monkeypatch.setattr(setup_wizard.SetupWizard, 'call', lambda self, fn, slot: slot(fn(admin), ''))
-    done, iptv = [], []
-    wizard = setup_wizard.SetupWizard({'name': 'Built-in'}, iptv.append, done.append)
-    wizard.show()
-    page = wizard.source_page
-    # No tuner: only the playlist can be chosen, and it is.
-    assert not page.tuner_radio.isEnabled()
-    assert page.iptv_radio.isChecked()
-    assert page.status.text().startswith('No tuner found.')
-    assert page.nextId() == -1
-    wizard.done(QWizard.DialogCode.Accepted)
-    assert iptv == [{'name': 'Built-in'}] and done == []
-    app.processEvents()
-
-
-def test_wizard_says_when_a_firewall_hides_an_hdhomerun(monkeypatch):
-    import os
-
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    from PyQt6.QtWidgets import QApplication
-
-    from tvhplayer import setup_wizard
-
-    app = QApplication.instance() or QApplication([])
-    font = app.font()
-    bigger = app.font()
-    bigger.setPointSizeF(12)
-    app.setFont(bigger)
-    admin = Admin()
-    monkeypatch.setattr(setup_wizard.sys, 'platform', 'linux')
-    monkeypatch.setattr(setup_wizard, 'firewall_blocked_devices', lambda: ['192.168.8.148'])
-    monkeypatch.setattr(setup_wizard, 'firewall_allow_command',
-                        lambda address: f'sudo ufw allow from {address} proto udp')
-    monkeypatch.setattr(setup_wizard.SetupWizard, 'call', lambda self, fn, slot: slot(fn(admin), ''))
-    wizard = setup_wizard.SetupWizard({'name': 'Built-in', 'builtin': True}, lambda _s: None, lambda _s: None)
-    wizard.show()
-    page = wizard.source_page
-    assert page.status.text() == 'No tuner the server can use was found.'
-    assert page.firewall.isVisibleTo(page)
-    assert page.firewall_note.text() == (
-        'Found an HDHomeRun at 192.168.8.148, but a firewall on this computer blocks it from the built-in '
-        'server. To allow it, run this in a terminal, then choose Look again:')
-    assert page.firewall_command.text() == 'sudo ufw allow from 192.168.8.148 proto udp'
-    # The window grows for the note: Qt would squeeze it to a line or two.
-    for _ in range(3):
-        app.processEvents()
-    note = page.firewall_note
-    assert note.height() >= note.heightForWidth(note.width())
-    page.copy_command_btn.click()
-    assert QApplication.clipboard().text() == 'sudo ufw allow from 192.168.8.148 proto udp'
-    # Once allowed, the server finds it and the note goes.
-    monkeypatch.setattr(setup_wizard, 'firewall_blocked_devices', lambda: [])
-    page.look_again()
-    assert not page.firewall.isVisibleTo(page)
-    assert not page.copy_command_btn.isVisibleTo(page)
-    wizard.close()
-    app.setFont(font)
-    app.processEvents()
-
-
-def test_the_wizard_grows_for_tuners_found_after_it_opened(monkeypatch):
-    # Found while the window was open, four tuners were drawn over each other:
-    # the window kept the size it opened with.
-    import os
-
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    from PyQt6.QtWidgets import QApplication
-
-    from tvhplayer import setup_wizard
-
-    app = QApplication.instance() or QApplication([])
-    pending = []
-    monkeypatch.setattr(setup_wizard.SetupWizard, 'call', lambda self, fn, slot: pending.append(slot))
-    wizard = setup_wizard.SetupWizard({'name': 'Built-in'}, lambda _s: None, lambda _s: None)
-    try:
-        wizard.show()
-        app.processEvents()
-        page = wizard.source_page
-        tuners = [Tuner(uuid=f'fe{i}', name=f'HDHomeRun DVB-T Tuner #{i} (192.168.8.148)', kind='DVB-T',
-                        enabled=True, hardware='HDHomeRun(1240C1F5) - 192.168.8.148') for i in range(4)]
-        page._tuners_read(tuners, '')
-        for _ in range(3):
-            app.processEvents()
-        assert page.found.isVisible()
-        layout = page.layout()
-        assert page.height() >= layout.totalHeightForWidth(page.width())
-    finally:
-        wizard.close()
-        app.processEvents()
+    progress = scan_progress(admin, ['n1', 'n2'])
+    assert (progress.muxes, progress.scanned, progress.services) == (2, 2, 2) and progress.done

@@ -1,4 +1,4 @@
-"""Rows of a name with a smaller status line under it, as in Server Management and Playlists."""
+"""Rows of a name with a smaller status line under it, as in the server list of Servers and Sources."""
 
 from __future__ import annotations
 

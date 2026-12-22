@@ -59,7 +59,7 @@ try:
     from .core.xmltv import is_local_server
     from .core.logs import SERVER_LOG, configure_logging, log_dir
     from .core.dvr import instant_recording_title
-    from .core.errors import TvhAuthError, TvhError
+    from .core.errors import TvhAuthError, TvhConnectionError, TvhError
     from .core.server_log import ServerLogFeed
     from .core.models import PROTOCOL_HTTP, PROTOCOL_HTSP, Channel, DvrEntryUpdate, recordings_to_stop
     from .core.urls import http_base_url, append_profile, insert_basic_auth
@@ -103,12 +103,13 @@ try:
         file_icon,
         svg_icon,
     )
-    from .playlist_dialogs import ImportPlaylistDialog, PlaylistJob, PlaylistsDialog
-    from .guide_dialogs import ChooseGuideDialog, GuideDialog, GuideJob
+    from .add_source import AddSourceDialog, card as source_card, page_area
+    from .playlist_dialogs import PlaylistJob
+    from .sources_panel import REMOVED_SERVERS, SourcesPanel
+    from .guide_dialogs import ChooseGuideDialog, GuideJob
     from .about_dialog import AboutDialog
     from .media_info import MediaInfoDialog
     from .settings_dialog import SettingsDialog
-    from .setup_wizard import SetupWizard
     from .two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, TwoLineDelegate, smaller_font, status_dot
     from .sleep_inhibit import SleepInhibitor
     from .core.sleep_guard import awake_reason, server_on_this_computer
@@ -170,7 +171,7 @@ except ImportError:
     from core.xmltv import is_local_server
     from core.logs import SERVER_LOG, configure_logging, log_dir
     from core.dvr import instant_recording_title
-    from core.errors import TvhAuthError, TvhError
+    from core.errors import TvhAuthError, TvhConnectionError, TvhError
     from core.server_log import ServerLogFeed
     from core.models import PROTOCOL_HTTP, PROTOCOL_HTSP, Channel, DvrEntryUpdate, recordings_to_stop
     from core.urls import http_base_url, append_profile, insert_basic_auth
@@ -214,12 +215,13 @@ except ImportError:
         file_icon,
         svg_icon,
     )
-    from playlist_dialogs import ImportPlaylistDialog, PlaylistJob, PlaylistsDialog
-    from guide_dialogs import ChooseGuideDialog, GuideDialog, GuideJob
+    from add_source import AddSourceDialog, card as source_card, page_area
+    from playlist_dialogs import PlaylistJob
+    from sources_panel import REMOVED_SERVERS, SourcesPanel
+    from guide_dialogs import ChooseGuideDialog, GuideJob
     from about_dialog import AboutDialog
     from media_info import MediaInfoDialog
     from settings_dialog import SettingsDialog
-    from setup_wizard import SetupWizard
     from two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, TwoLineDelegate, smaller_font, status_dot
     from sleep_inhibit import SleepInhibitor
     from core.sleep_guard import awake_reason, server_on_this_computer
@@ -2336,6 +2338,16 @@ def _text_color(label, color):
     label.setStyleSheet(f"color: {color};" if color and not prefers_high_contrast() else "")
 
 
+def connection_problem(exc):
+    """What is wrong with a connection, in plain words. The error itself goes to the log."""
+    print(f"Debug: Connection test failed: {type(exc).__name__}: {exc}")
+    if isinstance(exc, TvhAuthError):
+        return "The server did not accept the username and password."
+    if isinstance(exc, (TvhConnectionError, OSError)):
+        return "Nothing answers at this address. Check that the server is on, and that the address is right."
+    return "The server gave an answer that could not be understood. Check the address and the connection method."
+
+
 class ConnectionTest(QObject):
     """Try to reach one server off the UI thread."""
 
@@ -2366,7 +2378,9 @@ class ConnectionTest(QObject):
                     http_backend = create_backend(dict(self._server, protocol=PROTOCOL_HTTP))
                     http_backend.ping()
                 except Exception as exc:
-                    error = f'HTSP connected, but the HTTP/HTTPS API check failed: {exc}. Playback has not been verified.'
+                    connection_problem(exc)
+                    error = ('Live TV works, but the server address does not answer, so sources cannot be '
+                             'listed or changed here.')
                 finally:
                     if http_backend is not None:
                         try:
@@ -2374,7 +2388,7 @@ class ConnectionTest(QObject):
                         except Exception:
                             pass
         except Exception as exc:
-            ok, error = False, str(exc) or exc.__class__.__name__
+            ok, error = False, connection_problem(exc)
         finally:
             if backend is not None:
                 try:
@@ -2385,20 +2399,26 @@ class ConnectionTest(QObject):
 
 
 class ServerDialog(QDialog):
-    """Servers on the left, the selected one's settings on the right.
+    """Servers and Sources: the servers on the left, the selected one's connection and sources on the right.
 
-    Apply or OK saves edits; Cancel discards edits since the last save.
+    A server is changed in a draft, which Save keeps and gives to the main
+    window with ``applied``. Everything else here takes effect at once.
     """
 
     applied = pyqtSignal(list)
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Server Management")
+        self.setWindowTitle("Servers and Sources")
         self.setModal(True)
         self.servers = []
-        self._saved_servers = []
-        self._saved_autostart = False
+        # The copy being edited, the server it is of, and whether that one is new and in no list yet.
+        self.draft = None
+        self._edited = None
+        self._new = False
+        # Opened because the server cannot be reached, not by the user.
+        self._opened_itself = False
+        self._row = -1
         # id(server) -> {'phase': 'testing'|'done', 'ok', 'ms', 'error', 'token'}
         self.test_results = {}
         self._tests = set()
@@ -2406,23 +2426,25 @@ class ServerDialog(QDialog):
         self._initial_checks_started = False
         self._loading = False
         self._supervisor = getattr(parent, 'builtin', None)
+        # Without the main window there is nothing to list sources with.
+        self.sources = SourcesPanel(parent) if hasattr(parent, 'playlist_sources') else None
         self.setup_ui()
-        self.setMinimumSize(780, 480)
+        self.setMinimumSize(720, 480)
+        self.resize(940, 700)
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
-        self.setAccessibleName("Server Management")
-        self.setAccessibleDescription(
-            "Add, edit, or remove TVHeadend servers. Use Apply or OK to save changes, or Cancel to discard them."
-        )
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.setAccessibleName("Servers and Sources")
         columns = QHBoxLayout()
-        columns.setSpacing(12)
+        columns.setSpacing(0)
         layout.addLayout(columns, 1)
 
         left = QWidget()
-        left.setFixedWidth(250)
+        left.setFixedWidth(240)
         left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setContentsMargins(14, 16, 14, 16)
         self.server_list = QListWidget()
         self.server_list.setItemDelegate(TwoLineDelegate(self.server_list))
         self.server_list.setIconSize(QSize(10, 10))
@@ -2439,175 +2461,185 @@ class ServerDialog(QDialog):
         left_layout.addWidget(self.add_btn)
         columns.addWidget(left)
 
-        self.detail_panel = QFrame()
-        self.detail_panel.setFrameShape(QFrame.Shape.StyledPanel)
-        detail = QVBoxLayout(self.detail_panel)
-        detail.setContentsMargins(16, 14, 16, 14)
-        detail.setSpacing(14)
+        right = QWidget()
+        side = QVBoxLayout(right)
+        side.setContentsMargins(8, 16, 20, 12)
+        side.setSpacing(16)
+        self.connection, detail = source_card()
+        detail.setContentsMargins(18, 14, 18, 14)
+        detail.setSpacing(12)
         header = QHBoxLayout()
-        heading = QVBoxLayout()
-        heading.setSpacing(2)
+        words = QVBoxLayout()
+        words.setSpacing(3)
         self.title_label = QLabel()
+        self.title_label.setObjectName('pageTitle')
+        self.title_label.setTextFormat(Qt.TextFormat.PlainText)
         title_font = QFont(self.title_label.font())
         title_font.setBold(True)
         if title_font.pointSizeF() > 0:
-            title_font.setPointSizeF(title_font.pointSizeF() + 2)
+            title_font.setPointSizeF(title_font.pointSizeF() + 3)
         self.title_label.setFont(title_font)
-        heading.addWidget(self.title_label)
+        words.addWidget(self.title_label)
         status_row = QHBoxLayout()
-        status_row.setSpacing(6)
+        status_row.setSpacing(8)
         self.status_dot = QLabel()
         self.status_label = QLabel()
-        self.status_label.setFont(smaller_font(self.status_label.font()))
         status_row.addWidget(self.status_dot)
         status_row.addWidget(self.status_label, 1)
-        heading.addLayout(status_row)
-        header.addLayout(heading, 1)
-        self.duplicate_btn = QPushButton("Dupl&icate")
-        describe(self.duplicate_btn, "Duplicate", "Add a copy of the selected server below it")
-        self.duplicate_btn.clicked.connect(self.duplicate_server)
-        self.remove_btn = QPushButton("&Remove")
-        describe(self.remove_btn, "Remove", "Remove the selected server from the list")
-        self.remove_btn.clicked.connect(self.remove_server)
-        header.addWidget(self.duplicate_btn)
-        header.addWidget(self.remove_btn)
+        words.addLayout(status_row)
+        self.address_label = QLabel()
+        self.address_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.address_label.setFont(smaller_font(self.address_label.font()))
+        self.address_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        words.addWidget(self.address_label)
+        header.addLayout(words, 1)
+        self.run_btn = QPushButton("S&tart Server")
+        describe(self.run_btn, "Start or stop the built-in server")
+        self.run_btn.clicked.connect(self._toggle_builtin)
+        self.quick_test_btn = QPushButton("&Test Connection")
+        describe(self.quick_test_btn, "Test connection", "Check that TVHplayer can reach this server")
+        self.quick_test_btn.clicked.connect(self.test_connection)
+        self.edit_btn = QPushButton("&Edit Connection")
+        self.edit_btn.clicked.connect(lambda: self.edit_server())
+        self.more_btn = QToolButton()
+        self.more_btn.setText("⋯")
+        self.more_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.more_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.more_btn.setStyleSheet("QToolButton::menu-indicator { image: none; }")
+        self.more_btn.setToolTip("More actions for this server")
+        describe(self.more_btn, "More actions for this server")
+        menu = QMenu(self.more_btn)
+        self.open_web_action = menu.addAction("Open &Web Interface", self._open_web)
+        self.log_action = menu.addAction("Server &Log", self._show_log)
+        self.duplicate_action = menu.addAction("&Duplicate", self.duplicate_server)
+        self.remove_action = menu.addAction("&Remove", self.remove_server)
+        self.more_btn.setMenu(menu)
+        for button in (self.run_btn, self.quick_test_btn, self.edit_btn, self.more_btn):
+            header.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
         detail.addLayout(header)
-        separator = QFrame()
-        separator.setFrameShape(QFrame.Shape.HLine)
-        separator.setFrameShadow(QFrame.Shadow.Sunken)
-        detail.addWidget(separator)
+        self.problem_label = QLabel()
+        self.problem_label.setWordWrap(True)
+        detail.addWidget(self.problem_label)
 
-        self.pages = QStackedWidget()
-        self.pages.addWidget(self._remote_page())
-        self.pages.addWidget(self._builtin_page())
-        detail.addWidget(self.pages)
-        # For every server, the built-in one too.
-        self.language_box = QWidget()
-        languages = QFormLayout(self.language_box)
-        languages.setContentsMargins(0, 0, 0, 0)
-        languages.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.editor = QWidget()
+        editor = QVBoxLayout(self.editor)
+        editor.setContentsMargins(0, 0, 0, 0)
+        editor.setSpacing(12)
+        editor.addWidget(self._fields())
+        self.autostart = QCheckBox("Start &with TVHplayer")
+        describe(self.autostart, "Start with TVHplayer", "Start the built-in server when TVHplayer opens")
+        self.autostart.toggled.connect(lambda _on: self._edited_something())
+        self._form.addRow("", self.autostart)
+        languages = QHBoxLayout()
         self.audio_language_combo = QComboBox()
         self.subtitle_language_combo = QComboBox()
         for combo, key, label, extra in (
-            (self.audio_language_combo, 'audio_language', 'Audio &language:', []),
-            (self.subtitle_language_combo, 'subtitle_language', '&Subtitles:', [("Off", SUBTITLES_OFF)]),
+            (self.audio_language_combo, 'audio_language', 'Audio la&nguage:', []),
+            (self.subtitle_language_combo, 'subtitle_language', 'Su&btitles:', [("Off", SUBTITLES_OFF)]),
         ):
             for name, value in [("As in Settings", None), ("Automatic", LANGUAGE_AUTO), *extra]:
                 combo.addItem(name, value)
             for code, name in language_choices():
                 combo.addItem(name, code)
-            languages.addRow(buddy_label(label, combo), combo)
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(10)
+            if key == 'audio_language':
+                self._form.addRow(buddy_label(label, combo), languages)
+            else:
+                languages.addWidget(buddy_label(label, combo))
+            languages.addWidget(combo, 1)
             combo.currentIndexChanged.connect(
                 lambda _index, combo=combo, key=key: self._edit_language(key, combo.currentData()))
-        detail.addWidget(self.language_box)
-        detail.addStretch(1)
-
+        line = QFrame()
+        line.setObjectName('rowSeparator')
+        line.setFrameShape(QFrame.Shape.HLine)
+        line.setFixedHeight(1)
+        editor.addWidget(line)
         footer = QHBoxLayout()
-        self.open_web_btn = QPushButton("Open W&eb Interface")
-        describe(
-            self.open_web_btn,
-            "Open Web Interface",
-            "Open the selected server's web interface in the default browser",
-        )
-        self.open_web_btn.clicked.connect(self._open_web)
-        self.log_btn = QPushButton("Server &Log")
-        describe(self.log_btn, "Server log", "Show the selected server's log")
-        self.log_btn.clicked.connect(self._show_log)
-        footer.addWidget(self.open_web_btn)
-        footer.addWidget(self.log_btn)
-        footer.addStretch(1)
-        detail.addLayout(footer)
-        columns.addWidget(self.detail_panel, 1)
+        self.test_btn = QPushButton("&Test Connection")
+        describe(self.test_btn, "Test connection", "Check that TVHplayer can reach this server")
+        self.test_btn.clicked.connect(self.test_connection)
+        self.test_label = QLabel()
+        self.test_label.setWordWrap(True)
+        self.test_label.setFont(smaller_font(self.test_label.font()))
+        self.test_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.clicked.connect(self.cancel_edit)
+        self.save_btn = QPushButton("Sa&ve")
+        self.save_btn.setProperty('primary', True)
+        self.save_btn.clicked.connect(self.save_edit)
+        footer.addWidget(self.test_btn)
+        footer.addWidget(self.test_label, 1)
+        footer.addWidget(self.cancel_btn)
+        footer.addWidget(self.save_btn)
+        editor.addLayout(footer)
+        detail.addWidget(self.editor)
+        side.addWidget(self.connection)
+        if self.sources is not None:
+            side.addWidget(self.sources, 1)
+        else:
+            side.addStretch(1)
+        # Scrolls rather than squeezing the fields, with a large font or in a small window.
+        columns.addWidget(page_area(right), 1)
 
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-            | QDialogButtonBox.StandardButton.Apply
-        )
-        self.apply_btn = buttons.button(QDialogButtonBox.StandardButton.Apply)
-        self.apply_btn.clicked.connect(self.apply_changes)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setDefault(True)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        bottom = QFrame()
+        bottom.setObjectName('dialogFooter')
+        row = QHBoxLayout(bottom)
+        row.setContentsMargins(18, 12, 18, 12)
+        row.addStretch(1)
+        self.close_btn = QPushButton("&Close")
+        self.close_btn.clicked.connect(self.reject)
+        row.addWidget(self.close_btn)
+        layout.addWidget(bottom)
+        for button in self.findChildren(QPushButton):
+            # Enter saves the fields it is pressed in, and presses no other button.
+            button.setAutoDefault(False)
 
-        QTimer.singleShot(0, self._fit_height)
-
-        # Enter and double-click both move to the selected server's settings.
-        self.server_list.itemActivated.connect(lambda _item: self._edit_selected())
-        self.server_list.currentRowChanged.connect(lambda _row: self._show_selected())
+        self.server_list.itemActivated.connect(lambda _item: self.edit_server())
+        self.server_list.currentRowChanged.connect(self._row_changed)
         delete = QShortcut(QKeySequence(Qt.Key.Key_Delete), self.server_list)
         delete.setContext(Qt.ShortcutContext.WidgetShortcut)
         delete.activated.connect(self.remove_server)
         if self._supervisor is not None:
             self._supervisor.status_changed.connect(self._on_builtin_status)
+        if self.sources is not None:
+            self.sources.busy_changed.connect(self._sync_busy)
         self._show_selected()
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if event.size().width() != event.oldSize().width():
-            # The lines the hints take follow the width, final only once the window is shown.
-            QTimer.singleShot(0, self._fit_height)
-
-    def _fit_height(self):
-        """Leave every field and hint its whole height, which depends on the theme and font.
-
-        Qt does not count the lines of wrapped text in a window's minimum size,
-        so a form with hints was squeezed until its fields were cut off.
-        """
-        page = self.pages.widget(0)
-        form = page.layout()
-        # The hints are as wide as the fields beside them, which the form's own
-        # height for a width leaves out of account with a wide font.
-        for hint in page.findChildren(QLabel):
-            if hint.wordWrap() and hint is not self.test_label and hint.width() > 0:
-                hint.setMinimumHeight(hint.heightForWidth(hint.width()))
-        form.invalidate()
-        form.activate()
-        width = max(page.width(), form.minimumSize().width())
-        page.setMinimumHeight(max(form.totalHeightForWidth(width), form.minimumSize().height()))
-        needed = self.layout().totalMinimumSize().height()
-        self.setMinimumHeight(max(needed, self.minimumHeight()))
-        if self.height() < needed:
-            self.resize(self.width(), needed)
-
-    def _remote_page(self):
+    def _fields(self):
         page = QWidget()
         form = QFormLayout(page)
         form.setContentsMargins(0, 0, 0, 0)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText("My Server")
-        form.addRow(buddy_label("&Name:", self.name_input), self.name_input)
+        form.addRow(buddy_label("Na&me:", self.name_input), self.name_input)
         self.url_input = QLineEdit()
         self.url_input.setPlaceholderText("http://127.0.0.1:9981")
-        describe(self.url_input, description=URL_HINT)
         form.addRow(buddy_label("Server a&ddress:", self.url_input), self.url_input)
-        self.url_hint = QLabel(URL_HINT)
+        self.url_hint = QLabel()
         self.url_hint.setWordWrap(True)
         self.url_hint.setFont(smaller_font(self.url_hint.font()))
         form.addRow("", self.url_hint)
 
         self.protocol_combo = QComboBox()
-        self.protocol_combo.addItem("HTTP / HTTPS", PROTOCOL_HTTP)
         self.protocol_combo.addItem("HTSP (recommended)", PROTOCOL_HTSP)
-        connection_hint = "HTSP provides live channel and recording updates. Use HTTP / HTTPS when HTSP is unavailable."
-        describe(self.protocol_combo, "Connection method", connection_hint)
+        self.protocol_combo.addItem("HTTP / HTTPS", PROTOCOL_HTTP)
+        describe(self.protocol_combo, "Connection method",
+                 "HTSP provides live channel and recording updates. Use HTTP / HTTPS when HTSP is unavailable.")
         self.htsp_port_input = QSpinBox()
         self.htsp_port_input.setRange(1, 65535)
         self.htsp_port_input.setValue(9982)
-        describe(self.htsp_port_input, "HTSP port", "Port for the HTSP protocol, usually 9982.")
-        self.port_label = buddy_label("P&ort:", self.htsp_port_input)
+        describe(self.htsp_port_input, "HTSP port", "Usually 9982.")
+        self.port_label = buddy_label("&Port:", self.htsp_port_input)
         protocol_row = QHBoxLayout()
         protocol_row.addWidget(self.protocol_combo)
         protocol_row.addWidget(self.port_label)
         protocol_row.addWidget(self.htsp_port_input)
         protocol_row.addStretch(1)
-        form.addRow(buddy_label("Connection &method:", self.protocol_combo), protocol_row)
-        method_hint = QLabel(connection_hint)
-        method_hint.setWordWrap(True)
-        method_hint.setFont(smaller_font(method_hint.font()))
-        _text_color(method_hint, 'palette(placeholder-text)')
-        form.addRow("", method_hint)
+        form.addRow(buddy_label("Connect&ion method:", self.protocol_combo), protocol_row)
+        self._protocol_row = protocol_row
 
         self.username_input = QLineEdit()
         self.username_input.setPlaceholderText("Optional")
@@ -2617,18 +2649,7 @@ class ServerDialog(QDialog):
         self.password_input.setPlaceholderText("Optional")
         describe(self.password_input, description="Password is hidden while you type.")
         form.addRow(buddy_label("Pass&word:", self.password_input), self.password_input)
-
-        self.test_btn = QPushButton("&Test Connection")
-        describe(self.test_btn, "Test connection", "Check that TVHplayer can reach this server")
-        self.test_btn.clicked.connect(self.test_connection)
-        self.test_label = QLabel()
-        self.test_label.setWordWrap(True)
-        self.test_label.setFont(smaller_font(self.test_label.font()))
-        self.test_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        test_row = QHBoxLayout()
-        test_row.addWidget(self.test_btn)
-        test_row.addWidget(self.test_label, 1)
-        form.addRow("", test_row)
+        self._form = form
 
         self.name_input.textChanged.connect(lambda text: self._edit('name', text))
         self.url_input.textChanged.connect(lambda text: self._edit('url', text))
@@ -2639,63 +2660,76 @@ class ServerDialog(QDialog):
         self.htsp_port_input.valueChanged.connect(lambda value: self._edit('htsp_port', value))
         self.username_input.textChanged.connect(lambda text: self._edit('username', text))
         self.password_input.textChanged.connect(lambda text: self._edit('password', text))
+        for field in (self.name_input, self.url_input, self.username_input, self.password_input):
+            field.returnPressed.connect(self.save_edit)
         return page
 
-    def _builtin_page(self):
-        page = QWidget()
-        form = QFormLayout(page)
-        form.setContentsMargins(0, 0, 0, 0)
-        form.setVerticalSpacing(12)
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.run_btn = QPushButton("S&tart Server")
-        describe(self.run_btn, "Start or stop the built-in server")
-        self.run_btn.clicked.connect(self._toggle_builtin)
-        run_row = QHBoxLayout()
-        run_row.addWidget(self.run_btn)
-        run_row.addStretch(1)
-        form.addRow("Server:", run_row)
-        self.builtin_address = QLabel()
-        self.builtin_address.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
-        self.builtin_address.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        form.addRow("Address:", self.builtin_address)
-        self.autostart = QCheckBox("Start &with TVHplayer")
-        describe(
-            self.autostart,
-            "Start with TVHplayer",
-            "Start the built-in server when TVHplayer opens",
-        )
-        parent = self.parent()
-        if self._supervisor is not None:
-            self.autostart.setChecked(bool(parent.config.get('builtin_autostart')))
-            self._saved_autostart = self.autostart.isChecked()
-            self.autostart.toggled.connect(self._update_apply)
-        else:
-            self.autostart.setEnabled(False)
-        form.addRow("", self.autostart)
-        note = QLabel("Managed by TVHplayer. Its address can’t be edited and it can’t be removed.")
-        note.setWordWrap(True)
-        note.setFont(smaller_font(note.font()))
-        form.addRow("", note)
-        return page
+    # The list -----------------------------------------------------------------
 
     def load_servers(self, servers):
-        # Keep drafts separate from the last applied settings.
         self.servers = [dict(server) for server in servers]
-        self._saved_servers = [dict(server) for server in servers]
         self.test_results.clear()
+        self.draft = self._edited = None
+        self._list_servers(0 if self.servers else -1)
+
+    def _has_orphans(self):
+        """Whether there are sources whose server was removed."""
+        host = self.parent()
+        return self.sources is not None and any(
+            host.server_for_playlist(source) is None for source in host.playlist_sources())
+
+    def _list_servers(self, row):
         self.server_list.blockSignals(True)
         self.server_list.clear()
-        for row in range(len(self.servers)):
+        for index in range(len(self.servers)):
             self.server_list.addItem(QListWidgetItem())
-            self._sync_item(row)
-        if self.servers:
-            self.server_list.setCurrentRow(0)
+            self._sync_item(index)
+        if self._has_orphans():
+            item = QListWidgetItem(REMOVED_SERVERS)
+            item.setData(SERVER_STATUS_ROLE, 'Their sources are still listed')
+            set_item_access(item, f'{REMOVED_SERVERS}, their sources are still listed')
+            self.server_list.addItem(item)
+        self.server_list.setCurrentRow(min(row, self.server_list.count() - 1))
         self.server_list.blockSignals(False)
+        self._row = self.server_list.currentRow()
+        self._show_selected()
+
+    def select_server(self, server):
+        """Go to the entry of ``server``, or to the removed servers with None."""
+        row = next((row for row, entry in enumerate(self.servers)
+                    if server is not None and server_key(entry) == server_key(server)), None)
+        if row is None and server is None and self.server_list.count() > len(self.servers):
+            row = len(self.servers)
+        if row is not None:
+            self.server_list.setCurrentRow(row)
+
+    def _row_changed(self, row):
+        if row == self._row:
+            return
+        if not self._leave_edit():
+            self.server_list.blockSignals(True)
+            self.server_list.setCurrentRow(self._row)
+            self.server_list.blockSignals(False)
+            return
+        # Leaving a new server takes its row away.
+        self._row = self.server_list.currentRow()
         self._show_selected()
 
     def _selected_server(self):
         row = self.server_list.currentRow()
         return self.servers[row] if 0 <= row < len(self.servers) else None
+
+    def _shown_server(self):
+        """The selected server as the fields have it."""
+        return self.draft if self.draft is not None else self._selected_server()
+
+    def _live(self, server):
+        """The built-in server gets its address when it starts, so its entry is asked for anew."""
+        if server is None or not server.get('builtin') or self.sources is None:
+            return server
+        return next((target for target in self.parent().import_targets() if target.get('builtin')), server)
+
+    # The state of a server ------------------------------------------------------
 
     def _builtin_state(self):
         if self._supervisor is None:
@@ -2713,28 +2747,28 @@ class ServerDialog(QDialog):
         """Dot colour and words for a server's state."""
         if server.get('builtin'):
             if getattr(self._supervisor, 'disabled', False):
-                return STATUS_STOPPED, 'Disabled: virtualization unavailable'
+                return STATUS_STOPPED, 'Not available on this computer'
             if self._builtin_state() == 'running' and getattr(self._supervisor, 'startup_warnings', []):
-                return STATUS_INVALID, 'Running — some settings need attention'
+                return STATUS_INVALID, 'Running. Some settings need attention'
             return {
-                'running': (STATUS_CONNECTED, "Running on this computer"),
+                'running': (STATUS_CONNECTED, "Running"),
                 'starting': (STATUS_TESTING, "Starting…"),
-                'installing': (STATUS_TESTING, "Loading server image…"),
+                'installing': (STATUS_TESTING, "Getting ready…"),
                 'stopping': (STATUS_TESTING, "Stopping…"),
                 'failed': (STATUS_UNREACHABLE, "Could not start"),
             }.get(self._builtin_state(), (STATUS_STOPPED, "Stopped"))
         if validate_server_url(server.get('url') or ''):
-            return STATUS_INVALID, "Address needs fixing"
+            return STATUS_INVALID, "Address needs fixing" if server.get('url') else "Not set up yet"
         result = self.test_results.get(id(server))
         if result is None:
             return STATUS_UNKNOWN, "Not checked"
         if result['phase'] == 'testing':
-            return STATUS_TESTING, "Testing…"
+            return STATUS_TESTING, "Connecting…"
         if result['ok']:
             if result['error']:
-                return STATUS_INVALID, "Partially connected"
+                return STATUS_INVALID, "Partly connected"
             return STATUS_CONNECTED, "Connected"
-        return STATUS_UNREACHABLE, "Unreachable"
+        return STATUS_UNREACHABLE, "Cannot be reached"
 
     def _sync_item(self, row):
         item = self.server_list.item(row)
@@ -2753,153 +2787,347 @@ class ServerDialog(QDialog):
             if entry is server:
                 self._sync_item(row)
 
+    def _address_words(self, server):
+        if server.get('builtin'):
+            return ''
+        words = [(server.get('url') or '').removeprefix('http://')]
+        words.append('HTSP' if self._is_htsp(server) else 'HTTP')
+        if server.get('username'):
+            words.append(f"user {server['username']}")
+        return ', '.join(words)
+
+    @staticmethod
+    def _is_htsp(server):
+        return (server.get('protocol') or PROTOCOL_HTTP).lower() == PROTOCOL_HTSP
+
+    # The right side ---------------------------------------------------------------
+
     def _show_selected(self):
         """Fill the right side from the selected server."""
         server = self._selected_server()
-        builtin = bool(server and server.get('builtin'))
-        self.pages.setCurrentIndex(1 if builtin else 0)
-        self.pages.setVisible(server is not None)
-        self.duplicate_btn.setVisible(server is not None and not builtin)
-        self.remove_btn.setVisible(server is not None and not builtin)
-        self.language_box.setVisible(server is not None)
-        if server is not None:
-            self._loading = True
-            for combo, key in ((self.audio_language_combo, 'audio_language'),
-                               (self.subtitle_language_combo, 'subtitle_language')):
-                combo.setCurrentIndex(max(combo.findData(server.get(key)), 0) if server.get(key) is not None else 0)
-            self._loading = False
-        if server is not None and not builtin:
-            self._loading = True
-            try:
-                self.name_input.setText(server.get('name') or '')
-                self.url_input.setText(server.get('url') or '')
-                index = self.protocol_combo.findData((server.get('protocol') or PROTOCOL_HTTP).lower())
-                self.protocol_combo.setCurrentIndex(index if index >= 0 else 0)
-                try:
-                    self.htsp_port_input.setValue(int(server.get('htsp_port') or 9982))
-                except (TypeError, ValueError):
-                    self.htsp_port_input.setValue(9982)
-                self.username_input.setText(server.get('username') or '')
-                self.password_input.setText(server.get('password') or '')
-            finally:
-                self._loading = False
+        if server is not None and self.draft is None and self._unreachable(server):
+            self._begin_edit(server, by_itself=True)
         self._refresh_selected()
 
+    def _unreachable(self, server):
+        result = self.test_results.get(id(server))
+        return not server.get('builtin') and bool(
+            result and result['phase'] == 'done' and not result['ok']
+            or validate_server_url(server.get('url') or ''))
+
     def _refresh_selected(self):
-        """Update the status, hints, and buttons for the selected server."""
-        self._update_apply()
+        """Update the status, texts and buttons for the selected server."""
         server = self._selected_server()
+        editing = self.draft is not None
+        self.connection.setVisible(server is not None)
         if server is None:
-            self.title_label.setText("No server selected")
-            self.status_dot.clear()
-            self.status_label.clear()
-            self.open_web_btn.setEnabled(False)
-            self.log_btn.setEnabled(False)
+            self._show_sources()
             return
         self._sync_item(self.server_list.currentRow())
-        color, text = self._status(server)
-        self.title_label.setText(server.get('name') or UNTITLED_SERVER)
+        shown = self._shown_server()
+        builtin = bool(server.get('builtin'))
+        color, text = self._status(shown if editing and not builtin else server)
+        self.title_label.setText(shown.get('name') or UNTITLED_SERVER)
         self.status_dot.setPixmap(status_dot(color))
         self.status_label.setText(text)
-        if server.get('builtin'):
+        self.address_label.setText(self._address_words(server))
+        self.address_label.setVisible(not editing and not builtin)
+        self.run_btn.setVisible(builtin)
+        self.quick_test_btn.setVisible(not builtin and not editing)
+        self.edit_btn.setVisible(not editing)
+        self.edit_btn.setText("&Edit Settings" if builtin else "&Edit Connection")
+        self.editor.setVisible(editing)
+        for field in (self.name_input, self.url_input, self._protocol_row, self.username_input, self.password_input):
+            self._form.setRowVisible(field, not builtin)
+        self._form.setRowVisible(self.autostart, builtin)
+        if builtin:
+            self._form.setRowVisible(self.url_hint, False)
+        self.test_btn.setVisible(not builtin)
+        self.test_label.setVisible(not builtin)
+        self.duplicate_action.setVisible(not builtin)
+        self.remove_action.setVisible(not builtin)
+        result = self.test_results.get(id(shown))
+        testing = bool(result and result['phase'] == 'testing')
+        error = '' if builtin else validate_server_url(shown.get('url') or '')
+        problem = ''
+        if builtin:
             state = self._builtin_state()
             active = state in ('starting', 'installing', 'running')
             setup = getattr(self._supervisor, 'setup_issue', None) is not None
-            self.autostart.setEnabled(self._supervisor is not None)
-            self.run_btn.setText("S&top Server" if active else ("Set &up WSL…" if setup else "S&tart Server"))
-            if getattr(self._supervisor, 'disabled', False):
-                self.run_btn.setText('Enable and check…')
-                self.autostart.setChecked(False)
-                self.autostart.setEnabled(False)
+            self.run_btn.setText("S&top Server" if active else ("Set &Up Server…" if setup else "S&tart Server"))
+            disabled = bool(getattr(self._supervisor, 'disabled', False))
+            if disabled:
+                self.run_btn.setText('Check &Again…')
+            self.autostart.setEnabled(self._supervisor is not None and not disabled)
             self.run_btn.setEnabled(self._supervisor is not None and state != 'stopping')
-            self.builtin_address.setText(self._builtin_url(server) or "Chosen when the server starts")
-            self.open_web_btn.setEnabled(state == 'running')
-            self.log_btn.setEnabled(self._supervisor is not None)
-            return
-        error = validate_server_url(server.get('url') or '')
-        self.url_hint.setText(error or URL_HINT)
-        describe(self.url_input, description=error or URL_HINT)
-        _text_color(self.url_hint, NEGATIVE_TEXT if error else self.palette().placeholderText().color().name())
-        if error and not prefers_high_contrast():
+            self.open_web_action.setEnabled(state == 'running')
+            self.log_action.setEnabled(self._supervisor is not None)
+        else:
+            if result and result['phase'] == 'done' and result['error']:
+                problem = result['error']
+            self.open_web_action.setEnabled(not error)
+            self.log_action.setEnabled(not error)
+            self.quick_test_btn.setEnabled(not error and not testing)
+            self.test_btn.setEnabled(not error and not testing)
+        if self.problem_label.text() != problem:
+            announce_label(self.problem_label, problem)
+        self.problem_label.setVisible(bool(problem))
+        if editing:
+            if not builtin:
+                self._show_address_problem(shown, error)
+            self._show_test_result(result, error)
+            htsp = self._is_htsp(shown)
+            self.port_label.setVisible(htsp)
+            self.htsp_port_input.setVisible(htsp)
+            self.save_btn.setText("Sa&ve and Connect" if self._opened_itself or self._new else "Sa&ve")
+            self.save_btn.setEnabled(self._is_dirty() or self._opened_itself)
+            self.cancel_btn.setVisible(not self._opened_itself or self._is_dirty())
+        self._show_sources()
+
+    def _show_address_problem(self, server, error):
+        # An empty address of a new server is not a mistake yet.
+        wrong = error if server.get('url') else ''
+        self.url_hint.setText(wrong)
+        self._form.setRowVisible(self.url_hint, bool(wrong))
+        describe(self.url_input, description=wrong or URL_HINT)
+        _text_color(self.url_hint, NEGATIVE_TEXT)
+        if wrong and not prefers_high_contrast():
             self.url_input.setStyleSheet(
                 f"QLineEdit {{ border: 1px solid {NEGATIVE_TEXT}; border-radius: 3px; padding: 2px 4px; }}"
             )
         else:
             self.url_input.setStyleSheet("")
-        htsp = (server.get('protocol') or PROTOCOL_HTTP).lower() == PROTOCOL_HTSP
-        self.port_label.setVisible(htsp)
-        self.htsp_port_input.setVisible(htsp)
-        result = self.test_results.get(id(server))
-        testing = bool(result and result['phase'] == 'testing')
-        self._show_test_result(server, error, result)
-        self.test_btn.setEnabled(not error and not testing)
-        self.open_web_btn.setEnabled(not error)
-        self.log_btn.setEnabled(not error)
 
-    def _show_test_result(self, server, error, result):
-        color = None
-        if error:
-            text = "Fix the address to test this server."
-        elif result is None:
-            text = "Not tested yet."
+    def _show_test_result(self, result, error):
+        color, text = None, ''
+        if error or result is None:
+            pass
         elif result['phase'] == 'testing':
-            text = f"Connecting to {server.get('url')}…"
-        elif result['ok']:
-            text = result['error'] or f"Connected to Tvheadend in {result['ms']} ms. Playback has not been verified."
-            color = STATUS_INVALID if result['error'] else POSITIVE_TEXT
+            text = "Connecting…"
+        elif result['ok'] and not result['error']:
+            text, color = f"Connected in {result['ms']} ms", POSITIVE_TEXT
         else:
-            text = f"Could not connect: {result['error'].rstrip('.')}."
-            color = NEGATIVE_TEXT
+            # The words are above the fields.
+            text, color = ("Partly connected", STATUS_INVALID) if result['ok'] else ("Cannot be reached", NEGATIVE_TEXT)
         _text_color(self.test_label, color)
         if self.test_label.text() != text:
             announce_label(self.test_label, text)
 
-    def _edit(self, key, value):
-        if self._loading:
+    def _show_sources(self):
+        if self.sources is None:
             return
         server = self._selected_server()
-        if server is None or server.get('builtin'):
+        if server is None:
+            orphans = self.server_list.currentRow() >= 0
+            self.sources.show_server(None, orphans=orphans, message='' if orphans else 'Add a server to get channels.')
             return
-        if key == 'url':
-            changed = not same_server_address(server.get(key), value)
-        else:
-            changed = server.get(key) != value
-        server[key] = value
-        if changed and key != 'name':
-            self.test_results.pop(id(server), None)
-        self._refresh_selected()
+        name, message = server.get('name') or 'this server', ''
+        if self._new:
+            message = 'Sources can be added once the server is connected.'
+        elif server.get('builtin'):
+            if self._builtin_state() != 'running':
+                message = f'The sources of {name} appear here once it is running.'
+        elif self._unreachable(server):
+            message = f'The sources of {name} appear here once it is connected.'
+        self.sources.set_compact(self.draft is not None)
+        self.sources.show_server(self._live(server), message=message)
 
-    def _edit_language(self, key, value):
-        server = self._selected_server()
-        if self._loading or server is None:
-            return
-        server[key] = value
-        self._refresh_selected()
+    def _sync_busy(self):
+        busy = self.sources.is_running()
+        self.server_list.setEnabled(not busy)
+        self.add_btn.setEnabled(not busy)
+        self.connection.setEnabled(not busy)
+        if not busy and not self._has_orphans() and self.server_list.count() > len(self.servers):
+            self._list_servers(self.server_list.currentRow())
 
-    def _normalize_address(self):
-        server = self._selected_server()
-        if server is None or server.get('builtin'):
-            return
-        url = server.get('url') or ''
-        if not validate_server_url(url):
-            self.url_input.setText(http_base_url(url))
+    # Editing ------------------------------------------------------------------------
 
-    def _edit_selected(self):
+    def _begin_edit(self, server, by_itself=False):
+        self.draft, self._edited = dict(server), server
+        self._opened_itself = by_itself
+        result = self.test_results.get(id(server))
+        if result is not None and result['phase'] == 'done':
+            self.test_results[id(self.draft)] = result
+        self._fill_fields(self.draft)
+
+    def _fill_fields(self, server):
+        self._loading = True
+        try:
+            self.name_input.setText(server.get('name') or '')
+            self.url_input.setText(server.get('url') or '')
+            index = self.protocol_combo.findData((server.get('protocol') or PROTOCOL_HTTP).lower())
+            self.protocol_combo.setCurrentIndex(index if index >= 0 else self.protocol_combo.findData(PROTOCOL_HTTP))
+            try:
+                self.htsp_port_input.setValue(int(server.get('htsp_port') or 9982))
+            except (TypeError, ValueError):
+                self.htsp_port_input.setValue(9982)
+            self.username_input.setText(server.get('username') or '')
+            self.password_input.setText(server.get('password') or '')
+            for combo, key in ((self.audio_language_combo, 'audio_language'),
+                               (self.subtitle_language_combo, 'subtitle_language')):
+                combo.setCurrentIndex(max(combo.findData(server.get(key)), 0) if server.get(key) is not None else 0)
+            self.autostart.setChecked(self._saved_autostart())
+        finally:
+            self._loading = False
+
+    def _saved_autostart(self):
+        host = self.parent()
+        return self._supervisor is not None and bool(host.config.get('builtin_autostart'))
+
+    def _is_dirty(self):
+        if self.draft is None:
+            return False
+        if self._new or {k: v for k, v in self.draft.items() if v is not None} != {
+                k: v for k, v in self._edited.items() if v is not None}:
+            return True
+        return bool(self._edited.get('builtin')) and self.autostart.isChecked() != self._saved_autostart()
+
+    def edit_server(self):
         server = self._selected_server()
         if server is None:
             return
-        if server.get('builtin'):
-            self.run_btn.setFocus()
+        if self.draft is None:
+            self._begin_edit(server)
+            self._refresh_selected()
+        (self.autostart if server.get('builtin') else self.name_input).setFocus()
+
+    def _edited_something(self):
+        if not self._loading and self.draft is not None:
+            self._refresh_selected()
+
+    def _edit(self, key, value):
+        if self._loading or self.draft is None or self.draft.get('builtin'):
+            return
+        if key == 'url':
+            changed = not same_server_address(self.draft.get(key), value)
         else:
-            self.name_input.setFocus()
+            changed = self.draft.get(key) != value
+        self.draft[key] = value
+        if changed and key != 'name':
+            self.test_results.pop(id(self.draft), None)
+        self._refresh_selected()
+
+    def _edit_language(self, key, value):
+        if self._loading or self.draft is None:
+            return
+        self.draft[key] = value
+        self._refresh_selected()
+
+    def _normalize_address(self):
+        if self.draft is None or self.draft.get('builtin'):
+            return
+        url = self.draft.get('url') or ''
+        if url and not validate_server_url(url):
+            self.url_input.setText(http_base_url(url))
+
+    def save_edit(self):
+        """Keep the draft. Returns False, with the wrong field in focus, when something is missing."""
+        if self.draft is None:
+            return True
+        draft, server = self.draft, self._edited
+        if not draft.get('builtin'):
+            field = problem = None
+            if not (draft.get('name') or '').strip():
+                problem, field = "Give this server a name.", self.name_input
+            elif validate_server_url(draft.get('url') or ''):
+                problem, field = f"{validate_server_url(draft.get('url') or '')}.", self.url_input
+            if field is not None:
+                QMessageBox.warning(self, "Check the Server", problem)
+                field.setFocus()
+                return False
+            draft['url'] = http_base_url(draft['url'])
+        result = self.test_results.pop(id(draft), None)
+        reconnect = draft.get('builtin') is not True and (
+            self._opened_itself or server_connection_key(draft) != server_connection_key(server))
+        if draft.get('builtin') and self._supervisor is not None:
+            self.parent()._set_builtin_autostart(self.autostart.isChecked())
+        server.clear()
+        server.update(draft)
+        self.draft = self._edited = None
+        self._new = self._opened_itself = False
+        if reconnect:
+            self.test_results.pop(id(server), None)
+            if result is not None and result['phase'] == 'done' and result['ok']:
+                self.test_results[id(server)] = result
+        self._emit()
+        if reconnect and id(server) not in self.test_results:
+            self._test_server(server)
+        self._show_selected()
+        self.edit_btn.setFocus()
+        return True
+
+    def _emit(self):
+        self.applied.emit([dict(server) for server in self.servers if not (self._new and server is self._edited)])
+
+    def _drop_draft(self):
+        """Forget the draft. Returns whether it was a new server, whose row goes too."""
+        if self.draft is None:
+            return False
+        self.test_results.pop(id(self.draft), None)
+        new, server = self._new, self._edited
+        self.draft = self._edited = None
+        self._new = self._opened_itself = False
+        if new:
+            row = next(index for index, entry in enumerate(self.servers) if entry is server)
+            self.servers.pop(row)
+            self.server_list.blockSignals(True)
+            self.server_list.takeItem(row)
+            self.server_list.blockSignals(False)
+        return new
+
+    def cancel_edit(self):
+        self._drop_draft()
+        self._row = self.server_list.currentRow()
+        self._show_selected()
+
+    def _leave_edit(self):
+        """Ask about unsaved changes before something else is shown. False when the user stays."""
+        if self.draft is None:
+            return True
+        if self._is_dirty():
+            box = QMessageBox(QMessageBox.Icon.Question, "Save Changes?",
+                              f"Save the changes to {self.draft.get('name') or UNTITLED_SERVER}?",
+                              QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+                              | QMessageBox.StandardButton.Cancel, self)
+            box.setDefaultButton(QMessageBox.StandardButton.Save)
+            answer = box.exec()
+            if answer == QMessageBox.StandardButton.Save:
+                row = self.server_list.currentRow()
+                if not self._save_from_elsewhere(row):
+                    return False
+                return True
+            if answer != QMessageBox.StandardButton.Discard:
+                return False
+        self._drop_draft()
+        return True
+
+    def _save_from_elsewhere(self, row):
+        """Save the draft while the list has already gone to another row."""
+        self.server_list.blockSignals(True)
+        self.server_list.setCurrentRow(next(i for i, entry in enumerate(self.servers) if entry is self._edited))
+        saved = self.save_edit()
+        if saved:
+            self.server_list.setCurrentRow(row)
+        self.server_list.blockSignals(False)
+        return saved
 
     def _insert_server(self, row, server):
         self.servers.insert(row, server)
+        self.server_list.blockSignals(True)
         self.server_list.insertItem(row, QListWidgetItem())
         self._sync_item(row)
         self.server_list.setCurrentRow(row)
+        self.server_list.blockSignals(False)
+        self._row = row
+        self._begin_edit(server)
+        self._new = True
+        self._refresh_selected()
+        self.name_input.setFocus()
+        self.name_input.selectAll()
 
     def add_server(self):
+        if not self._leave_edit():
+            return
         self._insert_server(len(self.servers), {
             'name': 'New server',
             'url': '',
@@ -2908,29 +3136,37 @@ class ServerDialog(QDialog):
             'protocol': PROTOCOL_HTSP,
             'htsp_port': 9982,
         })
-        self.name_input.setFocus()
-        self.name_input.selectAll()
 
     def duplicate_server(self):
-        row = self.server_list.currentRow()
         server = self._selected_server()
-        if server is None or server.get('builtin'):
+        if server is None or server.get('builtin') or not self._leave_edit():
             return
         copy = dict(server)
         copy['name'] = f"{server.get('name') or UNTITLED_SERVER} (copy)"
-        self._insert_server(row + 1, copy)
+        self._insert_server(self.server_list.currentRow() + 1, copy)
 
     def remove_server(self):
-        row = self.server_list.currentRow()
         server = self._selected_server()
         if server is None or server.get('builtin'):
             return
+        if self._new:
+            self.cancel_edit()
+            return
+        box = QMessageBox(QMessageBox.Icon.Question, "Remove Server",
+                          f"Remove {server.get('name') or UNTITLED_SERVER} from the list?",
+                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
+        box.setInformativeText("The server itself is not changed.")
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        if box.exec() != QMessageBox.StandardButton.Yes:
+            return
+        self._drop_draft()
         self.test_results.pop(id(server), None)
+        row = self.server_list.currentRow()
         self.servers.pop(row)
-        self.server_list.takeItem(row)
-        if self.servers:
-            self.server_list.setCurrentRow(min(row, len(self.servers) - 1))
-        self._show_selected()
+        self._emit()
+        self._list_servers(min(row, len(self.servers) - 1))
+
+    # Testing -------------------------------------------------------------------------
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -2940,7 +3176,7 @@ class ServerDialog(QDialog):
                 self._test_server(server)
 
     def test_connection(self):
-        self._test_server(self._selected_server())
+        self._test_server(self._shown_server())
 
     def _test_server(self, server):
         if server is None or server.get('builtin') or validate_server_url(server.get('url') or ''):
@@ -2963,13 +3199,18 @@ class ServerDialog(QDialog):
     def _tested(self, test, server, token, ok, ms, error):
         self._tests.discard(test)
         current = self.test_results.get(id(server))
+        known = server is self.draft or any(entry is server for entry in self.servers)
         # Ignore a result for a server that was edited or removed meanwhile.
-        if not current or current.get('token') != token or not any(s is server for s in self.servers):
+        if not known or not current or current.get('token') != token:
             return
         self.test_results[id(server)] = {'phase': 'done', 'ok': ok, 'ms': ms, 'error': error}
         self._sync_server(server)
-        if self._selected_server() is server:
+        if server is self.draft:
             self._refresh_selected()
+        elif self._selected_server() is server:
+            self._show_selected()
+
+    # The built-in server ----------------------------------------------------------------
 
     def _on_builtin_status(self, _status):
         for row, server in enumerate(self.servers):
@@ -2977,16 +3218,22 @@ class ServerDialog(QDialog):
                 self._sync_item(row)
         server = self._selected_server()
         if server is not None and server.get('builtin'):
+            # Later: the main window takes the new address on the same signal.
+            QTimer.singleShot(0, self._builtin_changed)
+
+    def _builtin_changed(self):
+        server = self._selected_server()
+        if server is not None and server.get('builtin') and not self._closed:
             self._refresh_selected()
+
+    _closed = False
 
     def _toggle_builtin(self):
         if self._supervisor is None:
             return
         if getattr(self._supervisor, 'disabled', False):
             self._supervisor.enable_and_check()
-            self._refresh_selected()
-            return
-        if self._builtin_state() in ('starting', 'installing', 'running'):
+        elif self._builtin_state() in ('starting', 'installing', 'running'):
             self._supervisor.stop()
         elif getattr(self._supervisor, 'setup_issue', None) is not None:
             self.parent().show_windows_backend_setup()
@@ -2994,61 +3241,25 @@ class ServerDialog(QDialog):
             self._supervisor.start()
         self._refresh_selected()
 
-    def _update_apply(self):
-        self.apply_btn.setEnabled(
-            self.servers != self._saved_servers
-            or self.autostart.isChecked() != self._saved_autostart
-        )
-
-    def apply_changes(self):
-        for row, server in enumerate(self.servers):
-            if server.get('builtin'):
-                continue
-            field = None
-            if not (server.get('name') or '').strip():
-                problem, field = "Give this server a name.", self.name_input
-            else:
-                error = validate_server_url(server.get('url') or '')
-                if error:
-                    problem, field = f"Fix the server address: {error}.", self.url_input
-            if field is not None:
-                self.server_list.setCurrentRow(row)
-                QMessageBox.warning(
-                    self,
-                    "Check Server Settings",
-                    f"{server.get('name') or UNTITLED_SERVER}: {problem}",
-                )
-                field.setFocus()
-                return False
-        for server in self.servers:
-            if not server.get('builtin'):
-                server['url'] = http_base_url(server['url'])
-        autostart_changed = self._supervisor is not None and self.autostart.isChecked() != self._saved_autostart
-        if autostart_changed:
-            self.parent()._set_builtin_autostart(self.autostart.isChecked())
-        if self.servers != self._saved_servers or autostart_changed:
-            self.applied.emit([dict(server) for server in self.servers])
-        self._saved_servers = [dict(server) for server in self.servers]
-        self._saved_autostart = self.autostart.isChecked()
-        self._show_selected()
-        return True
-
-    def accept(self):
-        if self.apply_changes():
-            super().accept()
+    # Closing ----------------------------------------------------------------------------
 
     def reject(self):
-        self.servers = [dict(server) for server in self._saved_servers]
-        self.autostart.setChecked(self._saved_autostart)
+        if not self._leave_edit():
+            return
+        if self.sources is not None and not self.sources.can_close():
+            return
         super().reject()
 
     def done(self, result):
+        self._closed = True
         for test in self._tests:
             try:
                 test.done.disconnect()
             except TypeError:
                 pass
         self._tests.clear()
+        if self.sources is not None:
+            self.sources.close_down()
         if self._supervisor is not None:
             try:
                 self._supervisor.status_changed.disconnect(self._on_builtin_status)
@@ -3057,7 +3268,7 @@ class ServerDialog(QDialog):
         super().done(result)
 
     def _show_log(self):
-        server = self._selected_server()
+        server = self._shown_server()
         if server is None:
             return
         if server.get('builtin'):
@@ -3066,13 +3277,14 @@ class ServerDialog(QDialog):
             self.parent().show_server_log(server, dialog_parent=self)
 
     def _open_web(self):
-        server = self._selected_server()
+        server = self._shown_server()
         if server is None:
             return
         if server.get('builtin'):
             self.parent().open_builtin_web()
         else:
             QDesktopServices.openUrl(QUrl(http_base_url(server['url'])))
+
 
 class ServerStatusDialog(QDialog):
     def __init__(self, backend, parent=None):
@@ -4776,29 +4988,18 @@ class TVHeadendClient(QMainWindow):
         self.reload_channels_action.triggered.connect(lambda: self.fetch_channels(keep_place=True))
         view_menu.addAction(self.reload_channels_action)
 
-        manage_servers_action = QAction("&Manage Servers…", self)
-        manage_servers_action.setStatusTip("Add, edit, or remove Tvheadend servers")
-        manage_servers_action.triggered.connect(self.manage_servers)
-        file_menu.addAction(manage_servers_action)
+        self.servers_action = QAction("&Servers and Sources…", self)
+        self.servers_action.setStatusTip("Servers, and where their channels come from")
+        self.servers_action.triggered.connect(lambda: self.manage_servers())
+        file_menu.addAction(self.servers_action)
 
-        setup_action = QAction("Set &Up Channels…", self)
-        setup_action.setStatusTip("Add channels from a TV tuner or an IPTV playlist")
-        setup_action.triggered.connect(self.show_setup_wizard)
-        file_menu.addAction(setup_action)
-
-        import_playlist_action = QAction("&Import Playlist…", self)
-        import_playlist_action.setShortcut("Ctrl+I")
-        import_playlist_action.triggered.connect(self.import_playlist)
-        file_menu.addAction(import_playlist_action)
-        playlists_action = QAction("Manage &Playlists…", self)
-        playlists_action.triggered.connect(self.show_playlists)
-        file_menu.addAction(playlists_action)
-        guide_settings_action = QAction("TV &Guide Settings…", self)
-        guide_settings_action.setStatusTip("See which channels have a TV guide, and choose one for those that do not")
-        guide_settings_action.triggered.connect(self.show_guide_settings)
-        file_menu.addAction(guide_settings_action)
+        self.add_source_action = QAction("&Add Source…", self)
+        self.add_source_action.setShortcut("Ctrl+I")
+        self.add_source_action.setStatusTip("Add channels from an aerial, cable, satellite or IPTV")
+        self.add_source_action.triggered.connect(lambda: self.show_add_source())
+        file_menu.addAction(self.add_source_action)
         file_menu.addSeparator()
-        settings_action = QAction("&Settings…", self)
+        settings_action = QAction("S&ettings…", self)
         settings_action.setShortcut("Ctrl+,")
         settings_action.triggered.connect(self.show_settings)
         file_menu.addAction(settings_action)
@@ -4851,16 +5052,16 @@ class TVHeadendClient(QMainWindow):
         describe(self.server_combo, description="TVHeadend server used for the channel list")
         
         self.manage_servers_btn = IconToolButton(self.icons_dir / 'settings.svg', 18)
-        self.manage_servers_btn.clicked.connect(self.manage_servers)
+        self.manage_servers_btn.clicked.connect(lambda: self.manage_servers())
         
         server_layout.addWidget(buddy_label("&Server:", self.server_combo))
         server_layout.addWidget(self.server_combo)
         describe(
             self.manage_servers_btn,
-            "Manage servers",
-            "Add, edit, or remove TVHeadend servers",
+            "Servers and Sources",
+            "Servers, and where their channels come from",
         )
-        self.manage_servers_btn.setToolTip("Manage servers")
+        self.manage_servers_btn.setToolTip("Servers and Sources")
         server_layout.addWidget(self.manage_servers_btn)
         self.reload_channels_btn = IconToolButton(self.icons_dir / 'refresh.svg', 18)
         self.reload_channels_btn.clicked.connect(lambda: self.fetch_channels(keep_place=True))
@@ -5164,19 +5365,22 @@ class TVHeadendClient(QMainWindow):
             )
 
         # Playlists being checked or updated in the background, and those whose
-        # subscription has ended or is about to. Both open the Playlists window.
+        # subscription has ended or is about to. Both open that source.
         self.playlist_activity = QToolButton()
         self.playlist_warning = QToolButton()
         for button, name in ((self.playlist_activity, "Playlist activity"), (self.playlist_warning, "Subscription")):
             button.setAutoRaise(True)
             button.setVisible(False)
-            button.setToolTip("Open Playlists")
-            describe(button, name, "Open the Playlists window.")
-            button.clicked.connect(self.show_playlists)
+            button.setToolTip("Open Servers and Sources")
+            describe(button, name, "Open Servers and Sources.")
+        self.playlist_activity.clicked.connect(lambda: self.show_source(self._active_source()))
+        self.playlist_warning.clicked.connect(lambda: self.show_source(self._warned_source))
+        self._warned_source = None
         if not prefers_high_contrast():
             self.playlist_warning.setStyleSheet(
                 "QToolButton { background-color: #78350f; color: #ffffff; padding: 1px 6px; border-radius: 8px; }"
             )
+        self._add_source = None
         self._playlist_watch = QTimer(self)
         self._playlist_watch.setInterval(PLAYLIST_WATCH_MS)
         self._playlist_watch.timeout.connect(self._show_playlist_activity)
@@ -6444,7 +6648,7 @@ class TVHeadendClient(QMainWindow):
             self._show_channel_list()
         elif is_builtin_server(fetch.server):
             self._show_channel_state(
-                "The built-in server has no channels yet. Add some with File > Set Up Channels…"
+                "The built-in server has no channels yet. Add some with File > Add Source…"
             )
             if self.config.get('setup_completed'):
                 self.config['setup_completed'] = False
@@ -8146,42 +8350,70 @@ class TVHeadendClient(QMainWindow):
         # and can interrupt the OpenGL video surface.
         menu.popup(self.video_frame.mapToGlobal(position))
 
-    def manage_servers(self):
-        print("Debug: Opening server management dialog")
+    def manage_servers(self, server=None, source=None):
+        """Open Servers and Sources, at ``server`` and its ``source`` when given."""
         dialog = ServerDialog(self)
         dialog.load_servers(self.servers)
+        dialog.applied.connect(self._apply_servers)
         dialog.server_list.setCurrentRow(self.server_combo.currentIndex())
-        print(f"Debug: Loaded {len(self.servers)} servers into dialog")
-        def apply_servers(servers):
-            previous = self.server_combo.currentIndex()
-            previous_key = server_connection_key(self.current_server())
-            self.servers = ensure_builtin_server(
-                servers,
-                self.config['builtin_http_port'],
-                self.config['builtin_htsp_port'],
-                *self._builtin_credentials(),
-                available=self.builtin is not None,
-            )
-            self.config_store.servers = self.servers
-            print(f"Debug: Updated servers list, now has {len(self.servers)} servers")
-            selected = next((index for index, server in enumerate(self.servers)
-                             if server_connection_key(server) == previous_key),
-                            min(max(previous, 0), len(self.servers) - 1))
-            self.server_combo.blockSignals(True)
-            self.server_combo.clear()
-            for server in self.servers:
-                print(f"Debug: Adding server to combo: {server['name']}")
-                self.server_combo.addItem(server['name'])
-            if self.servers:
-                self.server_combo.setCurrentIndex(selected)
-            self.server_combo.blockSignals(False)
-            self.save_config()
-            if server_connection_key(self.current_server()) != previous_key:
-                self.close_backend()
-                self.fetch_channels()
-        dialog.applied.connect(apply_servers)
+        if server is not None or source is not None:
+            dialog.select_server(server)
+        if source is not None and dialog.sources is not None:
+            dialog.sources.reload(source)
         dialog.exec()
-    
+        dialog.deleteLater()
+
+    def _apply_servers(self, servers):
+        """Take the edited list of servers. The channels are loaded again only for another connection."""
+        previous = self.server_combo.currentIndex()
+        previous_key = server_connection_key(self.current_server())
+        self.servers = ensure_builtin_server(
+            servers,
+            self.config['builtin_http_port'],
+            self.config['builtin_htsp_port'],
+            *self._builtin_credentials(),
+            available=self.builtin is not None,
+        )
+        self.config_store.servers = self.servers
+        selected = next((index for index, server in enumerate(self.servers)
+                         if server_connection_key(server) == previous_key),
+                        min(max(previous, 0), len(self.servers) - 1))
+        self.server_combo.blockSignals(True)
+        self.server_combo.clear()
+        for server in self.servers:
+            self.server_combo.addItem(server['name'])
+        if self.servers:
+            self.server_combo.setCurrentIndex(selected)
+        self.server_combo.blockSignals(False)
+        self.save_config()
+        if server_connection_key(self.current_server()) != previous_key:
+            self.close_backend()
+            self.fetch_channels()
+
+    def show_source(self, raw):
+        """Open Servers and Sources at a playlist, or at the current server without one."""
+        if raw is None:
+            self.manage_servers()
+            return
+        source = PlaylistSource.from_dict(raw)
+        self.manage_servers(self.server_for_playlist(source), source)
+
+    def _active_source(self):
+        """The playlist being updated or checked now, or None."""
+        job = next((job for job in self._playlist_jobs if job.is_running()), None)
+        return job.source.to_dict() if job is not None else None
+
+    def known_tuner_devices(self, server):
+        """The tuners the user has seen for ``server``. Others are offered as new."""
+        return list(self.config['tuners_seen'].get(server_key(server)) or [])
+
+    def remember_tuner_devices(self, server, uuids):
+        seen = self.known_tuner_devices(server)
+        added = [uuid for uuid in uuids if uuid not in seen]
+        if added:
+            self.config['tuners_seen'][server_key(server)] = seen + added
+            self.save_config()
+
     def save_config(self):
         """Save current configuration"""
         try:
@@ -9265,33 +9497,22 @@ class TVHeadendClient(QMainWindow):
         # Access control is off (--noacl); the loopback URL needs no login.
         QDesktopServices.openUrl(QUrl(f"http://127.0.0.1:{supervisor.http_port}/"))
 
-    def show_setup_wizard(self):
-        """Add channels from a tuner or a playlist to the selected server, starting the built-in one if needed."""
-        server = self.current_server()
-        if not server:
-            self.statusbar.showMessage("Add a server first.")
+    def show_add_source(self, automatic=False):
+        """Add channels to a server. ``automatic`` when the app offers it for a built-in server without any."""
+        existing = self._add_source
+        if existing is not None and existing.isVisible():
+            existing.raise_()
             return
-
-        def ready(server):
-            existing = getattr(self, '_setup_wizard', None)
-            if existing is not None and existing.isVisible():
-                existing.raise_()
-                return
-            wizard = SetupWizard(
-                server,
-                on_iptv=lambda server: ImportPlaylistDialog(self, self, server=server).exec(),
-                on_done=self.playlist_imported,
-                parent=self,
-                servers=self.import_targets(),
-            )
-            self._setup_wizard = wizard
-            wizard.dismiss_automatic.setChecked(bool(self.config.get('setup_dismissed')))
-            self.config['setup_started'] = True
-            self.save_config()
-            wizard.finished.connect(lambda _result: self._setup_wizard_closed(wizard))
-            wizard.open()
-
-        self.ensure_server_ready(server, ready, self.statusbar.showMessage)
+        if not self.import_targets():
+            self.statusbar.showMessage("Add a server first.")
+            self.manage_servers()
+            return
+        dialog = self._add_source = AddSourceDialog(self, self, server=self.current_server(), automatic=automatic)
+        dialog.dismiss_automatic.setChecked(bool(self.config.get('setup_dismissed')))
+        self.config['setup_started'] = True
+        self.save_config()
+        dialog.finished.connect(lambda _result: self._add_source_closed(dialog))
+        dialog.open()
 
     def _offer_channel_setup(self):
         if self._closing:
@@ -9301,13 +9522,15 @@ class TVHeadendClient(QMainWindow):
             return
         if (is_builtin_server(self.current_server()) and not self._channels
                 and not self.config.get('setup_dismissed')):
-            self.show_setup_wizard()
+            self.show_add_source(automatic=True)
 
-    def _setup_wizard_closed(self, wizard):
-        self.config['setup_dismissed'] = wizard.dismiss_automatic.isChecked()
-        self.save_config()
-        if getattr(self, '_setup_wizard', None) is wizard:
-            self._setup_wizard = None
+    def _add_source_closed(self, dialog):
+        if dialog.automatic:
+            self.config['setup_dismissed'] = dialog.dismiss_automatic.isChecked()
+            self.save_config()
+        if self._add_source is dialog:
+            self._add_source = None
+        dialog.deleteLater()
 
     def picon_count(self):
         return len(self.picons) if self.picons is not None else 0
@@ -9377,12 +9600,6 @@ class TVHeadendClient(QMainWindow):
         guide = getattr(self, '_guide', None)
         if guide is not None:
             guide.grid.viewport().update()
-
-    def import_playlist(self):
-        ImportPlaylistDialog(self, self).exec()
-
-    def show_playlists(self):
-        PlaylistsDialog(self, self).exec()
 
     def server_for_playlist(self, source):
         """The server entry a playlist source was imported to, or None when it is gone."""
@@ -9465,10 +9682,6 @@ class TVHeadendClient(QMainWindow):
         self._settings_dialog = None
 
     # Programme guides for servers on this computer -----------------------
-
-    def show_guide_settings(self):
-        server = self.current_server()
-        GuideDialog(self, self, server=server if server and is_local_server(server) else None).exec()
 
     def choose_guide(self, channel):
         """Let the user pick the guide of one channel of the current server."""
@@ -10138,8 +10351,11 @@ class TVHeadendClient(QMainWindow):
         for raw in self.config.get('playlists') or []:
             state, words = account_state(raw, now)
             if state in found:
-                found[state].append(f"{raw.get('name') or 'A playlist'} {'is ' if state == 'blocked' else ''}{words}")
-        messages = found['blocked'] + found['ended'] + found['soon']
+                text = f"{raw.get('name') or 'A playlist'} {'is ' if state == 'blocked' else ''}{words}"
+                found[state].append((text, raw))
+        worst = found['blocked'] + found['ended'] + found['soon']
+        self._warned_source = worst[0][1] if worst else None
+        messages = [text for text, _raw in worst]
         more = f' (and {len(messages) - 1} more)' if len(messages) > 1 else ''
         text = messages[0] + more if messages else ''
         self.playlist_warning.setText(text.replace('&', '&&'))
@@ -10381,7 +10597,7 @@ class TVHeadendClient(QMainWindow):
             return
         if getattr(supervisor, 'disabled', False):
             on_failed('The built-in server is disabled because virtualization is unavailable. '
-                      'Choose another server, or use Enable and check in Server Management > Built-in Server.')
+                      'Choose another server, or use Check Again under Built-in Server in Servers and Sources.')
             return
         current = find_builtin_server(self.servers)
         if builtin_requests_ready(current, supervisor.is_running()):

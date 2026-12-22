@@ -12,27 +12,33 @@ Install TVHplayer from [Flathub](https://flathub.org/apps/io.github.mfat.tvhplay
 
 On Linux, TVHplayer runs its own Tvheadend. It starts when TVHplayer starts and stops when TVHplayer quits, and it is kept apart from any Tvheadend already installed on the computer. Its channels, recordings and settings stay between sessions. It is listed as **Built-in server** in the server picker above the channel list.
 
-Click the gear button (**Manage servers**) beside the server picker to see its status, start it, open its web interface (**Open Web Interface**), or read its log (**Server Log**).
+Click the gear button (**Servers and Sources**) beside the server picker to see its status and to start or stop it. **⋯** has its web interface (**Open Web Interface**) and its log (**Server Log**).
 
 ### Connecting to your own Tvheadend server
 
-1. Choose **File → Manage Servers…**, or click the gear button (**Manage servers**) above the channel list.
+1. Choose **File → Servers and Sources…**, or click the gear button above the channel list.
 2. Click **Add Server…**.
 3. Enter a name and the server address, for example `192.168.1.10`. Omitted schemes default to `http://`, and HTTP defaults to port 9981. Include `https://` for HTTPS or an explicit port for a reverse proxy, for example `http://myserver:80`.
 4. Choose the **Connection method**. **HTSP (recommended)** (port 9982) is the default and provides live channel and recording updates. Use **HTTP / HTTPS** when HTSP is unavailable.
 5. Enter your Tvheadend username and password, if the server asks for one.
-6. Click **Test Connection**, then **Apply** to save and keep editing, or **OK** to save and close. A failed connection test does not prevent saving an offline server.
+6. Click **Save and Connect**. A server that is off can be saved too.
 
-**Cancel**, Escape, or closing the window discards changes since the last Apply. The built-in server's **Start with TVHplayer** setting follows the same save behavior; **Start Server** and **Stop Server** take effect immediately.
-
-Saved servers are checked automatically when this dialog opens. **Connected** means the connection checks passed; it does not guarantee playback. **Partially connected** means HTSP connected but the HTTP/HTTPS API check failed; the details explain why. Renaming a server keeps its connection result. Pick a server in the picker above the channel list to load its channels; TVHplayer starts on the server you used last.
+Servers are checked when this window opens. **Connected** means the connection checks passed; it does not guarantee playback. **Partly connected** means live TV works but the server address does not answer. When a server **cannot be reached**, its connection opens so you can correct it. Choose **Edit Connection** to change a server at any time, and **⋯** to duplicate or remove it. Pick a server in the picker above the channel list to load its channels; TVHplayer starts on the server you used last.
 
 ### Setting up channels
 
-The first time the built-in server starts without channels, **Set Up Channels** opens. You can open it again from **File → Set Up Channels…**, for the built-in server or any server whose login may change its settings.
+Channels come from sources: an aerial, cable or satellite dish, or IPTV. Choose **File → Add Source…** (Ctrl+I), or **Add Source…** in **Servers and Sources**. It also opens by itself the first time the built-in server starts without channels. It works for any server whose login may change its settings.
 
-- **A TV tuner**: TVHplayer lists the tuners the server found, USB and PCIe tuners as well as SAT>IP and HDHomeRun tuners on your network (**Look Again** searches again; an HDHomeRun that was just turned on can take 15 seconds to show up). Choose the signal, the tuners to use, and your region or satellite, then **Scan**. The server tries each frequency used there and adds the channels it finds; the TV guide fills in from the broadcast within minutes. Encrypted channels are left out unless you ask for them.
-- **An IPTV playlist**: goes on to **Import Playlist**, described below.
+- **Aerial, cable or satellite** uses the TV tuners of a server: USB and PCIe tuners as well as SAT>IP and HDHomeRun tuners on your network. **Look Again** searches again; an HDHomeRun that was just turned on can take 15 seconds to show up. Choose the signal, the tuners to use, and your country and transmitter, then **Scan**. For a dish, say how it is connected: to one satellite, or through a switch for two or four, and choose the satellite at each position. The server tries each frequency used there and adds the channels it finds; the TV guide fills in from the broadcast within minutes. Encrypted channels are left out unless you ask for them. If you cancel, nothing is added.
+- **IPTV** is described under [Adding IPTV channels](#adding-iptv-channels).
+
+**Servers and Sources** lists the sources of each server. Select an aerial, cable or dish to:
+
+- **Scan Again** for new channels.
+- choose which **Tuners…** receive it. A tuner you connected later is pointed out here. With more tuners you can watch and record more channels at once.
+- **Change Region…** after a move, or **Change Satellite…**. The old channels stay until the scan has found new ones.
+- see what was received on each frequency (**Details…**).
+- **Remove** it with its channels.
 
 ## Using TVHPlayer
 
@@ -58,7 +64,7 @@ To start the channel you watched last whenever TVHplayer starts, turn on **Setti
 
 The **Playback** menu, also at the bottom of the right-click menu on the picture, lists the playing channel's sound tracks (for example another language or audio description) and its subtitles, DVB and teletext subtitles included.
 
-To always start with your language, choose it under **Settings → Playback → Languages**. A server can have its own in **Server Management**. A track you pick from the menu holds until you change the channel.
+To always start with your language, choose it under **Settings → Playback → Languages**. A server can have its own in **Servers and Sources**, under **Edit Connection**. A track you pick from the menu holds until you change the channel.
 
 Under **Playback → Subtitles**, **Position** moves subtitles up, **Timing** shows them earlier or later for this channel, and **Text Size** changes text subtitles; DVB subtitles are pictures and keep their size.
 
@@ -103,25 +109,26 @@ Right-click a channel to change it on the server, so every app connected to that
 
 These need a login that may change the server's settings. The built-in server always has one.
 
-### Adding channels from a playlist
+### Adding IPTV channels
 
-You can add internet TV channels from an M3U playlist, an Xtream Codes provider or a Stalker portal.
+You can add internet TV channels from a playlist, an Xtream Codes provider or a Stalker portal.
 
-1. Choose **File → Import Playlist…** (Ctrl+I).
-2. Choose **M3U playlist** and paste its web address or pick a file, or choose **Xtream Codes** and enter the provider server, username, and password.
-3. If the provider requires them, add its user agent and other HTTP headers. These are used both to fetch the channel list and to open its streams; headers attached to an individual M3U entry take precedence. If a provider accepts only well-known players, pick VLC or Chrome from the **User agent** list.
-4. For a Stalker portal, choose **Stalker portal** and enter the portal address and MAC address your provider gave you. Fill in the serial number and device IDs only if this account already uses them in another app. Its channels go to the built-in server on Linux and play while TVHplayer is open.
-5. If you have more than one server, choose where the channels go. The built-in server is chosen for you.
-6. Click **Import**.
+1. Choose **File → Add Source…** (Ctrl+I), then **IPTV**.
+2. Choose **Playlist** and paste its web address or pick a file, or choose **Xtream Codes** and enter the server address, user name and password.
+3. For a Stalker portal, choose **Stalker portal** and enter the portal address and MAC address your provider gave you. Under **More Options**, fill in the serial number and device IDs only if this account already uses them in another app. Its channels go to the built-in server on Linux and play while TVHplayer is open.
+4. If the provider requires them, add its user agent and other headers under **More Options**. These are used both to fetch the channel list and to open its streams; headers attached to an individual playlist entry take precedence. If a provider accepts only well-known players, pick VLC or Chrome from the **User agent** list.
+5. If you have more than one server, choose where the channels go.
+6. Click **Next**, choose the groups and channels you want, and click **Add Channels**.
 
-The channels appear in the channel list when the import finishes. Importing does not test their streams. To find channels that do not work, choose **Settings → Channels → Check channels now**.
+The channels appear in the channel list when they are added. Their streams are not tested. To find channels that do not work, choose **Settings → Channels → Check channels now**.
 
-The server keeps the channels, so TVHplayer does not read the playlist again by itself unless you ask it to. When your provider adds or removes channels, or changes their addresses, refresh it. To manage your playlists, choose **File → Manage Playlists…**:
+The server keeps the channels, so TVHplayer does not read the playlist again by itself unless you ask it to. When your provider adds or removes channels, or changes their addresses, refresh it. To manage your playlists, choose **File → Servers and Sources…** and select one:
 
 - **Refresh** reads the playlist again now: new channels are added, channels that left the playlist are removed, and existing channel addresses are updated. Previous queued stream checks for this playlist are stopped; existing channels are not automatically retested. Use **Settings → Channels → Check channels now** when you want to test them.
+- **Choose Channels…** changes which of its channels are on the server.
 - **Edit…** changes the playlist's name, address, Xtream Codes server, username, password, user agent, or other headers. Changes are saved at once, also while the playlist is being updated or the server is off. A new password or new headers are written into the playlist's channels on the server without reading the playlist again, as soon as it can be reached; use **Settings → Channels → Check channels now** to test the channels with them. A new address or username, for example when your provider moves to a new domain, is read from there and the existing channels are updated without retesting every stream, keeping their recordings and guide. If the new address does not work, nothing is changed.
 - **Settings → Channels → Update playlists** reads your playlists again by themselves, from every 6 hours to every week or when TVHplayer starts, while TVHplayer is open. **Update automatically**, under **Edit…**, gives one playlist its own choice. The built-in server is not started just for this.
-- While channels are checked or a playlist is updated, the status bar and the list say how far it has got. Click it in the status bar to open this window.
+- While channels are checked or a playlist is updated, the status bar and the list say how far it has got. Click it in the status bar to open that playlist.
 - If your provider uses Xtream Codes accounts, as many M3U links do, the list says when a subscription has expired or is about to, and the status bar warns you. Other playlists do not tell when they end.
 - **Check Results…** lists the channels that did not work in the last check, and those not checked yet.
 - **Remove** removes the playlist and its channels.
@@ -134,7 +141,7 @@ A channel gets a guide by itself when a guide has the same channel for its count
 
 To give a channel a guide yourself, right-click it and choose **Choose Guide…**. Pick one from the list, or search for another name. Some channels are listed by region, such as "ITV1 London". **Show programmes later by** moves the times, for example 60 minutes for a "+1" channel.
 
-To see all channels without a guide, choose **File → TV Guide Settings…**:
+To see all channels without a guide, choose **TV Guide Settings…** under the sources of a server in **File → Servers and Sources…**:
 
 - **Choose Guide…** picks a guide for the selected channel.
 - **Update Now** downloads the guides again and looks for new ones.
@@ -223,14 +230,14 @@ Press F1 (**Help → Keyboard Shortcuts**) for the full list. The most used ones
 | Ctrl+G | TV guide |
 | Ctrl+R, Ctrl+E | Record on the server, stop it |
 | Ctrl+Shift+R, Ctrl+Shift+E | Record on this computer, stop it |
-| Ctrl+I | Import a playlist |
+| Ctrl+I | Add a source of channels |
 | Ctrl+, | Settings |
 
 ## Troubleshooting
 
 - **A channel will not start**: read the reason on the picture or in the status bar. **No free adapter** means every tuner is busy; a weak signal shows while the channel starts.
-- **Cannot connect to a server**: check that Tvheadend is running and reachable, and that the address includes `http://` and the port. **Test Connection** in Manage servers says what went wrong.
-- **Built-in server problems**: open its log from Manage servers → **Server Log**.
+- **Cannot connect to a server**: check that Tvheadend is running and reachable, and that the address includes `http://` and the port. **Test Connection** in **Servers and Sources** says what went wrong.
+- **Built-in server problems**: open its log from **Servers and Sources**, under **⋯ → Server Log**.
 - **Imported channels are missing**: when **Settings → Channels → Hide channels that do not work** is on (it is off by default), channels that fail the stream test are hidden. Turn it off to see them all, or **Check channels now** to test them again.
 - **A channel is faded and says Not working**: its stream failed the server's last test after an import or **Check channels now**. Right-click it and choose **Test Stream Again** to have the server try it now; the mark goes away when it works. To stop marking channels, turn off **Settings → Channels → Mark channels that do not work**.
 

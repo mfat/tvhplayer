@@ -35,6 +35,9 @@ class Tuner:
     enabled: bool
     hardware: str = ''
     networks: List[str] = field(default_factory=list)
+    # The adapter or network device the tuner is part of.
+    device: str = ''
+    device_class: str = ''
 
 
 def tuner_kind(class_name: str) -> str:
@@ -54,7 +57,7 @@ def read_tuners(admin) -> List[Tuner]:
     """Every tuner the server found, enabled or not."""
     tuners = []
 
-    def walk(uuid, hardware, depth):
+    def walk(uuid, hardware, depth, device='', device_class=''):
         for node in admin.hardware_tree(uuid):
             if not isinstance(node, dict) or not node.get('uuid'):
                 continue
@@ -68,9 +71,12 @@ def read_tuners(admin) -> List[Tuner]:
                     enabled=bool(params.get('enabled')),
                     hardware=hardware,
                     networks=[n for n in params.get('networks') or [] if isinstance(n, str)],
+                    device=device,
+                    device_class=device_class,
                 ))
             elif not node.get('leaf') and depth < MAX_DEPTH:
-                walk(node['uuid'], hardware or node.get('text') or '', depth + 1)
+                walk(node['uuid'], hardware or node.get('text') or '', depth + 1,
+                     node['uuid'], node.get('class') or '')
 
     walk('root', '', 0)
     return tuners

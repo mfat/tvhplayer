@@ -1,0 +1,662 @@
+"""Tuner sources: what is done on the server, and the windows for it."""
+
+import json
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QApplication, QWidget
+
+from tvhplayer import add_source, sources_panel
+from tvhplayer.core.errors import TvhError
+from tvhplayer.core.tuner_sources import (
+    Device,
+    TunerSource,
+    copy_tuners,
+    create_networks,
+    devices,
+    dish_ports,
+    places,
+    read_sources,
+    remove_networks,
+    scan_results,
+    set_devices,
+    source_name,
+)
+from tvhplayer.core.tuners import read_tuners
+
+SERVER = {'name': 'Living Room', 'url': 'http://tv.lan:9981'}
+OTHER = {'name': 'Office', 'url': 'http://office.lan:9981'}
+TABLES = {
+    'dvbt': [('dvbt/uk/dvb-t_uk-CrystalPalac', 'United Kingdom: uk-CrystalPalace'),
+             ('dvbt/uk/dvb-t_uk-WinterHil', 'United Kingdom: uk-WinterHill'),
+             ('dvbt/de/dvb-t_de-Al', 'Germany: de-All'),
+             ('dvbt/ke/dvb-t_ke-Nairob', 'ke: ke-Nairobi'),
+             ('dvbt/auto/dvb-t_auto-Defaul', '--Generic--: auto-Default')],
+    'dvbc': [('dvbc/de/dvb-c_de-Berli', 'Germany: de-Berlin')],
+    'dvbs': [('dvbs/geo/dvb-s_> 28.2E:Astra-', '> 28.2E:Astra-2'), ('dvbs/geo/dvb-s_> 13.0E:Hot-Bird-1', '> 13.0E:Hot-Bird-13'),
+             ('dvbs/geo/dvb-s_> 13.0E:Hotbird-1', '> 13.0E:Hotbird-13'), ('dvbs/geo/dvb-s_<  5.0W:Eutelsat-5', '<  5.0W:Eutelsat-5-West-')],
+}
+
+
+class Tvh:
+    """A Tvheadend with tuners. It keeps nodes as the real one does, with its habit in ``save``."""
+
+    def __init__(self):
+        self.nodes, self.children = {}, {'root': []}
+        self.muxes, self.services, self.channels = [], [], []
+        self.log, self.scanned = [], []
+        self.refuse = None
+        self.count = 0
+
+    def __call__(self, _server):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        pass
+
+    def add(self, uuid, node_class, text, parent='root', **params):
+        self.nodes[uuid] = {'class': node_class, 'text': text, **params}
+        self.children.setdefault(parent, []).append(uuid)
+        self.children.setdefault(uuid, [])
+
+    def stick(self, name, *kinds):
+        self.add(name, 'linuxdvb_adapter', name)
+        for kind in kinds:
+            uuid = f'{name}-{kind}'
+            self.add(uuid, f'linuxdvb_frontend_{kind}', f'{name} {kind}', name, enabled=False, networks=[])
+            if kind == 'dvbs':
+                self.nodes[uuid] = {'class': 'linuxdvb_frontend_dvbs', 'text': uuid, 'enabled': False, 'satconf': ''}
+                self._satconf(uuid, 'simple')
+
+    def _satconf(self, tuner, kind):
+        fields = {'simple': ['networks'], '2port': ['network_a', 'network_b'],
+                  '4port': ['network_aa', 'network_ab', 'network_ba', 'network_bb']}[kind]
+        self.count += 1
+        self.children[tuner] = []
+        self.nodes[tuner]['satconf'] = kind
+        self.add(f'dish{self.count}', 'linuxdvb_satconf', 'Dish', tuner, **{name: [] for name in fields})
+
+    def satip(self, name, positions=1):
+        self.add(name, 'satip_client', name)
+        uuid = f'{name}-dvbs'
+        self.add(uuid, 'satip_frontend_dvbs', uuid, name, enabled=False, positions=0)
+        self._positions(uuid, positions)
+
+    def _positions(self, tuner, count):
+        for index in range(len(self.children[tuner]), count):
+            self.add(f'{tuner}-{index}', 'satip_satconf', 'Position', tuner, networks=[], position=index + 1)
+        self.nodes[tuner]['positions'] = count
+
+    def request(self, path, data=None, params=None):
+        self.log.append(path)
+        if self.refuse and path.startswith(self.refuse):
+            raise TvhError('refused')
+        if path == 'api/dvb/scanfile/list':
+            return {'entries': [{'key': key, 'val': label} for key, label in TABLES[params['type']]]}
+        if path == 'api/mpegts/network/create':
+            self.count += 1
+            uuid = f'net{self.count}'
+            self.nodes[uuid] = dict(json.loads(data['conf']), **{'class': data['class']})
+            return {'uuid': uuid}
+        if path == 'api/idnode/load':
+            node = self.nodes[params['uuid']]
+            return {'entries': [{'params': [{'id': key, 'value': value} for key, value in node.items()]}]}
+        if path == 'api/service/streams':
+            return {'streams': [{'type': 'H264'}]}
+        if path == 'api/service/mapper/save':
+            for uuid in json.loads(data['node'])['services']:
+                self.channel(uuid, uuid)
+        return {}
+
+    def channel(self, uuid, *services):
+        self.channels.append({'uuid': f'ch-{uuid}', 'services': list(services)})
+        for service in self.services:
+            if service['uuid'] in services:
+                service.setdefault('channel', []).append(f'ch-{uuid}')
+
+    def hardware_tree(self, uuid='root'):
+        return [{'uuid': child, 'class': self.nodes[child]['class'], 'text': self.nodes[child]['text'],
+                 'leaf': int(not self.children[child]),
+                 'params': [{'id': key, 'value': value} for key, value in self.nodes[child].items()]}
+                for child in self.children.get(uuid, [])]
+
+    def save(self, nodes):
+        # The real server looks up all nodes of one request among those like the first.
+        first = self.nodes[nodes[0]['uuid']]['class']
+        for node in nodes:
+            target = self.nodes[node['uuid']]
+            if target['class'] != first:
+                continue
+            satconf, positions = node.get('satconf'), node.get('positions')
+            if satconf and satconf != target.get('satconf'):
+                self._satconf(node['uuid'], satconf)
+            elif positions:
+                self._positions(node['uuid'], positions)
+            target.update({key: value for key, value in node.items() if key != 'uuid'})
+
+    def delete(self, uuids):
+        self.log.append(('delete', *uuids))
+        for uuid in uuids:
+            users = [name for name, node in self.nodes.items() if 'satconf' in node['class']
+                     and any(uuid in (value if isinstance(value, list) else []) for value in node.values())]
+            assert not users, 'a dish still points at the network'
+            self.nodes.pop(uuid, None)
+            self.muxes = [mux for mux in self.muxes if mux['network_uuid'] != uuid]
+            self.channels = [channel for channel in self.channels if channel['uuid'] != uuid]
+
+    def scan_network(self, uuid):
+        if self.refuse == 'scan':
+            raise TvhError('refused')
+        self.scanned.append(uuid)
+
+    def list_networks(self):
+        return [{'uuid': uuid, 'networkname': node['networkname'],
+                 'num_chn': len({channel for service in self.services for channel in service.get('channel') or []
+                                 if any(mux['uuid'] == service['multiplex_uuid'] and mux['network_uuid'] == uuid
+                                        for mux in self.muxes)}),
+                 'scanq_length': 0, **({'max_streams': 0} if node['class'] == 'iptv_network' else {})}
+                for uuid, node in self.nodes.items() if 'networkname' in node]
+
+    def node_classes(self, uuids):
+        return {uuid: self.nodes[uuid]['class'] for uuid in uuids if uuid in self.nodes}
+
+    def list_muxes(self, uuid, fields=None):
+        return [mux for mux in self.muxes if mux['network_uuid'] == uuid]
+
+    def list_services(self, muxes, fields=None, network_uuid=''):
+        return [service for service in self.services if service['multiplex_uuid'] in set(muxes)]
+
+    def list_channels(self, fields=None):
+        return self.channels
+
+    # What a scan finds.
+    def found(self, network, services=2, result=1):
+        self.muxes.append({'uuid': f'{network}-m', 'network_uuid': network, 'name': '490MHz', 'frequency': 490000000,
+                           'scan_state': 0, 'scan_result': result, 'num_svc': services})
+        for index in range(services):
+            self.services.append({'uuid': f'{network}-s{index}', 'multiplex_uuid': f'{network}-m', 'svcname': f'S{index}'})
+
+    def ports(self, tuner):
+        return [port.networks for port in dish_ports(self, next(t for t in read_tuners(self) if t.uuid == tuner))]
+
+
+def _place(kind, label):
+    table = {'DVB-T': 'dvbt', 'DVB-S': 'dvbs', 'DVB-C': 'dvbc'}[kind]
+    return next(place for place in places(kind, TABLES[table]) if place.label == label)
+
+
+# On the server ------------------------------------------------------------------
+
+def test_places_have_readable_names():
+    found = places('DVB-T', TABLES['dvbt'])
+    assert [(place.country, place.label) for place in found] == [
+        ('United Kingdom', 'Crystal Palace'), ('United Kingdom', 'Winter Hill'), ('Germany', 'Whole country'),
+        ('ke', 'Nairobi'), ('', 'Default')]
+    assert found[0].network == 'DVB-T uk-CrystalPalace'
+    dishes = places('DVB-S', TABLES['dvbs'])
+    assert [place.label for place in dishes] == ['Astra 28.2°E', 'Eutelsat 5°W', 'Hotbird 13°E']
+    # Both lists for one position are scanned.
+    assert len(dishes[2].keys) == 2
+
+
+def test_source_names():
+    assert source_name('DVB-T uk-CrystalPalace', 'DVB-T') == 'Aerial, Crystal Palace'
+    assert source_name('DVB-S Astra 28.2°E', 'DVB-S') == 'Satellite, Astra 28.2°E'
+    assert source_name('DVB-C de-Berlin', 'DVB-C') == 'Cable, Berlin'
+    assert source_name('My roof', 'DVB-T') == 'My roof'
+    assert source_name('', 'DVB-T') == 'Aerial'
+
+
+def test_an_aerial_network_goes_to_each_tuner_and_keeps_theirs():
+    tvh = Tvh()
+    tvh.stick('usb', 'dvbt', 'dvbc')
+    tvh.nodes['usb-dvbt']['networks'] = ['old']
+    [net] = create_networks(tvh, [_place('DVB-T', 'Crystal Palace')], read_tuners(tvh))
+    assert tvh.nodes['usb-dvbt']['networks'] == ['old', net] and tvh.nodes['usb-dvbt']['enabled']
+    # The cable half of the stick is left alone.
+    assert tvh.nodes['usb-dvbc']['networks'] == [] and tvh.scanned == [net]
+
+
+@pytest.mark.parametrize('labels', [['Astra 28.2°E'], ['Astra 28.2°E', 'Hotbird 13°E'],
+                                    ['Astra 28.2°E', 'Hotbird 13°E', 'Eutelsat 5°W']])
+def test_each_satellite_goes_to_its_port_of_the_switch(labels):
+    # In one request with the tuner, the server skipped the dish without a word, so no satellite was ever received.
+    tvh = Tvh()
+    tvh.stick('card', 'dvbs')
+    made = create_networks(tvh, [_place('DVB-S', label) for label in labels], read_tuners(tvh))
+    assert tvh.nodes['card-dvbs']['satconf'] == {1: 'simple', 2: '2port', 3: '4port'}[len(labels)]
+    assert [port for port in tvh.ports('card-dvbs') if port] == [[net] for net in made]
+
+
+def test_a_larger_switch_keeps_what_the_dish_received():
+    tvh = Tvh()
+    tvh.stick('card', 'dvbs')
+    [first] = create_networks(tvh, [_place('DVB-S', 'Astra 28.2°E')], read_tuners(tvh))
+    two = create_networks(tvh, [_place('DVB-S', 'Hotbird 13°E'), _place('DVB-S', 'Eutelsat 5°W')], read_tuners(tvh))
+    assert tvh.ports('card-dvbs') == [[first, two[0]], [two[1]]]
+    # One satellite more does not take the switch away.
+    create_networks(tvh, [_place('DVB-S', 'Astra 28.2°E')], read_tuners(tvh))
+    assert tvh.nodes['card-dvbs']['satconf'] == '2port'
+
+
+def test_a_network_dish_gets_more_positions_and_a_later_tuner_the_same_one():
+    tvh = Tvh()
+    tvh.satip('box')
+    tvh.satip('box2', positions=2)
+    first = [tuner for tuner in read_tuners(tvh) if tuner.device == 'box']
+    made = create_networks(tvh, [_place('DVB-S', 'Astra 28.2°E'), _place('DVB-S', 'Hotbird 13°E')], first)
+    assert tvh.ports('box-dvbs') == [[made[0]], [made[1]]]
+    second = [device for device in devices(read_tuners(tvh)) if device.uuid == 'box2']
+    set_devices(tvh, made[1], 'satellite', second, [])
+    assert tvh.ports('box2-dvbs') == [[], [made[1]]]
+    set_devices(tvh, made[1], 'satellite', [], second)
+    assert tvh.ports('box2-dvbs') == [[], []]
+
+
+def test_a_dish_set_up_by_hand_is_not_touched():
+    tvh = Tvh()
+    tvh.stick('card', 'dvbs')
+    tvh.nodes['card-dvbs']['satconf'] = 'en50494'
+    with pytest.raises(TvhError, match='by hand'):
+        create_networks(tvh, [_place('DVB-S', 'Astra 28.2°E'), _place('DVB-S', 'Hotbird 13°E')], read_tuners(tvh))
+    assert tvh.list_networks() == []
+
+
+def test_a_setup_that_fails_leaves_no_network():
+    tvh = Tvh()
+    tvh.satip('box')
+    tvh.refuse = 'scan'
+    with pytest.raises(TvhError, match='refused'):
+        create_networks(tvh, [_place('DVB-S', 'Astra 28.2°E')], read_tuners(tvh))
+    assert tvh.list_networks() == [] and tvh.ports('box-dvbs') == [[]]
+
+
+def test_removing_a_source_keeps_channels_that_have_another_one():
+    tvh = Tvh()
+    tvh.satip('box')
+    tvh.stick('usb', 'dvbt')
+    [sat] = create_networks(tvh, [_place('DVB-S', 'Astra 28.2°E')], read_tuners(tvh))
+    [aerial] = create_networks(tvh, [_place('DVB-T', 'Crystal Palace')], read_tuners(tvh))
+    tvh.found(sat)
+    tvh.found(aerial, services=1)
+    tvh.channel('sat', f'{sat}-s0')
+    tvh.channel('both', f'{sat}-s1', f'{aerial}-s0')
+    remove_networks(tvh, [sat])
+    assert [channel['uuid'] for channel in tvh.channels] == ['ch-both']
+    assert [row['uuid'] for row in tvh.list_networks()] == [aerial]
+
+
+def test_another_place_uses_the_same_tuners_and_port():
+    tvh = Tvh()
+    tvh.satip('box', positions=2)
+    made = create_networks(tvh, [_place('DVB-S', 'Astra 28.2°E'), _place('DVB-S', 'Hotbird 13°E')], read_tuners(tvh))
+    new = copy_tuners(tvh, made[1], _place('DVB-S', 'Eutelsat 5°W'))
+    assert tvh.ports('box-dvbs') == [[made[0]], [made[1], new]]
+    remove_networks(tvh, [made[0]])
+    with pytest.raises(TvhError, match='No tuner'):
+        copy_tuners(tvh, 'gone', _place('DVB-S', 'Eutelsat 5°W'))
+
+
+def test_reading_a_servers_sources():
+    tvh = Tvh()
+    tvh.stick('usb', 'dvbt', 'dvbc')
+    [net] = create_networks(tvh, [_place('DVB-T', 'Crystal Palace')], read_tuners(tvh))
+    tvh.found(net)
+    tvh.channel('a', f'{net}-s0')
+    tvh.nodes['mine'] = {'class': 'iptv_network', 'networkname': 'Provider TV'}
+    tvh.nodes['web'] = {'class': 'iptv_network', 'networkname': 'Cameras'}
+    found = read_sources(tvh, ['mine'])
+    [source] = found.tuners
+    assert (source.name, source.words()) == ('Aerial, Crystal Palace', '1 channel, 1 tuner')
+    assert [other.name for other in found.others] == ['Cameras']
+    tvh.stick('usb 2', 'dvbt')
+    [source] = read_sources(tvh).tuners
+    assert source.words() == '1 channel, 1 tuner. New tuner found'
+    # Seen and left out by the user, it is not new any more.
+    [source] = read_sources(tvh, known=['usb 2']).tuners
+    assert source.words() == '1 channel, 1 tuner'
+    assert scan_results(tvh, net) == [('490 MHz', '2 channels')]
+
+
+def test_devices_say_what_they_are():
+    tvh = Tvh()
+    tvh.stick('usb', 'dvbt', 'dvbc')
+    tvh.add('hdhr', 'tvhdhomerun_client', 'HDHomeRun(1240C1F5) - 192.168.8.148')
+    for index in range(4):
+        tvh.add(f'h{index}', 'tvhdhomerun_frontend_dvbt', f'T{index}', 'hdhr', networks=[])
+    usb, box = devices(read_tuners(tvh))
+    assert usb.detail('aerial') == 'Aerial or cable, one at a time'
+    assert (box.name, box.detail('aerial')) == ('HDHomeRun 1240C1F5', '4 tuners on your network')
+
+
+# The windows ----------------------------------------------------------------------
+
+class Host(QWidget):
+    builtin = None
+
+    def __init__(self, *servers):
+        super().__init__()
+        self.targets = list(servers)
+        self.imported, self.seen = [], []
+
+    def supports_portals(self):
+        return False
+
+    def import_targets(self):
+        return self.targets
+
+    def playlist_updates(self):
+        return 'never'
+
+    def playlist_sources(self):
+        return []
+
+    def ensure_server_ready(self, server, ready, _failed):
+        ready(server)
+
+    def playlist_imported(self, server):
+        self.imported.append(server['name'])
+
+    def known_tuner_devices(self, _server):
+        return self.seen
+
+    def remember_tuner_devices(self, _server, uuids):
+        self.seen = [*self.seen, *uuids]
+
+
+def _until(condition, timeout=10):
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.005)
+    assert condition()
+
+
+@pytest.fixture
+def tvh(monkeypatch):
+    server = Tvh()
+    monkeypatch.setattr(add_source, 'TvhAdmin', server)
+    monkeypatch.setattr(add_source, 'POLL_MS', 5)
+    monkeypatch.setattr(add_source, 'home_country', lambda: 'uk')
+    monkeypatch.setattr(sources_panel.ChannelGuides, 'start', lambda *_args: None)
+    return server
+
+
+def _at_tuners(tvh, host=None):
+    window = add_source.AddSourceDialog(host or Host(SERVER))
+    window.show()
+    _until(lambda: window.devices)
+    assert window.source_page.tuner_radio.isChecked()
+    window.next()
+    _until(lambda: not window.tuner_page._reading)
+    return window
+
+
+def _choose(picker, text):
+    picker.region_combo.setCurrentIndex(picker.region_combo.findText(text))
+
+
+def test_an_aerial_is_scanned_and_its_channels_added(tvh):
+    tvh.stick('usb', 'dvbt', 'dvbc')
+    host = Host(SERVER)
+    window = _at_tuners(tvh, host)
+    page = window.tuner_page
+    assert not page.signal_radios['satellite'].isEnabled() and page.signal_radios['aerial'].isChecked()
+    assert page.place.country_combo.currentText() == 'United Kingdom'
+    assert page.place.region_combo.currentText() == '' and not window.next_btn.isEnabled()
+    # Typed, in any case.
+    page.place.region_combo.setEditText('crystal palace')
+    assert window.next_btn.isEnabled() and window.next_btn.text() == '&Scan'
+    page.device_rows[0].check.setChecked(False)
+    assert not window.next_btn.isEnabled()
+    page.device_rows[0].check.setChecked(True)
+    window.next()
+    view = window.scan_page.view
+    _until(lambda: tvh.scanned)
+    assert window.back_btn.isHidden() and window.next_btn.isHidden()
+    tvh.found(tvh.scanned[0])
+    _until(lambda: view.finished)
+    assert view.status.text().startswith('Added 2 channels.') and view.added == 2
+    row = view.frequency_list.item(0)
+    assert row.data(Qt.ItemDataRole.AccessibleTextRole) == '490MHz: 2 channels'
+    assert host.imported == ['Living Room'] and host.seen == ['usb'] and window.cancel_btn.text() == 'Close'
+    window.reject()
+    # Closed after the end, nothing is taken back.
+    assert len(tvh.channels) == 2 and len(tvh.list_networks()) == 1
+
+
+def test_cable_places_and_countries_without_a_name(tvh):
+    tvh.stick('usb', 'dvbt', 'dvbc')
+    window = _at_tuners(tvh)
+    page = window.tuner_page
+    names = [page.place.country_combo.itemText(row) for row in range(page.place.country_combo.count())]
+    assert names == ['Germany', 'Kenya', 'United Kingdom', 'Other']
+    page.signal_radios['cable'].click()
+    _until(lambda: not page._reading)
+    # The only choice there is, is made.
+    assert page.chosen_places()[0].label == 'Berlin' and [t.kind for t in page.chosen_tuners()] == ['DVB-C']
+    window.reject()
+
+
+def test_a_dish_with_a_switch_asks_for_each_satellite(tvh):
+    tvh.stick('card', 'dvbs')
+    window = _at_tuners(tvh)
+    page = window.tuner_page
+    assert page.place.isHidden() and not page.dish.isHidden()
+    _choose(page.satellites[0], 'Astra 28.2°E')
+    assert window.next_btn.isEnabled()
+    page.dish_group.button(2).click()
+    assert not window.next_btn.isEnabled() and not page.satellites[1].isHidden() and page.satellites[2].isHidden()
+    _choose(page.satellites[1], 'Hotbird 13°E')
+    window.next()
+    _until(lambda: len(tvh.scanned) == 2)
+    assert tvh.ports('card-dvbs') == [[tvh.scanned[0]], [tvh.scanned[1]]]
+    window.reject()
+    _until(lambda: not tvh.list_networks())
+
+
+def test_closing_during_the_scan_leaves_nothing_on_the_server(tvh, monkeypatch):
+    tvh.stick('usb', 'dvbt')
+    window = _at_tuners(tvh)
+    _choose(window.tuner_page.place, 'Winter Hill')
+    # Closed while the server still makes the network: it comes late, and goes again.
+    release, real = threading.Event(), add_source.create_networks
+    monkeypatch.setattr(add_source, 'create_networks', lambda *args: (release.wait(10), real(*args))[1])
+    window.next()
+    window.reject()
+    release.set()
+    _until(lambda: tvh.scanned and not tvh.list_networks())
+    assert window.result() == window.DialogCode.Rejected
+
+
+def test_a_scan_that_finds_nothing_leaves_no_source_and_can_be_tried_again(tvh):
+    tvh.stick('usb', 'dvbt')
+    window = _at_tuners(tvh)
+    _choose(window.tuner_page.place, 'Winter Hill')
+    window.next()
+    view = window.scan_page.view
+    _until(lambda: tvh.scanned)
+    tvh.found(tvh.scanned[0], services=0, result=2)
+    _until(lambda: view.finished)
+    assert view.status.text().startswith('No channels were found.')
+    _until(lambda: not tvh.list_networks())
+    window.back()
+    assert window.page is window.tuner_page and window.next_btn.isEnabled()
+    window.reject()
+
+
+def test_the_tuners_are_those_of_the_chosen_server(monkeypatch, tvh):
+    asked = []
+    monkeypatch.setattr(add_source.AddSourceDialog, 'call', lambda self, _fn, slot: asked.append((self.server()['name'], slot)))
+    window = add_source.AddSourceDialog(Host(SERVER, OTHER), server=SERVER)
+    page = window.source_page
+    page.tuner_radio.click()
+    page.server_combo.setCurrentIndex(1)
+    assert [name for name, _slot in asked] == ['Living Room', 'Office']
+    asked[1][1]([], '')
+    assert page.status.text().startswith('No tuner found.') and not window.next_btn.isEnabled()
+    # IPTV can be added without a tuner.
+    page.iptv_radio.click()
+    assert window.next_btn.isEnabled()
+    window.reject()
+
+
+def test_a_late_answer_of_another_server_is_dropped(tvh, monkeypatch):
+    release = threading.Event()
+    slow = Tvh()
+    slow.stick('slow', 'dvbt')
+    tvh.stick('usb', 'dvbt')
+    entered = []
+
+    def admin(server):
+        if server['name'] == 'Living Room':
+            entered.append(True)
+            release.wait(10)
+            return slow
+        return tvh
+
+    monkeypatch.setattr(add_source, 'TvhAdmin', admin)
+    window = add_source.AddSourceDialog(Host(SERVER, OTHER))
+    _until(lambda: entered)
+    window.source_page.server_combo.setCurrentIndex(1)
+    _until(lambda: window.devices)
+    release.set()
+    for _ in range(30):
+        QApplication.processEvents()
+        time.sleep(0.005)
+    assert [device.name for device in window.devices] == ['usb']
+    window.reject()
+
+
+def test_a_firewall_that_hides_an_hdhomerun(tvh, monkeypatch):
+    monkeypatch.setattr(add_source, 'sys', SimpleNamespace(platform='linux'))
+    blocked = ['192.168.8.148']
+    monkeypatch.setattr(add_source, 'firewall_blocked_devices', lambda: list(blocked))
+    monkeypatch.setattr(add_source, 'firewall_allow_command', lambda address: f'sudo ufw allow from {address} proto udp')
+    monkeypatch.setattr(add_source, 'DISCOVERY_WAIT_SECONDS', 0)
+    window = add_source.AddSourceDialog(Host({'name': 'Built-in', 'url': 'http://127.0.0.1:1', 'builtin': True}))
+    window.show()
+    page = window.source_page
+    _until(lambda: page.firewall.isVisible())
+    assert page.status.text() == 'No tuner the server can use was found.'
+    assert page.firewall_note.text() == (
+        'Found an HDHomeRun at 192.168.8.148, but a firewall on this computer blocks it from the built-in '
+        'server. To allow it, run this in a terminal, then choose Look Again:')
+    for _ in range(3):
+        QApplication.processEvents()
+    assert page.firewall_note.height() >= page.firewall_note.heightForWidth(page.firewall_note.width())
+    page.copy_command_btn.click()
+    assert QApplication.clipboard().text() == 'sudo ufw allow from 192.168.8.148 proto udp'
+    blocked.clear()
+    page.look_again()
+    _until(lambda: not page.firewall.isVisible())
+    window.reject()
+
+
+def _aerial(tvh, services=2):
+    tvh.stick('usb', 'dvbt')
+    [net] = create_networks(tvh, [_place('DVB-T', 'Crystal Palace')], read_tuners(tvh))
+    tvh.found(net, services)
+    for index in range(services):
+        tvh.channel(f'old{index}', f'{net}-s{index}')
+    tvh.scanned.clear()
+    return net, read_sources(tvh).tuners[0]
+
+
+@pytest.mark.parametrize('finds', [True, False])
+def test_another_region_replaces_the_channels_only_when_it_has_some(tvh, finds):
+    net, source = _aerial(tvh)
+    dialog = sources_panel.ChangePlaceDialog(SERVER, source)
+    dialog.show()
+    _until(lambda: dialog.picker.country_combo.count())
+    assert not dialog.scan_btn.isEnabled()
+    _choose(dialog.picker, 'Winter Hill')
+    dialog.scan_btn.click()
+    _until(lambda: tvh.scanned)
+    new = tvh.scanned[0]
+    # Until it is known what the new one brings, the old one stays.
+    assert {row['uuid'] for row in tvh.list_networks()} == {net, new} and len(tvh.channels) == 2
+    tvh.found(new, 3 if finds else 0, 1 if finds else 2)
+    _until(lambda: dialog.view.finished)
+    _until(lambda: len(tvh.list_networks()) == 1)
+    assert tvh.list_networks()[0]['uuid'] == (new if finds else net)
+    assert len(tvh.channels) == (3 if finds else 2)
+    assert ('The channels you had were kept.' in dialog.view.status.text()) is not finds
+    dialog.reject()
+
+
+def test_scanning_again_adds_only_what_is_new(tvh):
+    net, source = _aerial(tvh)
+    dialog = sources_panel.ScanDialog(SERVER, source)
+    _until(lambda: dialog.view.finished)
+    assert dialog.view.status.text() == 'No new channels were found.'
+    tvh.services.append({'uuid': 'extra', 'multiplex_uuid': f'{net}-m', 'svcname': 'New'})
+    dialog = sources_panel.ScanDialog(SERVER, source)
+    _until(lambda: dialog.view.finished)
+    assert dialog.view.added == 1 and len(tvh.channels) == 3
+    # Stopped, the source and its channels stay.
+    dialog = sources_panel.ScanDialog(SERVER, source)
+    dialog.reject()
+    assert len(tvh.list_networks()) == 1 and len(tvh.channels) == 3
+
+
+def test_choosing_the_tuners_of_a_source(tvh):
+    net, _source = _aerial(tvh)
+    tvh.stick('usb 2', 'dvbt')
+    host = Host(SERVER)
+    [source] = read_sources(tvh).tuners
+    dialog = sources_panel.TunersDialog(host, SERVER, source)
+    _until(lambda: dialog.rows)
+    assert [(row.device.name, row.check.isChecked(), row.detail.text()) for row in dialog.rows] == [
+        ('usb', True, '1 tuner'), ('usb 2', False, 'New. 1 tuner')]
+    dialog.rows[1].check.setChecked(True)
+    dialog.save_btn.click()
+    _until(lambda: dialog.result() == dialog.DialogCode.Accepted)
+    assert tvh.nodes['usb 2-dvbt']['networks'] == [net] and host.seen == ['usb', 'usb 2']
+
+
+def test_details_list_each_frequency(tvh):
+    _net, source = _aerial(tvh)
+    dialog = sources_panel.DetailsDialog(SERVER, source)
+    _until(lambda: dialog.table.rowCount())
+    assert [dialog.table.item(0, column).text() for column in (0, 1)] == ['490 MHz', '2 channels']
+    dialog.reject()
+
+
+def test_the_panel_lists_and_removes_an_aerial(tvh, monkeypatch):
+    _aerial(tvh)
+    host = Host(SERVER)
+    panel = sources_panel.SourcesPanel(host)
+    panel.show_server(SERVER)
+    assert panel.note_text.text() == 'Reading the sources…'
+    _until(lambda: panel.source_list.count())
+    assert panel.source_list.item(0).text() == 'Aerial, Crystal Palace'
+    assert panel.refresh_btn.isHidden() and not panel.scan_btn.isHidden()
+    monkeypatch.setattr(sources_panel.SourcesPanel, '_ask', lambda _panel, _title, text: 'its 2 channels' in text)
+    panel.remove_btn.click()
+    assert panel.source_list.count() == 0
+    _until(lambda: not tvh.list_networks() and host.imported)
+    assert tvh.channels == []
+    panel.close_down()
+
+
+def test_a_login_that_may_not_change_the_server_says_so(tvh, monkeypatch):
+    from tvhplayer.core.errors import TvhAuthError
+
+    monkeypatch.setattr(sources_panel, 'read_sources', lambda *_args: (_ for _ in ()).throw(TvhAuthError('403')))
+    panel = sources_panel.SourcesPanel(Host(SERVER))
+    panel.show_server(SERVER)
+    _until(lambda: 'not allowed' in panel.note_text.text())
+    panel.close_down()
+
+
+def test_a_new_tuner_is_pointed_out():
+    source = TunerSource('n', 'Aerial, Berlin', 'aerial', 3, tuners=1, new_devices=[Device('d', 'usb')])
+    words = sources_panel.SourcesPanel._detail_words(None, source)
+    assert words == '3 channels. A new tuner can be used with this aerial.'
