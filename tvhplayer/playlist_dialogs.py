@@ -1394,7 +1394,12 @@ class PlaylistsDialog(QDialog):
         self._sync_buttons()
 
     def _label(self, source):
-        busy = ' — updating…' if self._host.is_playlist_busy(source) else ''
+        busy = ''
+        if self._host.is_playlist_busy(source):
+            job = self._job
+            removing = (job is not None and job.action == PlaylistJob.REMOVE and job.is_running()
+                        and same_source(job.source, source))
+            busy = ' — removing…' if removing else ' — updating…'
         return f'{source.name}{busy}'
 
     def _follow_busy(self):

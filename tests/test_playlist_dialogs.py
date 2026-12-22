@@ -1,5 +1,6 @@
 import os
 import time
+import types
 
 import pytest
 
@@ -89,6 +90,12 @@ class FakeAdmin:
 
     def delete_orphan_channels(self, _network_uuid):
         return 0
+
+
+@pytest.fixture(autouse=True)
+def no_account_lookup(monkeypatch):
+    """The made-up providers here have no account to ask; a real lookup can take 10 seconds."""
+    monkeypatch.setattr(dialogs, 'xtream_connections', lambda *_args: None)
 
 
 class FakeHost:
@@ -1431,3 +1438,27 @@ def test_edit_cannot_take_the_address_of_another_playlist(app, monkeypatch):
     assert dialog._job is None
     assert dialog.status_label.text().startswith('Other already reads from this address')
     assert len(loaded) == 1
+
+
+def test_a_playlist_being_removed_does_not_say_updating(app):
+    source = PlaylistSource('My list', 'http://example.com/a.m3u', 'http://tv:9981')
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    host.busy.add(source_key(source))
+
+    class Job:
+        def __init__(self, action, about=source):
+            self.action, self.source = action, about
+
+        def is_running(self):
+            return True
+
+    def label(job):
+        return dialogs.PlaylistsDialog._label(types.SimpleNamespace(_host=host, _job=job), source)
+
+    assert label(Job(dialogs.PlaylistJob.REMOVE)) == 'My list — removing…'
+    assert label(Job(dialogs.PlaylistJob.SYNC)) == 'My list — updating…'
+    assert label(None) == 'My list — updating…'
+    other = PlaylistSource('Other', 'http://example.com/b.m3u', 'http://tv:9981')
+    assert label(Job(dialogs.PlaylistJob.REMOVE, other)) == 'My list — updating…'
+    host.busy.clear()
+    assert label(None) == 'My list'
