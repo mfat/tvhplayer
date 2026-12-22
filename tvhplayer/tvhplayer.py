@@ -5053,11 +5053,6 @@ class TVHeadendClient(QMainWindow):
         self.reload_channels_action.triggered.connect(lambda: self.fetch_channels(keep_place=True))
         view_menu.addAction(self.reload_channels_action)
 
-        self.servers_action = QAction("&Servers…", self)
-        self.servers_action.setStatusTip("Add a server, or change its address and login")
-        self.servers_action.triggered.connect(lambda: self.manage_servers(page=ServerDialog.CONNECTION))
-        file_menu.addAction(self.servers_action)
-
         self.add_source_action = QAction("&Add Source…", self)
         self.add_source_action.setShortcut("Ctrl+I")
         self.add_source_action.setStatusTip("Add channels from an aerial, cable, satellite or IPTV")
@@ -5069,6 +5064,11 @@ class TVHeadendClient(QMainWindow):
         self.sources_action.setStatusTip("Your playlists, aerials, cables and satellites")
         self.sources_action.triggered.connect(lambda: self.manage_servers(page=ServerDialog.SOURCES))
         file_menu.addAction(self.sources_action)
+
+        self.servers_action = QAction("&Servers…", self)
+        self.servers_action.setStatusTip("Add a server, or change its address and login")
+        self.servers_action.triggered.connect(lambda: self.manage_servers(page=ServerDialog.CONNECTION))
+        file_menu.addAction(self.servers_action)
         file_menu.addSeparator()
         settings_action = QAction("S&ettings…", self)
         settings_action.setShortcut("Ctrl+,")

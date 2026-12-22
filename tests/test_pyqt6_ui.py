@@ -7116,7 +7116,7 @@ def test_the_file_menu_has_the_servers_sources_settings_and_quit(monkeypatch, tm
     try:
         file_menu = next(menu for menu in window.findChildren(ui.QMenu) if menu.title() == '&File')
         names = [action.text() for action in file_menu.actions()]
-        assert names == ['&Servers…', '&Add Source…', '&Manage Sources…', '', 'S&ettings…', '', '&Quit TVHplayer']
+        assert names == ['&Add Source…', '&Manage Sources…', '&Servers…', '', 'S&ettings…', '', '&Quit TVHplayer']
         assert window.add_source_action.shortcut().toString() == 'Ctrl+I'
         opened = []
         monkeypatch.setattr(window, 'manage_servers', lambda page=None: opened.append(page))
