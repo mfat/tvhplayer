@@ -35,8 +35,9 @@ from PyQt6.QtWidgets import (
 try:
     from .a11y import announce_label, buddy_label, describe, set_item_access
     from .core.playlist import (
+        AccountError,
         load_playlist, load_xtream, plan_channels, playlist_commands, playlist_name,
-        xtream_account, xtream_connections, xtream_guide_url, xtream_playlist_url,
+        read_account, xtream_account, xtream_guide_url, xtream_playlist_url,
     )
     from .core.playlist_sync import (
         NETWORK_GONE,
@@ -46,6 +47,7 @@ try:
         UPDATE_WEEKLY,
         PlaylistSource,
         SyncResult,
+        account_state,
         check_message,
         choose_channels,
         chosen_plans,
@@ -72,8 +74,9 @@ try:
 except ImportError:
     from a11y import announce_label, buddy_label, describe, set_item_access
     from core.playlist import (
+        AccountError,
         load_playlist, load_xtream, plan_channels, playlist_commands, playlist_name,
-        xtream_account, xtream_connections, xtream_guide_url, xtream_playlist_url,
+        read_account, xtream_account, xtream_guide_url, xtream_playlist_url,
     )
     from core.playlist_sync import (
         NETWORK_GONE,
@@ -83,6 +86,7 @@ except ImportError:
         UPDATE_WEEKLY,
         PlaylistSource,
         SyncResult,
+        account_state,
         check_message,
         choose_channels,
         chosen_plans,
@@ -291,6 +295,9 @@ class PlaylistJob(QObject):
         self._cancelled = False
         # The settings this job gives the server; an edit made meanwhile is sent after it.
         self._sending = None
+        # How far the work has got, for whoever looks: no window need be open.
+        self.done = self.total = 0
+        self.progress.connect(self._count)
 
     def _claimed(self):
         # Until it is replaced, the saved source is the one other jobs know.
@@ -313,6 +320,20 @@ class PlaylistJob(QObject):
         if task is not None and task.isRunning():
             return task.wait(timeout_ms)
         return True
+
+    def _count(self, done, total):
+        self.done, self.total = done, total
+
+    def activity(self):
+        """What it does now in a few words, with how far it has got once known."""
+        if self.action == self.REMOVE:
+            return 'removing…'
+        word = 'checking' if self.action == self.CHECK or self._checking else 'updating'
+        if not self.is_running():
+            return f'waiting to be {"checked" if word == "checking" else "updated"}'
+        if self.total <= 0:
+            return f'{word}…'
+        return f'{word} {self.done:,} of {self.total:,} ({min(self.done * 100 // self.total, 100)}%)'
 
     def is_running(self):
         return self._busy
@@ -378,15 +399,29 @@ class PlaylistJob(QObject):
         self.status.emit('Reading the playlist…')
         location = self.source.location
         loader = load_xtream if self.source.source_type == 'xc' else load_playlist
-        self._run(
-            lambda _task: loader(
-                location, cancelled=lambda: self._cancelled, headers=self.source.request_headers,
-            ),
-            self._loaded,
-        )
+        headers = self.source.request_headers
+
+        def read(_task):
+            try:
+                playlist = loader(location, cancelled=lambda: self._cancelled, headers=headers)
+            except AccountError:
+                raise
+            except PlaylistError:
+                # Many providers only answer an ended account with an error.
+                account = None if self._cancelled else read_account(location, headers)
+                if account is not None and (account.ended() or account.blocked()):
+                    raise AccountError(account) from None
+                raise
+            if playlist.account is None:
+                playlist.account = read_account(location, headers)
+            return playlist
+
+        self._run(read, self._loaded)
 
     def _loaded(self, playlist):
         self._playlist = playlist
+        if playlist.account is not None:
+            self.source.take_account(playlist.account, time.time())
         if self._cancelled:
             self._stop_with('Import stopped.')
             return
@@ -422,10 +457,9 @@ class PlaylistJob(QObject):
         if self._plans and not plans:
             raise PlaylistError(NONE_CHOSEN)
         # When the account cannot be asked, the limit found last time stays.
-        connections = self._playlist.max_connections or xtream_connections(
-            source.location, source.request_headers,
-        )
-        if connections is not None:
+        account = self._playlist.account
+        connections = self._playlist.max_connections or (account.max_connections if account is not None else 0)
+        if connections:
             source.max_streams = connections
         with TvhAdmin(self.server) as admin:
             if self._renamed() and source.network_uuid and admin.network_exists(source.network_uuid):
@@ -596,11 +630,13 @@ class PlaylistJob(QObject):
     def _store_checkpoint(self, data):
         # Written by the worker a moment ago; what the user edited since then stays.
         self._host.store_playlist_source(dict(
-            data, **self.source.server_settings(),
-            update_every=self.source.update_every, applied=self.source.applied,
+            data, **self.source.current_fields(),
         ))
 
     def _failed(self, exc):
+        if isinstance(exc, AccountError) and self._replaces is None and not self._first_import:
+            self.source.take_account(exc.account, time.time())
+            self._host.store_playlist_source(self.source.to_dict())
         self._stop_with(error_message(exc, self.server.get('name', 'the server'), self.action))
 
 
@@ -1433,6 +1469,10 @@ class PlaylistsDialog(QDialog):
         self.health_label.setWordWrap(True)
         describe(self.health_label, 'Channel check')
         detail.addWidget(self.health_label)
+        self.account_label = QLabel()
+        self.account_label.setWordWrap(True)
+        describe(self.account_label, 'Subscription')
+        detail.addWidget(self.account_label)
         detail.addStretch(0)
 
         self.status_label = QLabel('')
@@ -1551,13 +1591,15 @@ class PlaylistsDialog(QDialog):
         self._sync_buttons()
 
     def _label(self, source):
-        busy = ''
+        job = self._job
+        if job is None or not job.is_running() or not same_source(job.source, source):
+            job = self._host.playlist_job(source)
+        if job is not None:
+            return f'{source.name} — {job.activity()}'
         if self._host.is_playlist_busy(source):
-            job = self._job
-            removing = (job is not None and job.action == PlaylistJob.REMOVE and job.is_running()
-                        and same_source(job.source, source))
-            busy = ' — removing…' if removing else ' — updating…'
-        return f'{source.name}{busy}'
+            return f'{source.name} — updating…'
+        state, words = account_state(vars(source), time.time())
+        return f'{source.name} — {words}' if state in ('ended', 'blocked', 'soon') else source.name
 
     def _follow_busy(self):
         for row in range(self.playlist_list.count()):
@@ -1595,6 +1637,9 @@ class PlaylistsDialog(QDialog):
         )
         self.health_label.setText(f'Channel check: {health_text(source)}' if source is not None else '')
         self.health_label.setVisible(source is not None and not removing)
+        words = account_state(vars(source), time.time())[1] if source is not None else ''
+        self.account_label.setText(f'Subscription: {words}' if words else '')
+        self.account_label.setVisible(bool(words) and not removing)
 
     def _show_health(self):
         source = self._selected()

@@ -1,3 +1,4 @@
+import types
 import shlex
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -486,3 +487,36 @@ def test_providers_that_block_the_python_agent_still_load():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_an_ended_or_blocked_account_is_not_read(monkeypatch):
+    from tvhplayer.core.playlist import AccountError
+
+    location = 'http://xt.example/get.php?username=u&password=p'
+    for user, words in (
+        ({'auth': 1, 'status': 'Expired', 'exp_date': '1700000000'}, 'has expired'),
+        ({'auth': 1, 'exp_date': 1700000000}, 'has expired'),
+        ({'auth': 1, 'status': 'Banned'}, 'has blocked'),
+    ):
+        monkeypatch.setattr(requests.Session, 'get', lambda *_a, **_k: types.SimpleNamespace(
+            status_code=200, json=lambda: {'user_info': user}))
+        with pytest.raises(AccountError, match=words) as error:
+            load_xtream(location)
+        assert error.value.account.ended() or error.value.account.blocked()
+
+
+def test_account_information_in_every_shape():
+    from tvhplayer.core.playlist import AccountInfo, account_info, has_xtream_account
+
+    assert account_info({'user_info': {'exp_date': '1800000000', 'status': ' Active ', 'max_connections': '2'}}) == (
+        AccountInfo(2, 1800000000, 'active'))
+    assert account_info({'user_info': {'exp_date': None, 'status': None, 'max_connections': 'x'}}) == AccountInfo()
+    for nothing in (None, [], {}, {'user_info': []}):
+        assert account_info(nothing) is None
+    # The provider's word counts more than this computer's clock.
+    assert not AccountInfo(expires=5, status='active').ended(10)
+    assert AccountInfo(expires=50, status='expired').ended(10)
+    assert AccountInfo(expires=5).ended(10) and not AccountInfo().ended(10)
+    assert has_xtream_account('http://a/get.php?username=u&password=p')
+    for other in ('', None, 'http://a/list.m3u', '/home/u/get.php', 'http://a/get.php?username=u', 'http://[bad'):
+        assert not has_xtream_account(other)

@@ -3020,6 +3020,9 @@ def _fake_playlist_jobs(monkeypatch, ui, window):
     created = []
 
     class Job(QObject):
+        done = total = 0
+        activity = staticmethod(lambda: 'updating…')
+
         SYNC, REMOVE, CHECK, SHOW = 'add', 'remove', 'check', 'show'
         finished = pyqtSignal(str, object)
         failed = pyqtSignal(str)
@@ -6363,6 +6366,9 @@ def test_playlists_update_themselves_one_at_a_time(monkeypatch, tmp_path):
     started = []
 
     class Job(QObject):
+        done = total = 0
+        activity = staticmethod(lambda: 'updating…')
+
         finished = pyqtSignal(str, object)
         failed = pyqtSignal(str)
 
@@ -6615,6 +6621,99 @@ def test_playlist_edits_reach_the_server_when_it_can_be_asked(monkeypatch, tmp_p
         with monkeypatch.context() as patch:
             patch.setattr(ui, 'is_builtin_server', lambda _server: True)
             assert edit('Chess') is None and saved().name == 'Chess'
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_status_bar_says_how_far_a_channel_check_is(monkeypatch, tmp_path):
+    from tvhplayer.core.playlist_sync import PlaylistSource
+
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    server = {'name': 'tv', 'url': 'http://tv'}
+    opened = []
+    monkeypatch.setattr(window, 'show_playlists', lambda *_a: opened.append(True))
+    window.playlist_activity.clicked.disconnect()
+    window.playlist_activity.clicked.connect(window.show_playlists)
+
+    def job(name, action, running=True):
+        made = ui.PlaylistJob(window, PlaylistSource(name, f'http://example.com/{name}', 'http://tv'), server, action=action)
+        made._busy = running
+        window.keep_playlist_job(made)
+        return made
+
+    try:
+        assert window.playlist_activity.isHidden() and not window._playlist_watch.isActive()
+        first = job('Sport', ui.PlaylistJob.CHECK)
+        assert window._playlist_watch.isActive()
+        window._show_playlist_activity()
+        assert window.playlist_activity.text() == 'Checking channels…' and not window.playlist_activity.isHidden()
+        first.progress.emit(1200, 5000)
+        second = job('News', ui.PlaylistJob.CHECK, running=False)
+        window._show_playlist_activity()
+        assert window.playlist_activity.text() == 'Checking channels: 1,200 of 5,000 (24%), 1 more playlist to go'
+        assert first.activity() == 'checking 1,200 of 5,000 (24%)' and second.activity() == 'waiting to be checked'
+        assert window.playlist_job(first.source) is first
+        window.playlist_activity.click()
+        assert opened == [True]
+
+        for ended in (first, second):
+            ended._busy = False
+            window._playlist_job_ended(ended)
+        assert window.playlist_activity.isHidden() and not window._playlist_watch.isActive()
+        update = job('Fun & Games', ui.PlaylistJob.SYNC)
+        update.progress.emit(3, 10)
+        window._show_playlist_activity()
+        assert window.playlist_activity.text() == 'Fun && Games: updating 3 of 10 (30%)'
+        update._busy = False
+        window._playlist_job_ended(update)
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_an_ended_subscription_is_found_and_shown(monkeypatch, tmp_path):
+    import time
+
+    from tvhplayer.core.playlist import AccountInfo
+    from tvhplayer.core.playlist_sync import PlaylistSource
+
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    window._playlist_update_timer.stop()
+    now = time.time()
+    asked, answers = [], [None, AccountInfo(1, int(now) - 86400 * 3, 'expired')]
+
+    def read(location, headers):
+        asked.append((location, headers))
+        return answers.pop(0)
+
+    monkeypatch.setattr(ui, 'read_account', read)
+    account = 'http://xt.example/get.php?username=u&password=p'
+    window.store_playlist_source(PlaylistSource('Plain', 'http://example.com/a.m3u', 'http://tv').to_dict())
+    window.store_playlist_source(PlaylistSource(
+        'Sport', account, 'http://tv', request_headers={'User-Agent': 'VLC'}, muxes={'a': 'm'}).to_dict())
+
+    def ask():
+        window._ask_due_account()
+        _wait_until(app, lambda: window._account_task is None, 'the answer')
+
+    try:
+        ask()
+        # No answer: nothing is claimed, and it is not asked again at once.
+        assert asked == [(account, {'User-Agent': 'VLC'})] and window.playlist_warning.isHidden()
+        ask()
+        assert len(asked) == 1
+        window._account_retry.clear()
+        ask()
+        assert len(asked) == 2 and not window.playlist_warning.isHidden()
+        assert window.playlist_warning.text().startswith('Sport expired on ')
+        assert window.playlist_sources()[1].muxes == {'a': 'm'}
+        # Asked once a day.
+        window._account_retry.clear()
+        ask()
+        assert len(asked) == 2
+        window.forget_playlist_source(window.playlist_sources()[1].to_dict())
+        assert window.playlist_warning.isHidden()
     finally:
         window.close()
         app.processEvents()

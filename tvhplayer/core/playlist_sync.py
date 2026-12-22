@@ -30,7 +30,7 @@ from .tvh_admin import SAVE_BATCH
 from urllib.parse import quote
 
 from .playlist import NO_CHANNELS, ChannelPlan, SkippedEntry, _header_args, _quote, ffmpeg_input, xtream_identity
-from .playlist import tvh_split, xtream_account
+from .playlist import AccountInfo, has_xtream_account, tvh_split, xtream_account
 
 BUILTIN_SERVER_KEY = 'builtin'
 # Distro packages and the common Docker images install ffmpeg here. A bare
@@ -85,6 +85,40 @@ UPDATE_CHOICES = (UPDATE_NEVER, UPDATE_START, UPDATE_DAILY, UPDATE_WEEKLY)
 _UPDATE_SECONDS = {UPDATE_DAILY: 24 * 3600, UPDATE_WEEKLY: 7 * 24 * 3600}
 
 
+ACCOUNT_SECONDS = 24 * 3600
+ACCOUNT_SOON_DAYS = 7
+
+
+def account_is_due(raw: dict, now: float) -> bool:
+    """True when the provider should be asked about a saved playlist's account again."""
+    last = _seconds(raw.get('account_checked'))
+    return has_xtream_account(raw.get('location')) and (last > now or now - last >= ACCOUNT_SECONDS)
+
+
+def account_state(raw: dict, now: float):
+    """``(state, words)`` of a saved playlist's account: 'ended', 'blocked', 'soon', 'active', or '' when unknown."""
+    expires = _seconds(raw.get('expires'))
+    account = AccountInfo(expires=expires, status=str(raw.get('account_status') or ''))
+    try:
+        day = time.strftime('%Y-%m-%d', time.localtime(expires)) if expires else ''
+    except (OverflowError, OSError, ValueError):
+        expires, day = 0, ''
+    if account.blocked():
+        return 'blocked', 'blocked by the provider'
+    if account.ended(now) or (expires and expires <= now and _seconds(raw.get('account_checked')) < expires):
+        # Also once the date has passed since the provider was last asked.
+        return 'ended', f'expired on {day}' if day and expires <= now else 'expired'
+    if not expires:
+        return ('active', 'does not expire') if account.status else ('', '')
+    if expires <= now:
+        # The provider calls it active all the same.
+        return 'active', 'active'
+    days = int((expires - now) // 86400)
+    if 0 <= days < ACCOUNT_SOON_DAYS:
+        return 'soon', 'expires today' if days == 0 else 'expires tomorrow' if days == 1 else f'expires in {days} days'
+    return 'active', f'expires on {day}'
+
+
 def update_is_due(raw: dict, started: float, now: float) -> bool:
     """True when a saved playlist should be read again by itself.
 
@@ -132,6 +166,10 @@ class PlaylistSource:
     # When the playlist is read again by itself: one of UPDATE_CHOICES.
     update_every: str = UPDATE_NEVER
     last_updated: float = 0.0
+    # The provider's account, for playlists with one: see core/playlist.AccountInfo.
+    expires: float = 0.0
+    account_status: str = ''
+    account_checked: float = 0.0
     # What the server still has, by name, where SERVER_SETTINGS were edited and it
     # has not been told yet; None when it has them all.
     applied: Optional[dict] = None
@@ -162,6 +200,9 @@ class PlaylistSource:
             last_checked=_seconds(data.get('last_checked')),
             update_every=data.get('update_every') if data.get('update_every') in UPDATE_CHOICES else UPDATE_NEVER,
             last_updated=_seconds(data.get('last_updated')),
+            expires=_seconds(data.get('expires')),
+            account_status=str(data.get('account_status') or ''),
+            account_checked=_seconds(data.get('account_checked')),
             applied=_applied(data.get('applied')),
             state_id=valid_state_id(data.get('state_id')) or uuid_module.uuid4().hex,
         )
@@ -185,6 +226,9 @@ class PlaylistSource:
             'last_checked': self.last_checked,
             'update_every': self.update_every,
             'last_updated': self.last_updated,
+            'expires': self.expires,
+            'account_status': self.account_status,
+            'account_checked': self.account_checked,
             'applied': dict(self.applied) if self.applied is not None else None,
             'state_id': self.state_id,
         }
@@ -208,6 +252,15 @@ class PlaylistSource:
             self.applied = before
         elif self.applied == self.server_settings():
             self.applied = None
+
+    def take_account(self, account, now: float):
+        """Keep what the provider said of the account."""
+        self.expires, self.account_status, self.account_checked = float(account.expires), account.status, now
+
+    def current_fields(self) -> dict:
+        """What may change while a worker writes the channels, and must outlast its checkpoints."""
+        return dict(self.server_settings(), update_every=self.update_every, applied=self.applied, expires=self.expires,
+                    account_status=self.account_status, account_checked=self.account_checked)
 
     def mark_applied(self, settings: dict):
         """The server has ``settings`` now; anything edited since is still to be sent."""

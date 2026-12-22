@@ -11,6 +11,7 @@ from __future__ import annotations
 import posixpath
 import re
 import shlex
+import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit, urlunsplit
@@ -27,6 +28,8 @@ NOT_A_PLAYLIST = 'This file is not a TV playlist.'
 NO_CHANNELS = 'This playlist has no channels TVHplayer can add.'
 DOWNLOAD_FAILED = 'Could not download the playlist. Check the address and your internet connection.'
 XTREAM_AUTH_FAILED = 'The Xtream Codes server did not accept the username or password.'
+ACCOUNT_ENDED = 'This subscription has expired. Renew it with your provider, then refresh the playlist.'
+ACCOUNT_BLOCKED = 'The provider has blocked this account. Contact your provider.'
 FILE_FAILED = 'Could not open the playlist file.'
 TOO_LARGE = 'This playlist is too large to import.'
 STOPPED = 'Import stopped.'
@@ -82,6 +85,35 @@ class PlaylistEntry:
 
 
 @dataclass
+class AccountInfo:
+    """What an Xtream Codes provider says of an account."""
+
+    # Streams at once; 0 when unknown.
+    max_connections: int = 0
+    # Seconds since the epoch; 0 for no end, or when unknown.
+    expires: int = 0
+    # As the provider puts it: active, expired, banned, disabled, or nothing.
+    status: str = ''
+
+    def ended(self, now: Optional[float] = None) -> bool:
+        # The provider's word counts more than its date: this computer's clock may be wrong.
+        if self.status:
+            return self.status == 'expired'
+        return bool(self.expires) and self.expires <= (time.time() if now is None else now)
+
+    def blocked(self) -> bool:
+        return self.status in ('banned', 'disabled')
+
+
+class AccountError(PlaylistError):
+    """The provider's account has ended or was blocked; ``account`` says which."""
+
+    def __init__(self, account):
+        super().__init__(ACCOUNT_BLOCKED if account.blocked() else ACCOUNT_ENDED)
+        self.account = account
+
+
+@dataclass
 class Playlist:
     entries: List[PlaylistEntry]
     guide_url: str = ''
@@ -89,6 +121,7 @@ class Playlist:
     films: int = 0
     # Provider account limit, when its API reports one. Zero means unknown.
     max_connections: int = 0
+    account: Optional[AccountInfo] = None
 
 
 @dataclass
@@ -183,6 +216,10 @@ def load_xtream(
         user_info = account.get('user_info') if isinstance(account, dict) else None
         if isinstance(user_info, dict) and 'auth' in user_info and str(user_info.get('auth')).lower() in ('0', 'false'):
             raise PlaylistError(XTREAM_AUTH_FAILED)
+        info = account_info(account)
+        if info is not None and (info.ended() or info.blocked()):
+            # An ended account lists no channels, or one that says to renew.
+            raise AccountError(info)
         categories = _xtream_json(session, api_url, dict(auth, action='get_live_categories'), cancelled)
         streams = _xtream_json(session, api_url, dict(auth, action='get_live_streams'), cancelled)
 
@@ -212,12 +249,8 @@ def load_xtream(
         entries.append(PlaylistEntry(name, url, dict(headers or {}), [group] if group else [], attrs))
     if not entries:
         raise PlaylistError(NO_CHANNELS)
-    connections = 0
-    try:
-        connections = max(0, int((account.get('user_info') or {}).get('max_connections') or 0))
-    except (AttributeError, TypeError, ValueError):
-        pass
-    return Playlist(entries, guide_url=xtream_guide_url(location), max_connections=connections)
+    return Playlist(entries, guide_url=xtream_guide_url(location),
+                    max_connections=info.max_connections if info is not None else 0, account=info)
 
 
 def xtream_guide_url(location: str) -> str:
@@ -270,32 +303,58 @@ def xtream_identity(location: str) -> Tuple[str, str]:
     return normalized, username
 
 
-def xtream_connections(location: str, headers: Optional[Dict[str, str]] = None) -> Optional[int]:
-    """How many streams at once the Xtream Codes account of a playlist allows, or None.
+def has_xtream_account(location: str) -> bool:
+    """True for an Xtream Codes server's ``get.php?username=…&password=…``, as many M3U links are."""
+    try:
+        parts = urlsplit((location or '').strip())
+        query = parse_qs(parts.query)
+    except ValueError:
+        return False
+    return (parts.scheme in ('http', 'https') and posixpath.basename(parts.path) == 'get.php'
+            and bool(query.get('username', [''])[0]) and bool(query.get('password', [''])[0]))
 
-    ``location`` is the server's ``get.php?username=…&password=…`` address.
-    Such a server drops the account's oldest stream when it opens one more.
-    """
-    parts = urlsplit((location or '').strip())
-    if parts.scheme not in ('http', 'https') or posixpath.basename(parts.path) != 'get.php':
+
+def account_info(data) -> Optional['AccountInfo']:
+    """The account in a ``player_api.php`` reply, or None when it tells nothing of one."""
+    user = data.get('user_info') if isinstance(data, dict) else None
+    if not isinstance(user, dict):
         return None
+
+    def number(key):
+        try:
+            # Some panels report 0 for no limit, and null for no end.
+            return max(0, int(float(user.get(key) or 0)))
+        except (TypeError, ValueError, OverflowError):
+            return 0
+
+    return AccountInfo(number('max_connections'), number('exp_date'), str(user.get('status') or '').strip().lower())
+
+
+def read_account(location: str, headers: Optional[Dict[str, str]] = None) -> Optional['AccountInfo']:
+    """Ask the provider about the account in a playlist's address; None without one or an answer."""
+    if not has_xtream_account(location):
+        return None
+    parts = urlsplit(location.strip())
     query = parse_qs(parts.query)
-    username = query.get('username', [''])[0]
-    password = query.get('password', [''])[0]
-    if not username or not password:
-        return None
     path = posixpath.join(posixpath.dirname(parts.path), 'player_api.php')
-    url = urlunsplit((parts.scheme, parts.netloc, path, urlencode({'username': username, 'password': password}), ''))
+    login = urlencode({'username': query['username'][0], 'password': query['password'][0]})
+    url = urlunsplit((parts.scheme, parts.netloc, path, login, ''))
     with requests.Session() as session:
         configure_session(session, url)
         session.headers.update(dict(headers or {}))
         try:
-            response = session.get(url, timeout=DOWNLOAD_TIMEOUT)
-            connections = int(response.json()['user_info']['max_connections'])
-        except (requests.RequestException, ValueError, KeyError, TypeError):
+            return account_info(session.get(url, timeout=DOWNLOAD_TIMEOUT).json())
+        except (requests.RequestException, ValueError):
             return None
-    # Some panels report 0 for no limit.
-    return connections if connections > 0 else None
+
+
+def xtream_connections(location: str, headers: Optional[Dict[str, str]] = None) -> Optional[int]:
+    """How many streams at once the Xtream Codes account of a playlist allows, or None.
+
+    Such a server drops the account's oldest stream when it opens one more.
+    """
+    account = read_account(location, headers)
+    return account.max_connections or None if account is not None else None
 
 
 def playlist_name(location: str) -> str:

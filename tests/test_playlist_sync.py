@@ -1408,3 +1408,38 @@ def test_when_a_playlist_is_due_for_its_own_update():
     # Saved while the clock was wrong.
     assert due('weekly', now + 10 * day) and due('daily', 'broken')
     assert PlaylistSource.from_dict({'update_every': 'hourly'}).update_every == ''
+
+
+def test_the_state_of_a_subscription_in_words():
+    import time
+
+    from tvhplayer.core.playlist_sync import PlaylistSource, account_is_due, account_state
+
+    now, day = 1_800_000_000, 86400
+
+    def state(expires=0, status='', checked=now):
+        return account_state({'expires': expires, 'account_status': status, 'account_checked': checked}, now)
+
+    def date(seconds):
+        return time.strftime('%Y-%m-%d', time.localtime(seconds))
+
+    assert state() == ('', '') and account_state({}, now) == ('', '')
+    assert state(status='active') == ('active', 'does not expire')
+    assert state(now + 30 * day, 'active') == ('active', f'expires on {date(now + 30 * day)}')
+    assert state(now + 3.5 * day, 'active') == ('soon', 'expires in 3 days')
+    assert state(now + 1.5 * day) == ('soon', 'expires tomorrow') and state(now + 60) == ('soon', 'expires today')
+    assert state(now - day, 'expired') == ('ended', f'expired on {date(now - day)}')
+    assert state(now + day, 'expired') == ('ended', 'expired')
+    # Active when asked, the date has passed since.
+    assert state(now - 60, 'active', now - day)[0] == 'ended'
+    # Active although the date is past: a renewal the date does not show, or a wrong clock.
+    assert state(now - day, 'active') == ('active', 'active')
+    assert state(status='banned') == ('blocked', 'blocked by the provider')
+    assert state(1e300)[1] == ''
+
+    account = {'location': 'http://a/get.php?username=u&password=p'}
+    assert account_is_due(account, now) and account_is_due(dict(account, account_checked=now + day), now)
+    assert not account_is_due(dict(account, account_checked=now - day + 1), now)
+    assert not account_is_due({'location': 'http://a/list.m3u'}, now)
+    kept = PlaylistSource.from_dict({'name': 'a', 'expires': 5, 'account_status': 'active', 'account_checked': 6})
+    assert PlaylistSource.from_dict(kept.to_dict()) == kept

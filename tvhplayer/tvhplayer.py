@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (
     QAbstractItemView, QStyledItemDelegate, QStyle, QStyleOptionViewItem, QCheckBox, QStackedWidget, QProgressBar, QButtonGroup, QRadioButton,
     QInputDialog, QSpacerItem,
 )
-from PyQt6.QtCore import Qt, QObject, pyqtSignal, QSize, QStandardPaths, QTimer, QEvent, QPoint, QPointF, QRect, QRectF, QUrl
+from PyQt6.QtCore import QThread, Qt, QObject, pyqtSignal, QSize, QStandardPaths, QTimer, QEvent, QPoint, QPointF, QRect, QRectF, QUrl
 from PyQt6.QtGui import (
     QIcon, QAction, QActionGroup, QShortcut, QPainter, QPen, QColor, QPixmap, QDesktopServices,
     QFont, QFontDatabase, QFontMetrics, QKeySequence, QPalette, QValidator, QTextCursor,
@@ -68,9 +68,10 @@ try:
     from .core.mpv_player import MpvPlayer
     from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from .core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
+    from .core.playlist import read_account
     from .core.playlist_sync import (
         PlaylistSource, failed_channels, retest_entry, same_source, saved_source_key, server_key, source_key,
-        update_is_due,
+        account_is_due, account_state, update_is_due,
         valid_state_id,
     )
     from .core.playback_status import (
@@ -176,9 +177,10 @@ except ImportError:
     from core.mpv_player import MpvPlayer
     from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
+    from core.playlist import read_account
     from core.playlist_sync import (
         PlaylistSource, failed_channels, retest_entry, same_source, saved_source_key, server_key, source_key,
-        update_is_due,
+        account_is_due, account_state, update_is_due,
         valid_state_id,
     )
     from core.playback_status import (
@@ -314,6 +316,8 @@ GUIDE_CHECK_MS = 30 * 60 * 1000
 # leave one alone after it could not be updated.
 PLAYLIST_CHECK_MS = 60 * 1000
 PLAYLIST_RETRY_SECONDS = 3600
+# How often the status bar says how far playlist checks and updates have got.
+PLAYLIST_WATCH_MS = 1000
 # After a server starts, its guide loads this long after the channel list, or after this at the latest.
 GUIDE_AFTER_CHANNELS_MS = 3000
 GUIDE_START_FALLBACK_MS = 60000
@@ -340,6 +344,24 @@ def subtitle_delay_text(seconds):
     if not seconds:
         return "Subtitles at their normal time"
     return f"Subtitles {abs(seconds):g} s {'later' if seconds > 0 else 'earlier'}"
+
+
+class AccountCheck(QThread):
+    """Asks a playlist's provider about its account; ``done`` has the answer or None."""
+
+    done = pyqtSignal(object)
+
+    def __init__(self, location, headers, parent=None):
+        super().__init__(parent)
+        self._location, self._headers = location, headers
+
+    def run(self):
+        try:
+            account = read_account(self._location, self._headers)
+        except Exception as error:
+            print(f"Debug: Could not read a playlist's account: {type(error).__name__}")
+            account = None
+        self.done.emit(account)
 
 
 class LocalJob:
@@ -4455,8 +4477,13 @@ class TVHeadendClient(QMainWindow):
         self._started_at = time.time()
         # source_key -> time.monotonic() before which an automatic update is not tried again.
         self._playlist_retry = {}
+        # The same for asking a provider about an account, and the question under way.
+        self._account_retry = {}
+        self._account_task = None
         self._playlist_update_timer = QTimer(self)
         self._playlist_update_timer.timeout.connect(self._update_due_playlist)
+        self._playlist_update_timer.timeout.connect(self._ask_due_account)
+        self._playlist_update_timer.timeout.connect(self._show_playlist_warning)
         self._playlist_update_timer.start(PLAYLIST_CHECK_MS)
         self._closing = False
         self.background = BackgroundMode(self)
@@ -5144,6 +5171,25 @@ class TVHeadendClient(QMainWindow):
                 "QLabel { background-color: #78350f; color: #ffffff; padding: 1px 6px; border-radius: 8px; }"
             )
 
+        # Playlists being checked or updated in the background, and those whose
+        # subscription has ended or is about to. Both open the Playlists window.
+        self.playlist_activity = QToolButton()
+        self.playlist_warning = QToolButton()
+        for button, name in ((self.playlist_activity, "Playlist activity"), (self.playlist_warning, "Subscription")):
+            button.setAutoRaise(True)
+            button.setVisible(False)
+            button.setToolTip("Open Playlists")
+            describe(button, name, "Open the Playlists window.")
+            button.clicked.connect(self.show_playlists)
+        if not prefers_high_contrast():
+            self.playlist_warning.setStyleSheet(
+                "QToolButton { background-color: #78350f; color: #ffffff; padding: 1px 6px; border-radius: 8px; }"
+            )
+        self._playlist_watch = QTimer(self)
+        self._playlist_watch.setInterval(PLAYLIST_WATCH_MS)
+        self._playlist_watch.timeout.connect(self._show_playlist_activity)
+        self._show_playlist_warning()
+
         # Create status message label
         self.status_label = QLabel("Ready")
         describe(self.status_label, description="Application status")
@@ -5151,6 +5197,8 @@ class TVHeadendClient(QMainWindow):
         # Add widgets to horizontal layout
         status_layout.addWidget(self.recording_indicator)
         status_layout.addWidget(self.space_warning)
+        status_layout.addWidget(self.playlist_warning)
+        status_layout.addWidget(self.playlist_activity)
         status_layout.addWidget(self.status_label)
         status_layout.addStretch()  # This pushes everything to the left
         
@@ -8870,6 +8918,8 @@ class TVHeadendClient(QMainWindow):
         for job in self._playlist_jobs:
             if not job.shutdown(10000):
                 print("Debug: A playlist refresh did not stop in time")
+        if self._account_task is not None and not self._account_task.wait(10000):
+            print("Debug: A provider did not answer in time")
         for job in self._guide_jobs.values():
             if not job.shutdown(10000):
                 print("Debug: A guide update did not stop in time")
@@ -9289,12 +9339,14 @@ class TVHeadendClient(QMainWindow):
             if guide.server == gone.server and guide.playlist == gone.location:
                 self.remove_guide_source(guide)
         self.save_config()
+        self._show_playlist_warning()
 
     def keep_playlist_job(self, job):
         """Let a playlist's stream test go on after its window closes."""
         job.setParent(self)
         if job not in self._playlist_jobs:
             self._playlist_jobs.append(job)
+        self._playlist_watch.start()
         job.finished.connect(lambda message, _skipped: self._playlist_refreshed(message, job.server))
         job.failed.connect(self.statusbar.showMessage)
         job.finished.connect(lambda *_args: self._playlist_job_ended(job))
@@ -9304,6 +9356,8 @@ class TVHeadendClient(QMainWindow):
         if job in self._playlist_jobs:
             self._playlist_jobs.remove(job)
             job.dispose()
+        self._show_playlist_activity()
+        self._show_playlist_warning()
 
     def show_settings(self):
         dialog = self._settings_dialog
@@ -9885,6 +9939,89 @@ class TVHeadendClient(QMainWindow):
         """Checks of playlists that are running or waiting to start."""
         return [job for job in self._playlist_jobs if job.action == PlaylistJob.CHECK]
 
+    def playlist_job(self, source):
+        """The background job of a playlist, the running one first, or None."""
+        jobs = [job for job in self._playlist_jobs if same_source(job.source, source)]
+        return next((job for job in jobs if job.is_running()), jobs[0] if jobs else None)
+
+    def playlist_check_text(self):
+        """How far the running checks have got together, or ''."""
+        jobs = [job for job in self.playlist_checks() if job.is_running()]
+        done, total = sum(job.done for job in jobs), sum(job.total for job in jobs)
+        if not jobs:
+            return ''
+        waiting = len(self.playlist_checks()) - len(jobs)
+        more = '' if not waiting else ', 1 more playlist to go' if waiting == 1 else f', {waiting} more playlists to go'
+        if total <= 0:
+            return f'Checking channels…{more}'
+        return f'Checking channels: {done:,} of {total:,} ({min(done * 100 // total, 100)}%){more}'
+
+    def _show_playlist_activity(self):
+        if self._closing:
+            self._playlist_watch.stop()
+            return
+        text = self.playlist_check_text()
+        if not text:
+            job = next((job for job in self._playlist_jobs if job.is_running()), None)
+            text = f'{job.source.name}: {job.activity()}' if job is not None else ''
+        if self.playlist_activity.text() != text:
+            self.playlist_activity.setText(text.replace('&', '&&'))
+            self.playlist_activity.setAccessibleName(text or "Playlist activity")
+        self.playlist_activity.setVisible(bool(text))
+        if not self._playlist_jobs:
+            self._playlist_watch.stop()
+
+    def _show_playlist_warning(self):
+        """Say which subscription has ended, or ends within days."""
+        now = time.time()
+        found = {'blocked': [], 'ended': [], 'soon': []}
+        for raw in self.config.get('playlists') or []:
+            state, words = account_state(raw, now)
+            if state in found:
+                found[state].append(f"{raw.get('name') or 'A playlist'} {'is ' if state == 'blocked' else ''}{words}")
+        messages = found['blocked'] + found['ended'] + found['soon']
+        more = f' (and {len(messages) - 1} more)' if len(messages) > 1 else ''
+        text = messages[0] + more if messages else ''
+        self.playlist_warning.setText(text.replace('&', '&&'))
+        self.playlist_warning.setAccessibleName(text or "Subscription")
+        self.playlist_warning.setVisible(bool(text))
+
+    def _ask_due_account(self):
+        """Ask one provider, off the window's thread, when its account ends; once a day for each playlist."""
+        if self._closing or self._account_task is not None:
+            return
+        now = time.time()
+        for raw in self.config.get('playlists') or []:
+            key = saved_source_key(raw)
+            if not account_is_due(raw, now) or self._account_retry.get(key, 0) > time.monotonic():
+                continue
+            self._account_retry[key] = time.monotonic() + PLAYLIST_RETRY_SECONDS
+            location, headers = raw['location'], dict(raw.get('request_headers') or {})
+            task = AccountCheck(location, headers, self)
+            task.done.connect(lambda account, key=key, location=location: self._account_answered(key, location, account))
+            self._account_task = task
+            task.start()
+            return
+
+    def _account_answered(self, key, location, account):
+        task, self._account_task = self._account_task, None
+        if task is not None:
+            task.wait()
+            task.deleteLater()
+        if self._closing or account is None:
+            return
+        for raw in self.config.get('playlists') or []:
+            # Edited meanwhile, the answer is about another password.
+            if saved_source_key(raw) == key and raw.get('location') == location:
+                source = PlaylistSource.from_dict(raw)
+                source.take_account(account, time.time())
+                for job in self._playlist_jobs:
+                    if same_source(job.source, source):
+                        job.source.take_account(account, time.time())
+                self.store_playlist_source(source.to_dict())
+                break
+        self._show_playlist_warning()
+
     def _update_due_playlist(self):
         """Read one playlist again when its automatic update is due; the next one waits its turn."""
         if self._closing or any(job.is_running() for job in self._playlist_jobs):
@@ -9909,6 +10046,7 @@ class TVHeadendClient(QMainWindow):
             self._playlist_retry[source_key(source)] = time.monotonic() + PLAYLIST_RETRY_SECONDS
             job = PlaylistJob(self, source, server, parent=self)
             self._playlist_jobs.append(job)
+            self._playlist_watch.start()
             job.finished.connect(lambda *_args, job=job: self._playlist_updated_itself(job))
             # A server that is off now should not fill the status bar every hour.
             job.failed.connect(lambda message, name=source.name: print(f'Debug: Automatic update of {name}: {message}'))

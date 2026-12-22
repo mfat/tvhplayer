@@ -96,7 +96,7 @@ class FakeAdmin:
 @pytest.fixture(autouse=True)
 def no_account_lookup(monkeypatch):
     """The made-up providers here have no account to ask; a real lookup can take 10 seconds."""
-    monkeypatch.setattr(dialogs, 'xtream_connections', lambda *_args: None)
+    monkeypatch.setattr(dialogs, 'read_account', lambda *_args: None)
 
 
 class FakeHost:
@@ -127,6 +127,9 @@ class FakeHost:
 
     def ensure_server_ready(self, server, on_ready, on_failed):
         on_ready(server)
+
+    def playlist_job(self, source):
+        return next((job for job in self.kept if same_source(job.source, source) and job.is_running()), None)
 
     # The job that gave the server an edit, and whether it can be asked.
     sent = None
@@ -825,6 +828,9 @@ def test_settings_toggle_hiding_and_check_now(app, monkeypatch):
             self.checks += 1
             return list(self.jobs)
 
+        def playlist_check_text(self):
+            return ''
+
         def playlist_checks(self):
             return self.jobs
 
@@ -1467,28 +1473,60 @@ def test_edit_cannot_take_the_address_of_another_playlist(app, monkeypatch):
     assert len(loaded) == 1
 
 
-def test_a_playlist_being_removed_does_not_say_updating(app):
+def test_the_list_says_what_happens_to_each_playlist(app):
     source = PlaylistSource('My list', 'http://example.com/a.m3u', 'http://tv:9981')
-    host = FakeHost([BUILTIN], current=BUILTIN)
-    host.busy.add(source_key(source))
-
-    class Job:
-        def __init__(self, action, about=source):
-            self.action, self.source = action, about
-
-        def is_running(self):
-            return True
-
-    def label(job):
-        return dialogs.PlaylistsDialog._label(types.SimpleNamespace(_host=host, _job=job), source)
-
-    assert label(Job(dialogs.PlaylistJob.REMOVE)) == 'My list — removing…'
-    assert label(Job(dialogs.PlaylistJob.SYNC)) == 'My list — updating…'
-    assert label(None) == 'My list — updating…'
     other = PlaylistSource('Other', 'http://example.com/b.m3u', 'http://tv:9981')
-    assert label(Job(dialogs.PlaylistJob.REMOVE, other)) == 'My list — updating…'
+    host = FakeHost([BUILTIN], current=BUILTIN)
+
+    def job(action, about=source, running=True):
+        made = dialogs.PlaylistJob(host, about, BUILTIN, action=action)
+        made._busy = running
+        return made
+
+    def label(own=None):
+        return dialogs.PlaylistsDialog._label(types.SimpleNamespace(_host=host, _job=own), source)
+
+    assert label() == 'My list' == label(job(dialogs.PlaylistJob.REMOVE, other))
+    assert label(job(dialogs.PlaylistJob.REMOVE)) == 'My list — removing…'
+    assert label(job(dialogs.PlaylistJob.SYNC)) == 'My list — updating…'
+    check = job(dialogs.PlaylistJob.CHECK)
+    host.kept.append(check)
+    check.progress.emit(50, 200)
+    assert label() == 'My list — checking 50 of 200 (25%)'
+    host.kept.clear()
+    host.busy.add(source_key(source))
+    assert label() == 'My list — updating…'
     host.busy.clear()
-    assert label(None) == 'My list'
+    source.expires, source.account_checked = time.time() + 86400 * 2.5, time.time()
+    assert label() == 'My list — expires in 2 days'
+    source.account_status = 'expired'
+    assert label() == 'My list — expired'
+
+
+def test_refreshing_an_ended_subscription_says_so_and_keeps_the_channels(app, monkeypatch):
+    from tvhplayer.core.playlist import AccountInfo
+
+    host, source, _loaded = _imported_xtream(app, monkeypatch)
+
+    def refused(*_args, **_kwargs):
+        raise dialogs.PlaylistError('Could not download the playlist.')
+
+    monkeypatch.setattr(dialogs, 'load_xtream', refused)
+    window = dialogs.PlaylistsDialog(host)
+    window.refresh_btn.click()
+    _wait_job(app, window)
+    assert 'Could not download' in window.status_label.text() and window.account_label.isHidden()
+
+    monkeypatch.setattr(dialogs, 'read_account', lambda *_args: AccountInfo(1, 1700000000, 'expired'))
+    window.refresh_btn.click()
+    _wait_job(app, window)
+    assert window.status_label.text().startswith('This subscription has expired.')
+    [saved] = [PlaylistSource.from_dict(data) for data in host.stored]
+    assert saved.account_status == 'expired' and saved.muxes == source.muxes
+    window._load()
+    assert window.playlist_list.item(0).text().endswith('— expired on 2023-11-14') or 'expired on 2023-11-15' in (
+        window.playlist_list.item(0).text())
+    assert window.account_label.text().startswith('Subscription: expired on 2023-11-1')
 
 
 def test_a_playlist_gets_the_name_the_user_types(app, tmp_path):

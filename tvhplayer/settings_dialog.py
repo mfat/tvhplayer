@@ -848,6 +848,7 @@ class SettingsDialog(QDialog):
             self._feedback(self.check_btn, not_checked or 'There are no imported playlists to check.', notify=True)
             return
         for job in self._jobs:
+            job.progress.connect(lambda *_args: self._sync())
             job.finished.connect(lambda *_args: self._sync())
             job.failed.connect(lambda *_args: self._sync())
         count = len(self._jobs)
@@ -862,4 +863,5 @@ class SettingsDialog(QDialog):
     def _sync(self):
         running = bool(self._host.playlist_checks())
         self.check_btn.setEnabled(not running)
-        self._feedback(self.check_btn, 'Channels are being checked.' if running else CHECK_HELP)
+        self._feedback(self.check_btn, self._host.playlist_check_text() or 'Channels are being checked.'
+                       if running else CHECK_HELP)
