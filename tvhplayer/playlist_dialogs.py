@@ -113,7 +113,7 @@ class _Task(QThread):
 
 PORTAL_NEEDS_BUILTIN = 'Channels from a Stalker portal can only be added to the built-in server.'
 BUSY = 'This playlist is being updated. Try again in a moment.'
-NONE_CHOSEN = 'None of the channels you chose are in this playlist any more. Use Choose Channels to pick others.'
+NONE_CHOSEN = 'None of the channels you selected are in this playlist any more. Use Select Channels to pick others.'
 NO_GROUP = 'No group'
 # How often a running stream test saves the verdicts it has so far.
 VERDICT_SAVE_SECONDS = 30
@@ -921,7 +921,7 @@ class ChannelChooser(QWidget):
     def _count(self):
         selected, groups = self.model.checked_total, self.model.groups_chosen()
         if not selected:
-            text = 'Choose at least one channel.'
+            text = 'Select at least one channel.'
         else:
             text = channel_count(selected)
             if not self.model.flat:
@@ -956,10 +956,10 @@ class ChooseChannelsDialog(QDialog):
 
     def __init__(self, plans, source, parent=None, accept_text='A&dd Channels', intro_text=''):
         super().__init__(parent)
-        self.setWindowTitle('Choose Channels')
+        self.setWindowTitle('Select Channels')
         self.setModal(True)
         self.resize(600, 600)
-        self.setAccessibleName('Choose Channels')
+        self.setAccessibleName('Select Channels')
         layout = QVBoxLayout(self)
         intro = QLabel(intro_text or found_text(source.name, plans))
         intro.setWordWrap(True)

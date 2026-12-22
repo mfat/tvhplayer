@@ -263,7 +263,7 @@ class SourcesPanel(QWidget):
         detail.addWidget(self.hint_label)
         buttons = QHBoxLayout()
         self.refresh_btn = self._button('&Refresh', 'Read the source again and update its channels.', self._refresh)
-        self.choose_btn = self._button('&Choose Channels…', 'Choose which channels of the source are added.',
+        self.choose_btn = self._button('&Select Channels…', 'Select which channels of the source are added.',
                                        lambda: self._run(choose=True))
         self.edit_btn = self._button('&Edit…', 'Change the name, address, account and automatic updates.', self._edit)
         self.scan_btn = self._button('Sc&an…', 'Rescan for new channels, or receive another place instead.', self._scan)
