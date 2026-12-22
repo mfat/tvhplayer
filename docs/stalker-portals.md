@@ -18,6 +18,10 @@ account into the built-in server on Linux.
   Nothing is ever made up or derived; only what the user typed is sent.
 - An empty or incomplete channel list is an error, never a reason to remove
   channels. One real portal sent an empty list minutes after its full one.
+- Adult groups are read one by one when the whole list leaves them out.
+- A new link that has lost the channel's number, or names the portal as
+  `localhost`, is repaired. When a portal gives no link, the channel's own
+  address is used if it is a real one.
 
 Not supported: other servers (channels would stop when the app is closed), the
 Windows container, the portal's own programme guide, films, series, and

@@ -163,6 +163,53 @@ def test_a_relative_link(fake):
     assert address == f'http://127.0.0.1:{portal.port}/live/secret1'
 
 
+OWN = 'ffmpeg http://cdn.example/play/live.php?mac=x&stream=42&extension=ts'
+
+
+@pytest.mark.parametrize('reply, cmd, address', [
+    # The channel's number is missing, but its own address has it.
+    ({'cmd': 'ffmpeg http://cdn.example/play/live.php?stream=&play_token=t'}, OWN,
+     'http://cdn.example/play/live.php?stream=42&play_token=t'),
+    ({'cmd': 'http://cdn.example/play/live.php?mac=x&stream='}, OWN,
+     'http://cdn.example/play/live.php?mac=x&stream=42'),
+    ({'cmd': 'http://cdn.example/1.ts?upstream=&a=1'}, OWN, 'http://cdn.example/1.ts?upstream=&a=1'),
+    # The portal's own name for itself.
+    ({'cmd': 'ffrt http://localhost:81/live/1.ts'}, OWN, 'http://127.0.0.1:{port}/live/1.ts'),
+    ({'url': 'http://cdn.example/2.ts'}, OWN, 'http://cdn.example/2.ts'),
+    ('ffmpeg http://cdn.example/3.ts', OWN, 'http://cdn.example/3.ts'),
+    # Nothing new: the channel's own address, when it is a real one.
+    (False, OWN, OWN.split()[1]),
+    ({'cmd': ''}, OWN, OWN.split()[1]),
+])
+def test_links_some_portals_get_wrong(fake, reply, cmd, address):
+    portal = fake(reply=reply)
+    assert Portal(location(portal)).link(cmd) == address.replace('{port}', str(portal.port))
+
+
+@pytest.mark.parametrize('reply', [False, {'cmd': ''}, {'cmd': 'http://cdn.example/live.php?stream='}])
+def test_no_link_and_no_address_is_an_error(fake, reply):
+    with pytest.raises(PlaylistError):
+        Portal(location(fake(reply=reply))).link('ffrt http://localhost/ch/1_')
+
+
+def test_channels_the_whole_list_leaves_out(fake):
+    portal = fake(adult=3)
+    entries = load(portal).entries
+    assert [entry.name for entry in entries][3:] == ['Late 0', 'Late 1', 'Late 2']
+    assert entries[-1].groups == ['For adults']
+
+
+def test_a_portal_that_lists_everything_is_not_asked_again(fake):
+    portal = fake()
+    load(portal)
+    assert portal.count('get_ordered_list') == 0
+
+
+def test_left_out_channels_that_cannot_be_read_stop_the_import(fake):
+    with pytest.raises(PlaylistError):
+        load(fake(adult=3, adult_fails=True))
+
+
 @pytest.mark.parametrize('options, account, message', [
     ({'reject': True}, {}, PORTAL_REFUSED),
     ({'login': 'right'}, {}, LOGIN_NEEDED),

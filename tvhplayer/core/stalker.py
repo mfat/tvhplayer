@@ -144,6 +144,8 @@ def encode_cmd(value: str) -> str:
 
 
 _DATA = re.compile(r'(?<!\\)"data"\s*:\s*\[')
+_NO_STREAM = re.compile(r'(?<![^&])stream=(?=&|$)')
+_ADULT = re.compile(r'\b(adults?|xxx|porno?|erotica?|erotik)\b|\b18\s*\+|\+\s*18\b', re.IGNORECASE)
 _BETWEEN_ROWS = re.compile(r'[\s,]*')
 _LARGE_REPLY = 512 * 1024
 
@@ -393,16 +395,38 @@ class Portal:
     def link(self, cmd: str) -> str:
         """A new stream address for a channel. It must be opened at once."""
         reply = self.ask('itv', 'create_link', cmd=cmd)
-        address = _address(reply.get('cmd') if isinstance(reply, dict) else '')
-        try:
-            # Some portals answer with an address relative to their own.
-            address = urljoin(self.url, address) if address else ''
-            usable = urlsplit(address).scheme in ('http', 'https') and bool(urlsplit(address).hostname)
-        except ValueError:
-            usable = False
-        if not usable:
+        if isinstance(reply, dict):
+            reply = reply.get('cmd') or reply.get('url')
+        address = self._usable(_address(reply) if isinstance(reply, str) else '', _address(cmd))
+        if not address and not needs_new_link({'cmd': cmd, 'use_http_tmp_link': 0}):
+            # No new link, but the channel's own address is a real one.
+            address = _address(cmd)
+        if not address:
             raise PortalError(PORTAL_FAILED)
         return address
+
+    def _usable(self, address: str, own: str) -> str:
+        """The portal's new address with what some portals leave out, or an empty string."""
+        if not address:
+            return ''
+        try:
+            # Some answer with an address relative to their own.
+            parts = urlsplit(urljoin(self.url, address))
+            if parts.scheme not in ('http', 'https') or not parts.hostname:
+                return ''
+            if _is_local_host(parts.hostname):
+                # The portal's name for itself, not this computer.
+                here = urlsplit(self.url)
+                parts = parts._replace(scheme=here.scheme, netloc=here.netloc)
+            if _NO_STREAM.search(parts.query):
+                # Others lose the channel's number, which its own address still has.
+                stream = parse_qs(urlsplit(own).query).get('stream', [''])[0]
+                if not stream:
+                    return ''
+                parts = parts._replace(query=_NO_STREAM.sub(lambda _found: f'stream={quote(stream)}', parts.query))
+            return urlunsplit(parts)
+        except ValueError:
+            return ''
 
     def channels(self, cancelled: Callable[[], bool] = lambda: False, pause=None) -> List[dict]:
         """Every channel. Raises rather than returning none, which would remove them from the server."""
@@ -424,14 +448,26 @@ class Portal:
                 problem = exc
         return self._paged_channels(cancelled, problem)
 
-    def _paged_channels(self, cancelled, problem) -> List[dict]:
-        """For portals that only give their channels page by page."""
+    def hidden_channels(self, rows, adult_groups, cancelled: Callable[[], bool] = lambda: False) -> List[dict]:
+        """Channels of adult groups, which many portals leave out of the whole list.
+
+        A failed request is an error: without it a refresh would remove these channels.
+        """
+        listed = {str(row.get('tv_genre_id')) for row in rows}
+        found = []
+        for ident, adult in adult_groups.items():
+            if adult and ident not in listed:
+                found += [dict(row, tv_genre_id=ident) for row in self._paged_channels(cancelled, None, ident)]
+        return found
+
+    def _paged_channels(self, cancelled, problem, genre='*') -> List[dict]:
+        """For portals that only give their channels page by page, and for one group."""
         found: Dict[str, dict] = {}
         total = 0
         for page in range(1, MAX_PAGES):
             if cancelled():
                 raise PlaylistError(STOPPED)
-            reply = self.ask('itv', 'get_ordered_list', cancelled, genre='*', fav=0, sortby='number', p=page)
+            reply = self.ask('itv', 'get_ordered_list', cancelled, genre=genre, fav=0, sortby='number', p=page)
             if isinstance(reply, dict):
                 total = max(total, _number(reply.get('total_items')))
             new = {str(row.get('id') or row['cmd']): row for row in _rows(reply)}
@@ -441,6 +477,8 @@ class Portal:
             found.update(new)
             if total and len(found) >= total:
                 break
+        if not found and genre != '*':
+            return []
         if not found:
             raise problem or PortalError(NO_LIST)
         if len(found) < total:
@@ -448,13 +486,18 @@ class Portal:
             raise PortalError(NO_LIST)
         return list(found.values())
 
-    def groups(self, cancelled=None) -> Dict[str, str]:
+    def genres(self, cancelled=None) -> Tuple[Dict[str, str], Dict[str, bool]]:
+        """Each group's name, and whether it is an adult one."""
         reply = self.ask('itv', 'get_genres', cancelled)
         rows = reply.values() if isinstance(reply, dict) else reply if isinstance(reply, list) else []
-        return {
-            str(row.get('id')): str(row.get('title') or '').strip()
-            for row in rows if isinstance(row, dict) and str(row.get('id')) != '*'
-        }
+        names, adult = {}, {}
+        for row in rows:
+            if isinstance(row, dict) and str(row.get('id')) != '*':
+                ident, name = str(row.get('id')), str(row.get('title') or '').strip()
+                names[ident] = name
+                # Not every portal sets the mark, but they still name the group.
+                adult[ident] = _flag(row.get('censored', 0)) or bool(_ADULT.search(name))
+        return names, adult
 
     def logo(self, value) -> str:
         logo = str(value or '').strip()
@@ -474,7 +517,8 @@ def load_portal(portal: Portal, address: Callable[[str], str],
     """
     cancelled = cancelled or (lambda: False)
     rows = portal.channels(cancelled)
-    groups = portal.groups(cancelled)
+    groups, adult = portal.genres(cancelled)
+    rows = rows + portal.hidden_channels(rows, adult, cancelled)
     entries = []
     seen = set()
     for row in rows:

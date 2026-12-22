@@ -12,7 +12,7 @@ VIDEO = b'G' * 400_000
 class FakePortal:
     def __init__(self, **options):
         self.options = dict(login='', reject=False, simple=False, signed=False, relative=False, hls=False,
-                            count=3, empty_lists=0, paged=False, short=0, garbage=False, endless=False, video=VIDEO)
+                            count=3, empty_lists=0, paged=False, short=0, garbage=False, adult=0, adult_fails=False, cmd="", reply=None, endless=False, video=VIDEO)
         self.options.update(options)
         self.token = 0
         self.authed = False
@@ -128,13 +128,22 @@ class FakePortal:
             return js({'total_items': opt['count'], 'data': self.rows()})
         if action == 'get_ordered_list':
             page = int(query['p'])
+            if query['genre'] == '9':
+                if opt['adult_fails']:
+                    return send(b'', code=500)
+                rows = [dict(self.rows()[0], id=f'9{at}', name=f'Late {at}', tv_genre_id='9')
+                        for at in range(opt['adult'])]
+                return js({'total_items': len(rows), 'data': rows[(page - 1) * 2:page * 2]})
             rows = self.rows()[(page - 1) * 2:page * 2] if opt['paged'] else []
             if opt['short'] and page > opt['short']:
                 rows = []
             return js({'total_items': opt['count'], 'data': rows})
         if action == 'get_genres':
-            return js([{'id': '*', 'title': 'All'}, {'id': '1', 'title': 'news'}])
+            return js([{'id': '*', 'title': 'All'}, {'id': '1', 'title': 'news'}]
+                      + ([{'id': '9', 'title': 'For adults', 'censored': 1}] if opt['adult'] else []))
         if action == 'create_link':
+            if opt['reply'] is not None:
+                return js(opt['reply'])
             if query['cmd'] and not query['cmd'].endswith(':2'):
                 self.wrong.append(f"cmd {query['cmd']}")
             self.made += 1
