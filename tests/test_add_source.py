@@ -10,6 +10,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from tvhplayer import add_source, sources_panel
+from tvhplayer.core import source_streams
 from tvhplayer.core.errors import TvhError
 from tvhplayer.core.tuner_sources import (
     Device,
@@ -132,6 +133,11 @@ class Tvh:
 
     def save(self, nodes):
         # The real server looks up all nodes of one request among those like the first.
+        rows = {row['uuid']: row for row in [*self.muxes, *self.channels]}
+        if nodes[0]['uuid'] in rows:
+            for node in nodes:
+                rows[node['uuid']].update(node)
+            return
         first = self.nodes[nodes[0]['uuid']]['class']
         for node in nodes:
             target = self.nodes[node['uuid']]
@@ -153,6 +159,7 @@ class Tvh:
             self.nodes.pop(uuid, None)
             self.muxes = [mux for mux in self.muxes if mux['network_uuid'] != uuid]
             self.channels = [channel for channel in self.channels if channel['uuid'] != uuid]
+            self.muxes = [mux for mux in self.muxes if mux['uuid'] != uuid]
 
     def scan_network(self, uuid):
         if self.refuse == 'scan':
@@ -172,7 +179,25 @@ class Tvh:
         return {uuid: self.nodes[uuid]['class'] for uuid in uuids if uuid in self.nodes}
 
     def mux_state(self, uuid):
-        return self.nodes.get(uuid, {})
+        return self.nodes.get(uuid) or next((mux for mux in self.muxes if mux['uuid'] == uuid), {})
+
+    # Addresses that play. The server gives a stream it could play a service.
+    plays = ()
+
+    def create_mux(self, network, conf):
+        self.count += 1
+        uuid = f'mux{self.count}'
+        self.muxes.append(dict(conf, uuid=uuid, network_uuid=network, scan_state=0, scan_result=0))
+        return uuid
+
+    def scan_muxes(self, uuids):
+        for mux in self.muxes:
+            if mux['uuid'] in uuids:
+                works = mux['iptv_url'] in self.plays
+                mux.update(scan_state=0, scan_result=1 if works else 2)
+                service = f"{mux['uuid']}-{mux['iptv_url']}"
+                if works and not any(row['uuid'] == service for row in self.services):
+                    self.services.append({'uuid': service, 'multiplex_uuid': mux['uuid'], 'svcname': 'Service01'})
 
     def list_muxes(self, uuid, fields=None):
         return [mux for mux in self.muxes if mux['network_uuid'] == uuid]
@@ -709,7 +734,7 @@ def _by_hand(tvh, address=''):
 
 
 def test_streams_the_server_has_by_itself_become_channels(tvh, monkeypatch):
-    panel = _by_hand(tvh)
+    panel = _by_hand(tvh, 'http://list.example/a.m3u')
     assert panel.source_list.item(0).data(sources_panel.STATUS_ROLE) == '1 channel'
     assert panel.detail_text.text() == (
         'This source was not added with TVHplayer. Some of its streams are not channels yet.')
@@ -755,6 +780,122 @@ def test_a_source_the_server_has_by_itself_is_edited_and_removed(tvh, monkeypatc
     panel.remove_btn.click()
     _until(lambda: not tvh.list_networks() and not tvh.channels)
     panel.close_down()
+
+
+GOOD, BETTER, BAD = 'http://x/good.ts', 'http://x/better.ts', 'http://x/bad.ts'
+
+
+def _own_streams(tvh, monkeypatch):
+    """IRIB: a source whose streams were entered by hand, with one channel."""
+    monkeypatch.setattr(source_streams.time, 'sleep', lambda _seconds: None)
+    tvh.plays = (GOOD, BETTER)
+    tvh.nodes['irib'] = {'class': 'iptv_network', 'networkname': 'IRIB'}
+    assert source_streams.add_stream(tvh, 'irib', 'TV3', '3', GOOD) is True
+    return source_streams.read_streams(tvh, 'irib')
+
+
+def test_a_stream_added_by_hand_becomes_a_channel_only_when_it_plays(tvh, monkeypatch):
+    [stream] = _own_streams(tvh, monkeypatch)
+    assert (stream.name, stream.number, stream.address, stream.works) == ('TV3', '3', GOOD, True) and stream.channel
+    assert source_streams.add_stream(tvh, 'irib', 'Bad', '', BAD) is False
+    assert len(tvh.channels) == 1
+    # Corrected, it can be made a channel.
+    bad = next(item for item in source_streams.read_streams(tvh, 'irib') if item.name == 'Bad')
+    assert bad.works is False and not bad.channel
+    assert source_streams.save_stream(tvh, 'irib', bad, 'Good', '', BETTER) is True
+    assert source_streams.make_channel(tvh, 'irib', bad) and len(tvh.channels) == 2
+
+
+def test_changing_a_channels_name_number_and_stream(tvh, monkeypatch):
+    [stream] = _own_streams(tvh, monkeypatch)
+    assert source_streams.save_stream(tvh, 'irib', stream, 'Three', '12.1', GOOD) is True
+    [channel] = tvh.channels
+    assert (channel['name'], channel['number'], channel['autoname']) == ('Three', '12.1', False)
+    # Another address has another service on the server, and the channel plays that.
+    [stream] = source_streams.read_streams(tvh, 'irib')
+    assert source_streams.save_stream(tvh, 'irib', stream, 'Three', '', BETTER) is True
+    [channel] = tvh.channels
+    assert any(BETTER in service for service in channel['services']) and channel['number'] == '0'
+    # One that does not play is saved, and said to not play; the channel stays.
+    [stream] = source_streams.read_streams(tvh, 'irib')
+    assert source_streams.save_stream(tvh, 'irib', stream, 'Three', '', BAD) is False and len(tvh.channels) == 1
+
+
+def test_a_stream_the_server_keeps_trying_is_not_waited_for_forever(tvh, monkeypatch):
+    [stream] = _own_streams(tvh, monkeypatch)
+    monkeypatch.setattr(Tvh, 'scan_muxes', lambda self, _uuids: self.muxes[0].update(scan_state=1))
+    assert source_streams.save_stream(tvh, 'irib', stream, 'TV3', '3', BETTER, wait=0) is None
+
+
+def test_removing_a_stream_keeps_a_channel_with_another_one(tvh, monkeypatch):
+    [stream] = _own_streams(tvh, monkeypatch)
+    tvh.channel('both', *stream.services, 'other')
+    source_streams.remove_stream(tvh, stream)
+    assert [channel['uuid'] for channel in tvh.channels] == ['ch-both'] and tvh.muxes == []
+
+
+def test_the_channels_window_of_a_source_entered_by_hand(tvh, monkeypatch):
+    _own_streams(tvh, monkeypatch)
+    host = Host(SERVER)
+    panel = sources_panel.SourcesPanel(host)
+    panel.show_server(SERVER)
+    _until(lambda: panel.source_list.count())
+    # Also when every stream is a channel already.
+    assert panel.streams_btn.isEnabled() and panel.streams_btn.accessibleName() == 'Channels'
+    answers = []
+
+    def answer(dialog):
+        name, number, address = answers.pop(0)
+        for field, text in ((dialog.name_input, name), (dialog.number_input, number), (dialog.address_input, address)):
+            field.setText(text)
+        dialog.save_btn.click()
+        return dialog.result()
+
+    monkeypatch.setattr(sources_panel.StreamDialog, 'exec', answer)
+    monkeypatch.setattr(sources_panel.StreamsDialog, '_ask', lambda *_args: True)
+
+    def use(window):
+        _until(lambda: window.streams and not window._busy)
+        assert window.list.item(0).data(sources_panel.STATUS_ROLE) == 'Channel 3' and window.make_btn.isHidden()
+        assert not window.changed
+        answers.append(('Three', '4', GOOD))
+        window.edit_btn.click()
+        assert window._busy and not window.list.isEnabled() and not window.add_btn.isEnabled()
+        _until(lambda: window.status.text() == 'Saved Three.' and not window._busy)
+        answers.append(('Broken', '', BAD))
+        window.add_btn.click()
+        _until(lambda: 'could not play that address' in window.status.text() and not window._busy)
+        assert [window.list.item(row).text() for row in range(2)] == ['Broken', 'Three']
+        assert window.list.item(0).data(sources_panel.STATUS_ROLE) == 'Not a channel yet. Did not work when last tried'
+        window.list.setCurrentRow(0)
+        assert not window.make_btn.isHidden() and not window.make_btn.isEnabled()
+        window.remove_btn.click()
+        _until(lambda: len(window.streams) == 1 and not window._busy)
+        # Nothing changed, nothing is asked of the server.
+        window.changed = False
+        answers.append(('Three', '4', GOOD))
+        window.edit_btn.click()
+        assert not window._busy and not window.changed
+        window.changed = True
+        window.reject()
+
+    monkeypatch.setattr(sources_panel.StreamsDialog, 'exec', use)
+    panel.streams_btn.click()
+    assert host.imported == ['Living Room'] and tvh.channels[0]['name'] == 'Three'
+    panel.close_down()
+
+
+def test_what_a_channel_needs(qapp):
+    dialog = sources_panel.StreamDialog()
+    for name, number, address, problem in (('', '', GOOD, 'a name'), ('TV', '', 'x/good.ts', 'whole address'),
+                                           ('TV', 'abc', GOOD, 'a number such as')):
+        for field, text in ((dialog.name_input, name), (dialog.number_input, number), (dialog.address_input, address)):
+            field.setText(text)
+        dialog.save_btn.click()
+        assert problem in dialog.status.text() and dialog.result() != dialog.DialogCode.Accepted
+    dialog.number_input.setText('012')
+    dialog.save_btn.click()
+    assert dialog.result() == dialog.DialogCode.Accepted and dialog.values() == ('TV', '12', GOOD)
 
 
 def test_only_channels_that_lost_their_stream_go_after_a_new_address(tvh):

@@ -6,7 +6,7 @@ import sys
 import time
 
 from PyQt6.QtCore import QRect, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPalette
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -37,6 +37,8 @@ try:
     )
     from .core.playlist import ChannelPlan
     from .core.playlist_sync import UPDATE_LABELS, PlaylistSource, account_state, find_source, same_source, server_key
+    from .core.channel_edit import check_number
+    from .core.source_streams import add_stream, make_channel, read_streams, remove_stream, save_stream
     from .core.tuner_setup import discover_satip, follow_new_channels, map_services, scan_regions
     from .core.tuner_sources import (
         KIND_OF_CLASS, SATELLITE, OtherSource, Prepared, ServerSources, TunerSource, change_source, copy_tuners, devices,
@@ -50,7 +52,7 @@ try:
         BUSY, CHECK_HINT, CheckResultsDialog, ChooseChannelsDialog, EditSourceDialog, PlaylistJob, ask_to_choose, channel_count, health_text,
         waits_for_server,
     )
-    from .two_line_list import STATUS_ROLE, smaller_font
+    from .two_line_list import STATUS_ROLE, TwoLineDelegate, smaller_font, status_dot
 except ImportError:
     from a11y import announce_label, buddy_label, describe, prefers_high_contrast, set_item_access
     from add_source import (
@@ -59,6 +61,8 @@ except ImportError:
     )
     from core.playlist import ChannelPlan
     from core.playlist_sync import UPDATE_LABELS, PlaylistSource, account_state, find_source, same_source, server_key
+    from core.channel_edit import check_number
+    from core.source_streams import add_stream, make_channel, read_streams, remove_stream, save_stream
     from core.tuner_setup import discover_satip, follow_new_channels, map_services, scan_regions
     from core.tuner_sources import (
         KIND_OF_CLASS, SATELLITE, OtherSource, Prepared, ServerSources, TunerSource, change_source, copy_tuners, devices,
@@ -72,7 +76,7 @@ except ImportError:
         BUSY, CHECK_HINT, CheckResultsDialog, ChooseChannelsDialog, EditSourceDialog, PlaylistJob, ask_to_choose, channel_count, health_text,
         waits_for_server,
     )
-    from two_line_list import STATUS_ROLE, smaller_font
+    from two_line_list import STATUS_ROLE, TwoLineDelegate, smaller_font, status_dot
 
 DOT_ROLE = STATUS_ROLE + 1
 KIND_ROLE = STATUS_ROLE + 2
@@ -256,7 +260,7 @@ class SourcesPanel(QWidget):
         self.details_btn = self._button('Detai&ls…', 'Show what was received on each frequency.', self._details)
         self.remove_btn = self._button('Re&move', 'Remove the source and its channels.', self._confirm_remove)
         self.streams_btn = self._button('Add C&hannels…', 'Choose streams of this source to make channels of.',
-                                        self._read_streams)
+                                        self._show_streams)
         self.web_btn = self._button('Open &Web Interface', 'Open the web interface of the server in the browser.',
                                     self.web_requested.emit)
         self._iptv_buttons = (self.refresh_btn, self.choose_btn, self.health_btn, self.edit_btn)
@@ -512,7 +516,14 @@ class SourcesPanel(QWidget):
                 button.setEnabled(not running and bool(source.tuners))
             return
         if other:
-            self.streams_btn.setEnabled(not running and source.streams > source.channels)
+            # The server keeps the streams of a playlist as the playlist has them; others are the user's own.
+            own = not source.address
+            self.streams_btn.setText('C&hannels…' if own else 'Add C&hannels…')
+            self.streams_btn.setMinimumWidth(self.streams_btn.sizeHint().width())
+            describe(self.streams_btn, 'Channels' if own else 'Add channels',
+                     'Change, add and remove the channels of this source.' if own
+                     else 'Choose streams of this source to make channels of.')
+            self.streams_btn.setEnabled(not running and (own or source.streams > source.channels))
             self.edit_btn.setEnabled(not running)
             return
         busy = self._host.is_playlist_busy(source)
@@ -748,8 +759,19 @@ class SourcesPanel(QWidget):
                               lambda: self._host.playlist_imported(server))
         dialog.deleteLater()
 
-    def _read_streams(self):
+    def _show_streams(self):
         source = self.selected()
+        if source.address:
+            self._read_streams(source)
+            return
+        dialog = StreamsDialog(self._server, source, self.window())
+        dialog.exec()
+        if dialog.changed:
+            self._host.playlist_imported(self._server)
+            self._changed()
+        dialog.deleteLater()
+
+    def _read_streams(self, source):
         self._say('Reading the streams…')
         self.streams_btn.setEnabled(False)
         self._calls.start(self._server, lambda admin: unused_streams(admin, source.uuid),
@@ -935,6 +957,208 @@ class EditOtherDialog(_SourceWindow):
             return
         self.save_btn.setEnabled(True)
         announce_label(self.status, f'Could not save: {error}')
+
+
+class StreamDialog(QDialog):
+    """The name, number and address of one stream."""
+
+    def __init__(self, stream=None, parent=None):
+        super().__init__(parent)
+        title = 'Edit Channel' if stream is not None else 'Add Channel'
+        self.setWindowTitle(title)
+        self.setAccessibleName(title)
+        self.setModal(True)
+        self.setMinimumWidth(480)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 16)
+        self.name_input = QLineEdit(stream.name if stream is not None else '')
+        self.number_input = QLineEdit(stream.number if stream is not None else '')
+        self.number_input.setPlaceholderText('Optional')
+        self.number_input.setMaximumWidth(140)
+        self.address_input = QLineEdit(stream.address if stream is not None else '')
+        self.address_input.setPlaceholderText('https://example.com/stream.m3u8')
+        self.address_input.setCursorPosition(0)
+        for text, field in (('&Name:', self.name_input), ('N&umber:', self.number_input),
+                            ('Stream &address:', self.address_input)):
+            label = buddy_label(text, field)
+            layout.addWidget(label)
+            layout.addWidget(field)
+            if field is self.number_input and stream is not None and not stream.channel:
+                # Only a channel has a number.
+                label.hide()
+                field.hide()
+        self.status = QLabel('')
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        layout.addStretch(1)
+        self.save_btn = QPushButton('&Save' if stream is not None else '&Add')
+        self.save_btn.clicked.connect(self._check)
+        layout.addLayout(_footer(self, primary=self.save_btn)[0])
+
+    def values(self):
+        return (' '.join(self.name_input.text().split()), self.number_input.text().strip(),
+                self.address_input.text().strip())
+
+    def _check(self):
+        name, number, address = self.values()
+        field = problem = None
+        if not name:
+            field, problem = self.name_input, 'Give this channel a name.'
+        elif '://' not in address:
+            field, problem = self.address_input, 'Enter the whole address, such as https://example.com/stream.m3u8.'
+        elif number:
+            try:
+                self.number_input.setText(check_number(number))
+            except ValueError as exc:
+                field, problem = self.number_input, f'{exc}.'
+        if field is not None:
+            announce_label(self.status, problem)
+            field.setFocus()
+            return
+        self.accept()
+
+
+class StreamsDialog(_SourceWindow):
+    """The channels of an IPTV source entered by hand on the server: change, add and remove them."""
+
+    def __init__(self, server, source, parent=None):
+        super().__init__(server, source, f'Channels of {source.name}', parent)
+        # Whether the server's channels are other ones now.
+        self.changed = False
+        self.streams = []
+        self._busy = False
+        self.list = QListWidget()
+        self.list.setItemDelegate(TwoLineDelegate(self.list))
+        self.list.setIconSize(QSize(10, 10))
+        describe(self.list, 'Channels', 'Press Enter to edit the selected channel.')
+        self.layout_.addWidget(self.list, 1)
+        self.status = QLabel('')
+        self.status.setWordWrap(True)
+        self.layout_.addWidget(self.status)
+        row = QHBoxLayout()
+        self.add_btn = QPushButton('&Add…')
+        self.edit_btn = QPushButton('&Edit…')
+        self.make_btn = QPushButton('&Make Channel')
+        self.remove_btn = QPushButton('&Remove')
+        describe(self.make_btn, 'Make channel', 'Make a channel of the selected stream.')
+        for button, slot in ((self.add_btn, self._add), (self.edit_btn, self._edit), (self.make_btn, self._make),
+                             (self.remove_btn, self._remove)):
+            button.setAutoDefault(False)
+            button.clicked.connect(lambda _checked, slot=slot: slot())
+            row.addWidget(button)
+        row.addStretch(1)
+        self.layout_.addLayout(row)
+        self.layout_.addLayout(_footer(self, close='Close')[0])
+        self.list.currentRowChanged.connect(lambda _row: self._sync())
+        self.list.itemActivated.connect(lambda _item: self._edit())
+        self._read()
+
+    def _selected(self):
+        row = self.list.currentRow()
+        return self.streams[row] if 0 <= row < len(self.streams) else None
+
+    def _sync(self):
+        stream = self._selected()
+        self.list.setEnabled(not self._busy)
+        self.add_btn.setEnabled(not self._busy)
+        self.edit_btn.setEnabled(not self._busy and stream is not None)
+        self.remove_btn.setEnabled(not self._busy and stream is not None)
+        self.make_btn.setVisible(stream is not None and not stream.channel)
+        self.make_btn.setEnabled(not self._busy and stream is not None and stream.works is not False)
+
+    @staticmethod
+    def _words(stream):
+        words = (f'Channel {stream.number}' if stream.number else 'Channel without a number') if stream.channel \
+            else 'Not a channel yet'
+        return f'{words}. Did not work when last tried' if stream.works is False else words
+
+    def _read(self, message=''):
+        uuid = self._source.uuid
+        self._start(message or 'Reading the channels…', lambda admin: read_streams(admin, uuid),
+                    lambda streams: self._show(streams, message))
+
+    def _show(self, streams, message):
+        chosen = self._selected()
+        self.streams = streams
+        self.list.clear()
+        for stream in streams:
+            color = '#da4453' if stream.works is False else OK_COLOR if stream.channel else IDLE_COLOR
+            item = QListWidgetItem(QIcon(status_dot(color)), stream.name)
+            item.setData(STATUS_ROLE, self._words(stream))
+            item.setToolTip(stream.address)
+            set_item_access(item, f'{stream.name}, {self._words(stream)}')
+            self.list.addItem(item)
+        rows = [stream.uuid for stream in streams]
+        if rows:
+            self.list.setCurrentRow(rows.index(chosen.uuid) if chosen is not None and chosen.uuid in rows else 0)
+        announce_label(self.status, message or ('' if streams else 'This source has no channels yet.'))
+
+    def _start(self, text, fn, then, failed=None):
+        """One thing at a time: ``fn(admin)`` off the UI thread, then ``then(result)``, or ``failed(words)``."""
+        self._busy = True
+        self._sync()
+        announce_label(self.status, text)
+
+        def done(result, error):
+            self._busy = False
+            words = f'That did not work: {error}' if error else ''
+            if not error:
+                then(result)
+            elif failed is not None:
+                failed(words)
+            else:
+                announce_label(self.status, words)
+            self._sync()
+
+        self.call(fn, done)
+
+    def _change(self, text, fn, message):
+        """A change on the server. ``message(result)`` says what came of it."""
+        self.changed = True
+        # Half of it may be done, so the list is read again after a failure too.
+        self._start(text, fn, lambda result: self._read(message(result)), self._read)
+
+    @staticmethod
+    def _played(name, done):
+        return lambda played: f'{done} {name}.' if played else (
+            f'{done} {name}, but the server is still trying the address.' if played is None
+            else f'{done} {name}, but the server could not play that address. Check it with Edit.')
+
+    def _add(self):
+        dialog = StreamDialog(parent=self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            uuid, (name, number, address) = self._source.uuid, dialog.values()
+            self._change('Adding the channel, and trying whether it plays…',
+                         lambda admin: add_stream(admin, uuid, name, number, address), self._played(name, 'Added'))
+        dialog.deleteLater()
+
+    def _edit(self):
+        stream = self._selected()
+        if stream is None or self._busy:
+            return
+        dialog = StreamDialog(stream, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            uuid, values = self._source.uuid, dialog.values()
+            if values != (stream.name, stream.number, stream.address):
+                self._change('Saving…' if values[2] == stream.address else 'Saving, and trying whether it plays…',
+                             lambda admin: save_stream(admin, uuid, stream, *values), self._played(values[0], 'Saved'))
+        dialog.deleteLater()
+
+    def _make(self):
+        stream, uuid = self._selected(), self._source.uuid
+        self._change('Making the channel…', lambda admin: make_channel(admin, uuid, stream),
+                     lambda made: f'{stream.name} is a channel now.' if made
+                     else f'The server could not make a channel of {stream.name}.')
+
+    def _remove(self):
+        stream = self._selected()
+        if self._ask(f'Remove {stream.name} from the server?'):
+            self._change('Removing…', lambda admin: remove_stream(admin, stream), lambda _result: f'Removed {stream.name}.')
+
+    def _ask(self, text):
+        return QMessageBox.question(
+            self, 'Remove Channel', text, QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
 
 
 class TunersDialog(_SourceWindow):
