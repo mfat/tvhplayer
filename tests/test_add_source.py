@@ -747,6 +747,13 @@ def test_choosing_the_tuners_of_a_source(tvh):
     _until(lambda: dialog.rows)
     assert [(row.device.name, row.check.isChecked(), row.detail.text()) for row in dialog.rows] == [
         ('usb', True, '1 tuner'), ('usb 2', False, 'New. 1 tuner')]
+    assert dialog.leave_out.text() == 'Leave out a tuner that has no aerial plugged in.' and not dialog.leave_out.isHidden()
+    # With none chosen, it says what that means.
+    assert dialog.none_label.isHidden()
+    dialog.rows[0].check.setChecked(False)
+    assert not dialog.none_label.isHidden()
+    dialog.rows[0].check.setChecked(True)
+    assert dialog.none_label.isHidden()
     dialog.rows[1].check.setChecked(True)
     dialog.save_btn.click()
     _until(lambda: dialog.result() == dialog.DialogCode.Accepted)
