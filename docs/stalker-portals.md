@@ -26,7 +26,9 @@ account into the built-in server on Linux.
   `portal:<state_id>`. The helper turns it into XMLTV; channels join it by the
   portal's `xmltv_id`, or by an ID made from the channel's number. It asks for
   72 hours, then 24, then 6, since a portal with many channels may run out of
-  memory over a long guide.
+  memory over a long guide. Only channels with programmes are written, so the
+  others can take another guide. One real portal had programmes for 1,066 of
+  its 11,741 channels.
 
 Not supported: other servers (channels would stop when the app is closed), the
 Windows container, films, series, and HLS streams that need the login.

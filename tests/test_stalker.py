@@ -467,7 +467,7 @@ def test_the_portals_guide_joins_its_channels(fake, helper, cache):
     summary = cache.refresh(playlist.guide_url)
     assert summary.programmes == 3 and summary.no_zone == 0
     ids = [entry.attrs['tvg-id'] for entry in playlist.entries]
-    assert len(set(ids)) == 3 and set(ids) == set(summary.channels)
+    assert len(set(ids)) == 3 and set(summary.channels) == {ids[0], ids[2]}
     first = summary.channels[ids[0]]
     assert first == {'names': ['Channel 1'], 'programmes': 2, 'last': NOW + 2 * 3600}
     assert '<desc>A &amp; B</desc>' in open(cache.file(playlist.guide_url), encoding='utf-8').read()
@@ -484,7 +484,7 @@ def test_a_shorter_guide_when_the_portal_cannot_send_a_long_one(fake, helper, ca
     portal = fake(guide={'1': programmes()}, guide_limit=24)
     serve(helper, portal)
     assert cache.refresh(f'portal:{STATE}').programmes == 2
-    assert portal.count('get_epg_info') == 2
+    assert portal.count('get_epg_info') == 3
 
 
 @pytest.mark.parametrize('change', [
@@ -509,13 +509,42 @@ def test_a_guide_can_be_stopped_and_needs_its_playlist(fake, helper, cache):
         cache.refresh(f"portal:{'b' * 32}")
 
 
+def test_a_guide_cut_short_is_asked_for_again(fake, helper, cache):
+    portal = fake(guide={'1': programmes()}, guide_cut=1)
+    serve(helper, portal)
+    assert cache.refresh(f'portal:{STATE}').programmes == 2
+    portal.options['guide_cut'] = 9
+    with pytest.raises(GuideError) as error:
+        cache.refresh(f'portal:{STATE}')
+    assert str(error.value) == stalker.GUIDE_CUT_SHORT
+
+
+def test_another_guide_serves_channels_the_portal_has_no_programmes_for(fake, helper, cache, tmp_path):
+    from tvhplayer.core.guide_feeds import build_index
+    from tvhplayer.core.guide_match import ServerChannel, assign
+
+    portal = fake(guide={'1': programmes()})
+    serve(helper, portal)
+    other = tmp_path / 'other.xml'
+    other.write_text('<tv><channel id="ch2.nl"><display-name>Two</display-name></channel>'
+                     '<programme start="20270101000000 +0000" stop="20270101010000 +0000" channel="ch2.nl">'
+                     '<title>x</title></programme></tv>')
+    sources = [GuideSource(f'portal:{STATE}', 'builtin'), GuideSource(str(other), 'builtin')]
+    for source in sources:
+        cache.refresh(source.location)
+    channels = [ServerChannel(uuid=str(at), name='', epg_ids=(f'ch{at}.nl',)) for at in (1, 2, 3)]
+    found = assign(channels, build_index(cache, sources), {})
+    assert {uuid: made.channel.source for uuid, made in found.items()} == {
+        '1': f'portal:{STATE}', '2': str(other)}
+
+
 def test_a_guide_that_is_too_large_is_asked_for_shorter(fake, helper, cache, monkeypatch):
     portal = fake(guide={'1': programmes(300)})
     serve(helper, portal)
     monkeypatch.setattr(stalker, 'MAX_REPLY_BYTES', 20_000)
     with pytest.raises(GuideError):
         cache.refresh(f'portal:{STATE}')
-    assert portal.count('get_epg_info') == len(stalker.GUIDE_HOURS)
+    assert portal.count('get_epg_info') == len(stalker.GUIDE_HOURS) + 1
 
 
 def test_characters_xml_cannot_hold_are_left_out(fake, helper, cache):

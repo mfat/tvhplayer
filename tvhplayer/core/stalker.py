@@ -30,6 +30,7 @@ PORTAL_FAILED = 'Could not reach the portal. Check the address and your internet
 PORTAL_REFUSED = 'The portal did not accept this MAC address.'
 LOGIN_NEEDED = 'This portal needs a user name and password.'
 LOGIN_REFUSED = 'The portal did not accept the user name or password.'
+GUIDE_CUT_SHORT = 'The portal sent only part of its guide. TVHplayer will try again later.'
 NO_LIST = 'The portal sent no channels. Try again in a few minutes.'
 
 TIMEOUT = 20
@@ -542,12 +543,19 @@ class Portal:
 
     def guide(self, cancelled: Callable[[], bool] = lambda: False) -> Iterator[Tuple[str, List[dict]]]:
         """``(channel's number, programmes)``, for as many hours as the portal manages."""
+        def decode(text):
+            # Checked now: once programmes are written it is too late to ask again.
+            if not text.rstrip().endswith('}'):
+                raise PortalError(GUIDE_CUT_SHORT)
+            return guide_rows(text)
+
         problem = None
-        for hours in GUIDE_HOURS:
+        # The longest twice, since a failure may be the portal's bad moment.
+        for hours in (GUIDE_HOURS[0], *GUIDE_HOURS):
             if cancelled():
                 raise PlaylistError(STOPPED)
             try:
-                return self.ask('itv', 'get_epg_info', cancelled, GUIDE_TIMEOUT, decode=guide_rows, period=hours)
+                return self.ask('itv', 'get_epg_info', cancelled, GUIDE_TIMEOUT, decode=decode, period=hours)
             except (PortalRefused, SessionEnded):
                 raise
             except PortalError as exc:
@@ -570,15 +578,18 @@ def guide_id(state_id: str, channel_id: str, xmltv_id='') -> str:
 
 
 def write_guide(portal: Portal, state_id: str, out, cancelled: Callable[[], bool] = lambda: False) -> None:
-    """Write the portal's guide to the binary file ``out`` as XMLTV."""
-    ids = {}
+    """Write the portal's guide to the binary file ``out`` as XMLTV.
+
+    Only channels with programmes are written: one without would take the
+    place of another guide that has them.
+    """
+    ids, names = {}, {}
     out.write(b'<?xml version="1.0" encoding="UTF-8"?>\n<tv generator-info-name="TVHplayer">\n')
     for row in portal.channels(cancelled):
         number = str(row.get('id') or '').strip()
         if number:
             ids[number] = guide_id(state_id, number, row.get('xmltv_id'))
-            out.write((f'<channel id={_attribute(ids[number])}><display-name>{_text(row.get("name"))}'
-                       '</display-name></channel>\n').encode('utf-8'))
+            names[number] = _text(row.get('name'))
     # Channels in two qualities often share an ID; one guide does for both.
     written = set()
     for number, programmes in portal.guide(cancelled):
@@ -603,6 +614,7 @@ def write_guide(portal: Portal, state_id: str, out, cancelled: Callable[[], bool
             )
         if lines:
             written.add(ident)
+            lines.insert(0, f'<channel id={_attribute(ident)}><display-name>{names[number]}</display-name></channel>\n')
             out.write(''.join(lines).encode('utf-8'))
     out.write(b'</tv>\n')
 

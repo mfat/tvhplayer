@@ -12,7 +12,7 @@ VIDEO = b'G' * 400_000
 class FakePortal:
     def __init__(self, **options):
         self.options = dict(login='', reject=False, simple=False, signed=False, relative=False, hls=False,
-                            count=3, empty_lists=0, paged=False, short=0, garbage=False, adult=0, guide=None, guide_limit=999, xmltv=True, adult_fails=False, cmd="", reply=None, endless=False, video=VIDEO)
+                            count=3, empty_lists=0, paged=False, short=0, garbage=False, adult=0, guide=None, guide_limit=999, guide_cut=0, xmltv=True, adult_fails=False, cmd="", reply=None, endless=False, video=VIDEO)
         self.options.update(options)
         self.token = 0
         self.authed = False
@@ -144,6 +144,9 @@ class FakePortal:
         if action == 'get_epg_info':
             if int(query['period']) > opt['guide_limit']:
                 return send(b'Fatal error: Allowed memory size exhausted', code=500)
+            if opt['guide_cut']:
+                opt['guide_cut'] -= 1
+                return send(json.dumps({'js': {'data': opt['guide']}}).encode()[:-30])
             return js({'data': opt['guide'] or []})
         if action == 'create_link':
             if opt['reply'] is not None:

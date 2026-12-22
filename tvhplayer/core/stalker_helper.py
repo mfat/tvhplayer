@@ -36,7 +36,7 @@ from .guide_feeds import DOWNLOAD_FAILED, GuideError
 from .playlist import _quote, ffmpeg_input, tvh_split
 from .playlist_sync import valid_state_id
 from .proxy import configure_session
-from .stalker import Portal, PortalError, SessionEnded, write_guide
+from .stalker import GUIDE_CUT_SHORT, Portal, PortalError, SessionEnded, write_guide
 
 log = logging.getLogger('tvhplayer.portal')
 
@@ -137,12 +137,18 @@ class PortalHelper:
         with self._lock:
             location = self._locations.get(state_id)
         if location is None:
+            log.warning('The guide of a portal playlist that is not saved was asked for')
             raise GuideError(DOWNLOAD_FAILED)
         try:
             write_guide(self.portal(location), state_id, out, cancelled)
-        except (PlaylistError, ValueError) as exc:
-            raise GuideError(str(exc) if isinstance(exc, PlaylistError) else DOWNLOAD_FAILED) from exc
+        except PlaylistError as exc:
+            log.warning('The guide of a portal could not be read: %s, %s', exc, type(exc.__cause__).__name__)
+            raise GuideError(str(exc)) from exc
+        except ValueError as exc:
+            log.warning('The guide of a portal is not complete: %s', exc)
+            raise GuideError(GUIDE_CUT_SHORT) from exc
         except OSError as exc:
+            log.warning('The guide of a portal could not be saved: %s', type(exc).__name__)
             raise GuideError(DOWNLOAD_FAILED) from exc
 
     def address(self, state_id: str, cmd: str) -> str:
