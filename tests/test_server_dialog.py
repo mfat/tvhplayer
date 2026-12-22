@@ -325,7 +325,7 @@ def test_a_server_that_cannot_be_reached_opens_for_editing(ui, monkeypatch):
     dialog.load_servers([_remote(), _remote('Cabin', 'http://bad.local:9981')])
     assert dialog.status_label.text() == "Not checked"
     dialog.quick_test_btn.click()
-    assert _wait(lambda: dialog.status_label.text() == "Connected")
+    assert _wait(lambda: dialog.status_label.text().startswith("Connected in "))
     assert dialog.editor.isHidden()
     dialog.edit_server()
     assert dialog.test_label.text().startswith("Connected in ")
@@ -350,6 +350,26 @@ def test_a_server_that_cannot_be_reached_opens_for_editing(ui, monkeypatch):
     assert _wait(lambda: dialog.status_label.text() == "Connected")
     assert dialog.editor.isHidden()
     dialog.reject()
+
+
+def test_a_test_the_user_asks_for_shows_that_it_ran(ui, monkeypatch):
+    # A near server answered so fast that the button seemed to do nothing.
+    dialog = ui.ServerDialog()
+    dialog.load_servers([_remote()])
+    dialog.show()
+    assert _wait(lambda: dialog.status_label.text() == 'Connected')
+    dialog.quick_test_btn.click()
+    started = time.monotonic()
+    assert dialog.status_label.text() == 'Connecting…' and not dialog.quick_test_btn.isEnabled()
+    assert _wait(lambda: dialog.status_label.text().startswith('Connected in '))
+    assert time.monotonic() - started >= ui.SHOW_TEST_MS / 1000 - 0.05
+    assert dialog.quick_test_btn.isEnabled()
+    assert dialog.server_list.item(0).data(ui.SERVER_STATUS_ROLE) == 'Connected'
+    # Closed before the answer is shown, it is dropped.
+    dialog.quick_test_btn.click()
+    dialog.reject()
+    _wait(lambda: False, timeout=ui.SHOW_TEST_MS / 1000 + 0.2)
+    assert dialog.status_label.text() == 'Connecting…'
 
 
 def test_connection_problems_in_plain_words(ui):

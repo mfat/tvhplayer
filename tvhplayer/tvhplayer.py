@@ -2293,6 +2293,9 @@ def local_recording_name(channel_name, when, extension=DEFAULT_FORMAT):
 
 URL_HINT = "Defaults to http:// and port 9981. For HTTPS, include https://; for a reverse proxy, enter its port explicitly."
 UNTITLED_SERVER = "Untitled server"
+# A test the user asked for shows that it runs for at least this long: a near
+# server answers within milliseconds, and the button seemed to do nothing.
+SHOW_TEST_MS = 600
 # Status dot colours. The status is always spelled out too.
 STATUS_CONNECTED = '#27ae60'
 STATUS_UNREACHABLE = '#da4453'
@@ -2830,7 +2833,11 @@ class ServerDialog(QDialog):
         color, text = self._status(shown if editing and not builtin else server)
         self.title_label.setText(shown.get('name') or UNTITLED_SERVER)
         self.status_dot.setPixmap(status_dot(color))
-        self.status_label.setText(text)
+        result = self.test_results.get(id(server))
+        if not editing and not builtin and text == 'Connected' and result.get('asked'):
+            text = f"Connected in {result['ms']} ms"
+        if self.status_label.text() != text:
+            announce_label(self.status_label, text)
         self.address_label.setText(self._address_words(server))
         self.address_label.setVisible(not editing and not builtin)
         self.run_btn.setVisible(builtin)
@@ -3177,16 +3184,17 @@ class ServerDialog(QDialog):
                 self._test_server(server)
 
     def test_connection(self):
-        self._test_server(self._shown_server())
+        self._test_server(self._shown_server(), asked=True)
 
-    def _test_server(self, server):
+    def _test_server(self, server, asked=False):
         if server is None or server.get('builtin') or validate_server_url(server.get('url') or ''):
             return
         if self.test_results.get(id(server), {}).get('phase') == 'testing':
             return
         self._test_token += 1
         token = self._test_token
-        self.test_results[id(server)] = {'phase': 'testing', 'token': token}
+        self.test_results[id(server)] = {
+            'phase': 'testing', 'token': token, 'asked': asked, 'since': time.monotonic()}
         test = ConnectionTest(server, token)
         test.done.connect(
             lambda done_token, ok, ms, error, test=test, server=server:
@@ -3202,9 +3210,15 @@ class ServerDialog(QDialog):
         current = self.test_results.get(id(server))
         known = server is self.draft or any(entry is server for entry in self.servers)
         # Ignore a result for a server that was edited or removed meanwhile.
-        if not known or not current or current.get('token') != token:
+        if self._closed or not known or not current or current.get('token') != token:
             return
-        self.test_results[id(server)] = {'phase': 'done', 'ok': ok, 'ms': ms, 'error': error}
+        if current['asked']:
+            left = SHOW_TEST_MS - int((time.monotonic() - current['since']) * 1000)
+            if left > 0:
+                QTimer.singleShot(left, lambda: self._tested(test, server, token, ok, ms, error))
+                return
+        self.test_results[id(server)] = {
+            'phase': 'done', 'ok': ok, 'ms': ms, 'error': error, 'asked': current['asked']}
         self._sync_server(server)
         if server is self.draft:
             self._refresh_selected()
