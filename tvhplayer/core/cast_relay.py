@@ -5,6 +5,7 @@ import re
 import secrets
 import socket
 import socketserver
+import sys
 import threading
 from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
@@ -87,6 +88,8 @@ class CastRelay:
 
         class Server(ThreadingHTTPServer):
             daemon_threads = True
+            # On Windows this lets two servers listen on one port, and the TV reach the wrong one.
+            allow_reuse_address = sys.platform != 'win32'
             address_family = socket.AF_INET6 if ':' in relay.address else socket.AF_INET
 
             def server_bind(self):

@@ -159,3 +159,15 @@ def test_the_relay_starts_without_looking_up_the_computers_name(monkeypatch):
 
     monkeypatch.setattr(socket, 'getfqdn', lambda *_args: pytest.fail('looked up the name'))
     CastRelay('http://127.0.0.1:1/a.ts', '127.0.0.1', bind_address='127.0.0.1').close()
+
+
+def test_two_streams_never_share_a_port_on_windows(monkeypatch):
+    # Windows takes the reuse of an address to mean that two may listen on it.
+    from tvhplayer.core import cast_relay
+
+    monkeypatch.setattr(cast_relay.sys, 'platform', 'win32')
+    relay = CastRelay('http://127.0.0.1:1/a.ts', '127.0.0.1', bind_address='127.0.0.1')
+    try:
+        assert relay._server.allow_reuse_address is False
+    finally:
+        relay.close()
