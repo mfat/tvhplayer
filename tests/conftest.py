@@ -1,4 +1,6 @@
 import os
+import sys
+import traceback
 
 import pytest
 
@@ -19,6 +21,22 @@ def qapp():
 
     app = QApplication.instance() or QApplication([])
     yield app
+
+
+@pytest.fixture(autouse=True)
+def no_hidden_errors():
+    """Fail a test when Qt called code of ours that raised.
+
+    PyQt aborts the process on such an error, or only prints it where a
+    debugger or crash reporter has replaced ``sys.excepthook``, as Ubuntu does.
+    The tests then passed on one computer and ended the whole run on another.
+    """
+    errors = []
+    previous = sys.excepthook
+    sys.excepthook = lambda *error: errors.append(''.join(traceback.format_exception(*error)))
+    yield
+    sys.excepthook = previous
+    assert not errors, errors[0]
 
 
 def pytest_addoption(parser):

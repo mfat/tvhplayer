@@ -10,10 +10,9 @@ from __future__ import annotations
 import ctypes
 
 from PyQt6.QtCore import QT_VERSION_STR, Qt, pyqtSignal
-from PyQt6.QtGui import QGuiApplication, QOpenGLContext
+from PyQt6.QtGui import QGuiApplication, QOpenGLContext, QPainter
 from PyQt6.QtOpenGLWidgets import QOpenGLWidget
 
-GL_COLOR_BUFFER_BIT = 0x4000
 # Opaque splitter resize of this widget stays with the pointer from Qt 6.11
 # (AppImage, Flatpak, PyPI wheels). Qt 6.10 on the host falls behind while mpv paints.
 _LIVE_SPLITTER_QT = (6, 11, 0)
@@ -91,9 +90,10 @@ class MpvVideoWidget(QOpenGLWidget):
         if self._render_context is None:
             self._create_render_context()
         if self._render_context is None:
-            gl = self.context().functions()
-            gl.glClearColor(0.0, 0.0, 0.0, 1.0)
-            gl.glClear(GL_COLOR_BUFFER_BIT)
+            # PyQt6 gives no access to the context's OpenGL functions.
+            painter = QPainter(self)
+            painter.fillRect(self.rect(), Qt.GlobalColor.black)
+            painter.end()
             return
         ratio = self.devicePixelRatioF()
         self._render_context.render(

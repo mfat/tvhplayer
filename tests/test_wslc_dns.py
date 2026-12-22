@@ -230,6 +230,8 @@ def test_saving_the_setting_does_not_discover_dns_on_the_ui_thread(monkeypatch, 
         window._confirm_quit = lambda: True
         if dialog is not None:
             dialog.close()
+        # The stand-in cannot be shut down like the real one.
+        window.builtin = None
         window.close()
         app.processEvents()
 
