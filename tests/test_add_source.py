@@ -197,7 +197,7 @@ def test_places_have_readable_names():
     found = places('DVB-T', TABLES['dvbt'])
     assert [(place.country, place.label) for place in found] == [
         ('United Kingdom', 'Crystal Palace'), ('United Kingdom', 'Winter Hill'), ('Germany', 'Whole country'),
-        ('ke', 'Nairobi'), ('', 'Default')]
+        ('ke', 'Nairobi'), ('', 'All frequencies')]
     assert found[0].network == 'DVB-T uk-CrystalPalace'
     dishes = places('DVB-S', TABLES['dvbs'])
     assert [place.label for place in dishes] == ['Astra 28.2°E', 'Eutelsat 5°W', 'Hotbird 13°E']
@@ -209,6 +209,8 @@ def test_source_names():
     assert source_name('DVB-T uk-CrystalPalace', 'DVB-T') == 'Aerial, Crystal Palace'
     assert source_name('DVB-S Astra 28.2°E', 'DVB-S') == 'Satellite, Astra 28.2°E'
     assert source_name('DVB-C de-Berlin', 'DVB-C') == 'Cable, Berlin'
+    assert source_name('DVB-T auto-Default', 'DVB-T') == 'Aerial, all frequencies'
+    assert source_name('DVB-T de-All', 'DVB-T') == 'Aerial, whole country'
     assert source_name('My roof', 'DVB-T') == 'My roof'
     assert source_name('', 'DVB-T') == 'Aerial'
 

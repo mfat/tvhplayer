@@ -68,8 +68,17 @@ def _words(name: str) -> str:
     return ' '.join(name.replace('_', ' ').replace('-', ' ').split())
 
 
+# Scan tables that are not a place, whose names on the server say nothing to the user.
+TABLE_WORDS = {
+    'auto-Default': 'All frequencies',
+    'auto-With167kHzOffsets': 'All frequencies (slower, finds more)',
+}
+
+
 def region_words(name: str) -> str:
     """A scan table's name in words: ``uk-CrystalPalace`` as ``Crystal Palace``."""
+    if name in TABLE_WORDS:
+        return TABLE_WORDS[name]
     _code, dash, rest = name.partition('-')
     if not dash or len(_code) > 4:
         rest = name
@@ -438,7 +447,11 @@ def source_name(network: str, kind: str) -> str:
     if kind == 'DVB-S':
         return f'{signal}, {rest}'
     if re.match(r'^[a-z]{2,4}-', rest):
-        return f'{signal}, {region_words(rest)}'
+        words = region_words(rest)
+        if rest in TABLE_WORDS or rest.endswith('-All'):
+            # Not the name of a place.
+            words = words[:1].lower() + words[1:]
+        return f'{signal}, {words}'
     return network
 
 
