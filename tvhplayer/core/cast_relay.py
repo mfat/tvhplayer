@@ -4,11 +4,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import re
 import secrets
 import socket
+import socketserver
 import threading
 from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
 import requests
 
+from .cast_convert import CONVERTED_TYPE, convert
 from .proxy import configure_session
 from .urls import TvhHttpAuth
 
@@ -87,8 +89,17 @@ class CastRelay:
             daemon_threads = True
             address_family = socket.AF_INET6 if ':' in relay.address else socket.AF_INET
 
+            def server_bind(self):
+                # HTTPServer also looks up the computer's name, which nothing here
+                # uses: 10 seconds on a network whose router does not answer.
+                socketserver.TCPServer.server_bind(self)
+                self.server_name, self.server_port = self.server_address[:2]
+
         # Whether the receiver has asked for anything: if not, it cannot reach this computer.
         self.requested = False
+        # Convert the stream on the way; see cast_convert.
+        self.convert = False
+        self._processes = set()
         self._server = None
         for port in (*RELAY_PORTS, 0):
             try:
@@ -172,6 +183,9 @@ class CastRelay:
         if source is None or self._closed.is_set():
             handler.send_error(404)
             return
+        if self.convert and source == self.source:
+            self._serve_converted(handler, head)
+            return
         session, url = self._session(source)
         response = None
         sent = False
@@ -233,10 +247,61 @@ class CastRelay:
                 response.close()
             session.close()
 
+    def _serve_converted(self, handler, head):
+        session, url = self._session(self.source)
+        response = None
+        sent = [False]
+
+        def write(data):
+            if not sent[0]:
+                sent[0] = True
+                self._send_converted_headers(handler)
+            handler.wfile.write(data)
+
+        def started(process):
+            with self._lock:
+                self._processes.add(process)
+
+        try:
+            if head:
+                self._send_converted_headers(handler)
+                return
+            response = session.get(url, headers={'Accept-Encoding': 'identity'}, stream=True, timeout=(5, 10))
+            response.raise_for_status()
+            with self._lock:
+                self._responses.add(response)
+            convert(response.iter_content(8192), write, self._closed.is_set, started)
+            if not sent[0]:
+                raise ValueError('Nothing was converted')
+        except (requests.RequestException, OSError, ValueError):
+            if not sent[0]:
+                try:
+                    handler.send_error(502, 'Could not convert the TV stream')
+                except OSError:
+                    pass
+        finally:
+            with self._lock:
+                self._responses.discard(response)
+                self._processes = {process for process in self._processes if process.poll() is None}
+            if response is not None:
+                response.close()
+            session.close()
+
+    @staticmethod
+    def _send_converted_headers(handler):
+        handler.send_response(200)
+        handler.send_header('Content-Type', CONVERTED_TYPE)
+        handler.send_header('Access-Control-Allow-Origin', '*')
+        handler.end_headers()
+
     def close(self):
         if self._closed.is_set():
             return
         self._closed.set()
+        with self._lock:
+            processes = list(self._processes)
+        for process in processes:
+            process.kill()
         self._server.shutdown()
         self._server.server_close()
         # Wake blocked reads without waiting for their HTTP read timeout.

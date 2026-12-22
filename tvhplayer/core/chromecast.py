@@ -12,7 +12,8 @@ from urllib.parse import urlsplit
 from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal
 
 from .cast_relay import CastRelay, media_type
-from .cast_profiles import AUTO_PROFILE, profile_media_type, ranked_cast_profiles
+from .cast_convert import CONVERTED_TYPE, can_convert
+from .cast_profiles import AUTO_PROFILE, original_profile, profile_media_type, ranked_cast_profiles
 
 try:
     import pychromecast as _pychromecast
@@ -440,10 +441,16 @@ class CastManager(QObject):
             context = None
             hint = None
             if profile == AUTO_PROFILE:
-                key = f'{device.uuid}|{server_key(server)}'
+                # The 2: what worked before streams were converted here was a poorer choice.
+                key = f'2|{device.uuid}|{server_key(server)}'
                 if candidates is None:
                     try:
-                        ranked = ranked_cast_profiles(backend.list_profiles())
+                        profiles = backend.list_profiles()
+                        ranked = ranked_cast_profiles(profiles)
+                        original = original_profile(profiles) if can_convert() else None
+                        if original is not None:
+                            # The broadcast itself, converted here: the server's profiles shrink the picture.
+                            ranked = [original] + [item for item in ranked if item is not original]
                         candidates = [(item.uuid or item.name, item.name, profile_media_type(item)) for item in ranked]
                     except Exception:
                         candidates = []
@@ -492,6 +499,8 @@ class CastManager(QObject):
                 self._pending_resources.add(('relay', relay))
             kind = relay.inspect()
             kind = getattr(relay, 'detected_content_type', '') or content_hint or kind
+            if kind == 'video/mp2t' and can_convert():
+                relay.convert, kind = True, CONVERTED_TYPE
             if not self._current(connection, request):
                 relay.close()
                 with self._resource_lock:

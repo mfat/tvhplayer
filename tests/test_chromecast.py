@@ -6,6 +6,12 @@ import pytest
 from tvhplayer.core.chromecast import CastManager, cast_media_type, cast_url_error
 
 
+@pytest.fixture(autouse=True)
+def without_ffmpeg(monkeypatch):
+    """Streams go to the receiver as the server sends them; the tests of converting say otherwise."""
+    monkeypatch.setattr('tvhplayer.core.chromecast.can_convert', lambda: False)
+
+
 class ImmediateExecutor:
     def submit(self, function, *args):
         function(*args)
@@ -359,7 +365,7 @@ def test_automatic_profile_falls_back_and_remembers_working_receiver_choice(cast
 
     manager, clients = casting
     requested = []
-    profiles = [StreamProfile('ts', 'webtv-h264-aac-mpegts'),
+    profiles = [StreamProfile('mp4', 'webtv-h264-aac-mp4'), StreamProfile('ts', 'webtv-h264-aac-mpegts'),
                 StreamProfile('webm', 'webtv-vp8-vorbis-webm'),
                 StreamProfile('silent', 'webtv-h264-vorbis-mp4')]
     source = SimpleNamespace(
@@ -371,7 +377,7 @@ def test_automatic_profile_falls_back_and_remembers_working_receiver_choice(cast
     original_play = clients[-1].media_controller.play_media
 
     def receiver_play(url, kind, **options):
-        if kind == 'video/mp2t':
+        if kind == 'video/mp4':
             options['callback_function'](True, {'type': 'LOAD_FAILED'})
         else:
             original_play(url, kind, **options)
@@ -381,7 +387,7 @@ def test_automatic_profile_falls_back_and_remembers_working_receiver_choice(cast
     manager.automatic_profile_worked.connect(lambda key, profile: learned.append((key, profile)))
     channel = Channel(uuid='channel', name='TV')
     manager.play_channel({'url': 'http://localhost:9981'}, channel)
-    assert requested == ['ts', 'webm']
+    assert requested == ['mp4', 'webm']
     assert manager.is_playing
     assert learned[-1][1] == 'webm'
     assert clients[-1].media_controller.played[-1][1] == 'video/webm'
@@ -394,7 +400,7 @@ def test_automatic_profile_falls_back_and_remembers_working_receiver_choice(cast
     # A choice learned on one server does not reorder another server's profiles.
     requested.clear()
     manager.play_channel({'url': 'http://other:9981'}, channel)
-    assert requested == ['ts', 'webm']
+    assert requested == ['mp4', 'webm']
 
 
 def test_manual_cast_profile_is_respected_without_automatic_fallback(casting, monkeypatch):
@@ -721,3 +727,26 @@ def test_only_our_own_player_is_closed_on_the_tv():
     CastManager._stop_ours(cast('CC1AD845', 'someone else'), {'ours'})
     CastManager._stop_ours(cast('CC1AD845', 'ours'), set())
     assert calls == ['quit', 'stop', 'stop']
+
+
+def test_a_broadcast_is_converted_here_before_the_servers_profiles(casting, monkeypatch):
+    # A TV refused every transport stream, and the server's profiles shrink the picture.
+    from tvhplayer.core import backend
+    from tvhplayer.core.models import Channel, StreamProfile
+
+    monkeypatch.setattr('tvhplayer.core.chromecast.can_convert', lambda: True)
+    manager, clients = casting
+    requested = []
+    profiles = [StreamProfile('webm', 'webtv-vp8-vorbis-webm'), StreamProfile('ts', 'webtv-h264-aac-mpegts'),
+                StreamProfile('pass', 'pass')]
+    monkeypatch.setattr(backend, 'create_backend', lambda _server: SimpleNamespace(
+        list_profiles=lambda: profiles, close=lambda: None,
+        stream_url=lambda _channel, profile=None: requested.append(profile) or f'http://localhost/{profile}'))
+    manager._working_profiles = {f'{manager.connected_uuid}|http://localhost:9981': 'webm'}
+    manager.play_channel({'url': 'http://localhost:9981'}, Channel(uuid='c', name='TV'))
+    # What worked before converting was possible does not come first any more.
+    assert requested == ['pass'] and manager._relay.convert
+    assert clients[-1].media_controller.played[-1][1] == 'video/mp4'
+    manager.play_channel({'url': 'http://localhost:9981'}, Channel(uuid='c', name='TV'), 'webm')
+    assert not getattr(manager._relay, 'convert', False)
+    assert clients[-1].media_controller.played[-1][1] == 'video/webm'

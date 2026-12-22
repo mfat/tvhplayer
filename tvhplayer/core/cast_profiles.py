@@ -54,7 +54,8 @@ def profile_score(profile):
         return -1
     if h264 and aac:
         if mpegts:
-            return 100
+            # Receivers refuse a transport stream; it plays only when converted here.
+            return 5
         if mp4:
             return 90
         if matroska:
@@ -72,6 +73,12 @@ def profile_score(profile):
 def choose_cast_profile(profiles):
     """Return the best described compatible profile, or the server default."""
     return next(iter(ranked_cast_profiles(profiles)), None)
+
+
+def original_profile(profiles):
+    """The profile that sends channels as broadcast, to convert on this computer, or None."""
+    return next((item for item in profiles
+                 if item.name.lower() == 'pass' and (item.raw or {}).get('enabled') is not False), None)
 
 
 def ranked_cast_profiles(profiles):

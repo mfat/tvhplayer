@@ -151,3 +151,11 @@ def test_the_relay_uses_ports_a_firewall_can_allow_and_notes_requests():
     finally:
         for relay in relays:
             relay.close()
+
+
+def test_the_relay_starts_without_looking_up_the_computers_name(monkeypatch):
+    # Python's HTTP server asks the network for it, 10 seconds where no one answers.
+    import socket
+
+    monkeypatch.setattr(socket, 'getfqdn', lambda *_args: pytest.fail('looked up the name'))
+    CastRelay('http://127.0.0.1:1/a.ts', '127.0.0.1', bind_address='127.0.0.1').close()

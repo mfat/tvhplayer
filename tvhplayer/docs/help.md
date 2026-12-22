@@ -70,7 +70,7 @@ The cast button in the player bar plays channels on a Chromecast or a TV with Go
 2. Choose one. The channel you are watching moves there, and channels you choose next play there too. The volume and mute controls then work the TV.
 3. Choose **This computer** to bring the channel back, or **Stop Casting** to end it.
 
-If your TV is not listed, choose **Search Again**, or **More Options → Connect by IP Address…**. If a channel does not play on the TV, try another **Stream Profile** there; **Automatic** tries them in turn and remembers which one worked. TVHplayer has to stay open while you cast: the channel reaches the TV through it.
+If your TV is not listed, choose **Search Again**, or **More Options → Connect by IP Address…**. If a channel does not play on the TV, try another **Stream Profile** there; **Automatic** has this computer prepare the channel for the TV, in its original size, then tries the server's profiles and remembers which one worked. TVHplayer has to stay open while you cast: the channel reaches the TV through it.
 
 If the TV shows a black screen and TVHplayer says the TV could not reach this computer, a firewall on this computer is blocking it. Allow incoming connections for TCP ports 47210 to 47219. With Ubuntu's firewall: `sudo ufw allow 47210:47219/tcp`. On Windows, allow TVHplayer when Windows asks, for private networks.
 

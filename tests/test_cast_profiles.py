@@ -11,7 +11,9 @@ def test_automatic_choice_accounts_for_audio_and_container():
         'webtv-h264-vorbis-mp4', 'webtv-h264-aac-matroska',
         'webtv-vp8-vorbis-webm', 'webtv-h264-aac-mpegts', 'htsp',
     )]
-    assert choose_cast_profile(profiles).name == 'webtv-h264-aac-mpegts'
+    # A transport stream is refused by receivers, whatever is in it.
+    assert choose_cast_profile(profiles).name == 'webtv-vp8-vorbis-webm'
+    assert 0 < profile_score(profiles[3]) < profile_score(profile('pass'))
     assert profile_score(profiles[0]) < 0
 
 
