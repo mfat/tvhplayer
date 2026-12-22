@@ -285,7 +285,8 @@ class ChoiceCard(QFrame):
         self.body.setContentsMargins(indent, 8, 0, 0)
 
     def eventFilter(self, watched, event):
-        if watched is self.radio and event.type() == QEvent.Type.EnabledChange:
+        # The garbage collector clears a closed card's attributes before Qt is done with it.
+        if watched is getattr(self, 'radio', None) and event.type() == QEvent.Type.EnabledChange:
             self._sync_cursor()
             self.update()
         return super().eventFilter(watched, event)

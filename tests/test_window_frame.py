@@ -255,6 +255,19 @@ def test_a_dialog_freed_by_the_garbage_collector_raises_no_error(qapp):
     assert not errors, errors[0][1]
 
 
+def test_a_card_of_a_closed_setup_window_raises_no_error(qapp):
+    from PyQt6.QtCore import QEvent
+    from PyQt6.QtWidgets import QRadioButton
+
+    from tvhplayer.setup_wizard import ChoiceCard
+
+    radio = QRadioButton('One')
+    card = ChoiceCard(radio, 'About it')
+    # What the garbage collector does before Qt sends the last events.
+    card.__dict__.clear()
+    assert card.eventFilter(radio, QEvent(QEvent.Type.EnabledChange)) is False
+
+
 def test_message_boxes_get_it_without_maximize(qapp):
     from PyQt6.QtWidgets import QMessageBox
 
