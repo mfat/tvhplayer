@@ -2784,6 +2784,8 @@ def test_opening_builtin_web_ui_does_not_copy_a_password(monkeypatch, tmp_path):
     window.builtin = types.SimpleNamespace(
         is_running=lambda: True, http_port=24111,
         username='tvhplayer', password=password,
+        # Closing the window stops the server; an error there aborts the whole run on some systems.
+        shut_down=lambda: True,
     )
     opened = []
     monkeypatch.setattr(ui.QDesktopServices, 'openUrl', lambda url: opened.append(url.toString()))
@@ -6320,6 +6322,92 @@ def test_tasks_and_pane_widths_are_remembered(monkeypatch, tmp_path):
         assert not pane.isVisible()
         pane._on_server_fetched(pane._generation, [old, _dvr('New', 'Scheduled', sched_status='scheduled')], None)
         assert pane.isVisible()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_playlists_update_themselves_one_at_a_time(monkeypatch, tmp_path):
+    from PyQt6.QtCore import QObject, pyqtSignal
+    from tvhplayer.core.playlist_sync import PlaylistSource, SyncResult, server_key
+
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    window._playlist_update_timer.stop()
+    started = []
+
+    class Job(QObject):
+        finished = pyqtSignal(str, object)
+        failed = pyqtSignal(str)
+
+        def __init__(self, _host, source, server, parent=None):
+            super().__init__(parent)
+            self.source, self.server, self.running, self.result = source, server, False, None
+            self.action = 'add'
+
+        def start(self):
+            self.running = True
+            started.append(self)
+
+        def is_running(self):
+            return self.running
+
+        def is_writing(self):
+            return self.running
+
+        def cancel(self):
+            self.running = False
+
+        def shutdown(self, _timeout):
+            return True
+
+        def dispose(self):
+            pass
+
+        def end(self, result=None):
+            self.running, self.result = False, result
+            if result is None:
+                self.failed.emit('The server is off')
+            else:
+                self.finished.emit('done', [])
+
+    monkeypatch.setattr(ui, 'PlaylistJob', Job)
+    server = {'name': 'tv', 'url': 'http://tv:9981', 'protocol': 'http'}
+    window.servers = [server]
+    key = server_key(server)
+    window.config['playlists'] = [
+        PlaylistSource(name, f'http://example.com/{name}', where, update_every=every).to_dict()
+        for name, where, every in (
+            ('never', key, ''), ('gone', 'http://removed', 'daily'), ('one', key, 'daily'), ('two', key, 'start'))
+    ]
+    reloads = []
+    window.is_current_server = lambda _server: True
+    window.fetch_channels = lambda keep_place=False: reloads.append(keep_place)
+    try:
+        window._update_due_playlist()
+        window._update_due_playlist()
+        assert [job.source.name for job in started] == ['one']
+        started[0].end()
+        assert window._playlist_jobs == [] and window.statusbar.currentMessage() != 'The server is off'
+        # The one that failed is left alone for a while; the next has its turn.
+        window._update_due_playlist()
+        assert [job.source.name for job in started] == ['one', 'two']
+        started[1].end(SyncResult())
+        assert reloads == []
+        window._update_due_playlist()
+        assert len(started) == 2
+        window._playlist_retry.clear()
+        window._update_due_playlist()
+        started[2].end(SyncResult(added=1))
+        # Whoever is looking at the list keeps their place.
+        assert reloads == [True]
+
+        # The built-in server is not started just for this.
+        builtin = {'name': 'Built-in Server', 'builtin': True, 'url': '', 'protocol': 'htsp'}
+        window.server_for_playlist = lambda _source: builtin
+        window.builtin = None
+        window._playlist_retry.clear()
+        window._update_due_playlist()
+        assert len(started) == 3
     finally:
         window.close()
         app.processEvents()

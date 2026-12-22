@@ -198,6 +198,8 @@ def test_playlists_are_saved_and_cleaned(tmp_path):
         'health': {},
         'health_totals': {},
         'last_checked': 0.0,
+        'update_every': '',
+        'last_updated': 0.0,
     }]
 
 

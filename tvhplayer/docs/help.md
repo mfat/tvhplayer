@@ -95,11 +95,12 @@ You can add internet TV channels from an M3U playlist or an Xtream Codes provide
 
 The channels appear in the channel list when the import finishes. Importing does not test their streams. To find channels that do not work, choose **Settings → Channels → Check channels now**.
 
-The server keeps the channels, so TVHplayer does not read the playlist again by itself. When your provider adds or removes channels, or changes their addresses, refresh it. To manage your playlists, choose **File → Manage Playlists…**:
+The server keeps the channels, so TVHplayer does not read the playlist again by itself unless you ask it to. When your provider adds or removes channels, or changes their addresses, refresh it. To manage your playlists, choose **File → Manage Playlists…**:
 
 - **Refresh** reads the playlist again now: new channels are added, channels that left the playlist are removed, and existing channel addresses are updated. Previous queued stream checks for this playlist are stopped; existing channels are not automatically retested. Use **Settings → Channels → Check channels now** when you want to test them.
-- **Edit…** changes the playlist's address, Xtream Codes server, username, password, user agent, or other headers. A new password or new headers are written into the playlist's channels on the server without reading the playlist again; use **Settings → Channels → Check channels now** to test the channels with them. A new address or username, for example when your provider moves to a new domain, is read from there and the existing channels are updated without retesting every stream, keeping their recordings and guide. If the new address does not work, nothing is changed.
-- **Health…** shows the latest saved Tvheadend check result and completion time for every channel.
+- **Edit…** changes the playlist's name, address, Xtream Codes server, username, password, user agent, or other headers. A new password or new headers are written into the playlist's channels on the server without reading the playlist again; use **Settings → Channels → Check channels now** to test the channels with them. A new address or username, for example when your provider moves to a new domain, is read from there and the existing channels are updated without retesting every stream, keeping their recordings and guide. If the new address does not work, nothing is changed.
+- **Update automatically**, under **Edit…**, reads the playlist again by itself when TVHplayer starts, every day or every week, while TVHplayer is open. The built-in server is not started just for this.
+- **Check Results…** lists the channels that did not work in the last check, and those not checked yet.
 - **Remove** removes the playlist and its channels.
 
 ### TV guide for internet channels

@@ -44,8 +44,9 @@ class FakeAdmin:
         self.networks['net'] = conf
         return 'net'
 
-    def update_network(self, _uuid, _conf):
-        pass
+    def update_network(self, uuid, conf):
+        if uuid in self.networks:
+            self.networks[uuid].update(conf)
 
     def has_network_bouquets(self, _network_uuid):
         return True
@@ -469,7 +470,7 @@ def test_playlists_dialog_refreshes_and_removes(app, tmp_path, monkeypatch):
     dialog = dialogs.PlaylistsDialog(host)
     assert dialog.playlist_list.count() == 1
     assert dialog.playlist_list.item(0).text() == 'news'
-    assert dialog.health_label.text().startswith('Stream health: 2 untested')
+    assert dialog.health_label.text().startswith('Channel check: 2 not checked yet')
     assert dialog.health_btn.isEnabled()
     dialog.refresh_btn.click()
     _wait_job(app, dialog)
@@ -1078,7 +1079,7 @@ def test_removing_a_playlist_shows_no_check_text(app, tmp_path, monkeypatch):
     host.stored = [source.to_dict()]
     dialog = dialogs.PlaylistsDialog(host)
     dialog.show()
-    assert 'checking' in dialog.health_label.text()
+    assert 'being checked' in dialog.health_label.text()
     dialog._show_check_hint()
     try:
         dialog.remove_btn.click()
@@ -1462,3 +1463,78 @@ def test_a_playlist_being_removed_does_not_say_updating(app):
     assert label(Job(dialogs.PlaylistJob.REMOVE, other)) == 'My list — updating…'
     host.busy.clear()
     assert label(None) == 'My list'
+
+
+def test_a_playlist_gets_the_name_the_user_types(app, tmp_path):
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    location = _playlist(tmp_path, TWO)
+    dialog = dialogs.ImportPlaylistDialog(host)
+    dialog.name_input.setText('  My   TV ')
+    dialog.location_input.setText(location)
+    _run(app, dialog)
+    source = PlaylistSource.from_dict(host.stored[-1])
+    assert source.name == 'My TV' and source.last_updated > 0
+    networks = FakeAdmin.servers[BUILTIN['url']]['networks']
+    assert networks[source.network_uuid]['networkname'] == 'My TV'
+
+    # Renamed later, the server's network follows, and nothing else changes.
+    editor = dialogs.ImportPlaylistDialog(host, server=BUILTIN, source=source)
+    assert editor.name_input.text() == 'My TV'
+    editor.name_input.setText('Holiday TV')
+    _run(app, editor)
+    [saved] = [PlaylistSource.from_dict(data) for data in host.stored]
+    assert saved.name == 'Holiday TV' and saved.muxes == source.muxes
+    assert networks[source.network_uuid]['networkname'] == 'Holiday TV'
+
+    # Emptied, the name stays.
+    editor = dialogs.ImportPlaylistDialog(host, server=BUILTIN, source=saved)
+    editor.name_input.clear()
+    _run(app, editor)
+    assert PlaylistSource.from_dict(host.stored[-1]).name == 'Holiday TV'
+
+
+def test_two_playlists_on_a_server_cannot_share_a_name(app, tmp_path):
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    host.store_playlist_source(PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin').to_dict())
+    dialog = dialogs.ImportPlaylistDialog(host)
+    dialog.name_input.setText('Sport')
+    dialog.location_input.setText(_playlist(tmp_path, TWO))
+    dialog.import_btn.click()
+    assert dialog._job is None and len(host.stored) == 1
+    assert dialog.status_label.text() == 'Another playlist on Built-in Server is already called Sport.'
+
+
+def test_the_update_schedule_is_saved_without_asking_the_server(app, monkeypatch):
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    source = PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin', network_uuid='gone')
+    host.store_playlist_source(source.to_dict())
+    monkeypatch.setattr(dialogs, 'PlaylistJob', None)
+    dialog = dialogs.ImportPlaylistDialog(host, server=BUILTIN, source=source)
+    assert dialog.update_combo.currentText() == 'Never'
+    dialog.update_combo.setCurrentText('Every week')
+    # A running update saves its own copy, which would undo the change.
+    host.busy.add(source_key(source))
+    dialog.import_btn.click()
+    assert dialog.status_label.text() == dialogs.BUSY and host.stored[-1]['update_every'] == ''
+    host.busy.clear()
+    dialog.import_btn.click()
+    assert dialog.status_label.text() == 'Saved.' and host.stored[-1]['update_every'] == 'weekly'
+    assert dialogs.ImportPlaylistDialog(host, server=BUILTIN, source=PlaylistSource.from_dict(
+        host.stored[-1])).update_combo.currentText() == 'Every week'
+
+
+def test_check_results_group_the_channels_that_need_attention(app):
+    source = PlaylistSource('Sport', 'http://example.com/a.m3u', 'http://tv')
+    empty = dialogs.CheckResultsDialog(source)
+    assert empty.summary.text() == dialogs.NOT_CHECKED and empty.details.isHidden()
+    source.health = {
+        'a': {'name': 'Zulu', 'status': 'failed', 'checked': 1700000000}, 'b': {'name': 'alpha', 'status': 'failed'},
+        'c': {'status': 'untested'}, 'd': {'name': 'Odd', 'status': 'failed', 'checked': 'x'},
+    }
+    source.health_totals = {'working': 5, 'failed': 3, 'untested': 1, 'checking': 0}
+    source.muxes = {str(number): str(number) for number in range(9)}
+    dialog = dialogs.CheckResultsDialog(source)
+    lines = dialog.details.toPlainText().splitlines()
+    assert lines[:3] == ['Not working (3)', '    alpha', '    Odd'] and lines[3].startswith('    Zulu — checked 2023-11-1')
+    assert lines[-2:] == ['Not checked yet (1)', '    (no name)']
+    assert '3 not working' in dialog.summary.text()

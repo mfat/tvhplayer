@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QTreeView,
@@ -39,6 +40,10 @@ try:
     )
     from .core.playlist_sync import (
         NETWORK_GONE,
+        UPDATE_DAILY,
+        UPDATE_NEVER,
+        UPDATE_START,
+        UPDATE_WEEKLY,
         PlaylistSource,
         SyncResult,
         check_message,
@@ -51,6 +56,7 @@ try:
         normalize_request_headers,
         plan_group,
         remove_playlist,
+        rename_playlist,
         result_message,
         same_source,
         server_key,
@@ -71,6 +77,10 @@ except ImportError:
     )
     from core.playlist_sync import (
         NETWORK_GONE,
+        UPDATE_DAILY,
+        UPDATE_NEVER,
+        UPDATE_START,
+        UPDATE_WEEKLY,
         PlaylistSource,
         SyncResult,
         check_message,
@@ -83,6 +93,7 @@ except ImportError:
         normalize_request_headers,
         plan_group,
         remove_playlist,
+        rename_playlist,
         result_message,
         same_source,
         server_key,
@@ -132,6 +143,13 @@ USER_AGENT_PRESETS = (
 # How often a running stream test saves the verdicts it has so far.
 VERDICT_SAVE_SECONDS = 30
 REMOVED_SERVERS = 'Removed servers'
+UPDATE_LABELS = (
+    (UPDATE_NEVER, 'Never'),
+    (UPDATE_START, 'When TVHplayer starts'),
+    (UPDATE_DAILY, 'Every day'),
+    (UPDATE_WEEKLY, 'Every week'),
+)
+NOT_CHECKED = 'The channels have not been checked yet.'
 
 
 def _playlists(count):
@@ -142,15 +160,71 @@ def health_text(source, compact=False):
     counts = health_counts(source)
     total = sum(counts.values())
     if not total:
-        return 'Not checked yet'
+        return NOT_CHECKED
     parts = []
-    for key, label in (('working', 'working'), ('failed', 'failed'), ('untested', 'untested'), ('checking', 'checking')):
+    for key, label in (
+        ('working', 'working'), ('failed', 'not working'), ('untested', 'not checked yet'),
+        ('checking', 'being checked'),
+    ):
         if counts[key]:
             parts.append(f'{counts[key]} {label}')
     text = ', '.join(parts)
     if not compact and source.last_checked:
-        text += f". Last completed {time.strftime('%Y-%m-%d %H:%M', time.localtime(source.last_checked))}"
+        text += f". Last check: {time.strftime('%Y-%m-%d %H:%M', time.localtime(source.last_checked))}"
     return text
+
+
+def health_details(source):
+    """The channels that need attention as text, grouped by what is wrong; '' when none does."""
+    groups = {'failed': [], 'untested': [], 'checking': []}
+    for item in source.health.values():
+        if item.get('status') in groups:
+            groups[item['status']].append(item)
+    sections = []
+    for status, title in (('failed', 'Not working'), ('untested', 'Not checked yet'), ('checking', 'Being checked')):
+        items = sorted(groups[status], key=lambda item: str(item.get('name') or '').casefold())
+        if not items:
+            continue
+        lines = [f'{title} ({len(items)})']
+        for item in items:
+            checked = _checked_time(item.get('checked')) if status == 'failed' else ''
+            lines.append(f"    {item.get('name') or '(no name)'}" + (f' — checked {checked}' if checked else ''))
+        sections.append('\n'.join(lines))
+    return '\n\n'.join(sections)
+
+
+def _checked_time(seconds):
+    try:
+        return time.strftime('%Y-%m-%d %H:%M', time.localtime(seconds)) if seconds else ''
+    except (OverflowError, OSError, TypeError, ValueError):
+        return ''
+
+
+class CheckResultsDialog(QDialog):
+    """What the last stream check of a playlist found."""
+
+    def __init__(self, source, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f'Check Results: {source.name}')
+        layout = QVBoxLayout(self)
+        self.summary = QLabel(health_text(source))
+        self.summary.setWordWrap(True)
+        layout.addWidget(self.summary)
+        details = health_details(source)
+        self.details = QPlainTextEdit(details)
+        self.details.setReadOnly(True)
+        self.details.setTabChangesFocus(True)
+        self.details.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        describe(self.details, 'Channels that need attention')
+        self.details.setVisible(bool(details))
+        layout.addWidget(self.details, 1)
+        if details:
+            self.resize(520, 420)
+        elif not health_counts(source)['failed']:
+            layout.addWidget(QLabel('No channel needs attention.'))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
 
 
 class PlaylistJob(QObject):
@@ -348,6 +422,8 @@ class PlaylistJob(QObject):
         if connections is not None:
             source.max_streams = connections
         with TvhAdmin(self.server) as admin:
+            if self._renamed() and source.network_uuid and admin.network_exists(source.network_uuid):
+                rename_playlist(admin, source)
             result = sync_playlist(
                 admin,
                 source,
@@ -372,8 +448,13 @@ class PlaylistJob(QObject):
                     result.guide_failed = True
             return result
 
+    def _renamed(self):
+        return self._previous is not None and self._previous.name != self.source.name
+
     def _synced(self, result):
         self.result = result
+        if self.action == self.SYNC and not result.cancelled:
+            self.source.last_updated = time.time()
         self._host.store_playlist_source(self.source.to_dict())
         if self.action == self.SYNC and not result.cancelled:
             guide_url = self._playlist.guide_url if self._playlist is not None else ''
@@ -448,6 +529,8 @@ class PlaylistJob(QObject):
     def _save(self, task):
         previous = self._previous or self.source
         with TvhAdmin(self.server) as admin:
+            if self._renamed():
+                rename_playlist(admin, self.source)
             changed = update_provider(admin, self.source, previous.request_headers, previous.location)
             guide_url = xtream_guide_url(self.source.location) if self.source.source_type == 'xc' else ''
             if guide_url and guide_url != xtream_guide_url(previous.location) and not is_local_server(self.server):
@@ -903,6 +986,11 @@ class ImportPlaylistDialog(QDialog):
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
+        self.name_input = QLineEdit()
+        self.name_input.setPlaceholderText('Taken from the playlist')
+        layout.addWidget(buddy_label('&Name:', self.name_input))
+        layout.addWidget(self.name_input)
+
         self.source_type_combo = QComboBox()
         self.source_type_combo.addItem('M3U playlist', 'm3u')
         self.source_type_combo.addItem('Xtream Codes', 'xc')
@@ -927,7 +1015,7 @@ class ImportPlaylistDialog(QDialog):
         self.username_input = QLineEdit()
         self.password_input = QLineEdit()
         self.password_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self.username_label = buddy_label('&Username:', self.username_input)
+        self.username_label = buddy_label('User na&me:', self.username_input)
         self.password_label = buddy_label('Pass&word:', self.password_input)
         layout.addWidget(self.username_label)
         layout.addWidget(self.username_input)
@@ -952,6 +1040,13 @@ class ImportPlaylistDialog(QDialog):
         describe(self.headers_input, description='Optional HTTP headers as a JSON object.')
         layout.addWidget(buddy_label('Other &headers:', self.headers_input))
         layout.addWidget(self.headers_input)
+
+        self.update_combo = QComboBox()
+        for value, label in UPDATE_LABELS:
+            self.update_combo.addItem(label, value)
+        describe(self.update_combo, description='When the playlist is read again to add new channels and remove old ones.')
+        layout.addWidget(buddy_label('Update a&utomatically:', self.update_combo))
+        layout.addWidget(self.update_combo)
 
         self._targets = self._host.import_targets()
         self.server_combo = QComboBox()
@@ -1013,6 +1108,8 @@ class ImportPlaylistDialog(QDialog):
             widget.setVisible(xc)
 
     def _fill_source(self, source):
+        self.name_input.setText(source.name)
+        self.update_combo.setCurrentIndex(max(self.update_combo.findData(source.update_every), 0))
         index = self.source_type_combo.findData(source.source_type)
         self.source_type_combo.setCurrentIndex(max(index, 0))
         if source.source_type == 'xc':
@@ -1041,8 +1138,8 @@ class ImportPlaylistDialog(QDialog):
 
     def _set_running(self, running):
         for widget in (
-            self.source_type_combo, self.location_input, self.browse_btn, self.username_input,
-            self.password_input, self.user_agent_combo, self.headers_input,
+            self.name_input, self.update_combo, self.source_type_combo, self.location_input, self.browse_btn,
+            self.username_input, self.password_input, self.user_agent_combo, self.headers_input,
         ):
             widget.setEnabled(not running)
         if not running and self._source is not None:
@@ -1105,6 +1202,17 @@ class ImportPlaylistDialog(QDialog):
             source = PlaylistSource.from_dict(existing.to_dict())
         else:
             source = PlaylistSource(unique_name(sources, playlist_name(location), key), location, key)
+        name = ' '.join(self.name_input.text().split())
+        if name and name != source.name:
+            others = [item for item in sources if existing is None or not same_source(item, existing)]
+            if unique_name(others, name, key) != name:
+                self._set_status(f'Another playlist on {server.get("name", "this server")} is already called {name}.')
+                self.name_input.setFocus()
+                return
+            source.name = name
+        update_every = self.update_combo.currentData()
+        if self._source is not None or existing is None or update_every:
+            source.update_every = update_every
         source.location = location
         source.source_type = source_type
         source.request_headers = normalize_request_headers(headers)
@@ -1116,6 +1224,16 @@ class ImportPlaylistDialog(QDialog):
                 self._set_status(f'{other.name} already reads from this address on {server.get("name", "this server")}.')
                 self.location_input.setFocus()
                 return
+        if (self._source is not None and not moved and source.update_every != existing.update_every
+                and (source.name, source.location, source.request_headers)
+                == (existing.name, existing.location, existing.request_headers)):
+            # Only this app uses the schedule: the server need not even be running.
+            if self._host.is_playlist_busy(existing):
+                self._set_status(BUSY)
+                return
+            self._host.store_playlist_source(source.to_dict())
+            self._set_status('Saved.')
+            return
         self.details_btn.hide()
         self.show_btn.hide()
         self.progress_bar.setRange(0, 0)
@@ -1128,7 +1246,7 @@ class ImportPlaylistDialog(QDialog):
             source,
             server,
             action=PlaylistJob.SAVE if save_only else PlaylistJob.SYNC,
-            previous=existing if save_only else None,
+            previous=existing,
             replaces=existing if moved else None,
             first_import=existing is None,
             ask_commands=lambda count, name: ask_to_run_commands(self, count, name),
@@ -1244,12 +1362,12 @@ class PlaylistsDialog(QDialog):
         self.refresh_btn = QPushButton('&Refresh')
         self.choose_btn = QPushButton('&Choose Channels…')
         self.edit_btn = QPushButton('&Edit…')
-        self.health_btn = QPushButton('&Health…')
+        self.health_btn = QPushButton('Check Res&ults…')
         self.remove_btn = QPushButton('Re&move')
         describe(self.refresh_btn, 'Refresh', 'Read the playlist again and update its channels.')
         describe(self.choose_btn, 'Choose channels', 'Choose which channels of the playlist are added.')
-        describe(self.edit_btn, 'Edit', 'Change the provider address, account, and HTTP headers.')
-        describe(self.health_btn, 'Stream health', 'Show the latest check result for every channel.')
+        describe(self.edit_btn, 'Edit', 'Change the name, address, account, and automatic updates.')
+        describe(self.health_btn, 'Check results', 'Show which channels did not work in the last check.')
         describe(self.remove_btn, 'Remove', 'Remove the playlist and its channels from the server.')
         self.refresh_btn.clicked.connect(lambda: self._run(remove=False))
         self.choose_btn.clicked.connect(lambda: self._run(remove=False, choose=True))
@@ -1277,7 +1395,7 @@ class PlaylistsDialog(QDialog):
         detail.addWidget(self.empty_label)
         self.health_label = QLabel()
         self.health_label.setWordWrap(True)
-        describe(self.health_label, 'Stream health')
+        describe(self.health_label, 'Channel check')
         detail.addWidget(self.health_label)
         detail.addStretch(0)
 
@@ -1422,9 +1540,11 @@ class PlaylistsDialog(QDialog):
         self.refresh_btn.setEnabled(not running and not busy and has_server)
         self.choose_btn.setEnabled(not running and not busy and has_server)
         self.edit_btn.setEnabled(not running and not busy and has_server)
-        self.health_btn.setEnabled(
-            not running and source is not None and bool(source.health or source.health_totals)
-        )
+        checked = source is not None and bool(source.health or source.health_totals)
+        self.health_btn.setEnabled(not running and checked)
+        self.health_btn.setToolTip(
+            'Show which channels did not work in the last check' if checked or source is None
+            else 'Nothing to show yet. Check the channels in Settings → Channels.')
         self.remove_btn.setEnabled(not running and source is not None)
         self.refresh_btn.setToolTip('This playlist is being updated.' if busy and not running else '')
         self.playlist_list.setEnabled(not running)
@@ -1434,32 +1554,14 @@ class PlaylistsDialog(QDialog):
         removing = self._stopping is not None or (
             running and self._job is not None and self._job.action == PlaylistJob.REMOVE
         )
-        self.health_label.setText(f'Stream health: {health_text(source)}' if source is not None else '')
+        self.health_label.setText(f'Channel check: {health_text(source)}' if source is not None else '')
         self.health_label.setVisible(source is not None and not removing)
 
     def _show_health(self):
         source = self._selected()
         if source is None or not (source.health or source.health_totals):
             return
-        order = {'failed': 0, 'untested': 1, 'checking': 2, 'working': 3}
-        rows = sorted(
-            source.health.values(),
-            key=lambda item: (order.get(item.get('status'), 9), str(item.get('name') or '').casefold()),
-        )
-        lines = []
-        for item in rows:
-            checked = item.get('checked') or 0
-            when = time.strftime('%Y-%m-%d %H:%M', time.localtime(checked)) if checked else 'not completed'
-            lines.append(f"{item.get('name') or '(no name)'}: {item.get('status') or 'unknown'} ({when})")
-        box = QMessageBox(self)
-        box.setWindowTitle(f'{source.name} Stream Health')
-        box.setText(health_text(source))
-        box.setInformativeText(
-            'The details list only failed or untested channels.' if lines else 'No channels need attention.'
-        )
-        if lines:
-            box.setDetailedText('\n'.join(lines))
-        box.exec()
+        CheckResultsDialog(source, self).exec()
 
     def _import(self):
         server = self._selected_server()

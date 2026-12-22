@@ -80,6 +80,27 @@ NETWORK_CONF = {
 }
 
 
+UPDATE_NEVER, UPDATE_START, UPDATE_DAILY, UPDATE_WEEKLY = '', 'start', 'daily', 'weekly'
+UPDATE_CHOICES = (UPDATE_NEVER, UPDATE_START, UPDATE_DAILY, UPDATE_WEEKLY)
+_UPDATE_SECONDS = {UPDATE_DAILY: 24 * 3600, UPDATE_WEEKLY: 7 * 24 * 3600}
+
+
+def update_is_due(raw: dict, started: float, now: float) -> bool:
+    """True when a saved playlist should be read again by itself.
+
+    ``raw`` is the saved dict, read as it is: turning it into a PlaylistSource
+    copies its whole channel map. ``started`` is when the app started.
+    """
+    every = raw.get('update_every')
+    last = _seconds(raw.get('last_updated'))
+    if every == UPDATE_START:
+        return last < started
+    if every not in _UPDATE_SECONDS:
+        return False
+    # A time in the future is from a clock that was wrong.
+    return last > now or now - last >= _UPDATE_SECONDS[every]
+
+
 @dataclass
 class PlaylistSource:
     """An imported playlist, saved in tvhplayer.conf."""
@@ -108,6 +129,9 @@ class PlaylistSource:
     # All statuses are counted, while ``health`` keeps only channels needing attention.
     health_totals: Dict[str, int] = field(default_factory=dict)
     last_checked: float = 0.0
+    # When the playlist is read again by itself: one of UPDATE_CHOICES.
+    update_every: str = UPDATE_NEVER
+    last_updated: float = 0.0
     # Names the file that keeps ``muxes`` and ``health`` beside the settings.
     state_id: str = field(default_factory=lambda: uuid_module.uuid4().hex)
 
@@ -133,6 +157,8 @@ class PlaylistSource:
             if isinstance(data.get('health'), dict) else {},
             health_totals=_health_totals(data.get('health_totals')),
             last_checked=_seconds(data.get('last_checked')),
+            update_every=data.get('update_every') if data.get('update_every') in UPDATE_CHOICES else UPDATE_NEVER,
+            last_updated=_seconds(data.get('last_updated')),
             state_id=valid_state_id(data.get('state_id')) or uuid_module.uuid4().hex,
         )
 
@@ -153,6 +179,8 @@ class PlaylistSource:
             'health': dict(self.health),
             'health_totals': dict(self.health_totals),
             'last_checked': self.last_checked,
+            'update_every': self.update_every,
+            'last_updated': self.last_updated,
             'state_id': self.state_id,
         }
 
@@ -358,6 +386,14 @@ def provider_changes(
         if command != url:
             changes.append({'uuid': row['uuid'], 'iptv_url': command})
     return changes
+
+
+def rename_playlist(admin, source: PlaylistSource) -> None:
+    """Give the playlist's network on the server the playlist's name."""
+    admin.check_admin()
+    if not source.network_uuid or not admin.network_exists(source.network_uuid):
+        raise PlaylistError(NETWORK_GONE)
+    admin.update_network(source.network_uuid, {'networkname': source.name})
 
 
 def update_provider(admin, source: PlaylistSource, old_headers, old_location: str) -> int:

@@ -69,6 +69,7 @@ try:
     from .core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from .core.playlist_sync import (
         PlaylistSource, failed_channels, retest_entry, same_source, saved_source_key, server_key, source_key,
+        update_is_due,
         valid_state_id,
     )
     from .core.playback_status import (
@@ -175,6 +176,7 @@ except ImportError:
     from core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from core.playlist_sync import (
         PlaylistSource, failed_channels, retest_entry, same_source, saved_source_key, server_key, source_key,
+        update_is_due,
         valid_state_id,
     )
     from core.playback_status import (
@@ -306,6 +308,10 @@ NOW_NEXT_TICK_MS = 30000
 AWAKE_CHECK_MS = 30000
 # How often to check whether a guide for a server on this computer is due for download.
 GUIDE_CHECK_MS = 30 * 60 * 1000
+# How often to look for a playlist due for its automatic update, and how long to
+# leave one alone after it could not be updated.
+PLAYLIST_CHECK_MS = 60 * 1000
+PLAYLIST_RETRY_SECONDS = 3600
 # After a server starts, its guide loads this long after the channel list, or after this at the latest.
 GUIDE_AFTER_CHANNELS_MS = 3000
 GUIDE_START_FALLBACK_MS = 60000
@@ -4398,6 +4404,12 @@ class TVHeadendClient(QMainWindow):
         self._guide_timer = QTimer(self)
         self._guide_timer.timeout.connect(self._update_due_guides)
         self._guide_timer.start(GUIDE_CHECK_MS)
+        self._started_at = time.time()
+        # source_key -> time.monotonic() before which an automatic update is not tried again.
+        self._playlist_retry = {}
+        self._playlist_update_timer = QTimer(self)
+        self._playlist_update_timer.timeout.connect(self._update_due_playlist)
+        self._playlist_update_timer.start(PLAYLIST_CHECK_MS)
         self._closing = False
         self.background = BackgroundMode(self)
         self.background.hidden = start_hidden
@@ -8683,7 +8695,7 @@ class TVHeadendClient(QMainWindow):
         self._play_generation += 1
         self._play_on_start = False
         self._playback_active = self._awaiting_playback = False
-        for name in ('hw_check_timer', 'hw_check_late_timer', '_now_next_timer', '_conversion_timer'):
+        for name in ('_playlist_update_timer', 'hw_check_timer', 'hw_check_late_timer', '_now_next_timer', '_conversion_timer'):
             timer = getattr(self, name, None)
             if timer is not None:
                 timer.stop()
@@ -9757,6 +9769,44 @@ class TVHeadendClient(QMainWindow):
     def playlist_checks(self):
         """Checks of playlists that are running or waiting to start."""
         return [job for job in self._playlist_jobs if job.action == PlaylistJob.CHECK]
+
+    def _update_due_playlist(self):
+        """Read one playlist again when its automatic update is due; the next one waits its turn."""
+        if self._closing or any(job.is_running() for job in self._playlist_jobs):
+            return
+        now = time.time()
+        for raw in self.config.get('playlists') or []:
+            if not update_is_due(raw, self._started_at, now):
+                continue
+            if self._playlist_retry.get(saved_source_key(raw), 0) > time.monotonic():
+                continue
+            source = PlaylistSource.from_dict(raw)
+            server = self.server_for_playlist(source)
+            if server is None or self.is_playlist_busy(source):
+                continue
+            if is_builtin_server(server) and not (self.builtin is not None and self.builtin.is_running()):
+                # Not started only for this; the update follows once it runs.
+                continue
+            self._playlist_retry[source_key(source)] = time.monotonic() + PLAYLIST_RETRY_SECONDS
+            job = PlaylistJob(self, source, server, parent=self)
+            self._playlist_jobs.append(job)
+            job.finished.connect(lambda *_args, job=job: self._playlist_updated_itself(job))
+            # A server that is off now should not fill the status bar every hour.
+            job.failed.connect(lambda message, name=source.name: print(f'Debug: Automatic update of {name}: {message}'))
+            for signal in (job.finished, job.failed):
+                signal.connect(lambda *_args, job=job: self._playlist_job_ended(job))
+            print(f'Debug: Updating playlist {source.name}')
+            job.start()
+            return
+
+    def _playlist_updated_itself(self, job):
+        result = job.result
+        if self._closing or result is None or result.cancelled:
+            return
+        if result.added or result.updated or result.removed:
+            self.statusbar.showMessage(f'Updated the channels from {job.source.name}.')
+            if self.is_current_server(job.server):
+                self.fetch_channels(keep_place=True)
 
     def _start_playlist_jobs(self, action):
         # A job doing this already, or waiting to, is enough.

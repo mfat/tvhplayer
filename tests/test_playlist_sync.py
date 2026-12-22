@@ -1391,3 +1391,20 @@ def test_a_check_gives_up_on_a_server_silent_for_too_long():
 
     wait_for_checks(admin, source, result, sleep=stopping, clock=lambda: now[0], cancelled=lambda: stop[0])
     assert result.check_stopped
+
+
+def test_when_a_playlist_is_due_for_its_own_update():
+    from tvhplayer.core.playlist_sync import PlaylistSource, update_is_due
+
+    day, started, now = 86400, 1_000_000, 1_000_600
+
+    def due(every, last):
+        return update_is_due({'update_every': every, 'last_updated': last}, started, now)
+
+    assert not due('', 0) and not due('nonsense', 0) and not update_is_due({}, started, now)
+    assert due('start', started - 1) and not due('start', started + 1)
+    assert due('daily', 0) and due('daily', now - day) and not due('daily', now - day + 1)
+    assert due('weekly', now - 7 * day) and not due('weekly', now - day)
+    # Saved while the clock was wrong.
+    assert due('weekly', now + 10 * day) and due('daily', 'broken')
+    assert PlaylistSource.from_dict({'update_every': 'hourly'}).update_every == ''
