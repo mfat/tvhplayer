@@ -2399,7 +2399,7 @@ class ConnectionTest(QObject):
 
 
 class ServerDialog(QDialog):
-    """Servers and Sources: the servers on the left, the selected one's connection and sources on the right.
+    """Servers: the servers on the left, the selected one's connection and sources on the right.
 
     A server is changed in a draft, which Save keeps and gives to the main
     window with ``applied``. Everything else here takes effect at once.
@@ -2409,7 +2409,7 @@ class ServerDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Servers and Sources")
+        self.setWindowTitle("Servers")
         self.setModal(True)
         self.servers = []
         # The copy being edited, the server it is of, and whether that one is new and in no list yet.
@@ -2436,7 +2436,7 @@ class ServerDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        self.setAccessibleName("Servers and Sources")
+        self.setAccessibleName("Servers")
         columns = QHBoxLayout()
         columns.setSpacing(0)
         layout.addLayout(columns, 1)
@@ -4989,7 +4989,7 @@ class TVHeadendClient(QMainWindow):
         self.reload_channels_action.triggered.connect(lambda: self.fetch_channels(keep_place=True))
         view_menu.addAction(self.reload_channels_action)
 
-        self.servers_action = QAction("&Servers and Sources…", self)
+        self.servers_action = QAction("&Servers…", self)
         self.servers_action.setStatusTip("Servers, and where their channels come from")
         self.servers_action.triggered.connect(lambda: self.manage_servers())
         file_menu.addAction(self.servers_action)
@@ -5059,10 +5059,10 @@ class TVHeadendClient(QMainWindow):
         server_layout.addWidget(self.server_combo)
         describe(
             self.manage_servers_btn,
-            "Servers and Sources",
+            "Servers",
             "Servers, and where their channels come from",
         )
-        self.manage_servers_btn.setToolTip("Servers and Sources")
+        self.manage_servers_btn.setToolTip("Servers")
         server_layout.addWidget(self.manage_servers_btn)
         self.reload_channels_btn = IconToolButton(self.icons_dir / 'refresh.svg', 18)
         self.reload_channels_btn.clicked.connect(lambda: self.fetch_channels(keep_place=True))
@@ -5372,8 +5372,8 @@ class TVHeadendClient(QMainWindow):
         for button, name in ((self.playlist_activity, "Playlist activity"), (self.playlist_warning, "Subscription")):
             button.setAutoRaise(True)
             button.setVisible(False)
-            button.setToolTip("Open Servers and Sources")
-            describe(button, name, "Open Servers and Sources.")
+            button.setToolTip("Open Servers")
+            describe(button, name, "Open Servers.")
         self.playlist_activity.clicked.connect(lambda: self.show_source(self._active_source()))
         self.playlist_warning.clicked.connect(lambda: self.show_source(self._warned_source))
         self._warned_source = None
@@ -8352,7 +8352,7 @@ class TVHeadendClient(QMainWindow):
         menu.popup(self.video_frame.mapToGlobal(position))
 
     def manage_servers(self, server=None, source=None):
-        """Open Servers and Sources, at ``server`` and its ``source`` when given."""
+        """Open Servers, at ``server`` and its ``source`` when given."""
         dialog = ServerDialog(self)
         dialog.load_servers(self.servers)
         dialog.applied.connect(self._apply_servers)
@@ -8392,7 +8392,7 @@ class TVHeadendClient(QMainWindow):
             self.fetch_channels()
 
     def show_source(self, raw):
-        """Open Servers and Sources at a playlist, or at the current server without one."""
+        """Open Servers at a playlist, or at the current server without one."""
         if raw is None:
             self.manage_servers()
             return
@@ -10598,7 +10598,7 @@ class TVHeadendClient(QMainWindow):
             return
         if getattr(supervisor, 'disabled', False):
             on_failed('The built-in server is disabled because virtualization is unavailable. '
-                      'Choose another server, or use Check Again under Built-in Server in Servers and Sources.')
+                      'Choose another server, or use Check Again for the built-in server under File → Servers.')
             return
         current = find_builtin_server(self.servers)
         if builtin_requests_ready(current, supervisor.is_running()):

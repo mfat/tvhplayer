@@ -1,4 +1,4 @@
-"""The sources of one server, as shown in Servers and Sources, and the small windows opened from there."""
+"""The sources of one server, as shown in the Servers window, and the small windows opened from there."""
 
 from __future__ import annotations
 

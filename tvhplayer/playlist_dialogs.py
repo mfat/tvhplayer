@@ -1,6 +1,6 @@
 """The work and the windows of IPTV sources: importing, choosing channels, editing, and check results.
 
-Add Source and the Servers and Sources window start it. Every technical choice is made by
+Add Source and the Servers window start it. Every technical choice is made by
 ``core.playlist`` and ``core.playlist_sync``; this module runs them off the
 UI thread and reports the outcome in plain words.
 """

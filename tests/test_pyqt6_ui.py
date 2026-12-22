@@ -1407,7 +1407,7 @@ def test_accessibility_names_keyboard_and_contrast(monkeypatch, tmp_path):
         assert window.record_more_btn.accessibleName() == "Start another recording"
         assert window.mute_btn.accessibleName() == "Mute"
         assert window.fullscreen_btn.accessibleName() == "Fullscreen"
-        assert window.manage_servers_btn.accessibleName() == "Servers and Sources"
+        assert window.manage_servers_btn.accessibleName() == "Servers"
         assert window.volume_slider.accessibleName() == "Volume"
         assert window.video_frame.accessibleName() == "Video player"
         assert window.channel_list.accessibleName() == "Channels"
@@ -7103,7 +7103,7 @@ def test_the_file_menu_has_the_servers_sources_settings_and_quit(monkeypatch, tm
     try:
         file_menu = next(menu for menu in window.findChildren(ui.QMenu) if menu.title() == '&File')
         names = [action.text() for action in file_menu.actions()]
-        assert names == ['&Servers and Sources…', '&Add Source…', '', 'S&ettings…', '', '&Quit TVHplayer']
+        assert names == ['&Servers…', '&Add Source…', '', 'S&ettings…', '', '&Quit TVHplayer']
         assert window.add_source_action.shortcut().toString() == 'Ctrl+I'
         opened = []
         monkeypatch.setattr(window, 'manage_servers', lambda *args: opened.append('servers'))

@@ -699,7 +699,7 @@ def error_message(exc: Exception, server_name: str, verb: str = 'add') -> str:
     if isinstance(exc, TvhAuthError):
         return (
             f'This account cannot add channels to {server_name}. '
-            'Sign in with an administrator account in Servers and Sources.'
+            'Sign in with an administrator account under File → Servers.'
         )
     if isinstance(exc, TvhConnectionError):
         return f'Could not reach {server_name}. Check that it is running and that its address is right.'
