@@ -1593,7 +1593,8 @@ def test_accessibility_names_keyboard_and_contrast(monkeypatch, tmp_path):
         assert config.password_input.echoMode() == ui.QLineEdit.EchoMode.Password
         assert any(label.buddy() is config.password_input for label in config.findChildren(ui.QLabel))
         assert any(label.buddy() is config.url_input for label in config.findChildren(ui.QLabel))
-        assert any(label.buddy() is config.server_list for label in config.findChildren(ui.QLabel))
+        # The window is called Servers, so the list needs no label of its own.
+        assert config.server_list.accessibleName() == "Servers"
         config.close()
 
         channel = Channel(uuid="c", name="News", number=1)

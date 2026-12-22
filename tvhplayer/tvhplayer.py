@@ -2456,7 +2456,6 @@ class ServerDialog(QDialog):
             "Servers",
             "Press Enter to edit the selected server, or Delete to remove it.",
         )
-        left_layout.addWidget(buddy_label("&Servers:", self.server_list))
         left_layout.addWidget(self.server_list, 1)
         self.add_btn = QPushButton("+ &Add Server…")
         describe(self.add_btn, "Add server", "Add a new server to the list")
