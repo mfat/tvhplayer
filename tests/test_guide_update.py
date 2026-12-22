@@ -159,7 +159,7 @@ def test_channels_ask_only_for_the_fields_matching_needs():
 
     server_channels(Grids())
     assert asked == [
-        ('api/mpegts/mux/grid', 'iptv_epgid,uuid'),
+        ('api/mpegts/mux/grid', 'iptv_epgid,iptv_url,uuid'),
         ('api/mpegts/service/grid', 'multiplex_uuid,uuid'),
         ('api/channeltag/grid', None),
         ('api/channel/grid', 'enabled,epggrab,name,number,services,tags,uuid'),
@@ -471,7 +471,8 @@ def test_only_channels_that_need_a_guide_are_looked_for(tmp_path):
 def test_broadcast_channels_are_told_apart():
     class Admin:
         def list_all_muxes(self, fields=None):
-            return [{'uuid': 'm1', 'iptv_epgid': ''}, {'uuid': 'm2'}]
+            # As the server sends them: without the guide ID when it is empty.
+            return [{'uuid': 'm1', 'iptv_url': 'http://x/1.ts'}, {'uuid': 'm2'}]
 
         def list_services_all(self, fields=None):
             return [{'uuid': 's1', 'multiplex_uuid': 'm1'}, {'uuid': 's2', 'multiplex_uuid': 'm2'}]

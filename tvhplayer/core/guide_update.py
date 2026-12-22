@@ -64,7 +64,7 @@ class GuideReport:
 
 # Only what matching needs: the whole rows of tens of thousands of channels
 # were tens of megabytes, read again each time the server started.
-MUX_FIELDS = ('iptv_epgid',)
+MUX_FIELDS = ('iptv_epgid', 'iptv_url')
 SERVICE_FIELDS = ('multiplex_uuid',)
 CHANNEL_FIELDS = ('name', 'number', 'services', 'enabled', 'epggrab', 'tags')
 
@@ -76,8 +76,8 @@ def server_channels(admin) -> List[ServerChannel]:
     streamed = set()
     for service in admin.list_services_all(fields=SERVICE_FIELDS):
         mux = muxes.get(service.get('multiplex_uuid')) or {}
-        if 'iptv_epgid' in mux:
-            # Only the muxes of playlists have the field at all.
+        if 'iptv_url' in mux or 'iptv_epgid' in mux:
+            # Only the muxes of playlists have these. The server leaves out a guide ID that is empty.
             streamed.add(service.get('uuid'))
         epg_id = (mux.get('iptv_epgid') or '').strip()
         if epg_id:
