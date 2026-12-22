@@ -6743,3 +6743,27 @@ def test_every_settings_page_has_an_icon_in_the_color_of_its_text(monkeypatch, t
     finally:
         window.close()
         app.processEvents()
+
+
+def test_server_management_leaves_every_field_its_whole_height(monkeypatch, tmp_path):
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    dialog = ui.ServerDialog(window)
+    dialog._test_server = lambda *_args: None
+    try:
+        # A larger font needs more than the fixed minimum, as the Organic theme does.
+        font = dialog.font()
+        font.setPointSizeF(font.pointSizeF() * 1.4)
+        dialog.setFont(font)
+        dialog.load_servers([{'name': 'tv', 'url': 'http://tv:9981', 'protocol': 'http'}])
+        dialog.show()
+        for _ in range(4):
+            app.processEvents()
+        fields = [dialog.name_input, dialog.url_input, dialog.username_input, dialog.password_input,
+                  dialog.protocol_combo, dialog.test_btn, dialog.audio_language_combo, dialog.subtitle_language_combo]
+        for field in fields:
+            assert field.height() >= field.minimumSizeHint().height(), field.accessibleName()
+        assert dialog.url_hint.height() >= dialog.url_hint.heightForWidth(dialog.url_hint.width())
+    finally:
+        dialog.reject()
+        window.close()
+        app.processEvents()

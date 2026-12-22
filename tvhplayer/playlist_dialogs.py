@@ -10,8 +10,8 @@ from __future__ import annotations
 import json
 import time
 
-from PyQt6.QtCore import QAbstractItemModel, QEvent, QModelIndex, QObject, Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QFont
+from PyQt6.QtCore import QAbstractItemModel, QEvent, QModelIndex, QObject, QSize, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtGui import QFont, QIcon
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -34,6 +34,7 @@ from PyQt6.QtWidgets import (
 
 try:
     from .a11y import announce_label, buddy_label, describe, set_item_access
+    from .two_line_list import STATUS_ROLE, TwoLineDelegate, status_dot
     from .core.playlist import (
         AccountError,
         load_playlist, load_xtream, plan_channels, playlist_commands, playlist_name,
@@ -73,6 +74,7 @@ try:
     from .core.xmltv import is_local_server, load_guide
 except ImportError:
     from a11y import announce_label, buddy_label, describe, set_item_access
+    from two_line_list import STATUS_ROLE, TwoLineDelegate, status_dot
     from core.playlist import (
         AccountError,
         load_playlist, load_xtream, plan_channels, playlist_commands, playlist_name,
@@ -153,11 +155,22 @@ UPDATE_LABELS = (
     (UPDATE_DAILY, 'Every day'),
     (UPDATE_WEEKLY, 'Every week'),
 )
+# Dots beside the playlists, as beside the servers in Server Management.
+OK_COLOR, BUSY_COLOR, IDLE_COLOR = '#16a34a', '#2563eb', '#9ca3af'
+ACCOUNT_COLORS = {'ended': '#dc2626', 'blocked': '#dc2626', 'soon': '#d97706'}
+UPDATE_WORDS = (
+    (UPDATE_START, 'updated when TVHplayer starts'), (UPDATE_DAILY, 'updated every day'),
+    (UPDATE_WEEKLY, 'updated every week'),
+)
 NOT_CHECKED = 'The channels have not been checked yet.'
 
 
 def _playlists(count):
     return '1 playlist' if count == 1 else f'{count} playlists'
+
+
+def _sentence(words):
+    return words[:1].upper() + words[1:]
 
 
 def health_text(source, compact=False):
@@ -1405,6 +1418,7 @@ class PlaylistsDialog(QDialog):
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
         self.server_list = QListWidget()
+        self.server_list.setItemDelegate(TwoLineDelegate(self.server_list))
         describe(self.server_list, 'Servers', 'Choose a server to see the playlists imported to it.')
         left_layout.addWidget(buddy_label('&Servers:', self.server_list))
         left_layout.addWidget(self.server_list, 1)
@@ -1458,6 +1472,8 @@ class PlaylistsDialog(QDialog):
         detail.addWidget(separator)
 
         self.playlist_list = QListWidget()
+        self.playlist_list.setItemDelegate(TwoLineDelegate(self.playlist_list))
+        self.playlist_list.setIconSize(QSize(10, 10))
         describe(self.playlist_list, 'Playlists', 'Playlists imported to the selected server.')
         self.playlist_label = buddy_label('&Playlists:', self.playlist_list)
         detail.addWidget(self.playlist_label)
@@ -1504,6 +1520,7 @@ class PlaylistsDialog(QDialog):
 
         # The fixed minimum above would let the row of buttons overlap; its width depends on the font.
         self.setMinimumWidth(max(self.minimumWidth(), layout.minimumSize().width()))
+        self.resize(self.minimumWidth(), 560)
 
         self.server_list.currentRowChanged.connect(lambda _row: self._show_server())
         self.playlist_list.currentRowChanged.connect(lambda _row: self._sync_buttons())
@@ -1528,7 +1545,8 @@ class PlaylistsDialog(QDialog):
         for index, server in enumerate(self._servers):
             count = len(self._sources_for(server, sources))
             name = server.get('name', '') if server else REMOVED_SERVERS
-            item = QListWidgetItem(f'{name} ({count})')
+            item = QListWidgetItem(name)
+            item.setData(STATUS_ROLE, _playlists(count).capitalize() if count else 'No playlists')
             set_item_access(item, f'{name}, {_playlists(count)}')
             self.server_list.addItem(item)
             key = self._key(server)
@@ -1568,9 +1586,10 @@ class PlaylistsDialog(QDialog):
         self.playlist_list.clear()
         sources = self._sources_for(server) if has_row else []
         for source in sources:
-            item = QListWidgetItem(self._label(source))
+            item = QListWidgetItem()
             # The source itself, not a dict: reading a dict back copied its whole channel map, every second.
             item.setData(Qt.ItemDataRole.UserRole, source)
+            self._show_state(item, source)
             self.playlist_list.addItem(item)
         if sources:
             self.playlist_list.setCurrentRow(min(max(selected, 0), len(sources) - 1))
@@ -1590,23 +1609,38 @@ class PlaylistsDialog(QDialog):
         self.empty_label.setVisible(empty and server is not None and has_row)
         self._sync_buttons()
 
-    def _label(self, source):
+    def _state(self, source):
+        """``(color, words)`` for the line under a playlist's name."""
         job = self._job
         if job is None or not job.is_running() or not same_source(job.source, source):
             job = self._host.playlist_job(source)
         if job is not None:
-            return f'{source.name} — {job.activity()}'
+            return BUSY_COLOR, _sentence(job.activity())
         if self._host.is_playlist_busy(source):
-            return f'{source.name} — updating…'
+            return BUSY_COLOR, 'Updating…'
         state, words = account_state(vars(source), time.time())
-        return f'{source.name} — {words}' if state in ('ended', 'blocked', 'soon') else source.name
+        if state in ACCOUNT_COLORS:
+            return ACCOUNT_COLORS[state], _sentence(words)
+        count = len(source.muxes)
+        if not count:
+            return IDLE_COLOR, 'No channels yet'
+        channels = '1 channel' if count == 1 else f'{count:,} channels'
+        updates = dict(UPDATE_WORDS).get(source.update_every, '')
+        return OK_COLOR, f'{channels}, {updates}' if updates else channels
+
+    def _show_state(self, item, source):
+        color, words = self._state(source)
+        if item.data(STATUS_ROLE) == words and item.text() == source.name:
+            return
+        item.setText(source.name)
+        item.setData(STATUS_ROLE, words)
+        item.setIcon(QIcon(status_dot(color)))
+        set_item_access(item, f'{source.name}, {words}')
 
     def _follow_busy(self):
         for row in range(self.playlist_list.count()):
             item = self.playlist_list.item(row)
-            text = self._label(item.data(Qt.ItemDataRole.UserRole))
-            if item.text() != text:
-                item.setText(text)
+            self._show_state(item, item.data(Qt.ItemDataRole.UserRole))
         self._sync_buttons()
 
     def _selected(self):

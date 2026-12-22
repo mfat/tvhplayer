@@ -107,6 +107,7 @@ try:
     from .media_info import MediaInfoDialog
     from .settings_dialog import SettingsDialog
     from .setup_wizard import SetupWizard
+    from .two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, TwoLineDelegate, smaller_font, status_dot
     from .sleep_inhibit import SleepInhibitor
     from .core.sleep_guard import awake_reason, server_on_this_computer
     from .core.storage import free_bytes, low_space_message
@@ -216,6 +217,7 @@ except ImportError:
     from media_info import MediaInfoDialog
     from settings_dialog import SettingsDialog
     from setup_wizard import SetupWizard
+    from two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, TwoLineDelegate, smaller_font, status_dot
     from sleep_inhibit import SleepInhibitor
     from core.sleep_guard import awake_reason, server_on_this_computer
     from core.storage import free_bytes, low_space_message
@@ -2255,7 +2257,6 @@ def local_recording_name(channel_name, when, extension=DEFAULT_FORMAT):
     return f"recording_{safe}_{when.strftime('%Y%m%d_%H%M%S')}.{extension}"
 
 
-SERVER_STATUS_ROLE = Qt.ItemDataRole.UserRole + 1
 URL_HINT = "Defaults to http:// and port 9981. For HTTPS, include https://; for a reverse proxy, enter its port explicitly."
 UNTITLED_SERVER = "Untitled server"
 # Status dot colours. The status is always spelled out too.
@@ -2298,83 +2299,9 @@ def server_connection_key(server):
             int(server.get('htsp_port') or 9982), bool(server.get('builtin')))
 
 
-def status_dot(color, size=10):
-    pixmap = QPixmap(size, size)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor(color))
-    painter.drawEllipse(QRectF(1, 1, size - 2, size - 2))
-    painter.end()
-    return pixmap
-
-
-def _smaller_font(font):
-    small = QFont(font)
-    if small.pointSizeF() > 0:
-        small.setPointSizeF(max(small.pointSizeF() - 1, 6))
-    elif small.pixelSize() > 0:
-        small.setPixelSize(max(small.pixelSize() - 1, 8))
-    return small
-
-
 def _text_color(label, color):
     """Colour a label's text, or use the style's own colour."""
     label.setStyleSheet(f"color: {color};" if color and not prefers_high_contrast() else "")
-
-
-class ServerListDelegate(QStyledItemDelegate):
-    """The server name, with a smaller status line under it."""
-
-    PADDING = 10
-
-    def sizeHint(self, option, index):
-        size = super().sizeHint(option, index)
-        height = (
-            QFontMetrics(option.font).height()
-            + QFontMetrics(_smaller_font(option.font)).height()
-            + self.PADDING
-        )
-        return QSize(size.width(), max(size.height(), height))
-
-    def paint(self, painter, option, index):
-        opt = QStyleOptionViewItem(option)
-        self.initStyleOption(opt, index)
-        name = opt.text
-        status = index.data(SERVER_STATUS_ROLE) or ''
-        widget = opt.widget
-        style = widget.style() if widget is not None else QApplication.style()
-        opt.text = ''
-        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, widget)
-        opt.text = name
-        rect = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, opt, widget)
-        rect = rect.adjusted(2, 0, -2, 0)
-        palette = opt.palette
-        selected = bool(opt.state & QStyle.StateFlag.State_Selected)
-        main = palette.highlightedText().color() if selected else palette.text().color()
-        dim = main if selected or prefers_high_contrast() else palette.placeholderText().color()
-        small = _smaller_font(opt.font)
-        name_metrics = QFontMetrics(opt.font)
-        status_metrics = QFontMetrics(small)
-        top = rect.top() + (rect.height() - name_metrics.height() - status_metrics.height()) // 2
-        align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        painter.save()
-        painter.setFont(opt.font)
-        painter.setPen(main)
-        painter.drawText(
-            QRect(rect.left(), top, rect.width(), name_metrics.height()),
-            align,
-            name_metrics.elidedText(name, Qt.TextElideMode.ElideRight, rect.width()),
-        )
-        painter.setFont(small)
-        painter.setPen(dim)
-        painter.drawText(
-            QRect(rect.left(), top + name_metrics.height(), rect.width(), status_metrics.height()),
-            align,
-            status_metrics.elidedText(status, Qt.TextElideMode.ElideRight, rect.width()),
-        )
-        painter.restore()
 
 
 class ConnectionTest(QObject):
@@ -2465,7 +2392,7 @@ class ServerDialog(QDialog):
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
         self.server_list = QListWidget()
-        self.server_list.setItemDelegate(ServerListDelegate(self.server_list))
+        self.server_list.setItemDelegate(TwoLineDelegate(self.server_list))
         self.server_list.setIconSize(QSize(10, 10))
         describe(
             self.server_list,
@@ -2499,7 +2426,7 @@ class ServerDialog(QDialog):
         status_row.setSpacing(6)
         self.status_dot = QLabel()
         self.status_label = QLabel()
-        self.status_label.setFont(_smaller_font(self.status_label.font()))
+        self.status_label.setFont(smaller_font(self.status_label.font()))
         status_row.addWidget(self.status_dot)
         status_row.addWidget(self.status_label, 1)
         heading.addLayout(status_row)
@@ -2571,6 +2498,8 @@ class ServerDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+        QTimer.singleShot(0, self._fit_height)
+
         # Enter and double-click both move to the selected server's settings.
         self.server_list.itemActivated.connect(lambda _item: self._edit_selected())
         self.server_list.currentRowChanged.connect(lambda _row: self._show_selected())
@@ -2580,6 +2509,22 @@ class ServerDialog(QDialog):
         if self._supervisor is not None:
             self._supervisor.status_changed.connect(self._on_builtin_status)
         self._show_selected()
+
+    def _fit_height(self):
+        """Leave every field and hint its whole height, which depends on the theme and font.
+
+        Qt does not count the lines of wrapped text in a window's minimum size,
+        so a form with hints was squeezed until its fields were cut off.
+        """
+        page = self.pages.widget(0)
+        form = page.layout()
+        form.activate()
+        width = max(page.width(), form.minimumSize().width())
+        page.setMinimumHeight(max(form.totalHeightForWidth(width), form.minimumSize().height()))
+        needed = self.layout().totalMinimumSize().height()
+        self.setMinimumHeight(max(needed, self.minimumHeight()))
+        if self.height() < needed:
+            self.resize(self.width(), needed)
 
     def _remote_page(self):
         page = QWidget()
@@ -2595,7 +2540,7 @@ class ServerDialog(QDialog):
         form.addRow(buddy_label("Server a&ddress:", self.url_input), self.url_input)
         self.url_hint = QLabel(URL_HINT)
         self.url_hint.setWordWrap(True)
-        self.url_hint.setFont(_smaller_font(self.url_hint.font()))
+        self.url_hint.setFont(smaller_font(self.url_hint.font()))
         form.addRow("", self.url_hint)
 
         self.protocol_combo = QComboBox()
@@ -2616,7 +2561,7 @@ class ServerDialog(QDialog):
         form.addRow(buddy_label("Connection &method:", self.protocol_combo), protocol_row)
         method_hint = QLabel(connection_hint)
         method_hint.setWordWrap(True)
-        method_hint.setFont(_smaller_font(method_hint.font()))
+        method_hint.setFont(smaller_font(method_hint.font()))
         _text_color(method_hint, 'palette(placeholder-text)')
         form.addRow("", method_hint)
 
@@ -2634,7 +2579,7 @@ class ServerDialog(QDialog):
         self.test_btn.clicked.connect(self.test_connection)
         self.test_label = QLabel()
         self.test_label.setWordWrap(True)
-        self.test_label.setFont(_smaller_font(self.test_label.font()))
+        self.test_label.setFont(smaller_font(self.test_label.font()))
         self.test_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         test_row = QHBoxLayout()
         test_row.addWidget(self.test_btn)
@@ -2685,7 +2630,7 @@ class ServerDialog(QDialog):
         form.addRow("", self.autostart)
         note = QLabel("Managed by TVHplayer. Its address can’t be edited and it can’t be removed.")
         note.setWordWrap(True)
-        note.setFont(_smaller_font(note.font()))
+        note.setFont(smaller_font(note.font()))
         form.addRow("", note)
         return page
 

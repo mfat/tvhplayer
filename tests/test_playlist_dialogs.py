@@ -1036,7 +1036,7 @@ def test_a_playlist_being_updated_cannot_be_refreshed(app, tmp_path):
     # An update started elsewhere, such as the refresh at startup.
     host.busy.add(source_key(PlaylistSource('news', location, 'builtin')))
     dialog = dialogs.PlaylistsDialog(host)
-    assert dialog.playlist_list.item(0).text() == 'news — updating…'
+    assert dialog.playlist_list.item(0).data(dialogs.STATUS_ROLE) == 'Updating…'
     assert not dialog.refresh_btn.isEnabled()
     assert dialog.remove_btn.isEnabled()
 
@@ -1132,8 +1132,10 @@ def test_playlists_dialog_lists_servers_and_their_playlists(app, tmp_path):
         PlaylistSource('old', str(tmp_path / 'old.m3u'), 'http://gone:9981').to_dict(),
     ]
     dialog = dialogs.PlaylistsDialog(host)
-    servers = [dialog.server_list.item(row).text() for row in range(dialog.server_list.count())]
-    assert servers == ['Built-in Server (1)', 'Living Room (1)', 'Removed servers (1)']
+    servers = [(dialog.server_list.item(row).text(), dialog.server_list.item(row).data(dialogs.STATUS_ROLE))
+               for row in range(dialog.server_list.count())]
+    assert servers == [
+        ('Built-in Server', '1 playlist'), ('Living Room', '1 playlist'), ('Removed servers', '1 playlist')]
     # The server in use is selected first.
     assert dialog.server_list.currentRow() == 1
     assert dialog.title_label.text() == 'Living Room'
@@ -1145,8 +1147,9 @@ def test_playlists_dialog_lists_servers_and_their_playlists(app, tmp_path):
     assert not dialog.refresh_btn.isEnabled()
     assert not dialog.import_btn.isEnabled()
     dialog.remove_btn.click()
-    servers = [dialog.server_list.item(row).text() for row in range(dialog.server_list.count())]
-    assert servers == ['Built-in Server (1)', 'Living Room (1)']
+    servers = [(dialog.server_list.item(row).text(), dialog.server_list.item(row).data(dialogs.STATUS_ROLE))
+               for row in range(dialog.server_list.count())]
+    assert servers == [('Built-in Server', '1 playlist'), ('Living Room', '1 playlist')]
 
     dialog.server_list.setCurrentRow(0)
     assert dialog.playlist_list.item(0).text() == 'news'
@@ -1483,24 +1486,43 @@ def test_the_list_says_what_happens_to_each_playlist(app):
         made._busy = running
         return made
 
-    def label(own=None):
-        return dialogs.PlaylistsDialog._label(types.SimpleNamespace(_host=host, _job=own), source)
+    def words(own=None):
+        dialog = types.SimpleNamespace(_host=host, _job=own)
+        return dialogs.PlaylistsDialog._state(dialog, source)[1]
 
-    assert label() == 'My list' == label(job(dialogs.PlaylistJob.REMOVE, other))
-    assert label(job(dialogs.PlaylistJob.REMOVE)) == 'My list — removing…'
-    assert label(job(dialogs.PlaylistJob.SYNC)) == 'My list — updating…'
+    assert words() == 'No channels yet' == words(job(dialogs.PlaylistJob.REMOVE, other))
+    source.muxes = {str(number): 'm' for number in range(1200)}
+    assert words() == '1,200 channels'
+    source.update_every = 'daily'
+    assert words() == '1,200 channels, updated every day'
+    assert words(job(dialogs.PlaylistJob.REMOVE)) == 'Removing…'
+    assert words(job(dialogs.PlaylistJob.SYNC)) == 'Updating…'
     check = job(dialogs.PlaylistJob.CHECK)
     host.kept.append(check)
     check.progress.emit(50, 200)
-    assert label() == 'My list — checking 50 of 200 (25%)'
+    assert words() == 'Checking 50 of 200 (25%)'
     host.kept.clear()
     host.busy.add(source_key(source))
-    assert label() == 'My list — updating…'
+    assert words() == 'Updating…'
     host.busy.clear()
     source.expires, source.account_checked = time.time() + 86400 * 2.5, time.time()
-    assert label() == 'My list — expires in 2 days'
+    assert words() == 'Expires in 2 days'
     source.account_status = 'expired'
-    assert label() == 'My list — expired'
+    assert words() == 'Expired'
+
+
+def test_playlist_rows_have_two_lines_as_in_server_management(app):
+    from PyQt6.QtGui import QFontMetrics
+
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    host.store_playlist_source(PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin').to_dict())
+    dialog = dialogs.PlaylistsDialog(host)
+    for rows in (dialog.server_list, dialog.playlist_list):
+        assert isinstance(rows.itemDelegate(), dialogs.TwoLineDelegate)
+        assert rows.sizeHintForRow(0) > 2 * QFontMetrics(rows.font()).height()
+    item = dialog.playlist_list.item(0)
+    assert item.text() == 'Sport' and not item.icon().isNull()
+    assert item.data(dialogs.Qt.ItemDataRole.AccessibleTextRole) == 'Sport, No channels yet'
 
 
 def test_refreshing_an_ended_subscription_says_so_and_keeps_the_channels(app, monkeypatch):
@@ -1524,8 +1546,7 @@ def test_refreshing_an_ended_subscription_says_so_and_keeps_the_channels(app, mo
     [saved] = [PlaylistSource.from_dict(data) for data in host.stored]
     assert saved.account_status == 'expired' and saved.muxes == source.muxes
     window._load()
-    assert window.playlist_list.item(0).text().endswith('— expired on 2023-11-14') or 'expired on 2023-11-15' in (
-        window.playlist_list.item(0).text())
+    assert window.playlist_list.item(0).data(dialogs.STATUS_ROLE).startswith('Expired on 2023-11-1')
     assert window.account_label.text().startswith('Subscription: expired on 2023-11-1')
 
 
