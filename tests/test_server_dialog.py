@@ -630,8 +630,16 @@ def test_builtin_server_page(ui):
 
     window = Window()
     dialog = ui.ServerDialog(window)
-    builtin = {'name': 'Built-in server', 'url': 'http://127.0.0.1:9981', 'builtin': True}
-    dialog.load_servers([builtin, _remote()])
+    # HTSP, as the app makes it: the port field was shown for it, squeezed behind the check box.
+    builtin = {'name': 'Built-in server', 'url': 'http://127.0.0.1:9981', 'builtin': True, 'protocol': 'htsp'}
+    dialog.load_servers([builtin, _remote(protocol='htsp')])
+    shown = [field for field in (dialog.name_input, dialog.url_input, dialog.protocol_combo, dialog.htsp_port_input,
+                                 dialog.port_label, dialog.username_input, dialog.password_input) if not field.isHidden()]
+    assert shown == []
+    dialog.server_list.setCurrentRow(1)
+    assert not dialog.htsp_port_input.isHidden() and not dialog.port_label.isHidden()
+    dialog.server_list.setCurrentRow(0)
+    assert dialog.htsp_port_input.isHidden() and dialog.port_label.isHidden()
     assert not dialog.duplicate_action.isVisible() and not dialog.remove_action.isVisible()
     assert dialog.test_btn.isHidden() and not dialog.run_btn.isHidden()
     assert _status(ui, dialog) == "Stopped"

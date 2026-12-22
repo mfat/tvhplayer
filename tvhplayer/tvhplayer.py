@@ -2896,7 +2896,8 @@ class ServerDialog(QDialog):
         if not builtin:
             self._show_address_problem(shown, error)
         self._show_test_result(result, error)
-        htsp = self._is_htsp(shown)
+        # The built-in server uses HTSP too, but has no fields for it.
+        htsp = not builtin and self._is_htsp(shown)
         self.port_label.setVisible(htsp)
         self.htsp_port_input.setVisible(htsp)
         dirty, retry = self._is_dirty(), self._unreachable(server)
