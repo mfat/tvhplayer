@@ -1374,12 +1374,14 @@ class PlaylistsDialog(QDialog):
         self.edit_btn.clicked.connect(self._edit_source)
         self.health_btn.clicked.connect(self._show_health)
         self.remove_btn.clicked.connect(self._confirm_remove)
-        header.addWidget(self.refresh_btn, 0, Qt.AlignmentFlag.AlignTop)
-        header.addWidget(self.choose_btn, 0, Qt.AlignmentFlag.AlignTop)
-        header.addWidget(self.edit_btn, 0, Qt.AlignmentFlag.AlignTop)
-        header.addWidget(self.health_btn, 0, Qt.AlignmentFlag.AlignTop)
-        header.addWidget(self.remove_btn, 0, Qt.AlignmentFlag.AlignTop)
         detail.addLayout(header)
+        # In a row of their own: beside the server's name they were squeezed and their text cut off.
+        actions = QHBoxLayout()
+        for button in (self.refresh_btn, self.choose_btn, self.edit_btn, self.health_btn, self.remove_btn):
+            button.setMinimumWidth(button.sizeHint().width())
+            actions.addWidget(button)
+        actions.addStretch(1)
+        detail.addLayout(actions)
         separator = QFrame()
         separator.setFrameShape(QFrame.Shape.HLine)
         separator.setFrameShadow(QFrame.Shadow.Sunken)
@@ -1425,6 +1427,9 @@ class PlaylistsDialog(QDialog):
         self.close_btn = self.buttons.addButton(QDialogButtonBox.StandardButton.Close)
         self.close_btn.clicked.connect(self.reject)
         layout.addWidget(self.buttons)
+
+        # The fixed minimum above would let the row of buttons overlap; its width depends on the font.
+        self.setMinimumWidth(max(self.minimumWidth(), layout.minimumSize().width()))
 
         self.server_list.currentRowChanged.connect(lambda _row: self._show_server())
         self.playlist_list.currentRowChanged.connect(lambda _row: self._sync_buttons())

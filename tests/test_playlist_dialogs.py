@@ -1544,3 +1544,18 @@ def test_check_results_group_the_channels_that_need_attention(app):
     assert lines[:3] == ['Not working (3)', '    alpha', '    Odd'] and lines[3].startswith('    Zulu — checked 2023-11-1')
     assert lines[-2:] == ['Not checked yet (1)', '    (no name)']
     assert '3 not working' in dialog.summary.text()
+
+
+def test_playlist_buttons_show_their_whole_text(app):
+    dialog = dialogs.PlaylistsDialog(FakeHost([BUILTIN], current=BUILTIN))
+    dialog.show()
+    dialog.resize(dialog.minimumSize())
+    app.processEvents()
+    try:
+        buttons = [dialog.refresh_btn, dialog.choose_btn, dialog.edit_btn, dialog.health_btn, dialog.remove_btn]
+        for button, following in zip(buttons, [*buttons[1:], None]):
+            assert button.width() >= button.sizeHint().width(), button.text()
+            limit = following.geometry().left() if following is not None else dialog.detail_panel.width()
+            assert button.geometry().right() < limit, button.text()
+    finally:
+        dialog.close()
