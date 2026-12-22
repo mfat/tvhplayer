@@ -1,11 +1,13 @@
 """Run guide imports outside the UI's Python interpreter. No Qt imports."""
 
 import multiprocessing
+import os
+import shutil
 import tempfile
 import time
 
 from .errors import TvhError
-from .guide_feeds import GuideCache, GuideError
+from .guide_feeds import DOWNLOAD_FAILED, PORTAL_GUIDE, GuideCache, GuideError
 from .guide_update import update_server_guide
 from .tvh_admin import TvhAdmin
 
@@ -18,7 +20,45 @@ def _update(server, cache, sources, choices, force, **callbacks):
         return update_server_guide(admin, server, cache, sources, choices, force, **callbacks)
 
 
-def _worker(pipe, stop, server, folder, work_folder, sources, choices, force, update):
+def _fetch_portal_guides(cache, sources, force, work_folder, status, cancelled):
+    """Save the due guides of portals, whose session is in this process.
+
+    Returns ``{state_id: (file, error)}`` for the worker, which checks them like any download.
+    """
+    fetched = {}
+    for source in sources:
+        if not source.location.startswith(PORTAL_GUIDE) or cache.portal_guide is None:
+            continue
+        if not force and not source.is_due() and cache.summary(source.location) is not None:
+            continue
+        status(f'Downloading {source.label()}…')
+        state_id = source.location[len(PORTAL_GUIDE):]
+        path = os.path.join(work_folder, f'portal-{len(fetched)}.xml')
+        try:
+            with open(path, 'wb') as out:
+                cache.portal_guide(state_id, out, cancelled)
+            fetched[state_id] = path, ''
+        except GuideError as exc:
+            fetched[state_id] = '', str(exc)
+        except OSError:
+            fetched[state_id] = '', DOWNLOAD_FAILED
+        if cancelled():
+            break
+    return fetched
+
+
+def _fetched_guide(fetched):
+    """``GuideCache.portal_guide`` for the worker: the files the app saved."""
+    def write(state_id, out, _cancelled):
+        path, error = fetched.get(state_id, ('', DOWNLOAD_FAILED))
+        if not path:
+            raise GuideError(error)
+        with open(path, 'rb') as saved:
+            shutil.copyfileobj(saved, out, 1024 * 1024)
+    return write
+
+
+def _worker(pipe, stop, server, folder, work_folder, sources, choices, force, update, fetched):
     last_progress = 0.0
 
     def progress(done, total):
@@ -29,7 +69,7 @@ def _worker(pipe, stop, server, folder, work_folder, sources, choices, force, up
             last_progress = now
 
     try:
-        cache = GuideCache(folder, work_folder=work_folder)
+        cache = GuideCache(folder, work_folder=work_folder, portal_guide=_fetched_guide(fetched))
         report = update(server, cache, sources, choices, force,
                         status=lambda message: pipe.send(('status', message)),
                         progress=progress, cancelled=stop.is_set)
@@ -59,8 +99,9 @@ def run_guide_update(server, cache, sources, choices, force=False, *,
     stop = ctx.Event()
     cache.folder.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='guide-job-', dir=cache.folder) as work_folder:
+        fetched = _fetch_portal_guides(cache, sources, force, work_folder, status, cancelled)
         process = ctx.Process(target=_worker, args=(
-            writer, stop, server, str(cache.folder), work_folder, sources, choices, force, update,
+            writer, stop, server, str(cache.folder), work_folder, sources, choices, force, update, fetched,
         ), name='guide-import', daemon=True)
         started = False
         try:

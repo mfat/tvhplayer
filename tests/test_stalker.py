@@ -700,3 +700,31 @@ def test_tvheadend_plays_a_portal_channel_again_and_again(tmp_path, fake, qapp):
     finally:
         blocker.close()
         again.stop()
+
+
+def _count_programmes(_server, cache, sources, _choices, force, **callbacks):
+    """What a guide update does in its own process, up to the server."""
+    from tvhplayer.core.guide_update import refresh_sources
+
+    failed = refresh_sources(cache, sources, force, **callbacks)
+    return failed, [cache.summary(source.location) and cache.summary(source.location).programmes for source in sources]
+
+
+def test_the_guide_reaches_the_process_that_loads_it(fake, helper, cache):
+    # That process has no session with the portal, and the guide failed there every time.
+    from tvhplayer.core.guide_process import run_guide_update
+
+    portal = fake(guide={'1': programmes()})
+    serve(helper, portal)
+    source = GuideSource(f'portal:{STATE}', 'builtin', name='Box guide')
+    assert run_guide_update({}, cache, [source], {}, update=_count_programmes) == ({}, [2])
+    assert source.updated and not source.error
+    # A copy that is not due is used as it is.
+    asked = portal.count('get_epg_info')
+    run_guide_update({}, cache, [source], {}, update=_count_programmes)
+    assert portal.count('get_epg_info') == asked
+    # A failure keeps the copy, with the portal's own reason.
+    portal.options['reject'] = True
+    helper._portals.clear()
+    failed, counts = run_guide_update({}, cache, [source], {}, True, update=_count_programmes)
+    assert failed == {'Box guide': PORTAL_REFUSED} and counts == [2]
