@@ -2536,6 +2536,12 @@ class ServerDialog(QDialog):
             self._supervisor.status_changed.connect(self._on_builtin_status)
         self._show_selected()
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            # The lines the hints take follow the width, final only once the window is shown.
+            QTimer.singleShot(0, self._fit_height)
+
     def _fit_height(self):
         """Leave every field and hint its whole height, which depends on the theme and font.
 
@@ -2544,6 +2550,12 @@ class ServerDialog(QDialog):
         """
         page = self.pages.widget(0)
         form = page.layout()
+        # The hints are as wide as the fields beside them, which the form's own
+        # height for a width leaves out of account with a wide font.
+        for hint in page.findChildren(QLabel):
+            if hint.wordWrap() and hint is not self.test_label and hint.width() > 0:
+                hint.setMinimumHeight(hint.heightForWidth(hint.width()))
+        form.invalidate()
         form.activate()
         width = max(page.width(), form.minimumSize().width())
         page.setMinimumHeight(max(form.totalHeightForWidth(width), form.minimumSize().height()))

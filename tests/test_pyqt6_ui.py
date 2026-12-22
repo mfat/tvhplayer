@@ -6747,14 +6747,17 @@ def test_every_settings_page_has_an_icon_in_the_color_of_its_text(monkeypatch, t
         app.processEvents()
 
 
-def test_server_management_leaves_every_field_its_whole_height(monkeypatch, tmp_path):
+@pytest.mark.parametrize("scale, stretch", [(1.4, 100), (1.0, 170), (1.2, 200)])
+def test_server_management_leaves_every_field_its_whole_height(monkeypatch, tmp_path, scale, stretch):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     dialog = ui.ServerDialog(window)
     dialog._test_server = lambda *_args: None
     try:
-        # A larger font needs more than the fixed minimum, as the Organic theme does.
+        # A larger font needs more than the fixed minimum, as the Organic theme does,
+        # and a wider one more lines for the hints, as the one of the tests on Windows.
         font = dialog.font()
-        font.setPointSizeF(font.pointSizeF() * 1.4)
+        font.setPointSizeF(font.pointSizeF() * scale)
+        font.setStretch(stretch)
         dialog.setFont(font)
         dialog.load_servers([{'name': 'tv', 'url': 'http://tv:9981', 'protocol': 'http'}])
         dialog.show()
