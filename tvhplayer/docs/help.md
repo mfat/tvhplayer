@@ -23,7 +23,7 @@ Click the gear button (**Servers**) beside the server picker to see its status a
 5. Enter your Tvheadend username and password, if the server asks for one.
 6. Click **Save and Connect**. A server that is off can be saved too.
 
-Servers are checked when this window opens. **Connected** means the connection checks passed; it does not guarantee playback. **Partly connected** means live TV works but the server address does not answer. When a server **cannot be reached**, its connection opens so you can correct it. Choose **Edit Connection** to change a server at any time, and **⋯** to duplicate or remove it. Pick a server in the picker above the channel list to load its channels; TVHplayer starts on the server you used last.
+Servers are checked when this window opens. Each server has two pages: **Connection**, with its address, login and languages, and **Sources**, where its channels come from. **Connected** means the connection checks passed; it does not guarantee playback. **Partly connected** means live TV works but the server address does not answer. When a server **cannot be reached**, its connection is shown so you can correct it. **⋯** duplicates or removes a server. Pick a server in the picker above the channel list to load its channels; TVHplayer starts on the server you used last.
 
 ### Setting up channels
 
@@ -32,7 +32,7 @@ Channels come from sources: an aerial, cable or satellite dish, or IPTV. Choose 
 - **Aerial, cable or satellite** uses the TV tuners of that server: USB and PCIe tuners as well as SAT>IP and HDHomeRun tuners on your network. Every tuner found is listed. **Look Again** searches again; an HDHomeRun that was just turned on can take 15 seconds to show up. Choose the signal, the tuners to use, and your country and transmitter, then **Scan**. For a dish, say how it is connected: to one satellite, or through a switch for two or four, and choose the satellite at each position. The server tries each frequency used there and adds the channels it finds; the TV guide fills in from the broadcast within minutes. Encrypted channels are left out unless you ask for them. If you cancel, nothing is added.
 - **IPTV** is described under [Adding IPTV channels](#adding-iptv-channels).
 
-The **Servers** window lists the sources of each server. Select an aerial, cable or dish to:
+The **Sources** page of the **Servers** window lists the sources of a server. Select an aerial, cable or dish to:
 
 - **Scan Again** for new channels.
 - choose which **Tuners…** receive it. A tuner you connected later is pointed out here. With more tuners you can watch and record more channels at once.

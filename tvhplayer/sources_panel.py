@@ -103,11 +103,6 @@ def _sentence(words):
     return words[:1].upper() + words[1:]
 
 
-def _list(names):
-    names = list(names)
-    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}" if names else ''
-
-
 class SourceDelegate(QStyledItemDelegate):
     """A source: its icon, its name over a smaller line, and at the end its type and a dot for its state."""
 
@@ -183,7 +178,6 @@ class SourcesPanel(QWidget):
         self._local = False
         self._read_at = 0.0
         self._orphans = False
-        self._compact = False
         self._job = None
         self._stopping = None
         self._edited_server = 'the server'
@@ -195,7 +189,6 @@ class SourcesPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
         row = QHBoxLayout()
-        title = _Section('Sources')
         self.add_btn = QPushButton('+ Add S&ource…')
         self.add_btn.setProperty('primary', True)
         font = QFont(self.add_btn.font())
@@ -203,7 +196,6 @@ class SourcesPanel(QWidget):
         self.add_btn.setFont(font)
         describe(self.add_btn, 'Add source', 'Add channels to this server.')
         self.add_btn.clicked.connect(self._add)
-        row.addWidget(title)
         row.addStretch(1)
         row.addWidget(self.add_btn)
         layout.addLayout(row)
@@ -338,11 +330,6 @@ class SourcesPanel(QWidget):
             self._guides.start(server)
         self.reload()
 
-    def set_compact(self, compact):
-        """Only a summary, while the fields of the server need the room."""
-        self._compact = compact
-        self._show_page()
-
     def read_server(self):
         """Read the tuners' sources from the server, off the UI thread."""
         if self._server is None or self._reading:
@@ -421,13 +408,6 @@ class SourcesPanel(QWidget):
             if self._orphans:
                 title = 'No sources'
                 text = ''
-        elif self._compact:
-            sources = [item.data(Qt.ItemDataRole.UserRole) for item in items]
-            count = len(sources)
-            title = f"{'1 source' if count == 1 else f'{count} sources'}, " \
-                    f"{channel_count(sum(self._channels(source) for source in sources))}"
-            text = _list([KIND_WORDS[source.signal] if isinstance(source, TunerSource) else source.name
-                          for source in sources])
         self.note_title.setText(title)
         self.note_title.setVisible(bool(title))
         self.note_text.setText(text)
@@ -435,12 +415,8 @@ class SourcesPanel(QWidget):
         listed = not title and not text
         self._note_page.setVisible(not listed)
         self._list_page.setVisible(listed)
-        self.guide_row.setVisible(self._local and not self._compact)
+        self.guide_row.setVisible(self._local)
         self.add_btn.setVisible(self._server is not None and not self._message)
-
-    @staticmethod
-    def _channels(source):
-        return source.channels if isinstance(source, (TunerSource, OtherSource)) else len(source.muxes)
 
     def _state(self, source):
         """``(color, words)`` for the line under a source's name."""

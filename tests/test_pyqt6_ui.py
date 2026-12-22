@@ -6666,8 +6666,8 @@ def test_server_languages_are_edited_for_every_server(monkeypatch, tmp_path):
         saved = []
         dialog.applied.connect(saved.append)
         dialog.server_list.setCurrentRow(0)
-        # In sight without Edit, and saved at once.
-        assert dialog.editor.isHidden() and not dialog.language_row.isHidden()
+        # Saved at once.
+        assert not dialog.language_card.isHidden()
         assert dialog.audio_language_combo.currentText() == 'As in Settings'
         assert dialog.subtitle_language_combo.currentText() == 'Automatic' and not saved
         dialog.audio_language_combo.setCurrentText('German')
@@ -6685,9 +6685,9 @@ def test_server_languages_are_edited_for_every_server(monkeypatch, tmp_path):
         assert dialog.servers[1]['name'] == 'tv' and dialog.servers[0]['audio_language'] == 'de'
         # A new server has them once it is saved.
         dialog.add_server()
-        assert dialog.language_row.isHidden() and len(saved) == 3
+        assert dialog.language_card.isHidden() and len(saved) == 3
         dialog.cancel_btn.click()
-        assert not dialog.language_row.isHidden()
+        assert not dialog.language_card.isHidden()
         dialog.reject()
     finally:
         window.close()
@@ -7202,6 +7202,91 @@ def test_the_playback_menu_leads_to_the_servers_languages(monkeypatch, tmp_path)
         assert item.text() == 'Lan&guages for R&&D…'
         item.trigger()
         assert shown == [('R&D', True)]
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def _servers_window(ui, window, monkeypatch, *servers):
+    monkeypatch.setattr(ui.SourcesPanel, 'read_server', lambda _panel: None)
+    tests = []
+    monkeypatch.setattr(ui.ConnectionTest, 'start', lambda test: tests.append(test))
+    dialog = ui.ServerDialog(window)
+    dialog.load_servers(list(servers))
+    dialog.show()
+    return dialog, tests
+
+
+def test_connection_and_sources_are_two_pages(monkeypatch, tmp_path):
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    first, second = ({'name': name, 'url': f'http://{name}:9981', 'protocol': 'http'} for name in ('one', 'two'))
+    try:
+        dialog, tests = _servers_window(ui, window, monkeypatch, first, second)
+
+        def page():
+            shown = [dialog.connection_page.isVisible(), dialog.sources.isVisible()]
+            assert sum(shown) == 1 and dialog.switch.current() == ('connection' if shown[0] else 'sources')
+            return dialog.switch.current()
+
+        assert page() == 'sources'
+        dialog.switch.buttons['connection'].click()
+        assert page() == 'connection' and window.config['servers_page'] == 'connection'
+        dialog.server_list.setCurrentRow(1)
+        assert page() == 'connection'
+        dialog.switch.buttons['sources'].click()
+        # A changed field stays a draft while the other page is looked at.
+        dialog.switch.buttons['connection'].click()
+        dialog.name_input.setText('Changed')
+        dialog.switch.buttons['sources'].click()
+        dialog.switch.buttons['connection'].click()
+        assert dialog.name_input.text() == 'Changed'
+        dialog.cancel_edit()
+        dialog.switch.buttons['sources'].click()
+
+        # One that cannot be reached opens on its connection, unless the user is on the other page already.
+        by_name = {test._server['name']: test for test in tests}
+        by_name['one'].done.emit(by_name['one']._token, False, 5, 'Nothing answers.')
+        by_name['two'].done.emit(by_name['two']._token, False, 5, 'Nothing answers.')
+        assert page() == 'sources' and 'once it is connected' in dialog.sources.note_text.text()
+        dialog.server_list.setCurrentRow(0)
+        assert page() == 'connection' and dialog.problem_label.text() == 'Nothing answers.'
+        dialog.add_server()
+        assert page() == 'connection'
+        dialog.cancel_edit()
+        dialog.reject()
+        # That page was the app's choice, not the user's: the last one used is remembered.
+        assert window.config['servers_page'] == 'sources'
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_the_servers_window_opens_on_the_page_used_last(monkeypatch, tmp_path):
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    try:
+        window.config['servers_page'] = 'connection'
+        window.config_store.save()
+        assert ui.ConfigStore().data['servers_page'] == 'connection'
+        dialog, _tests = _servers_window(ui, window, monkeypatch, {'name': 'one', 'url': 'http://one:9981'})
+        assert dialog.connection_page.isVisible() and not dialog.sources.isVisible()
+        dialog.reject()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_saving_on_the_way_to_another_server_shows_that_server(monkeypatch, tmp_path):
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    try:
+        dialog, _tests = _servers_window(
+            ui, window, monkeypatch, *({'name': name, 'url': f'http://{name}:9981'} for name in ('one', 'two')))
+        dialog.name_input.setText('Changed')
+        monkeypatch.setattr(ui.QMessageBox, 'exec', lambda _box: ui.QMessageBox.StandardButton.Save)
+        dialog.server_list.setCurrentRow(1)
+        assert [server['name'] for server in dialog.servers] == ['Changed', 'two']
+        assert dialog.title_label.text() == dialog.name_input.text() == 'two'
+        assert not dialog.save_btn.isEnabled()
+        dialog.reject()
     finally:
         window.close()
         app.processEvents()

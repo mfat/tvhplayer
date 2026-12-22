@@ -1167,9 +1167,6 @@ def test_a_server_lists_its_own_sources_and_removed_servers_the_rest(app, tmp_pa
     dialog = panel(host, OTHER)
     assert dialog.source_list.item(0).text() == 'films' and dialog.source_list.count() == 1
     assert dialog.add_btn.isEnabled() and not dialog.add_btn.isHidden()
-    dialog.set_compact(True)
-    assert dialog.note_title.text() == '1 source, 0 channels' and dialog.note_text.text() == 'films'
-    dialog.set_compact(False)
 
     dialog.show_server(None, orphans=True)
     assert [dialog.source_list.item(row).text() for row in range(dialog.source_list.count())] == ['old']

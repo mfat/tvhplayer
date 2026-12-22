@@ -37,7 +37,7 @@ if missing:
 sys.path.insert(0, str(APP_DIR))
 modules = [
     'tvhplayer', 'builtin_supervisor', 'a11y', 'file_manager', 'player_bar', 'settings_dialog', 'settings_widgets',
-    'sleep_inhibit', 'add_source', 'source_form', 'sources_panel', 'guide_dialogs', 'ui_theme',
+    'sleep_inhibit', 'add_source', 'source_form', 'sources_panel', 'switch_row', 'guide_dialogs', 'ui_theme',
     'about_dialog', 'system_color_scheme', 'cursor_debug', 'window_frame', 'squeeze',
 ]
 modules += [f'core.{path.stem}' for path in sorted((APP_DIR / 'core').glob('*.py')) if path.stem != '__init__']

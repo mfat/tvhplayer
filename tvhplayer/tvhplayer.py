@@ -106,6 +106,7 @@ try:
     from .add_source import AddSourceDialog, card as source_card, page_area
     from .playlist_dialogs import PlaylistJob
     from .sources_panel import REMOVED_SERVERS, SourcesPanel
+    from .switch_row import SwitchRow
     from .guide_dialogs import ChooseGuideDialog, GuideJob
     from .about_dialog import AboutDialog
     from .media_info import MediaInfoDialog
@@ -218,6 +219,7 @@ except ImportError:
     from add_source import AddSourceDialog, card as source_card, page_area
     from playlist_dialogs import PlaylistJob
     from sources_panel import REMOVED_SERVERS, SourcesPanel
+    from switch_row import SwitchRow
     from guide_dialogs import ChooseGuideDialog, GuideJob
     from about_dialog import AboutDialog
     from media_info import MediaInfoDialog
@@ -2402,11 +2404,13 @@ class ConnectionTest(QObject):
 
 
 class ServerDialog(QDialog):
-    """Servers: the servers on the left, the selected one's connection and sources on the right.
+    """Servers: the servers on the left, the selected one on the right, with a page for its connection and one for its sources.
 
-    A server is changed in a draft, which Save keeps and gives to the main
-    window with ``applied``. Everything else here takes effect at once.
+    The fields of the connection are a draft, which Save keeps and gives to the
+    main window with ``applied``. Everything else here takes effect at once.
     """
+
+    CONNECTION, SOURCES = 'connection', 'sources'
 
     applied = pyqtSignal(list)
 
@@ -2419,8 +2423,8 @@ class ServerDialog(QDialog):
         self.draft = None
         self._edited = None
         self._new = False
-        # Opened because the server cannot be reached, not by the user.
-        self._opened_itself = False
+        # Whether the user picked the page shown, or began to use it.
+        self._page_chosen = False
         self._row = -1
         # id(server) -> {'phase': 'testing'|'done', 'ok', 'ms', 'error', 'token'}
         self.test_results = {}
@@ -2467,9 +2471,6 @@ class ServerDialog(QDialog):
         side = QVBoxLayout(right)
         side.setContentsMargins(8, 16, 20, 12)
         side.setSpacing(16)
-        self.connection, detail = source_card()
-        detail.setContentsMargins(18, 14, 18, 14)
-        detail.setSpacing(12)
         header = QHBoxLayout()
         words = QVBoxLayout()
         words.setSpacing(3)
@@ -2489,20 +2490,10 @@ class ServerDialog(QDialog):
         status_row.addWidget(self.status_dot)
         status_row.addWidget(self.status_label, 1)
         words.addLayout(status_row)
-        self.address_label = QLabel()
-        self.address_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.address_label.setFont(smaller_font(self.address_label.font()))
-        self.address_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        words.addWidget(self.address_label)
         header.addLayout(words, 1)
         self.run_btn = QPushButton("S&tart Server")
         describe(self.run_btn, "Start or stop the built-in server")
         self.run_btn.clicked.connect(self._toggle_builtin)
-        self.quick_test_btn = QPushButton("&Test Connection")
-        describe(self.quick_test_btn, "Test connection", "Check that TVHplayer can reach this server")
-        self.quick_test_btn.clicked.connect(self.test_connection)
-        self.edit_btn = QPushButton("&Edit Connection")
-        self.edit_btn.clicked.connect(lambda: self.edit_server())
         self.more_btn = QToolButton()
         self.more_btn.setText("⋯")
         self.more_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -2516,35 +2507,20 @@ class ServerDialog(QDialog):
         self.duplicate_action = menu.addAction("&Duplicate", self.duplicate_server)
         self.remove_action = menu.addAction("&Remove", self.remove_server)
         self.more_btn.setMenu(menu)
-        for button in (self.run_btn, self.quick_test_btn, self.edit_btn, self.more_btn):
-            header.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
-        detail.addLayout(header)
+        header.addWidget(self.more_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.header = QWidget()
+        self.header.setLayout(header)
+        header.setContentsMargins(4, 0, 0, 0)
+        side.addWidget(self.header)
+        self.switch = SwitchRow(((self.CONNECTION, 'Conne&ction'), (self.SOURCES, 'Sou&rces')), 'Page')
+        self.switch.chosen.connect(self._page_picked)
+        side.addWidget(self.switch)
+        self.connection, detail = source_card()
+        detail.setContentsMargins(18, 16, 18, 16)
+        detail.setSpacing(12)
         self.problem_label = QLabel()
         self.problem_label.setWordWrap(True)
         detail.addWidget(self.problem_label)
-
-        # Always in sight, and taken at once: under Edit nobody found them.
-        self.language_row = QWidget()
-        languages = QHBoxLayout(self.language_row)
-        languages.setContentsMargins(0, 0, 0, 0)
-        self.audio_language_combo = QComboBox()
-        self.subtitle_language_combo = QComboBox()
-        for combo, key, label, extra in (
-            (self.audio_language_combo, 'audio_language', 'Audio la&nguage:', []),
-            (self.subtitle_language_combo, 'subtitle_language', 'Su&btitles:', [("Off", SUBTITLES_OFF)]),
-        ):
-            for name, value in [("As in Settings", None), ("Automatic", LANGUAGE_AUTO), *extra]:
-                combo.addItem(name, value)
-            for code, name in language_choices():
-                combo.addItem(name, code)
-            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            combo.setMinimumContentsLength(10)
-            describe(combo, description="For this server's channels, from the next one you start.")
-            languages.addWidget(buddy_label(label, combo))
-            languages.addWidget(combo, 1)
-            combo.currentIndexChanged.connect(
-                lambda _index, combo=combo, key=key: self._set_language(key, combo.currentData()))
-        detail.addWidget(self.language_row)
 
         self.editor = QWidget()
         editor = QVBoxLayout(self.editor)
@@ -2573,17 +2549,47 @@ class ServerDialog(QDialog):
         self.save_btn = QPushButton("Sa&ve")
         self.save_btn.setProperty('primary', True)
         self.save_btn.clicked.connect(self.save_edit)
+        footer.addWidget(self.run_btn)
         footer.addWidget(self.test_btn)
         footer.addWidget(self.test_label, 1)
         footer.addWidget(self.cancel_btn)
         footer.addWidget(self.save_btn)
         editor.addLayout(footer)
         detail.addWidget(self.editor)
-        side.addWidget(self.connection)
+        # Taken at once, without Save.
+        self.language_row = QWidget()
+        languages = QHBoxLayout(self.language_row)
+        languages.setContentsMargins(0, 0, 0, 0)
+        self.audio_language_combo = QComboBox()
+        self.subtitle_language_combo = QComboBox()
+        for combo, key, label, extra in (
+            (self.audio_language_combo, 'audio_language', 'Audio la&nguage:', []),
+            (self.subtitle_language_combo, 'subtitle_language', 'Su&btitles:', [("Off", SUBTITLES_OFF)]),
+        ):
+            for name, value in [("As in Settings", None), ("Automatic", LANGUAGE_AUTO), *extra]:
+                combo.addItem(name, value)
+            for code, name in language_choices():
+                combo.addItem(name, code)
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(10)
+            describe(combo, description="For this server's channels, from the next one you start.")
+            languages.addWidget(buddy_label(label, combo))
+            languages.addWidget(combo, 1)
+            combo.currentIndexChanged.connect(
+                lambda _index, combo=combo, key=key: self._set_language(key, combo.currentData()))
+        self.language_card, language_layout = source_card()
+        language_layout.setContentsMargins(18, 14, 18, 14)
+        language_layout.addWidget(self.language_row)
+        self.connection_page = QWidget()
+        page = QVBoxLayout(self.connection_page)
+        page.setContentsMargins(0, 0, 0, 0)
+        page.setSpacing(16)
+        page.addWidget(self.connection)
+        page.addWidget(self.language_card)
+        page.addStretch(1)
+        side.addWidget(self.connection_page, 1)
         if self.sources is not None:
             side.addWidget(self.sources, 1)
-        else:
-            side.addStretch(1)
         # Scrolls rather than squeezing the fields, with a large font or in a small window.
         columns.addWidget(page_area(right), 1)
 
@@ -2609,7 +2615,7 @@ class ServerDialog(QDialog):
             self._supervisor.status_changed.connect(self._on_builtin_status)
         if self.sources is not None:
             self.sources.busy_changed.connect(self._sync_busy)
-        self._show_selected()
+        self._refresh_selected()
 
     def _fields(self):
         page = QWidget()
@@ -2697,7 +2703,7 @@ class ServerDialog(QDialog):
         self.server_list.setCurrentRow(min(row, self.server_list.count() - 1))
         self.server_list.blockSignals(False)
         self._row = self.server_list.currentRow()
-        self._show_selected()
+        self._refresh_selected()
 
     def select_server(self, server):
         """Go to the entry of ``server``, or to the removed servers with None."""
@@ -2717,7 +2723,8 @@ class ServerDialog(QDialog):
             return
         # Leaving a new server takes its row away.
         self._row = self.server_list.currentRow()
-        self._show_selected()
+        self._page_chosen = False
+        self._refresh_selected()
 
     def _selected_server(self):
         row = self.server_list.currentRow()
@@ -2791,27 +2798,44 @@ class ServerDialog(QDialog):
             if entry is server:
                 self._sync_item(row)
 
-    def _address_words(self, server):
-        if server.get('builtin'):
-            return ''
-        words = [(server.get('url') or '').removeprefix('http://')]
-        words.append('HTSP' if self._is_htsp(server) else 'HTTP')
-        if server.get('username'):
-            words.append(f"user {server['username']}")
-        return ', '.join(words)
-
     @staticmethod
     def _is_htsp(server):
         return (server.get('protocol') or PROTOCOL_HTTP).lower() == PROTOCOL_HTSP
 
     # The right side ---------------------------------------------------------------
 
-    def _show_selected(self):
-        """Fill the right side from the selected server."""
-        server = self._selected_server()
-        if server is not None and self.draft is None and self._unreachable(server):
-            self._begin_edit(server, by_itself=True)
-        self._refresh_selected()
+    # The two pages ------------------------------------------------------------------
+
+    def _page_picked(self, key):
+        self._page_chosen = True
+        config = getattr(self.parent(), 'config', None)
+        if config is not None:
+            # The window opens on it the next time.
+            config['servers_page'] = key
+        self._show_page(key)
+
+    def show_page(self, key):
+        """Go to a page for something the user asked for, which stays until another server is chosen."""
+        self._page_chosen = True
+        self._show_page(key)
+
+    def _show_page(self, key):
+        if self.sources is None:
+            key = self.CONNECTION
+        self.switch.set_current(key)
+        self.connection_page.setVisible(key == self.CONNECTION)
+        if self.sources is not None:
+            self.sources.setVisible(key == self.SOURCES)
+
+    def _fitting_page(self, server):
+        """The page used last, or the connection when that is what needs the user."""
+        if server is None:
+            return self.SOURCES
+        if self._new or self._unreachable(server) or (server.get('builtin') and self._builtin_state() in (
+                'stopped', 'failed')):
+            return self.CONNECTION
+        config = getattr(self.parent(), 'config', None) or {}
+        return self.CONNECTION if config.get('servers_page') == self.CONNECTION else self.SOURCES
 
     def _unreachable(self, server):
         result = self.test_results.get(id(server))
@@ -2820,39 +2844,40 @@ class ServerDialog(QDialog):
             or validate_server_url(server.get('url') or ''))
 
     def _refresh_selected(self):
-        """Update the status, texts and buttons for the selected server."""
+        """Fill the right side from the selected server, keeping what was changed in its fields."""
         server = self._selected_server()
-        editing = self.draft is not None
-        self.connection.setVisible(server is not None)
+        if self.draft is not None and self._edited is not server:
+            self._drop_draft()
+        if server is not None and self.draft is None:
+            self._begin_edit(server)
+        for part in (self.header, self.connection, self.language_card):
+            part.setVisible(server is not None)
+        self.switch.setVisible(server is not None and self.sources is not None)
+        if not self._page_chosen:
+            self._show_page(self._fitting_page(server))
         if server is None:
             self._show_sources()
             return
         self._sync_item(self.server_list.currentRow())
-        shown = self._shown_server()
+        shown = self.draft
         builtin = bool(server.get('builtin'))
-        color, text = self._status(shown if editing and not builtin else server)
+        if not builtin and id(shown) not in self.test_results and self._same_connection():
+            result = self.test_results.get(id(server))
+            if result is not None:
+                self.test_results[id(shown)] = result
+        color, text = self._status(server if builtin else shown)
         self.title_label.setText(shown.get('name') or UNTITLED_SERVER)
         self.status_dot.setPixmap(status_dot(color))
-        result = self.test_results.get(id(server))
-        if not editing and not builtin and text == 'Connected' and result.get('asked'):
-            text = f"Connected in {result['ms']} ms"
         if self.status_label.text() != text:
             announce_label(self.status_label, text)
-        self.address_label.setText(self._address_words(server))
-        self.address_label.setVisible(not editing and not builtin)
         self._show_languages(server)
         self.run_btn.setVisible(builtin)
-        self.quick_test_btn.setVisible(not builtin and not editing)
-        self.edit_btn.setVisible(not editing)
-        self.edit_btn.setText("&Edit Settings" if builtin else "&Edit Connection")
-        self.editor.setVisible(editing)
         for field in (self.name_input, self.url_input, self._protocol_row, self.username_input, self.password_input):
             self._form.setRowVisible(field, not builtin)
         self._form.setRowVisible(self.autostart, builtin)
         if builtin:
             self._form.setRowVisible(self.url_hint, False)
         self.test_btn.setVisible(not builtin)
-        self.test_label.setVisible(not builtin)
         self.duplicate_action.setVisible(not builtin)
         self.remove_action.setVisible(not builtin)
         result = self.test_results.get(id(shown))
@@ -2876,21 +2901,20 @@ class ServerDialog(QDialog):
                 problem = result['error']
             self.open_web_action.setEnabled(not error)
             self.log_action.setEnabled(not error)
-            self.quick_test_btn.setEnabled(not error and not testing)
             self.test_btn.setEnabled(not error and not testing)
         if self.problem_label.text() != problem:
             announce_label(self.problem_label, problem)
         self.problem_label.setVisible(bool(problem))
-        if editing:
-            if not builtin:
-                self._show_address_problem(shown, error)
-            self._show_test_result(result, error)
-            htsp = self._is_htsp(shown)
-            self.port_label.setVisible(htsp)
-            self.htsp_port_input.setVisible(htsp)
-            self.save_btn.setText("Sa&ve and Connect" if self._opened_itself or self._new else "Sa&ve")
-            self.save_btn.setEnabled(self._is_dirty() or self._opened_itself)
-            self.cancel_btn.setVisible(not self._opened_itself or self._is_dirty())
+        if not builtin:
+            self._show_address_problem(shown, error)
+        self._show_test_result(result, error)
+        htsp = self._is_htsp(shown)
+        self.port_label.setVisible(htsp)
+        self.htsp_port_input.setVisible(htsp)
+        dirty, retry = self._is_dirty(), self._unreachable(server)
+        self.save_btn.setText("Sa&ve and Connect" if retry else "Sa&ve")
+        self.save_btn.setEnabled(dirty or retry)
+        self.cancel_btn.setVisible(dirty)
         self._show_sources()
 
     def _show_address_problem(self, server, error):
@@ -2938,7 +2962,6 @@ class ServerDialog(QDialog):
                 message = f'The sources of {name} appear here once it is running.'
         elif self._unreachable(server):
             message = f'The sources of {name} appear here once it is connected.'
-        self.sources.set_compact(self.draft is not None)
         self.sources.show_server(self._live(server), message=message)
 
     def _sync_busy(self):
@@ -2951,13 +2974,13 @@ class ServerDialog(QDialog):
 
     # Editing ------------------------------------------------------------------------
 
-    def _begin_edit(self, server, by_itself=False):
+    def _begin_edit(self, server):
         self.draft, self._edited = dict(server), server
-        self._opened_itself = by_itself
-        result = self.test_results.get(id(server))
-        if result is not None and result['phase'] == 'done':
-            self.test_results[id(self.draft)] = result
         self._fill_fields(self.draft)
+
+    def _same_connection(self):
+        """Whether the fields still say how the server is reached now, so what is known of it holds for them."""
+        return not self._new and server_connection_key(self.draft) == server_connection_key(self._edited)
 
     def _fill_fields(self, server):
         self._loading = True
@@ -2983,8 +3006,10 @@ class ServerDialog(QDialog):
     def _is_dirty(self):
         if self.draft is None:
             return False
-        if self._new or {k: v for k, v in self.draft.items() if v is not None} != {
-                k: v for k, v in self._edited.items() if v is not None}:
+        # An address completed with its port is the same address.
+        if self._new or not same_server_address(self.draft.get('url'), self._edited.get('url')) or {
+                k: v for k, v in self.draft.items() if v is not None and k != 'url'} != {
+                k: v for k, v in self._edited.items() if v is not None and k != 'url'}:
             return True
         return bool(self._edited.get('builtin')) and self.autostart.isChecked() != self._saved_autostart()
 
@@ -2992,13 +3017,12 @@ class ServerDialog(QDialog):
         server = self._selected_server()
         if server is None:
             return
-        if self.draft is None:
-            self._begin_edit(server)
-            self._refresh_selected()
+        self.show_page(self.CONNECTION)
         (self.autostart if server.get('builtin') else self.name_input).setFocus()
 
     def _edited_something(self):
         if not self._loading and self.draft is not None:
+            self._page_chosen = True
             self._refresh_selected()
 
     def _edit(self, key, value):
@@ -3009,13 +3033,15 @@ class ServerDialog(QDialog):
         else:
             changed = self.draft.get(key) != value
         self.draft[key] = value
+        # The page does not go away under the user's hands.
+        self._page_chosen = True
         if changed and key != 'name':
             self.test_results.pop(id(self.draft), None)
         self._refresh_selected()
 
     def _show_languages(self, server):
         # A server that is not in the list yet has nowhere to keep them.
-        self.language_row.setVisible(not self._new)
+        self.language_card.setVisible(not self._new)
         for combo, key in ((self.audio_language_combo, 'audio_language'),
                            (self.subtitle_language_combo, 'subtitle_language')):
             combo.blockSignals(True)
@@ -3034,6 +3060,7 @@ class ServerDialog(QDialog):
 
     def show_languages(self):
         """Go to the languages of the selected server."""
+        self.show_page(self.CONNECTION)
         self.audio_language_combo.setFocus()
 
     def _normalize_address(self):
@@ -3045,7 +3072,7 @@ class ServerDialog(QDialog):
 
     def save_edit(self):
         """Keep the draft. Returns False, with the wrong field in focus, when something is missing."""
-        if self.draft is None:
+        if self.draft is None or not (self._is_dirty() or self._unreachable(self._edited)):
             return True
         draft, server = self.draft, self._edited
         if not draft.get('builtin'):
@@ -3061,13 +3088,13 @@ class ServerDialog(QDialog):
             draft['url'] = http_base_url(draft['url'])
         result = self.test_results.pop(id(draft), None)
         reconnect = draft.get('builtin') is not True and (
-            self._opened_itself or server_connection_key(draft) != server_connection_key(server))
+            self._unreachable(server) or server_connection_key(draft) != server_connection_key(server))
         if draft.get('builtin') and self._supervisor is not None:
             self.parent()._set_builtin_autostart(self.autostart.isChecked())
         server.clear()
         server.update(draft)
         self.draft = self._edited = None
-        self._new = self._opened_itself = False
+        self._new = False
         if reconnect:
             self.test_results.pop(id(server), None)
             if result is not None and result['phase'] == 'done' and result['ok']:
@@ -3075,8 +3102,7 @@ class ServerDialog(QDialog):
         self._emit()
         if reconnect and id(server) not in self.test_results:
             self._test_server(server)
-        self._show_selected()
-        self.edit_btn.setFocus()
+        self._refresh_selected()
         return True
 
     def _emit(self):
@@ -3089,7 +3115,7 @@ class ServerDialog(QDialog):
         self.test_results.pop(id(self.draft), None)
         new, server = self._new, self._edited
         self.draft = self._edited = None
-        self._new = self._opened_itself = False
+        self._new = False
         if new:
             row = next(index for index, entry in enumerate(self.servers) if entry is server)
             self.servers.pop(row)
@@ -3101,7 +3127,7 @@ class ServerDialog(QDialog):
     def cancel_edit(self):
         self._drop_draft()
         self._row = self.server_list.currentRow()
-        self._show_selected()
+        self._refresh_selected()
 
     def _leave_edit(self):
         """Ask about unsaved changes before something else is shown. False when the user stays."""
@@ -3118,6 +3144,8 @@ class ServerDialog(QDialog):
                 row = self.server_list.currentRow()
                 if not self._save_from_elsewhere(row):
                     return False
+                # The fields were filled from the saved server again.
+                self._drop_draft()
                 return True
             if answer != QMessageBox.StandardButton.Discard:
                 return False
@@ -3144,6 +3172,7 @@ class ServerDialog(QDialog):
         self._row = row
         self._begin_edit(server)
         self._new = True
+        self._page_chosen = False
         self._refresh_selected()
         self.name_input.setFocus()
         self.name_input.selectAll()
@@ -3234,11 +3263,16 @@ class ServerDialog(QDialog):
                 return
         self.test_results[id(server)] = {
             'phase': 'done', 'ok': ok, 'ms': ms, 'error': error, 'asked': current['asked']}
+        if self.draft is not None and not self.draft.get('builtin') and self._same_connection():
+            # The fields and the saved server are the same connection: what is found of one holds for the other.
+            if server is self.draft:
+                server = self._edited
+                self.test_results[id(server)] = self.test_results[id(self.draft)]
+            elif server is self._edited:
+                self.test_results[id(self.draft)] = self.test_results[id(server)]
         self._sync_server(server)
-        if server is self.draft:
+        if server is self.draft or self._selected_server() is server:
             self._refresh_selected()
-        elif self._selected_server() is server:
-            self._show_selected()
 
     # The built-in server ----------------------------------------------------------------
 
@@ -3261,6 +3295,7 @@ class ServerDialog(QDialog):
     def _toggle_builtin(self):
         if self._supervisor is None:
             return
+        self._page_chosen = True
         if getattr(self._supervisor, 'disabled', False):
             self._supervisor.enable_and_check()
         elif self._builtin_state() in ('starting', 'installing', 'running'):
@@ -3277,6 +3312,7 @@ class ServerDialog(QDialog):
         if not self._leave_edit():
             return
         if self.sources is not None and not self.sources.can_close():
+            self._refresh_selected()
             return
         super().reject()
 
@@ -8395,6 +8431,7 @@ class TVHeadendClient(QMainWindow):
         if server is not None or source is not None:
             dialog.select_server(server)
         if source is not None and dialog.sources is not None:
+            dialog.show_page(dialog.SOURCES)
             dialog.sources.reload(source)
         if languages:
             # Once the window is up: opening it gives the focus to its first field.
