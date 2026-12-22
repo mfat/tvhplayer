@@ -11,7 +11,7 @@ from __future__ import annotations
 import threading
 import time
 
-from PyQt6.QtCore import QByteArray, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QAbstractListModel, QByteArray, QModelIndex, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPainterPath, QPalette, QPen
 from PyQt6.QtWidgets import (
     QAbstractScrollArea,
@@ -22,11 +22,13 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListView,
     QMenu,
     QProgressBar,
     QPushButton,
     QPlainTextEdit,
     QSizePolicy,
+    QSplitter,
     QToolTip,
     QVBoxLayout,
 )
@@ -38,9 +40,12 @@ try:
     from .core.channel_info import channel_icon_reference, channel_key, channels_in_tag, tag_channel_counts
     from .core.dvr import GRID_LIMIT
     from .core.guide_grid import (
+        ANY_TIME,
         GUIDE_DAYS,
         RECORDING,
         SCHEDULED,
+        SEARCH_TIMES,
+        SEARCH_TYPES,
         SLOT_SECONDS,
         SPAN_SECONDS,
         GuideData,
@@ -52,12 +57,16 @@ try:
         local_midnight,
         recording_state,
         row_cells,
+        search_span,
         slot_start,
         spans_between,
         timing_text,
+        when_text,
     )
+    from .core.guide import literal
     from .core.models import EpgQuery
     from .core.playlist_sync import server_key
+    from .two_line_list import STATUS_ROLE, TwoLineDelegate
     from .player_bar import RECORD_RED
 except ImportError:
     from a11y import announce, announce_label, buddy_label, describe, prefers_high_contrast
@@ -66,9 +75,12 @@ except ImportError:
     from core.channel_info import channel_icon_reference, channel_key, channels_in_tag, tag_channel_counts
     from core.dvr import GRID_LIMIT
     from core.guide_grid import (
+        ANY_TIME,
         GUIDE_DAYS,
         RECORDING,
         SCHEDULED,
+        SEARCH_TIMES,
+        SEARCH_TYPES,
         SLOT_SECONDS,
         SPAN_SECONDS,
         GuideData,
@@ -80,12 +92,16 @@ except ImportError:
         local_midnight,
         recording_state,
         row_cells,
+        search_span,
         slot_start,
         spans_between,
         timing_text,
+        when_text,
     )
+    from core.guide import literal
     from core.models import EpgQuery
     from core.playlist_sync import server_key
+    from two_line_list import STATUS_ROLE, TwoLineDelegate
     from player_bar import RECORD_RED
 
 GRID_HELP = (
@@ -173,6 +189,85 @@ class GuideFetch(QObject):
                 except Exception:
                     pass
             self._emit(self.finished, self)
+
+
+# Results shown at most: past this, a longer search is quicker than scrolling.
+MAX_RESULTS = 200
+
+
+class ProgrammeSearch(QObject):
+    """One search of the server's programmes, off the UI thread, with a connection of its own.
+
+    ``done`` brings the programmes, or None and why it failed. A search that
+    was stopped, because the text changed or the window closed, brings nothing.
+    """
+
+    done = pyqtSignal(object, object, str)
+
+    def __init__(self, server, query, parent=None):
+        super().__init__(parent)
+        self.server = dict(server)
+        self.query = query
+        self._stopped = threading.Event()
+
+    def start(self):
+        threading.Thread(target=self._run, name='guide-search', daemon=True).start()
+
+    def stop(self):
+        self._stopped.set()
+
+    def _run(self):
+        backend = None
+        events, error = None, ''
+        try:
+            if self._stopped.is_set():
+                return
+            backend = create_backend(self.server)
+            events = sorted(backend.query_epg(self.query), key=lambda event: (event.start, event.channel_name))
+        except Exception as e:
+            print(f"Debug: Could not search the guide: {e}")
+            error = str(e) or type(e).__name__
+        finally:
+            if backend is not None:
+                try:
+                    backend.close()
+                except Exception:
+                    pass
+            if not self._stopped.is_set():
+                try:
+                    self.done.emit(self, events, error)
+                except RuntimeError:
+                    # The window closed while this was on its way.
+                    pass
+
+
+class ResultsModel(QAbstractListModel):
+    """The programmes a search found, each with its channel."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.results = []
+
+    def show(self, results):
+        self.beginResetModel()
+        self.results = results
+        self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.results)
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid():
+            return None
+        channel, event = self.results[index.row()]
+        if role == Qt.ItemDataRole.DisplayRole:
+            return event.title or 'No title'
+        if role in (STATUS_ROLE, Qt.ItemDataRole.AccessibleTextRole):
+            detail = f'{when_text(event, int(time.time()))} · {channel.name}'
+            return detail if role == STATUS_ROLE else f'{event.title}. {detail}'
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return event.subtitle or None
+        return None
 
 
 class GuideGrid(QAbstractScrollArea):
@@ -827,19 +922,12 @@ class GuideWindow(QDialog):
         bar = QHBoxLayout()
         self.tag_combo = QComboBox()
         self.tag_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-        self.tag_combo.currentIndexChanged.connect(self._apply_channels)
+        self.tag_combo.currentIndexChanged.connect(self._on_group_chosen)
         describe(self.tag_combo, description="Show only the channels in one group.")
         self.tag_label = buddy_label("&Group:", self.tag_combo)
         bar.addWidget(self.tag_label)
         bar.addWidget(self.tag_combo)
-        self.find_box = QLineEdit()
-        self.find_box.setPlaceholderText("Find channel")
-        self.find_box.setClearButtonEnabled(True)
-        self.find_box.textChanged.connect(self._apply_channels)
-        self.find_box.returnPressed.connect(lambda: self.grid.setFocus(Qt.FocusReason.OtherFocusReason))
-        describe(self.find_box, "Find channel", "Show only channels whose name or number contains this text.")
-        bar.addWidget(buddy_label("F&ind:", self.find_box))
-        bar.addWidget(self.find_box, 1)
+        bar.addStretch(1)
         self.day_combo = QComboBox()
         self.day_combo.activated.connect(self._on_day_chosen)
         describe(self.day_combo, description="Move the guide to another day, at the same time of day.")
@@ -854,6 +942,32 @@ class GuideWindow(QDialog):
         describe(self.reload_btn, "Reload", "Read the guide from the server again.")
         bar.addWidget(self.reload_btn)
         layout.addLayout(bar)
+
+        search = QHBoxLayout()
+        self.find_box = QLineEdit()
+        self.find_box.setPlaceholderText("Channel, programme or person")
+        self.find_box.setClearButtonEnabled(True)
+        self.find_box.textChanged.connect(self._on_search_typed)
+        self.find_box.returnPressed.connect(self._enter_results)
+        describe(self.find_box, "Search", "Finds channels, and programmes by name, description or the people in them.")
+        search.addWidget(buddy_label("S&earch:", self.find_box))
+        search.addWidget(self.find_box, 1)
+        self.when_combo = QComboBox()
+        for label, value in SEARCH_TIMES:
+            self.when_combo.addItem(label, value)
+        describe(self.when_combo, "When the programme is on")
+        self.type_combo = QComboBox()
+        for label, value in SEARCH_TYPES:
+            self.type_combo.addItem(label, value)
+        describe(self.type_combo, "Type of programme")
+        for combo in (self.when_combo, self.type_combo):
+            combo.currentIndexChanged.connect(lambda _index: self._search_soon(0))
+            search.addWidget(combo)
+        layout.addLayout(search)
+        self._search = None
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.timeout.connect(self._start_search)
 
         self.busy = QProgressBar()
         self.busy.setRange(0, 0)
@@ -872,7 +986,32 @@ class GuideWindow(QDialog):
         self.grid.menu_requested.connect(self._show_menu)
         self.grid.spans_needed.connect(self._want_spans)
         self.grid.view_moved.connect(self._sync_day_combo)
-        layout.addWidget(self.grid, 1)
+        self.results = ResultsModel(self)
+        self.results_list = QListView()
+        self.results_list.setModel(self.results)
+        self.results_list.setItemDelegate(TwoLineDelegate(self.results_list))
+        self.results_list.setUniformItemSizes(True)
+        self.results_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.results_list.customContextMenuRequested.connect(self._result_menu)
+        self.results_list.selectionModel().currentChanged.connect(lambda index, _old: self._show_result(index))
+        self.results_list.clicked.connect(self._show_result)
+        self.results_list.activated.connect(lambda _index: self.grid.setFocus(Qt.FocusReason.OtherFocusReason))
+        describe(self.results_list, "Programmes found")
+        self.results_label = QLabel()
+        self.results_label.setWordWrap(True)
+        self.results_panel = QFrame()
+        panel = QVBoxLayout(self.results_panel)
+        panel.setContentsMargins(0, 0, 0, 0)
+        panel.addWidget(self.results_label)
+        panel.addWidget(self.results_list, 1)
+        self.results_panel.hide()
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.addWidget(self.results_panel)
+        self.splitter.addWidget(self.grid)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setSizes([320, 780])
+        layout.addWidget(self.splitter, 1)
 
         details = QFrame()
         details.setFrameShape(QFrame.Shape.StyledPanel)
@@ -1016,6 +1155,104 @@ class GuideWindow(QDialog):
     def reload(self):
         self._server = _NO_SERVER_YET
         self.channels_changed()
+        self._search_soon(0)
+
+    def programmes_changed(self):
+        """Read the guide again, staying at the same channel and time, after new programmes came in."""
+        start, _end = self.grid.visible_span()
+        channel = self.grid.current_channel()
+        self._restart()
+        if start > self.grid.origin:
+            self.grid.focus_channel(channel, start)
+        self._search_soon(0)
+
+    # ------------------------------------------------------------ search
+
+    def _searches_programmes(self):
+        return (len(self.find_box.text().strip()) >= 2 or self.when_combo.currentData() != ANY_TIME
+                or bool(self.type_combo.currentData()))
+
+    def _on_search_typed(self, _text):
+        self._apply_channels()
+        self._search_soon(350)
+
+    def _search_soon(self, wait):
+        """Search once typing pauses; what was asked before no longer counts."""
+        if self._search is not None:
+            self._search.stop()
+            self._search = None
+        if self._searches_programmes():
+            self._search_timer.start(wait)
+            return
+        self._search_timer.stop()
+        self.results.show([])
+        self.results_panel.hide()
+
+    def _start_search(self):
+        server = self._current_server()
+        if not server or not self._searches_programmes():
+            return
+        text = self.find_box.text().strip()
+        start, end = search_span(self.when_combo.currentData(), int(time.time()))
+        uuid = self.tag_combo.currentData() or ''
+        tag = next((tag for tag in getattr(self.host, '_channel_tags', None) or [] if tag.uuid == uuid), None)
+        self._search = ProgrammeSearch(server, EpgQuery(
+            title=literal(text) or None, fulltext=True if text else None, channel_tag=tag if uuid else None,
+            content_type=self.type_combo.currentData() or None, ends_after=start, starts_before=end,
+            limit=MAX_RESULTS + 1,
+        ), self)
+        self._search.done.connect(self._on_found)
+        self.results_label.setText("Searching…")
+        self.results_panel.show()
+        self._search.start()
+
+    def _on_found(self, search, events, error):
+        search.deleteLater()
+        if search is not self._search:
+            return
+        self._search = None
+        if events is None:
+            self.results.show([])
+            announce_label(self.results_label, "Could not search the programmes. Try again in a moment.")
+            return
+        channels = {channel_key(channel): channel for channel in self._host_channels()}
+        found = [(channels[key], event) for key, event in ((self.grid.data.key_for(event), event) for event in events)
+                 if key in channels]
+        self.results.show(found[:MAX_RESULTS])
+        if not found:
+            message = "No programmes found."
+        elif len(events) > MAX_RESULTS:
+            message = f"The first {len(self.results.results)} programmes. Search for more words to find others."
+        else:
+            message = "1 programme" if len(found) == 1 else f"{len(found)} programmes"
+        announce_label(self.results_label, message)
+
+    def _show_result(self, index):
+        """Go to a programme found, in the guide beside the list."""
+        if not index.isValid():
+            return
+        channel, event = self.results.results[index.row()]
+        if channel_key(channel) not in {channel_key(item) for item in self.grid.channels}:
+            self._apply_channels(all_channels=True)
+        self.grid.focus_channel(channel, max(event.start, int(time.time())))
+
+    def _enter_results(self):
+        if self.results_panel.isVisibleTo(self) and self.results.results:
+            self.results_list.setFocus(Qt.FocusReason.OtherFocusReason)
+            if not self.results_list.currentIndex().isValid():
+                self.results_list.setCurrentIndex(self.results.index(0))
+        else:
+            self.grid.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _result_menu(self, position):
+        index = self.results_list.indexAt(position)
+        if index.isValid():
+            channel, event = self.results.results[index.row()]
+            self._show_menu(channel, event, self.results_list.viewport().mapToGlobal(position))
+
+    def _on_group_chosen(self, _index):
+        self._apply_channels()
+        self._search_soon(0)
 
     def _want_spans(self, spans):
         missing = [span for span in spans if span not in self._queue]
@@ -1097,7 +1334,7 @@ class GuideWindow(QDialog):
         combo.setVisible(shown)
         self.tag_label.setVisible(shown)
 
-    def _apply_channels(self):
+    def _apply_channels(self, *_args, all_channels=False):
         channels = self._host_channels()
         uuid = self.tag_combo.currentData() or ''
         if uuid:
@@ -1106,11 +1343,13 @@ class GuideWindow(QDialog):
                     channels = channels_in_tag(channels, tag)
                     break
         text = self.find_box.text().strip().casefold()
-        if text:
-            channels = [
+        if text and not all_channels:
+            matching = [
                 channel for channel in channels
                 if text in channel.name.casefold() or number_text(channel).startswith(text)
             ]
+            # When no channel is called that, the programmes found may be on any of them.
+            channels = matching if matching or not self._searches_programmes() else channels
         self.grid.data.set_channels(self._host_channels())
         self.grid.set_channels(channels)
         if self._error:
@@ -1392,6 +1631,10 @@ class GuideWindow(QDialog):
         super().closeEvent(event)
 
     def shutdown(self):
+        self._search_timer.stop()
+        if self._search is not None:
+            self._search.stop()
+            self._search = None
         if self._fetch is not None:
             self._fetch.stop()
             self._fetch = None

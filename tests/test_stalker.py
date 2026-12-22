@@ -628,7 +628,7 @@ def test_tvheadend_plays_a_portal_channel_again_and_again(tmp_path, fake, qapp):
                     '-t', '20', '-c:v', 'mpeg2video', '-b:v', '2M', '-c:a', 'mp2', str(video)], check=True, timeout=60)
     begun = int(time.time()) // 3600 * 3600
     portal = fake(video=video.read_bytes(), xmltv=False, guide={
-        str(number): [{'name': f'Show {at}', 'start_timestamp': begun + at * 3600,
+        str(number): [{'name': f'Show {at}?', 'start_timestamp': begun + at * 3600,
                        'stop_timestamp': begun + at * 3600 + 3600} for at in range(24)] for number in (1, 2, 3)})
     source = PlaylistSource('Box', location(portal), 'builtin', source_type='stalker', state_id=STATE)
 
@@ -679,6 +679,24 @@ def test_tvheadend_plays_a_portal_channel_again_and_again(tmp_path, fake, qapp):
                 admin, server, GuideCache(tmp_path / 'guides', portal_guide=helper.write_guide),
                 [GuideSource(playlist.guide_url, 'builtin', name='Box guide')], {})
         assert (report.channels, report.covered, report.failed) == (3, 3, {})
+        # The guide window's search, with what the server would take for a pattern.
+        from tvhplayer.core.backend import create_backend
+        from tvhplayer.core.guide import literal
+        from tvhplayer.core.models import EpgQuery
+
+        backend = create_backend(server)
+        try:
+            def found(text, **more):
+                return [event.title for event in backend.query_epg(
+                    EpgQuery(title=literal(text) or None, fulltext=True, ends_after=begun, limit=201, **more))]
+
+            taken = time.monotonic()
+            while not found('Show 5?') and time.monotonic() - taken < 20:
+                time.sleep(0.2)
+            assert found('show 5?') == ['Show 5?'] * 3 and found('Show .') == []
+            assert found('Show 5?', starts_before=begun + 3600) == []
+        finally:
+            backend.close()
     finally:
         first.stop()
     again = BuiltinSupervisor(binary, tmp_path / 'config')

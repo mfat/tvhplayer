@@ -214,7 +214,9 @@ class EpgQuery:
     ``channel`` is a ``Channel``. ``channel_tag`` is a ``ChannelTag``.
     ``mode`` is ``now`` or omitted. ``limit`` is a row count and ``offset``
     is the grid start index (HTTP ``start``), not a programme time.
-    ``fulltext`` asks HTTP for an exact title match. ``ends_after`` and
+    ``title`` is a pattern to the server; ``core.guide.literal`` makes plain
+    text of it. ``fulltext`` also looks for it in the subtitle, summary,
+    description, people and keywords (HTTP). ``ends_after`` and
     ``starts_before`` are Unix seconds that keep programmes overlapping
     that span; they go to the HTTP grid as start/stop filters.
     """

@@ -131,3 +131,32 @@ def test_timing_and_spoken_descriptions():
     assert spoken.endswith('recording scheduled')
     assert day_label(now, now) == 'Today'
     assert day_label(local_midnight(now) + 86400 + 3600, now) == 'Tomorrow'
+
+
+def test_the_times_a_search_can_be_limited_to(monkeypatch):
+    import time
+
+    from tvhplayer.core.guide_grid import (
+        ANY_TIME, ON_NOW, TODAY, TOMORROW, TONIGHT, WEEKEND, search_span,
+    )
+
+    monkeypatch.setenv('TZ', 'Europe/London')
+    time.tzset()
+    try:
+        def at(day, hour, month=10):
+            return int(time.mktime((2026, month, day, hour, 0, 0, 0, 0, -1)))
+
+        wednesday = at(21, 15)
+        assert search_span(ANY_TIME, wednesday) == (wednesday, None)
+        assert search_span(ON_NOW, wednesday) == (wednesday, wednesday + 1)
+        assert search_span(TODAY, wednesday) == (wednesday, at(22, 0))
+        assert search_span(TONIGHT, wednesday) == (at(21, 18), at(22, 2))
+        assert search_span(TONIGHT, at(21, 20)) == (at(21, 20), at(22, 2))
+        assert search_span(TOMORROW, wednesday) == (at(22, 0), at(23, 0))
+        # The clocks go back on Sunday the 25th.
+        assert search_span(WEEKEND, wednesday) == (at(24, 0), at(26, 0))
+        assert search_span(WEEKEND, at(25, 12)) == (at(25, 12), at(26, 0))
+        assert search_span(TOMORROW, at(24, 23)) == (at(25, 0), at(26, 0))
+    finally:
+        monkeypatch.undo()
+        time.tzset()

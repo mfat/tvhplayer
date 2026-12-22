@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import List, Optional
 
 from .dvr import localized_text
@@ -119,6 +120,11 @@ def parse_epg_event(raw, channel: Optional[Channel] = None) -> EpgEvent:
     )
 
 
+def literal(text: str) -> str:
+    """``text`` as a pattern that matches only itself, in any of the server's pattern libraries."""
+    return re.sub(r'([\\^$.|?*+()\[{])', r'\\\1', text or '')
+
+
 def epg_http_params(query: Optional[EpgQuery]) -> dict:
     """Query string for ``api/epg/events/grid``. Omitted fields are not sent."""
     query = query or EpgQuery()
@@ -163,7 +169,7 @@ def epg_htsp_transport(query: Optional[EpgQuery]) -> str:
     """``epgQuery``, ``getEvents``, or ``http`` for one HTSP guide read.
 
     ``epgQuery`` needs a title. ``getEvents`` is a single channel with no
-    other filter. Exact title match, ``mode``, a non-zero grid offset, and
+    other filter. A search of more than titles, ``mode``, a non-zero grid offset, and
     a time span exist only on the HTTP grid, so those use the ``api`` proxy.
     """
     query = query or EpgQuery()

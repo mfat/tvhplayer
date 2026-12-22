@@ -50,6 +50,8 @@ To start the channel you watched last whenever TVHplayer starts, turn on **Setti
 
 **View → TV Guide** (Ctrl+G), the **TV Guide** button above the channel list, or **Show in TV Guide** on a channel's right-click menu opens the guide: every channel against time, at the selected channel and the time now. Double-click a programme or press Enter to watch its channel. Use its Record button or Ctrl+R to record a programme, or to cancel its recording. Home goes back to what is on now.
 
+**Search** (Ctrl+F) finds channels, and programmes by name, description or the people in them, for as many days as the guide has. Beside it, choose when the programme is on, such as **Tonight** or **This weekend**, and its type, such as **Sport**. Both also work without typing anything. Choose a group to search only its channels. The programmes found are listed beside the guide: select one to go to it, or right-click it to watch or record. Not every guide says what type its programmes are.
+
 **Show EPG** on a channel's right-click menu lists that one channel's programmes.
 
 ### Sound, subtitles, and picture

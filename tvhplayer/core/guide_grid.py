@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from .channel_info import channel_key
 from .models import Channel, DvrEntry, EpgEvent, _optional_int
@@ -253,3 +253,49 @@ def cell_description(channel_name: str, event: EpgEvent, now: int, state: str = 
     elif state == SCHEDULED:
         parts.append('recording scheduled')
     return ', '.join(part for part in parts if part)
+
+
+# --- Searching programmes -----------------------------------------------------
+
+ANY_TIME, ON_NOW, TODAY, TONIGHT, TOMORROW, WEEKEND = 'any', 'now', 'today', 'tonight', 'tomorrow', 'weekend'
+SEARCH_TIMES = (
+    ('Any time', ANY_TIME), ('On now', ON_NOW), ('Today', TODAY), ('Tonight', TONIGHT),
+    ('Tomorrow', TOMORROW), ('This weekend', WEEKEND),
+)
+# The broadcast standard's main programme types.
+SEARCH_TYPES = (
+    ('Any type', 0), ('Films and drama', 0x10), ('News', 0x20), ('Shows and games', 0x30), ('Sport', 0x40),
+    ('Children', 0x50), ('Music', 0x60), ('Arts and culture', 0x70), ('Society and politics', 0x80),
+    ('Documentaries and science', 0x90), ('Hobbies and leisure', 0xA0),
+)
+
+
+def search_span(when: str, now: int) -> Tuple[int, Optional[int]]:
+    """``(from, to)`` of a choice in ``SEARCH_TIMES``; ``to`` is None for no end."""
+    # 26 hours on is the next day also when the clocks change.
+    midnight = local_midnight(now)
+    tomorrow = local_midnight(midnight + 26 * 3600)
+    if when == ON_NOW:
+        return now, now + 1
+    if when == TODAY:
+        return now, tomorrow
+    if when == TONIGHT:
+        # Late films run past midnight.
+        return max(now, midnight + 18 * 3600), tomorrow + 2 * 3600
+    if when == TOMORROW:
+        return tomorrow, local_midnight(tomorrow + 26 * 3600)
+    if when == WEEKEND:
+        start = midnight
+        while time.localtime(start + 12 * 3600).tm_wday < 5:
+            start = local_midnight(start + 26 * 3600)
+        end = start
+        while time.localtime(end + 12 * 3600).tm_wday >= 5:
+            end = local_midnight(end + 26 * 3600)
+        return max(now, start), end
+    return now, None
+
+
+def when_text(event: EpgEvent, now: int) -> str:
+    """When a programme is on, for a list of results: ``Tomorrow, 20:00–21:30``."""
+    times = f'{clock(event.start)}–{clock(event.stop)}'
+    return f'On now, {times}' if event.start <= now < event.stop else f'{day_label(event.start, now)}, {times}'

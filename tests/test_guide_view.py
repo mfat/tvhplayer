@@ -191,9 +191,9 @@ def test_guide_window_reads_spans_moves_by_keyboard_and_records(monkeypatch):
 
         window.find_box.setText('char')
         assert [channel.name for channel in grid.channels] == ['Charlie']
+        # No channel is called that; the programmes found may be on any of them.
         window.find_box.setText('zzz')
-        assert grid.channels == [] and grid.message == 'No channels match.'
-        grid.grab()
+        assert len(grid.channels) == 3
         window.find_box.clear()
         assert len(grid.channels) == 3
 
@@ -279,3 +279,166 @@ def test_long_description_is_scrollable_without_refresh_jumping(monkeypatch):
         window.close()
         window.deleteLater()
         app.processEvents()
+
+
+class _Searchable(_Backend):
+    """Answers searches as the server does, by title and people, and can be held up."""
+
+    def __init__(self, events):
+        super().__init__(events)
+        import threading
+
+        self.gate = threading.Event()
+        self.gate.set()
+        self.fail = False
+
+    def query_epg(self, query):
+        import re
+
+        if query.fulltext is None and query.content_type is None and query.limit != 201:
+            return super().query_epg(query)
+        self.queries.append(query)
+        self.gate.wait(5)
+        if self.fail:
+            raise OSError('down')
+        return [event for event in self.events
+                if (not query.title or re.search(query.title, f'{event.title} {event.description}', re.I))
+                and event.stop > query.ends_after
+                and (query.starts_before is None or event.start < query.starts_before)][:query.limit]
+
+    def searches(self):
+        return [query for query in self.queries if query.limit == 201]
+
+
+def _search_window(monkeypatch, events, tags=()):
+    import tvhplayer.guide_view as guide_view
+    from tvhplayer.core.models import Channel
+
+    backend = _Searchable(events)
+    monkeypatch.setattr(guide_view, 'create_backend', lambda server: backend)
+    channels = [Channel(uuid='a', name='Alpha', number=1), Channel(uuid='b', name='Bravo', number=2),
+                Channel(uuid='off', name='Disabled', number=4, enabled=False)]
+    window = guide_view.GuideWindow(_Host(channels, list(tags), backend))
+    return window, backend
+
+
+def _titles(window):
+    return [event.title for _channel, event in window.results.results]
+
+
+def test_programmes_are_found_and_shown_in_the_guide(monkeypatch):
+    app = _app()
+    from tvhplayer.core.guide_grid import slot_start
+    from tvhplayer.core.models import EpgEvent
+
+    origin = slot_start(int(time.time()))
+    events = [
+        EpgEvent(start=origin, stop=origin + 3600, title='News', channel_uuid='a', event_id=1),
+        EpgEvent(start=origin + 90000, stop=origin + 93600, title='Who? (Live)', channel_uuid='b', event_id=2),
+        EpgEvent(start=origin + 7200, stop=origin + 9000, title='Quiz', description='With Who? (Live) fans',
+                 channel_uuid='a', event_id=3),
+        EpgEvent(start=origin, stop=origin + 3600, title='Who? (Live)', channel_uuid='off', event_id=4),
+    ]
+    window, backend = _search_window(monkeypatch, events)
+    try:
+        window.show_channel()
+        assert not window.results_panel.isVisibleTo(window)
+        window.find_box.setText('who? (live)')
+        assert _wait(app, lambda: window.results.results)
+        # Soonest first; nothing from a channel that is not shown.
+        assert _titles(window) == ['Quiz', 'Who? (Live)']
+        assert window.results_label.text() == '2 programmes'
+        window.results_list.setCurrentIndex(window.results.index(1))
+        assert window.grid.current_channel().name == 'Bravo'
+        assert _wait(app, lambda: window.grid.current_event() is not None)
+        assert window.title_label.text() == 'Who? (Live)' and window.record_btn.isEnabled()
+        # A result on a channel the text had filtered out brings the channels back.
+        window.find_box.setText('alpha')
+        assert [channel.name for channel in window.grid.channels] == ['Alpha']
+        window.find_box.clear()
+        assert not window.results_panel.isVisibleTo(window) and len(window.grid.channels) == 2
+    finally:
+        window.shutdown()
+        window.close()
+
+
+def test_searching_by_time_type_and_group(monkeypatch):
+    app = _app()
+    from tvhplayer.core.guide_grid import TOMORROW, local_midnight
+    from tvhplayer.core.models import ChannelTag
+
+    window, backend = _search_window(monkeypatch, [], [ChannelTag(uuid='uk', name='UK', raw={})])
+    try:
+        window.show_channel()
+        window.type_combo.setCurrentIndex(window.type_combo.findText('Sport'))
+        assert _wait(app, lambda: window.results_label.text() == 'No programmes found.')
+        query = backend.searches()[-1]
+        assert (query.title, query.fulltext, query.content_type, query.starts_before) == (None, None, 0x40, None)
+        window.when_combo.setCurrentIndex(window.when_combo.findData(TOMORROW))
+        assert _wait(app, lambda: len(backend.searches()) == 2)
+        assert backend.searches()[-1].ends_after == local_midnight(local_midnight(int(time.time())) + 26 * 3600)
+        index = window.tag_combo.findData('uk')
+        if index >= 0:
+            window.tag_combo.setCurrentIndex(index)
+            assert _wait(app, lambda: len(backend.searches()) == 3)
+            assert backend.searches()[-1].channel_tag.uuid == 'uk'
+    finally:
+        window.shutdown()
+        window.close()
+
+
+def test_a_late_answer_and_a_failure(monkeypatch):
+    app = _app()
+    from tvhplayer.core.models import EpgEvent
+
+    now = int(time.time())
+    events = [EpgEvent(start=now, stop=now + 3600, title=title, channel_uuid='a', event_id=at)
+              for at, title in enumerate(('First', 'Second'))]
+    window, backend = _search_window(monkeypatch, events)
+    try:
+        window.show_channel()
+        assert _wait(app, lambda: window.grid.data.loaded)
+        backend.gate.clear()
+        window.find_box.setText('first')
+        assert _wait(app, lambda: len(backend.searches()) == 1)
+        assert window.results_label.text() == 'Searching…'
+        window.find_box.setText('second')
+        backend.gate.set()
+        assert _wait(app, lambda: window.results.results)
+        assert _titles(window) == ['Second']
+        backend.fail = True
+        window.find_box.setText('first')
+        assert _wait(app, lambda: 'Could not search' in window.results_label.text())
+        assert _titles(window) == []
+        # Closed while the server answers.
+        backend.fail = False
+        backend.gate.clear()
+        window.find_box.setText('second')
+        assert _wait(app, lambda: len(backend.searches()) == 4)
+        begun = time.monotonic()
+        window.shutdown()
+        assert time.monotonic() - begun < 0.2
+        backend.gate.set()
+        _wait(app, lambda: False, 0.2)
+        assert _titles(window) == []
+    finally:
+        backend.gate.set()
+        window.close()
+
+
+def test_new_programmes_keep_the_place_in_the_guide(monkeypatch):
+    app = _app()
+    window, backend = _search_window(monkeypatch, [])
+    try:
+        window.show_channel()
+        grid = window.grid
+        grid.focus_channel(grid.channels[1], grid.origin + 86400)
+        start, _end = grid.visible_span()
+        assert _wait(app, lambda: grid.data.loaded)
+        read = len(backend.queries)
+        window.programmes_changed()
+        assert grid.current_channel().name == 'Bravo' and grid.visible_span()[0] == start
+        assert _wait(app, lambda: len(backend.queries) > read)
+    finally:
+        window.shutdown()
+        window.close()

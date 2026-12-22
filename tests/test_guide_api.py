@@ -518,3 +518,14 @@ def test_live_now_grid_includes_channel_beyond_10000_event_limit():
     assert [p['start'] for p in requests] == [0, 10000]
     assert [p['limit'] for p in requests] == [10000, 10000]
     assert all(p['mode'] == 'now' for p in requests)
+
+
+def test_search_text_matches_only_itself():
+    import re
+
+    from tvhplayer.core.guide import literal
+
+    for text in ('C.S.I. (US) [HD]', 'Who? $5*', 'a|b', '{x}^+\\', 'Café'):
+        assert re.fullmatch(literal(text), text)
+    assert not re.search(literal('C.S.I'), 'CaSbI')
+    assert literal(None) == ''
