@@ -29,7 +29,26 @@ def test_second_launch_activates_owner_and_lock_is_reusable(qapp, tmp_path):
     owner.show_requested.connect(lambda: activated.append(True))
     try:
         assert owner.acquire()
-        assert not second.acquire()
+        # A process of its own, as a second launch is: on Windows the request
+        # is sent only once the owner reads it, which it cannot while it waits.
+        code = '''
+import sys
+from PyQt6.QtCore import QCoreApplication
+from tvhplayer.app_instance import AppInstance
+app = QCoreApplication([])
+sys.exit(7 if AppInstance(sys.argv[1]).acquire() is False else 1)
+'''
+        launch = subprocess.Popen([sys.executable, '-c', code, str(tmp_path)],
+                                  cwd=Path(__file__).resolve().parents[1], stderr=subprocess.PIPE, text=True)
+        try:
+            until = time.monotonic() + 20
+            while launch.poll() is None and time.monotonic() < until:
+                qapp.processEvents()
+                time.sleep(.005)
+            assert launch.poll() == 7, launch.stderr.read() if launch.poll() is not None else 'still running'
+        finally:
+            launch.kill()
+            launch.communicate()
         wait_for(qapp, lambda: activated)
         assert activated == [True]
         second.close()  # A secondary must never release the owner's endpoint.
@@ -146,7 +165,7 @@ os._exit(0)
 
 def test_activation_accepts_only_show_command(qapp, tmp_path):
     from PyQt6.QtNetwork import QLocalSocket
-    from tvhplayer.app_instance import AppInstance, _written
+    from tvhplayer.app_instance import AppInstance
     owner = AppInstance(tmp_path)
     activated = []
     owner.show_requested.connect(lambda: activated.append(True))
@@ -156,29 +175,14 @@ def test_activation_accepts_only_show_command(qapp, tmp_path):
         socket.connectToServer(owner.name)
         assert socket.waitForConnected(1000)
         socket.write(b'quit\n')
-        assert _written(socket)
+        # Not waited for: on Windows it is sent once the owner, here in the same process, reads it.
+        socket.flush()
         wait_for(qapp, lambda: socket.state() == QLocalSocket.LocalSocketState.UnconnectedState)
         assert not activated
         assert owner.server.isListening()
     finally:
         socket.abort()
         owner.close()
-
-
-def test_a_message_already_sent_is_not_a_failure():
-    # Windows sends the second launch's request at once; it then showed an error
-    # instead of the window that was already open.
-    from types import SimpleNamespace
-    from tvhplayer.app_instance import _written
-
-    def socket(waiting, *left):
-        left = iter(left)
-        return SimpleNamespace(bytesToWrite=lambda: next(left), waitForBytesWritten=lambda _timeout: waiting)
-
-    assert _written(socket(False, 0))
-    assert _written(socket(True, 5))
-    assert _written(socket(False, 5, 0))
-    assert not _written(socket(False, 5, 5))
 
 
 def test_login_launch_does_not_activate_existing_instance(qapp, tmp_path):
