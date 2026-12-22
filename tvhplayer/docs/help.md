@@ -27,9 +27,9 @@ Servers are checked when this window opens. **Connected** means the connection c
 
 ### Setting up channels
 
-Channels come from sources: an aerial, cable or satellite dish, or IPTV. Choose **File → Add Source…** (Ctrl+I), or **Add Source…** in **Servers and Sources**. It also opens by itself the first time the built-in server starts without channels. It works for any server whose login may change its settings.
+Channels come from sources: an aerial, cable or satellite dish, or IPTV. Choose **File → Add Source…** (Ctrl+I), or **Add Source…** in **Servers and Sources**. It also opens by itself the first time the built-in server starts without channels. Under **Add channels to**, choose the server that gets them. It works for any server whose login may change its settings.
 
-- **Aerial, cable or satellite** uses the TV tuners of a server: USB and PCIe tuners as well as SAT>IP and HDHomeRun tuners on your network. **Look Again** searches again; an HDHomeRun that was just turned on can take 15 seconds to show up. Choose the signal, the tuners to use, and your country and transmitter, then **Scan**. For a dish, say how it is connected: to one satellite, or through a switch for two or four, and choose the satellite at each position. The server tries each frequency used there and adds the channels it finds; the TV guide fills in from the broadcast within minutes. Encrypted channels are left out unless you ask for them. If you cancel, nothing is added.
+- **Aerial, cable or satellite** uses the TV tuners of that server: USB and PCIe tuners as well as SAT>IP and HDHomeRun tuners on your network. **Look Again** searches again; an HDHomeRun that was just turned on can take 15 seconds to show up. Choose the signal, the tuners to use, and your country and transmitter, then **Scan**. For a dish, say how it is connected: to one satellite, or through a switch for two or four, and choose the satellite at each position. The server tries each frequency used there and adds the channels it finds; the TV guide fills in from the broadcast within minutes. Encrypted channels are left out unless you ask for them. If you cancel, nothing is added.
 - **IPTV** is described under [Adding IPTV channels](#adding-iptv-channels).
 
 **Servers and Sources** lists the sources of each server. Select an aerial, cable or dish to:
@@ -113,12 +113,11 @@ These need a login that may change the server's settings. The built-in server al
 
 You can add internet TV channels from a playlist, an Xtream Codes provider or a Stalker portal.
 
-1. Choose **File → Add Source…** (Ctrl+I), then **IPTV**.
+1. Choose **File → Add Source…** (Ctrl+I), choose the server under **Add channels to**, then **IPTV**.
 2. Choose **Playlist** and paste its web address or pick a file, or choose **Xtream Codes** and enter the server address, user name and password.
-3. For a Stalker portal, choose **Stalker portal** and enter the portal address and MAC address your provider gave you. Under **More Options**, fill in the serial number and device IDs only if this account already uses them in another app. Its channels go to the built-in server on Linux and play while TVHplayer is open.
+3. For a Stalker portal, choose **Stalker portal** and enter the portal address and MAC address your provider gave you. Under **More Options**, fill in the serial number and device IDs only if this account already uses them in another app. This works only on the built-in server on Linux, and its channels play while TVHplayer is open.
 4. If the provider requires them, add its user agent and other headers under **More Options**. These are used both to fetch the channel list and to open its streams; headers attached to an individual playlist entry take precedence. If a provider accepts only well-known players, pick VLC or Chrome from the **User agent** list.
-5. If you have more than one server, choose where the channels go.
-6. Click **Next**, choose the groups and channels you want, and click **Add Channels**.
+5. Click **Next**, choose the groups and channels you want, and click **Add Channels**.
 
 The channels appear in the channel list when they are added. Their streams are not tested. To find channels that do not work, choose **Settings → Channels → Check channels now**.
 

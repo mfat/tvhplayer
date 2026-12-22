@@ -47,7 +47,8 @@ USER_AGENT_PRESETS = (
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
     'Chrome/131.0.0.0 Safari/537.36',
 )
-PORTAL_NOTE = 'Channels go to the built-in server. They play and record while TVHplayer is open.'
+PORTAL_NOTE = 'The channels play and record while TVHplayer is open.'
+PORTAL_ELSEWHERE = 'Stalker portals work only on the built-in server.'
 DEVICE_NOTE = (
     'Fill these in only if this account already uses them in another app. '
     'Some providers keep the first ones they get for good.'
@@ -98,7 +99,7 @@ def _pair(*boxes):
 
 
 class SourceForm(QWidget):
-    """``source`` is the saved source to edit, or None for a new one."""
+    """``source`` is the saved source to edit, or None for a new one on ``server``."""
 
     changed = pyqtSignal()
 
@@ -106,7 +107,7 @@ class SourceForm(QWidget):
         super().__init__(parent)
         self._host = host
         self.source = PlaylistSource.from_dict(source.to_dict()) if source is not None else None
-        self.targets = list(host.import_targets())
+        self._server = server
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
@@ -125,6 +126,10 @@ class SourceForm(QWidget):
             kinds.addWidget(radio)
         kinds.addStretch(1)
         layout.addLayout(kinds)
+        self.elsewhere_note = QLabel(PORTAL_ELSEWHERE)
+        self.elsewhere_note.setWordWrap(True)
+        self.elsewhere_note.setObjectName('rowDesc')
+        layout.addWidget(self.elsewhere_note)
 
         self.location_input = QLineEdit()
         self.browse_btn = QPushButton('&Browse…')
@@ -146,12 +151,6 @@ class SourceForm(QWidget):
             _field(buddy_label('Pass&word:', self.password_input), self.password_input))
         layout.addWidget(self.login_box)
 
-        self.server_combo = QComboBox()
-        for target in self.targets:
-            self.server_combo.addItem(target.get('name', ''))
-        describe(self.server_combo, description='The server that receives the channels.')
-        self.server_box = _field(buddy_label('A&dd channels to:', self.server_combo), self.server_combo)
-        layout.addWidget(self.server_box)
         self.portal_note = QLabel(PORTAL_NOTE)
         self.portal_note.setWordWrap(True)
         self.portal_note.setObjectName('rowDesc')
@@ -217,7 +216,6 @@ class SourceForm(QWidget):
         layout.addWidget(self.status_label)
 
         self.kind_radios[self.source.source_type if self.source is not None else PLAYLIST].setChecked(True)
-        self.set_server(server)
         if self.source is not None:
             self._fill(self.source)
             for radio in self.kind_radios.values():
@@ -225,8 +223,7 @@ class SourceForm(QWidget):
                 radio.setEnabled(False)
         self.kind_group.buttonToggled.connect(lambda _button, on: self._sync() if on else None)
         self.more_btn.toggled.connect(lambda _on: self._sync())
-        self.server_combo.currentIndexChanged.connect(lambda _index: self.changed.emit())
-        self._sync()
+        self.set_server(server)
 
     def kind(self):
         return next((kind for kind, radio in self.kind_radios.items() if radio.isChecked()), PLAYLIST)
@@ -235,18 +232,21 @@ class SourceForm(QWidget):
         self.kind_radios[kind].setChecked(True)
 
     def set_server(self, server):
-        keys = [server_key(target) for target in self.targets]
-        if server is not None and server_key(server) in keys:
-            self.server_combo.setCurrentIndex(keys.index(server_key(server)))
+        """The server a new source is for. A portal needs the built-in one."""
+        self._server = server
+        portal = self.kind_radios.get(PORTAL)
+        if self.source is None and portal is not None:
+            here = bool(server) and bool(server.get('builtin'))
+            if not here and portal.isChecked():
+                self.set_kind(PLAYLIST)
+            portal.setEnabled(here)
+        self._sync()
 
     def server(self):
         """The server that gets the channels, or None without any."""
         if self.source is not None:
             return self._host.server_for_playlist(self.source)
-        if self.kind() == PORTAL:
-            return next((target for target in self.targets if target.get('builtin')), None)
-        index = self.server_combo.currentIndex()
-        return self.targets[index] if 0 <= index < len(self.targets) else None
+        return self._server or None
 
     def _sync(self):
         kind = self.kind()
@@ -263,7 +263,8 @@ class SourceForm(QWidget):
         self.login_box.setVisible(kind != PLAYLIST)
         for field in (self.username_input, self.password_input):
             field.setPlaceholderText('Optional' if portal else '')
-        self.server_box.setVisible(self.source is None and not portal and len(self.targets) > 1)
+        offered = self.kind_radios.get(PORTAL)
+        self.elsewhere_note.setVisible(self.source is None and offered is not None and not offered.isEnabled())
         self.portal_note.setVisible(portal and self.source is None)
         self.more_btn.setArrowType(Qt.ArrowType.DownArrow if more else Qt.ArrowType.RightArrow)
         self.web_box.setVisible(more and not portal)

@@ -245,6 +245,12 @@ class AddIptv:
     def __getattr__(self, name):
         return getattr(self.window.form if hasattr(self.window.form, name) else self.window, name)
 
+    def add_to(self, index):
+        """Go back to the first step and choose another server."""
+        self.window.show_page(self.window.source_page)
+        self.window.source_page.server_combo.setCurrentIndex(index)
+        self.window.next()
+
     @property
     def status_label(self):
         window = self.window
@@ -318,7 +324,7 @@ def test_a_built_in_server_that_cannot_start_says_so_and_offers_setup(app, tmp_p
     assert dialog.window.page is page and page.message.text() == 'Restart Windows to finish.'
     assert not page.setup_btn.isHidden() and not page.nothing.isHidden() and page.checks.isHidden()
     # Another server works meanwhile.
-    dialog.server_combo.setCurrentIndex(1)
+    dialog.add_to(1)
     _run(app, dialog)
     assert host.imported == [OTHER]
     dialog.window.reject()
@@ -327,7 +333,7 @@ def test_a_built_in_server_that_cannot_start_says_so_and_offers_setup(app, tmp_p
 def test_import_to_builtin_server_in_one_step(app, tmp_path):
     host = FakeHost([BUILTIN, OTHER], current=BUILTIN)
     dialog = AddIptv(host)
-    assert not dialog.server_box.isHidden()
+    assert dialog.iptv_page.destination.text() == 'Channels are added to Built-in Server.'
     dialog.location_input.setText(_playlist(tmp_path, TWO))
     _run(app, dialog)
     assert dialog.status_label.text() == 'Added 2 channels from news.'
@@ -343,7 +349,6 @@ def test_import_to_builtin_server_in_one_step(app, tmp_path):
 def test_import_again_refreshes_the_same_playlist(app, tmp_path):
     host = FakeHost([BUILTIN], current=BUILTIN)
     dialog = AddIptv(host)
-    assert dialog.server_box.isHidden()
     dialog.location_input.setText(_playlist(tmp_path, TWO))
     _run(app, dialog)
     _run(app, dialog)
@@ -409,7 +414,6 @@ def test_xtream_settings_rotate_password_without_duplicating_source(app, monkeyp
     assert dialog.windowTitle() == 'Edit Provider'
     assert not any(radio.isEnabled() for radio in dialog.form.kind_radios.values())
     assert dialog.username_input.isEnabled() and dialog.location_input.isEnabled()
-    assert dialog.form.server_box.isHidden()
     dialog.password_input.setText('new')
     dialog.user_agent_input.setText('New App')
     _run(app, dialog)
@@ -434,7 +438,7 @@ def test_import_rejects_unsafe_provider_headers(app):
 def test_other_server_offers_to_show_its_channels(app, tmp_path):
     host = FakeHost([BUILTIN, OTHER], current=BUILTIN)
     dialog = AddIptv(host)
-    dialog.server_combo.setCurrentIndex(1)
+    dialog.add_to(1)
     dialog.location_input.setText(_playlist(tmp_path, TWO))
     _run(app, dialog)
     assert host.stored[-1]['server'] == 'http://tv.lan:9981'
@@ -1798,7 +1802,7 @@ def test_the_portal_fields(portal_host):
     assert dialog.mac_box.isHidden()
     dialog.set_kind('stalker')
     assert not dialog.mac_box.isHidden() and not dialog.login_box.isHidden() and not dialog.portal_note.isHidden()
-    assert dialog.browse_btn.isHidden() and dialog.web_box.isHidden() and dialog.server_box.isHidden()
+    assert dialog.browse_btn.isHidden() and dialog.web_box.isHidden()
     assert dialog.device_box.isHidden()
     dialog.more_btn.setChecked(True)
     assert not dialog.device_box.isHidden() and dialog.web_box.isHidden()
@@ -1809,10 +1813,20 @@ def test_the_portal_fields(portal_host):
     dialog.window.reject()
 
 
-def test_a_portal_goes_to_the_built_in_server_whichever_is_chosen(portal_host):
-    dialog = AddIptv(portal_host, server=OTHER)
+def test_a_portal_is_only_for_the_built_in_server(portal_host):
+    dialog = AddIptv(portal_host, server=BUILTIN)
+    page, portal = dialog.source_page, dialog.kind_radios['stalker']
+    assert 'Stalker' in page.iptv_radio.accessibleDescription()
+    assert portal.isEnabled() and dialog.elsewhere_note.isHidden()
     dialog.set_kind('stalker')
-    assert dialog.form.server() == BUILTIN
+    # Another server cannot take one, so the choice made before does not stay.
+    dialog.add_to(1)
+    assert 'Stalker' not in page.iptv_radio.accessibleDescription()
+    assert not portal.isEnabled() and dialog.kind() == 'm3u' and not dialog.elsewhere_note.isHidden()
+    assert dialog.iptv_page.destination.text() == 'Channels are added to Living room.'
+    assert dialog.form.server() == OTHER
+    dialog.add_to(0)
+    assert portal.isEnabled() and dialog.elsewhere_note.isHidden() and dialog.form.server() == BUILTIN
     dialog.window.reject()
 
 

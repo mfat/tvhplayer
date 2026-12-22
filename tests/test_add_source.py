@@ -503,6 +503,8 @@ def test_the_tuners_are_those_of_the_chosen_server(monkeypatch, tvh):
     assert page.status.text().startswith('No tuner found.') and not window.next_btn.isEnabled()
     # IPTV can be added without a tuner.
     page.iptv_radio.click()
+    # The server is chosen for either kind of source.
+    assert not page.server_combo.isHidden() and not page.tuner_box.isAncestorOf(page.server_combo)
     assert window.next_btn.isEnabled()
     window.reject()
 

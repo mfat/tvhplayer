@@ -262,6 +262,9 @@ class ChoiceCard(QFrame):
         self._align()
         self._sync_cursor()
 
+    def set_detail(self, detail):
+        self._detail.setText(detail)
+
     def changeEvent(self, event):
         if event.type() == QEvent.Type.StyleChange:
             self._restyle()
@@ -975,6 +978,17 @@ class _Page(QWidget):
         self.layout_.setSpacing(16)
         self.heading = heading(title)
         self.layout_.addWidget(self.heading)
+        # Where the channels go, on the steps after the one that asks.
+        self.destination = QLabel('')
+        self.destination.setObjectName('pageIntro')
+        self.destination.setTextFormat(Qt.TextFormat.PlainText)
+        self.destination.setWordWrap(True)
+        self.destination.hide()
+        self.layout_.addWidget(self.destination)
+
+    def set_destination(self, name):
+        self.destination.setText(f'Channels are added to {name}.')
+        self.destination.show()
 
     def set_title(self, title):
         self.heading.setText(title)
@@ -990,34 +1004,35 @@ class SourcePage(_Page):
 
     def __init__(self, window, folder):
         super().__init__(window, 'Select your TV source')
+        self.server_combo = QComboBox()
+        self.server_combo.setMinimumWidth(200)
+        for entry in window.servers:
+            self.server_combo.addItem(entry.get('name') or 'Server')
+        self.server_combo.setCurrentIndex(window.server_index)
+        describe(self.server_combo, 'Add channels to', 'The server that gets the channels.')
+        row = QHBoxLayout()
+        row.addWidget(buddy_label('Add channels &to:', self.server_combo))
+        row.addWidget(self.server_combo)
+        row.addStretch(1)
+        self.layout_.addLayout(row)
         self.group = QButtonGroup(self)
         self.tuner_radio = QRadioButton('&Aerial, cable or satellite')
         self.iptv_radio = QRadioButton('&IPTV')
-        tuner_words = 'Uses a TV tuner on the server.'
-        iptv_words = 'Channels over the internet, from a playlist or Xtream Codes.'
-        if window.host.supports_portals():
-            iptv_words = 'Channels over the internet, from a playlist, Xtream Codes or a Stalker portal.'
-        for radio, words in ((self.tuner_radio, tuner_words), (self.iptv_radio, iptv_words)):
-            describe(radio, radio.text().replace('&', ''), words)
+        tuner_words = 'Uses a TV tuner on this server.'
+        describe(self.tuner_radio, 'Aerial, cable or satellite', tuner_words)
+        for radio in (self.tuner_radio, self.iptv_radio):
             self.group.addButton(radio)
         self.tuner_card = ChoiceCard(self.tuner_radio, tuner_words, SourceIcon(folder, AERIAL, 'Aerial, cable or satellite'))
-        self.iptv_card = ChoiceCard(self.iptv_radio, iptv_words, SourceIcon(folder, 'iptv', 'IPTV'))
+        self.iptv_card = ChoiceCard(self.iptv_radio, '', SourceIcon(folder, 'iptv', 'IPTV'))
 
         self.tuner_box = QWidget()
         rows = QVBoxLayout(self.tuner_box)
         rows.setContentsMargins(0, 0, 0, 0)
-        self.server_combo = QComboBox()
-        self.server_combo.setMaximumWidth(280)
-        for entry in window.servers:
-            self.server_combo.addItem(entry.get('name') or 'Server')
-        self.server_combo.setCurrentIndex(window.server_index)
         self.count_label = small()
         self.look_btn = QPushButton('&Look Again')
         describe(self.look_btn, 'Look again', 'Look for tuners again, also on the network.')
         self.look_btn.clicked.connect(self.look_again)
         row = QHBoxLayout()
-        row.addWidget(buddy_label('Tuners &on', self.server_combo))
-        row.addWidget(self.server_combo)
         row.addWidget(self.count_label, 1)
         row.addWidget(self.look_btn)
         rows.addLayout(row)
@@ -1062,6 +1077,15 @@ class SourcePage(_Page):
         self.tuner_card.picked.connect(self._pick)
         self.iptv_card.picked.connect(self._pick)
         self.server_combo.currentIndexChanged.connect(self.choose_server)
+        self._show_iptv_kinds()
+
+    def _show_iptv_kinds(self):
+        """What IPTV can come from: only the built-in server takes a Stalker portal."""
+        portals = self.window_.host.supports_portals() and self.window_.server().get('builtin')
+        words = 'Channels over the internet, from a playlist, Xtream Codes or a Stalker portal.' if portals else \
+            'Channels over the internet, from a playlist or Xtream Codes.'
+        self.iptv_card.set_detail(words)
+        describe(self.iptv_radio, 'IPTV', words)
 
     def _pick(self, *_args):
         self._picked = True
@@ -1088,6 +1112,7 @@ class SourcePage(_Page):
         window.calls.drop()
         window.server_index = index
         window.devices = []
+        self._show_iptv_kinds()
         self._looking = False
         self._blocked = []
         self.firewall.hide()
@@ -1159,7 +1184,7 @@ class SourcePage(_Page):
         self.look_btn.setEnabled(True)
         found = self.window_.devices = devices(tuners or [])
         count = sum(len(device.tuners) for device in found)
-        self.count_label.setText(f'{count} found' if found else '')
+        self.count_label.setText(f"{_plural(count, 'tuner', 'tuners')} found" if found else '')
         if error:
             self._blocked = []
             self._say(f'Could not look for tuners: {error}')
@@ -1615,9 +1640,12 @@ class AddSourceDialog(QDialog):
         page = self.page
         if page is self.source_page:
             if page.is_tuner():
+                self.tuner_page.set_destination(self.server().get('name') or 'the server')
                 self.tuner_page.load()
                 self.show_page(self.tuner_page)
             else:
+                self.iptv_page.set_destination(self.server().get('name') or 'the server')
+                self.form.set_server(self.server())
                 self.show_page(self.iptv_page)
                 self.form.location_input.setFocus()
         elif page is self.tuner_page:
