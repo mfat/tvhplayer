@@ -553,6 +553,37 @@ def test_the_tuners_are_those_of_the_chosen_server(monkeypatch, tvh):
     window.reject()
 
 
+def test_add_source_from_a_server_does_not_ask_which_one(tvh, monkeypatch):
+    opened = []
+
+    def use(window):
+        page = window.source_page
+        assert page.server_row.isHidden()
+        assert page.destination.text() == 'Channels are added to Guest.' and not page.destination.isHidden()
+        page.iptv_radio.click()
+        window.next()
+        opened.append(window.form.server()['username'])
+        window.reject()
+
+    monkeypatch.setattr(sources_panel.AddSourceDialog, 'exec', use)
+    monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
+    panel = sources_panel.SourcesPanel(Host(FIRST, SECOND, OTHER))
+    panel.show_server(SECOND)
+    panel.add_btn.click()
+    assert opened == ['guest']
+    panel.close_down()
+
+
+def test_add_source_asks_only_when_there_is_a_choice(tvh):
+    window = add_source.AddSourceDialog(Host(SERVER, OTHER), server=OTHER)
+    page = window.source_page
+    assert not page.server_row.isHidden() and page.server_combo.currentText() == 'Office' and page.destination.isHidden()
+    window.reject()
+    window = add_source.AddSourceDialog(Host(SERVER))
+    assert window.source_page.server_row.isHidden() and not window.source_page.destination.isHidden()
+    window.reject()
+
+
 def test_every_tuner_found_is_listed_on_the_first_step(tvh):
     tvh.stick('usb', 'dvbt', 'dvbc', 'isdb_s')
     tvh.add('hdhr', 'tvhdhomerun_client', 'HDHomeRun(1240C1F5) - 192.168.8.148')

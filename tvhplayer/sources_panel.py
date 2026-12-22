@@ -573,7 +573,7 @@ class SourcesPanel(QWidget):
     # What can be done -----------------------------------------------------------
 
     def _add(self):
-        dialog = AddSourceDialog(self._host, self.window(), server=self._server)
+        dialog = AddSourceDialog(self._host, self.window(), server=self._server, fixed=True)
         dialog.exec()
         self._changed(dialog.message)
         dialog.deleteLater()

@@ -1053,11 +1053,17 @@ class SourcePage(_Page):
             self.server_combo.addItem(entry.get('name') or 'Server')
         self.server_combo.setCurrentIndex(window.server_index)
         describe(self.server_combo, 'Add channels to', 'The server that gets the channels.')
-        row = QHBoxLayout()
+        self.server_row = QWidget()
+        row = QHBoxLayout(self.server_row)
+        row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(buddy_label('Add channels &to:', self.server_combo))
         row.addWidget(self.server_combo)
         row.addStretch(1)
-        self.layout_.addLayout(row)
+        self.layout_.addWidget(self.server_row)
+        if len(window.servers) == 1:
+            # Nothing to choose; it is only said where the channels go.
+            self.server_row.hide()
+            self.set_destination(window.servers[0].get('name') or 'the server')
         self.group = QButtonGroup(self)
         self.tuner_radio = QRadioButton('&Aerial, cable or satellite')
         self.iptv_radio = QRadioButton('&IPTV')
@@ -1569,17 +1575,18 @@ class ChannelsPage(_Page):
 class AddSourceDialog(QDialog):
     """``host`` is the main window.
 
-    ``server`` is the one chosen first, ``automatic`` whether the app opened
+    ``server`` is the one chosen first, or with ``fixed`` the only one: the
+    window was opened for it, so it does not ask. ``automatic`` is whether the app opened
     this by itself, for a built-in server without channels.
     """
 
-    def __init__(self, host, parent=None, server=None, automatic=False):
+    def __init__(self, host, parent=None, server=None, automatic=False, fixed=False):
         super().__init__(parent)
         self.host = host
         self.automatic = automatic
         self.closed = False
         self.calls = Calls(self)
-        self.servers = [dict(target) for target in host.import_targets()]
+        self.servers = [dict(server)] if fixed else [dict(target) for target in host.import_targets()]
         self.server_index = find_server(self.servers, server) or 0
         self.devices = []
         self._job = None
