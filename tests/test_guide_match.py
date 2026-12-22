@@ -1,3 +1,5 @@
+import pytest
+
 from tvhplayer.core.guide_match import (
     PLUS_ONE_SHIFT,
     Choice,
@@ -8,6 +10,7 @@ from tvhplayer.core.guide_match import (
     clean_name,
     id_country,
     main_region,
+    named_country,
     normalize_id,
 )
 
@@ -55,7 +58,7 @@ def test_exact_id_wins_in_source_order():
     assert 'u3' not in result
 
 
-def test_names_are_never_used_without_a_choice():
+def test_names_are_not_used_without_a_country_or_a_choice():
     index = _guide(('a', 'Dave.uk', ('Dave',), 5))
     assert assign([ServerChannel('u1', 'Dave')], index, {}) == {}
 
@@ -122,3 +125,65 @@ def test_choice_round_trip():
     assert Choice.from_dict({'source': 's', 'id': 'i', 'shift': '60'}) == Choice('s', 'i', 60)
     assert Choice.from_dict('junk') is None
     assert Choice.from_dict(Choice('s', '', 0).to_dict()) == Choice('s', '', 0)
+
+
+# Matching by name in the channel's own country
+
+def _entry(ident, name, programmes=5, source='a'):
+    return GuideChannel(source, ident, (name,), programmes)
+
+
+UK_INDEX = GuideIndex([
+    _entry('BBCOne.uk', 'UK - BBC One'), _entry('BBCOneLondon.uk', 'UK - BBC One London'),
+    _entry('FOX.us2', 'FOX'), _entry('FOX.uk', 'FOX', programmes=0), _entry('Dave.us', 'Dave'),
+    _entry('ITV3.uk', 'ITV3'), _entry('ITV3+1.uk', 'ITV3 +1'), _entry('Quest.uk', 'Quest'),
+], ['a'])
+
+
+@pytest.mark.parametrize('name, groups, found', [
+    ('BBC ONE FHD', ('UK ✨ ENGLAND',), ('BBCOne.uk', 0)),
+    ('UK: BBC One', (), ('BBCOne.uk', 0)),
+    ('ITV3 +1', ('UK',), ('ITV3+1.uk', 0)),
+    ('QUEST +1', ('England',), ('Quest.uk', 60)),
+    ('FOX', ('USA | Movies',), ('FOX.us2', 0)),
+    # The channel's own country counts more than its group's.
+    ('US: FOX', ('UK ✨ ENGLAND',), ('FOX.us2', 0)),
+    # Another country's channel, a guide without programmes, no country, and two.
+    ('DAVE', ('UK ✨ ENGLAND',), None),
+    ('FOX', ('UK ✨ ENGLAND',), None),
+    ('FOX', (), None),
+    ('FOX', ('Movies',), None),
+    ('FOX', ('US Movies', 'UK Movies'), None),
+])
+def test_a_channel_takes_the_guide_with_its_name_in_its_country(name, groups, found):
+    made = assign([ServerChannel('u', name, groups=groups)], UK_INDEX, {}).get('u')
+    assert (made and (made.channel.id, made.shift)) == found
+    assert made is None or made.how == 'name'
+
+
+def test_the_users_choice_and_the_guide_id_come_before_the_name():
+    channel = ServerChannel('u', 'BBC ONE', epg_ids=('Quest.uk',), groups=('UK',))
+    assert assign([channel], UK_INDEX, {})['u'].how == 'id'
+    assert assign([channel], UK_INDEX, {'u': Choice()}) == {}
+    assert assign([channel], UK_INDEX, {'u': Choice('a', 'ITV3.uk')})['u'].channel.id == 'ITV3.uk'
+    # An ID whose guide has no programmes gives way to a name that has them.
+    empty = ServerChannel('u', 'BBC ONE', epg_ids=('FOX.uk',), groups=('UK',))
+    assert assign([empty], UK_INDEX, {})['u'].channel.id == 'BBCOne.uk'
+
+
+@pytest.mark.parametrize('text, country', [
+    ('UK ✨ SPORT', 'uk'), ('|DE| Kino', 'de'), ('Deutschland', 'de'), ('GB | News', 'uk'), ('United Kingdom HD', 'uk'),
+    ('It Movies', ''), ('HD Movies', ''), ('TV', ''), ('SPORT UK', ''), ('24/7', ''), ('', ''), (None, ''),
+])
+def test_the_country_a_group_names(text, country):
+    assert named_country(text) == country
+
+
+def test_matching_a_large_playlist_is_quick():
+    import time
+
+    channels = [ServerChannel(str(at), f'Channel {at} HD', groups=('UK ✨ ENGLAND',)) for at in range(50_000)]
+    index = GuideIndex([_entry(f'C{at}.uk', f'Channel {at}') for at in range(20_000)], ['a'])
+    begun = time.perf_counter()
+    assert len(assign(channels, index, {})) == 20_000
+    assert time.perf_counter() - begun < 5

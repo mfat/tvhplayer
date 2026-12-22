@@ -80,6 +80,9 @@ class FakeAdmin:
         return [{'uuid': 's1', 'multiplex_uuid': 'm1'}, {'uuid': 's2', 'multiplex_uuid': 'm2'},
                 {'uuid': 's3', 'multiplex_uuid': 'm3'}]
 
+    def list_channel_tags(self):
+        return getattr(self, 'tags', [])
+
     def list_channels(self, fields=None):
         return [dict(row) for row in self.channels]
 
@@ -158,7 +161,8 @@ def test_channels_ask_only_for_the_fields_matching_needs():
     assert asked == [
         ('api/mpegts/mux/grid', 'iptv_epgid,uuid'),
         ('api/mpegts/service/grid', 'multiplex_uuid,uuid'),
-        ('api/channel/grid', 'enabled,epggrab,name,number,services,uuid'),
+        ('api/channeltag/grid', None),
+        ('api/channel/grid', 'enabled,epggrab,name,number,services,tags,uuid'),
     ]
 
 
@@ -408,3 +412,20 @@ def test_real_server_records_a_series_from_the_guide(tvheadend, tmp_path):
             backend.close()
     rules = _api(port, 'dvr/autorec/grid')['entries']
     assert sorted(rule['title'] for rule in rules) == ['News 1', 'News 2']
+
+
+def test_channels_carry_the_names_of_their_groups():
+    class Admin:
+        def list_all_muxes(self, fields=None):
+            return []
+
+        def list_services_all(self, fields=None):
+            return []
+
+        def list_channel_tags(self):
+            return [{'uuid': 't1', 'name': 'UK ✨ SPORT'}, {'uuid': 't2', 'name': ''}]
+
+        def list_channels(self, fields=None):
+            return [{'uuid': 'c', 'name': 'x', 'tags': ['t1', 't2', 'gone']}, {'uuid': 'd', 'name': 'y'}]
+
+    assert [channel.groups for channel in server_channels(Admin())] == [('UK ✨ SPORT',), ()]

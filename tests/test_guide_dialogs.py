@@ -33,6 +33,9 @@ class FakeAdmin:
     def list_services_all(self, fields=None):
         return [{'uuid': f's-{row["uuid"]}', 'multiplex_uuid': f'm-{row["uuid"]}'} for row in self.channels]
 
+    def list_channel_tags(self):
+        return getattr(self, 'tags', [])
+
     def list_channels(self, fields=None):
         return [{'uuid': row['uuid'], 'name': row['name'], 'services': [f's-{row["uuid"]}']} for row in self.channels]
 
@@ -273,6 +276,9 @@ def test_closing_while_the_server_answers_does_not_wait_for_it(app, tmp_path, mo
     asked = threading.Event()
 
     class SlowAdmin(FakeAdmin):
+        def list_channel_tags(self):
+            return getattr(self, 'tags', [])
+
         def list_channels(self, fields=None):
             asked.set()
             gate.wait(5)

@@ -662,7 +662,8 @@ class MatchChannelsDialog(QDialog):
         self.setAccessibleName('Match Channels')
         self.setAccessibleDescription(
             'Each channel and the guide channel its programmes come from. Channels with a guide ID '
-            'take the guide channel with the same ID. Others can be matched by name.'
+            'take the guide channel with the same ID, others one with the same name in their country. '
+            'You can choose another guide for any of them.'
         )
         layout = QVBoxLayout(self)
         filters = QHBoxLayout()
@@ -785,7 +786,7 @@ class MatchChannelsDialog(QDialog):
         assignment = self._assignments.get(channel.uuid)
         if assignment is not None:
             guide = assignment.channel
-            how = 'same ID' if assignment.how == 'id' else 'chosen'
+            how = {'id': 'same ID', 'name': 'same name'}.get(assignment.how, 'chosen')
             text = f'{channel.name}: {guide.name} ({self._source_label(guide.source)}, {how})'
             if assignment.shift:
                 text += f', {assignment.shift:+d} min'
@@ -896,17 +897,14 @@ class MatchChannelsDialog(QDialog):
             self.shift_spin.setEnabled(False)
             return
         self.guide_combo.setEnabled(True)
-        auto = None
-        for epg_id in channel.epg_ids:
-            auto = self._index.by_id(epg_id)
-            if auto is not None:
-                break
         ids = ', '.join(channel.epg_ids) or 'none'
         self.detail_label.setText(f'{channel.name}. Guide ID: {ids}.')
-        if auto is not None:
-            self.guide_combo.addItem(f'Same ID: {auto.name} ({self._source_label(auto.source)})', AUTO)
+        automatic = assign([channel], self._index, {}).get(channel.uuid)
+        if automatic is not None:
+            auto = automatic.channel
+            self.guide_combo.addItem(f'Automatic: {auto.name} ({self._source_label(auto.source)})', AUTO)
         else:
-            self.guide_combo.addItem('Same ID: none of the guides has this channel\'s ID', AUTO)
+            self.guide_combo.addItem('Automatic: no guide found for this channel', AUTO)
         self.guide_combo.addItem('No guide', NONE)
         seen = set()
         for suggestion in self._suggest(channel):

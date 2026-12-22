@@ -60,7 +60,7 @@ class GuideReport:
 # were tens of megabytes, read again each time the server started.
 MUX_FIELDS = ('iptv_epgid',)
 SERVICE_FIELDS = ('multiplex_uuid',)
-CHANNEL_FIELDS = ('name', 'number', 'services', 'enabled', 'epggrab')
+CHANNEL_FIELDS = ('name', 'number', 'services', 'enabled', 'epggrab', 'tags')
 
 
 def server_channels(admin) -> List[ServerChannel]:
@@ -72,6 +72,7 @@ def server_channels(admin) -> List[ServerChannel]:
         epg_id = (mux.get('iptv_epgid') or '').strip()
         if epg_id:
             service_ids[service.get('uuid')] = epg_id
+    groups = {tag.get('uuid'): str(tag.get('name') or '') for tag in admin.list_channel_tags()}
     channels = []
     for row in admin.list_channels(fields=CHANNEL_FIELDS):
         uuid = row.get('uuid')
@@ -89,6 +90,7 @@ def server_channels(admin) -> List[ServerChannel]:
             epg_ids=tuple(ids),
             enabled=bool(row.get('enabled', True)),
             epggrab=tuple(row.get('epggrab') or ()),
+            groups=tuple(groups[tag] for tag in row.get('tags') or () if groups.get(tag)),
         ))
     return channels
 

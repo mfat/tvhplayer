@@ -23,11 +23,12 @@ _QUALITY_WORDS = {
 }
 # iptv-org feeds that differ only in picture quality.
 _QUALITY_FEEDS = {'', 'sd', 'hd', 'fhd', 'uhd', '4k'}
-# "UK: BBC One", "UK| BBC One", "|UK| BBC One", "[UK] BBC One", "(UK) BBC One".
-_REGION_PREFIX = re.compile(r'^\s*(?:[\[(|]\s*[^\])|]{1,6}\s*[\])|]|[A-Z]{2,4}\s*[:|])\s*')
+# "UK: BBC One", "UK| BBC One", "|UK| BBC One", "[UK] BBC One", "(UK) BBC One", "UK - BBC One".
+_REGION_PREFIX = re.compile(r'^\s*(?:[\[(|]\s*[^\])|]{1,6}\s*[\])|]|[A-Z]{2,4}\s*[:|]|[A-Z]{2}\s+-\s)\s*')
 _PLUS_ONE = re.compile(r'(?:\+\s*1|\bplus\s*1)\s*$')
 _WORDS = re.compile(r'[^\W_]+')
-_COUNTRY = re.compile(r'\.([a-z]{2})$')
+# Some guides number a country's files: ``CNN.us2``.
+_COUNTRY = re.compile(r'\.([a-z]{2})\d?$')
 
 SCORE_ID = 1.0
 SCORE_NAME = 0.94
@@ -100,6 +101,8 @@ class ServerChannel:
     enabled: bool = True
     # Our guide channels and others the channel takes programmes from.
     epggrab: Tuple[str, ...] = ()
+    # The names of the groups the channel is in, which often start with its country.
+    groups: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -118,7 +121,7 @@ class Assignment:
 
     channel: GuideChannel
     shift: int = 0
-    # 'id' when the IDs are equal, 'chosen' when the user picked it.
+    # 'id' when the IDs are equal, 'name' when the names are, 'chosen' when the user picked it.
     how: str = 'id'
 
 
@@ -156,7 +159,7 @@ class GuideIndex:
     order: List[str] = field(default_factory=list)
 
     def __post_init__(self):
-        rank = {source: index for index, source in enumerate(self.order)}
+        rank = self._rank = {source: index for index, source in enumerate(self.order)}
         self._by_id: Dict[str, List[GuideChannel]] = {}
         self._by_key: Dict[Tuple[str, str], GuideChannel] = {}
         self._by_name: Dict[str, List[Tuple[GuideChannel, bool]]] = {}
@@ -184,6 +187,17 @@ class GuideIndex:
     def by_id(self, epg_id: str) -> Optional[GuideChannel]:
         matches = self._by_id.get(normalize_id(epg_id))
         return matches[0] if matches else None
+
+    def same_name(self, name: str) -> List[Tuple[GuideChannel, int]]:
+        """``(guide channel, shift)`` of those with this name and programmes, in the sources' order."""
+        words, plus_one = clean_name(name)
+        found = []
+        for guide, guide_plus_one in self._by_name.get(words, ()) if words else ():
+            if guide.programmes and (plus_one or not guide_plus_one):
+                found.append((guide, PLUS_ONE_SHIFT if plus_one != guide_plus_one else 0))
+        # A guide of the "+1" channel itself needs no shift; then the first source, then the fullest guide.
+        found.sort(key=lambda match: (match[1], self._rank.get(match[0].source, len(self._rank)), -match[0].programmes))
+        return found
 
     def search(self, text: str, limit: int = 50) -> List[GuideChannel]:
         """Guide channels whose ID or name contains ``text``, for picking one by hand."""
@@ -261,12 +275,59 @@ def main_region(channels: Iterable[ServerChannel]) -> str:
     return counts.most_common(1)[0][0] if counts else ''
 
 
+# Names providers write in front of a group or channel, besides the two-letter codes.
+_COUNTRY_NAMES = {
+    'gb': 'uk', 'usa': 'us', 'england': 'uk', 'britain': 'uk', 'united kingdom': 'uk', 'united states': 'us',
+    'america': 'us', 'france': 'fr', 'germany': 'de', 'deutschland': 'de', 'ger': 'de', 'austria': 'at',
+    'switzerland': 'ch', 'netherlands': 'nl', 'nederland': 'nl', 'belgium': 'be', 'italy': 'it', 'italia': 'it',
+    'spain': 'es', 'españa': 'es', 'portugal': 'pt', 'poland': 'pl', 'polska': 'pl', 'turkey': 'tr', 'türkiye': 'tr',
+    'greece': 'gr', 'romania': 'ro', 'sweden': 'se', 'norway': 'no', 'denmark': 'dk', 'finland': 'fi',
+    'canada': 'ca', 'australia': 'au', 'india': 'in', 'ind': 'in', 'ireland': 'ie', 'brazil': 'br', 'brasil': 'br',
+}
+# Codes that are mostly something else in front of a name.
+_NOT_COUNTRIES = {'tv', 'hd', 'sd', 'my', 'to'}
+_FIRST_WORDS = re.compile(r'[^\W\d_]+(?: [^\W\d_]+)?')
+
+
+def named_country(text: str) -> str:
+    """The country a group or channel name starts with, as in ``UK ✨ SPORT``, or an empty string."""
+    match = _FIRST_WORDS.search(text or '')
+    if match is None:
+        return ''
+    words = match.group()
+    first = words.split(' ', 1)[0]
+    for name in (words, first):
+        country = _COUNTRY_NAMES.get(name.casefold())
+        if country:
+            return country
+    # "IT" is Italy and "It" is a word.
+    code = first.casefold()
+    return code if len(first) == 2 and first.isascii() and first.isupper() and code not in _NOT_COUNTRIES else ''
+
+
+def name_match(channel: ServerChannel, index: GuideIndex) -> Optional[Assignment]:
+    """The guide channel with this channel's name in its country, or None when no country is named.
+
+    A name alone says little: FOX is in many countries, with other programmes in each.
+    """
+    prefix = _REGION_PREFIX.match(channel.name)
+    own = named_country(prefix.group()) if prefix else ''
+    countries = {own} if own else {named_country(group) for group in channel.groups} - {''}
+    if len(countries) != 1:
+        return None
+    region = countries.pop()
+    for guide, shift in index.same_name(channel.name):
+        if id_country(guide.id) == region:
+            return Assignment(guide, shift, 'name')
+    return None
+
+
 def assign(
     channels: Sequence[ServerChannel],
     index: GuideIndex,
     choices: Dict[str, Choice],
 ) -> Dict[str, Assignment]:
-    """Each channel's guide: the user's choice, else the guide channel with its ID."""
+    """Each channel's guide: the user's choice, else the one with its ID, else with its name in its country."""
     result = {}
     for channel in channels:
         choice = choices.get(channel.uuid)
@@ -278,9 +339,10 @@ def assign(
                 result[channel.uuid] = Assignment(guide, choice.shift, 'chosen')
                 continue
             # The chosen guide was removed: fall back to the channel's ID.
-        for epg_id in channel.epg_ids:
-            guide = index.by_id(epg_id)
-            if guide is not None:
-                result[channel.uuid] = Assignment(guide)
-                break
+        same = next((guide for guide in map(index.by_id, channel.epg_ids) if guide is not None), None)
+        found = Assignment(same) if same is not None else None
+        if found is None or not same.programmes:
+            found = name_match(channel, index) or found
+        if found is not None:
+            result[channel.uuid] = found
     return result
