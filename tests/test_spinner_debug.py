@@ -42,6 +42,17 @@ def test_faulthandler_dump_comes_with_the_late_tick():
     assert 'test_faulthandler_dump_comes_with_the_late_tick' in report
 
 
+def test_the_dump_is_read_without_pread_as_on_windows(monkeypatch, tmp_path):
+    with open(tmp_path / 'dump', 'w+b', buffering=0) as handle:
+        handle.write(b'first')
+        for pread in (True, False):
+            if not pread:
+                monkeypatch.delattr(spinner_debug.os, 'pread', raising=False)
+            assert spinner_debug._read_at(handle.fileno(), 3, 2) == b'rst'
+        handle.write(b' second')
+    assert (tmp_path / 'dump').read_bytes() == b'first second'
+
+
 def test_on_time_ticks_are_not_reported():
     out = []
     watch = spinner_debug.SpinnerWatch(out=out.append)

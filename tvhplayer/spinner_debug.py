@@ -120,6 +120,14 @@ def format_late(gap, samples):
     return '\n'.join(lines)
 
 
+def _read_at(fd, count, offset):
+    if hasattr(os, 'pread'):
+        return os.pread(fd, count, offset)
+    # Windows has no pread. Reading up to the end leaves the file where the next dump goes.
+    os.lseek(fd, offset, os.SEEK_SET)
+    return os.read(fd, count)
+
+
 class SpinnerWatch:
     """Times the spinner's ticks and samples the threads while one is overdue."""
 
@@ -210,7 +218,7 @@ class SpinnerWatch:
         size = os.fstat(fd).st_size
         if size <= self._dump_read:
             return ''
-        data = os.pread(fd, size - self._dump_read, self._dump_read)
+        data = _read_at(fd, size - self._dump_read, self._dump_read)
         self._dump_read += len(data)
         return data.decode('utf-8', errors='replace')
 
