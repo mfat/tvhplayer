@@ -1063,6 +1063,30 @@ def test_a_dish_gets_only_the_satellite_it_does_not_have():
     assert tvh.ports('card-dvbs') == [[astra], prepared.made]
 
 
+def test_every_source_shows_its_type(tvh):
+    from tvhplayer.core.playlist_sync import PlaylistSource
+
+    _aerial(tvh)
+    for uuid, node_class in (('list', 'iptv_auto_network'), ('hand', 'iptv_network'), ('odd', 'dvb_network_isdb_c')):
+        tvh.nodes[uuid] = {'class': node_class, 'networkname': uuid}
+    host = Host(SERVER)
+    mine = [PlaylistSource(name, f'http://x/{name}', SERVER['url'], source_type=kind)
+            for name, kind in (('a', 'm3u'), ('b', 'xc'), ('c', 'stalker'))]
+    host.playlist_sources = lambda: mine
+    host.playlist_job = lambda _source: None
+    host.is_playlist_busy = lambda _source: False
+    host.server_for_playlist = lambda _source: SERVER
+    panel = sources_panel.SourcesPanel(host)
+    panel.show_server(SERVER)
+    _until(lambda: panel.source_list.count() == 7)
+    rows = [panel.source_list.item(row) for row in range(7)]
+    assert [(row.text(), row.data(sources_panel.TYPE_ROLE)) for row in rows] == [
+        ('Aerial, Crystal Palace', 'DVB-T'), ('a', 'Playlist'), ('b', 'Xtream Codes'), ('c', 'Stalker portal'),
+        ('hand', 'IPTV'), ('list', 'Playlist'), ('odd', 'ISDB-C')]
+    assert rows[0].data(Qt.ItemDataRole.AccessibleTextRole).startswith('Aerial, Crystal Palace, Aerial, DVB-T, 2 channels')
+    panel.close_down()
+
+
 def test_a_new_tuner_is_pointed_out():
     source = TunerSource('n', 'Aerial, Berlin', 'aerial', 3, tuners=1, new_devices=[Device('d', 'usb')])
     words = sources_panel.SourcesPanel._detail_words(None, source)

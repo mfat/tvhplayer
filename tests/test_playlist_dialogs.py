@@ -1543,7 +1543,7 @@ def test_source_rows_have_two_lines_an_icon_and_words_for_screen_readers(app):
     assert rows.sizeHintForRow(0) > 2 * QFontMetrics(rows.font()).height()
     item = rows.item(0)
     assert item.data(sources_panel.KIND_ROLE) == 'iptv' and item.toolTip() == 'IPTV'
-    assert item.data(dialogs.Qt.ItemDataRole.AccessibleTextRole) == 'Sport, IPTV, No channels yet'
+    assert item.data(dialogs.Qt.ItemDataRole.AccessibleTextRole) == 'Sport, IPTV, Playlist, No channels yet'
 
 
 def test_refreshing_an_ended_subscription_says_so_and_keeps_the_channels(app, monkeypatch):

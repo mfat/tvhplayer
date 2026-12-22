@@ -465,6 +465,8 @@ class TunerSource:
     devices: List[Device] = field(default_factory=list)
     tuners: int = 0
     new_devices: List[Device] = field(default_factory=list)
+    # How it is broadcast, such as DVB-T.
+    kind: str = ''
 
     def words(self) -> str:
         """The line under its name."""
@@ -493,6 +495,8 @@ class OtherSource:
     # The playlist the server reads by itself, or '' when it reads none.
     address: str = ''
     enabled: bool = True
+    # What it is, such as Playlist.
+    kind: str = ''
 
 
 @dataclass
@@ -588,6 +592,14 @@ class ServerSources:
     others: List[OtherSource] = field(default_factory=list)
 
 
+def _other_kind(node_class: str) -> str:
+    """``Playlist`` or ``IPTV``, or for a broadcast TVHplayer does not set up its name, such as ``ISDB-C``."""
+    if node_class == 'iptv_auto_network':
+        return 'Playlist'
+    prefix, found, rest = node_class.partition('dvb_network_')
+    return rest.replace('_', '-').upper() if found and not prefix else 'IPTV'
+
+
 def source_name(network: str, kind: str) -> str:
     """``DVB-T uk-CrystalPalace`` as ``Aerial, Crystal Palace``; a name given by hand as it is."""
     signal = SIGNAL_WORDS[SIGNAL_OF[kind]]
@@ -633,7 +645,7 @@ def read_sources(admin, playlist_networks: Iterable[str] = (), known: Iterable[s
             address = admin.mux_state(uuid).get('url') if classes.get(uuid) == 'iptv_auto_network' else ''
             found.others.append(OtherSource(
                 uuid, name, channels, int(row.get('num_svc') or 0), 'max_streams' in row, address or '',
-                bool(row.get('enabled', True))))
+                bool(row.get('enabled', True)), _other_kind(classes.get(uuid) or '')))
             continue
         signal = SIGNAL_OF[kind]
         used = [box for box in boxes if any(uuid in receives[tuner.uuid] for tuner in box.tuners)]
@@ -642,7 +654,7 @@ def read_sources(admin, playlist_networks: Iterable[str] = (), known: Iterable[s
                and not any(receives[tuner.uuid] for tuner in box.tuners)]
         found.tuners.append(TunerSource(
             uuid, source_name(name, kind), signal, channels, bool(int(row.get('scanq_length') or 0)), used,
-            sum(1 for box in used for tuner in box.tuners if uuid in receives[tuner.uuid]), new))
+            sum(1 for box in used for tuner in box.tuners if uuid in receives[tuner.uuid]), new, kind))
     found.tuners.sort(key=lambda source: source.name.casefold())
     found.others.sort(key=lambda source: source.name.casefold())
     return found

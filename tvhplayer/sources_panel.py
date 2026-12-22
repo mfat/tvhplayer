@@ -84,6 +84,8 @@ except ImportError:
 
 DOT_ROLE = STATUS_ROLE + 1
 KIND_ROLE = STATUS_ROLE + 2
+TYPE_ROLE = STATUS_ROLE + 3
+IPTV_TYPES = {'m3u': 'Playlist', 'xc': 'Xtream Codes', 'stalker': 'Stalker portal'}
 KIND_WORDS = {'aerial': 'Aerial', 'cable': 'Cable', 'satellite': 'Satellite', 'iptv': 'IPTV'}
 OK_COLOR, BUSY_COLOR, IDLE_COLOR, NEWS_COLOR = '#2e8b57', '#2563eb', '#9ca3af', '#c77700'
 ACCOUNT_COLORS = {'ended': '#dc2626', 'blocked': '#dc2626', 'soon': NEWS_COLOR}
@@ -107,7 +109,7 @@ def _list(names):
 
 
 class SourceDelegate(QStyledItemDelegate):
-    """A source: the icon of its kind, its name over a smaller line, and a dot for its state at the end."""
+    """A source: its icon, its name over a smaller line, and at the end its type and a dot for its state."""
 
     ICON, DOT = 22, 10
 
@@ -149,6 +151,12 @@ class SourceDelegate(QStyledItemDelegate):
         rect.adjust(self.ICON + 12, 0, -self.DOT - 12, 0)
         small_font = smaller_font(opt.font)
         above, below = QFontMetrics(opt.font), QFontMetrics(small_font)
+        kind = index.data(TYPE_ROLE) or ''
+        if kind:
+            painter.setFont(small_font)
+            painter.setPen(dim)
+            painter.drawText(rect, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, kind)
+            rect.adjust(0, 0, -below.horizontalAdvance(kind) - 16, 0)
         top = rect.top() + (rect.height() - above.height() - below.height()) // 2
         align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         for font, metrics, color, text, y in ((opt.font, above, ink, name, top),
@@ -462,8 +470,12 @@ class SourcesPanel(QWidget):
         item.setData(STATUS_ROLE, words)
         item.setData(DOT_ROLE, color)
         item.setData(KIND_ROLE, kind)
+        type_words = source.kind if isinstance(source, (TunerSource, OtherSource)) else \
+            IPTV_TYPES.get(source.source_type, 'IPTV')
+        item.setData(TYPE_ROLE, type_words)
         item.setToolTip(KIND_WORDS[kind])
-        set_item_access(item, f'{source.name}, {KIND_WORDS[kind]}, {words}')
+        spoken = ', '.join(dict.fromkeys(part for part in (source.name, KIND_WORDS[kind], type_words, words) if part))
+        set_item_access(item, spoken)
 
     def _follow_busy(self):
         for row in range(self.source_list.count()):
