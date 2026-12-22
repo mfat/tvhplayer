@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QRectF, QSize, Qt, pyqtProperty
+from PyQt6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QRect, QRectF, QSize, Qt, pyqtProperty
 from PyQt6.QtGui import QColor, QFont, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QApplication,
@@ -21,8 +21,10 @@ from PyQt6.QtWidgets import (
 )  # QCheckBox is the base of ToggleSwitch
 
 try:
+    from .player_bar import file_icon
     from .ui_theme import color as theme_color, is_active as theme_is_active, is_organic
 except ImportError:
+    from player_bar import file_icon
     from ui_theme import color as theme_color, is_active as theme_is_active, is_organic
 
 
@@ -329,9 +331,23 @@ class SettingsPage(QScrollArea):
 
 
 SUBTITLE_ROLE = Qt.ItemDataRole.UserRole + 1
+ICON_ROLE = SUBTITLE_ROLE + 1
 
 
 class _NavDelegate(QStyledItemDelegate):
+    ICON = 20
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        # (file, color) -> QIcon; the color follows the theme and the selection.
+        self._icons = {}
+
+    def _icon(self, path, ink):
+        key = (path, ink.name())
+        if key not in self._icons:
+            self._icons[key] = file_icon(path, ink.name(), self.ICON)
+        return self._icons[key]
+
     def sizeHint(self, option, index):
         return QSize(option.rect.width(), 50)
 
@@ -367,12 +383,18 @@ class _NavDelegate(QStyledItemDelegate):
         title_font.setWeight(QFont.Weight.DemiBold if selected else QFont.Weight.Medium)
         p.setFont(title_font)
         p.setPen(ink)
-        p.drawText(r.adjusted(12, 7, -12, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, index.data())
+        left = 12
+        path = index.data(ICON_ROLE)
+        if path:
+            place = QRect(int(r.left()) + left, int(r.center().y()) - self.ICON // 2, self.ICON, self.ICON)
+            self._icon(path, ink).paint(p, place)
+            left += self.ICON + 12
+        p.drawText(r.adjusted(left, 7, -12, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, index.data())
         sub_font = QFont(option.font)
         sub_font.setPointSizeF(option.font.pointSizeF() * 0.9)
         p.setFont(sub_font)
         p.setPen(_alpha(ink, 165))
-        p.drawText(r.adjusted(12, 0, -12, -7), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom,
+        p.drawText(r.adjusted(left, 0, -12, -7), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom,
                    index.data(SUBTITLE_ROLE) or '')
         p.restore()
 
@@ -381,15 +403,18 @@ class SettingsNav(QListWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName('settingsNav')
-        self.setFixedWidth(208)
+        self.setFixedWidth(236)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setSpacing(1)
         self.setMouseTracking(True)
         self.setItemDelegate(_NavDelegate(self))
         self.setAccessibleName('Settings pages')
 
-    def add_page(self, title, subtitle):
+    def add_page(self, title, subtitle, icon=None):
+        """``icon`` is an icon file, drawn in the color of the text."""
         item = QListWidgetItem(title)
+        if icon is not None:
+            item.setData(ICON_ROLE, str(icon))
         item.setData(SUBTITLE_ROLE, subtitle)
         item.setToolTip(subtitle)
         self.addItem(item)

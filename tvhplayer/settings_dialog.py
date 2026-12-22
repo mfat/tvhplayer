@@ -155,6 +155,11 @@ class SettingsDialog(QDialog):
         ('Conversion', 'Edit-friendly copies'),
         ('Updates', 'New versions'),
     )
+    # Material Symbols, in the icons folder.
+    PAGE_ICONS = {
+        'General': 'tune.svg', 'Appearance': 'palette.svg', 'Playback': 'play_circle.svg', 'Channels': 'live_tv.svg',
+        'Recordings': 'videocam.svg', 'Conversion': 'movie_edit.svg', 'Updates': 'update.svg', 'Built-in Server': 'dns.svg',
+    }
 
     def __init__(self, host, parent=None):
         super().__init__(parent)
@@ -182,11 +187,11 @@ class SettingsDialog(QDialog):
         self.nav = SettingsNav()
         self.pages = QStackedWidget()
         for (title, subtitle), page in zip(self.PAGES, pages):
-            self.nav.add_page(title, subtitle)
+            self.nav.add_page(title, subtitle, self._page_icon(title))
             self.pages.addWidget(page)
         # Appended, so the page indexes above stay the same on Linux and macOS.
         if getattr(getattr(host, 'builtin', None), 'uses_wslc', False):
-            self.nav.add_page('Built-in Server', 'Network')
+            self.nav.add_page('Built-in Server', 'Network', self._page_icon('Built-in Server'))
             self.pages.addWidget(self._builtin_network_page(host))
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.nav.setCurrentRow(0)
@@ -246,6 +251,10 @@ class SettingsDialog(QDialog):
         self._sync()
 
     # Pages ---------------------------------------------------------------
+
+    def _page_icon(self, title):
+        folder = getattr(self._host, 'icons_dir', None)
+        return folder / self.PAGE_ICONS[title] if folder is not None else None
 
     def _playback_page(self, host):
         page = SettingsPage('Playback')

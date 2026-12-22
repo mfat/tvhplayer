@@ -6717,3 +6717,29 @@ def test_an_ended_subscription_is_found_and_shown(monkeypatch, tmp_path):
     finally:
         window.close()
         app.processEvents()
+
+
+def test_every_settings_page_has_an_icon_in_the_color_of_its_text(monkeypatch, tmp_path):
+    from PyQt6.QtGui import QColor
+    from tvhplayer.settings_widgets import ICON_ROLE
+
+    app, _ui, window, _player = _make_player(monkeypatch, tmp_path)
+    try:
+        dialog = window.show_settings()
+        nav = dialog.nav
+        paths = [Path(nav.item(row).data(ICON_ROLE)) for row in range(nav.count())]
+        assert len(set(paths)) == nav.count() and set(dialog.PAGE_ICONS) >= {title for title, _ in dialog.PAGES}
+        for name in dialog.PAGE_ICONS.values():
+            assert 'currentColor' in (window.icons_dir / name).read_text(encoding='utf-8')
+        delegate = nav.itemDelegate()
+        for color in ('#ff0000', '#00ff00'):
+            image = delegate._icon(str(paths[0]), QColor(color)).pixmap(20, 20).toImage()
+            colors = {image.pixelColor(x, y).name() for x in range(20) for y in range(20)
+                      if image.pixelColor(x, y).alpha() == 255}
+            assert colors == {color}
+        # A missing file leaves the text alone.
+        nav.item(0).setData(ICON_ROLE, str(tmp_path / 'gone.svg'))
+        nav.grab()
+    finally:
+        window.close()
+        app.processEvents()
