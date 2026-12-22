@@ -16,7 +16,7 @@ from fractions import Fraction
 from typing import List, Optional
 
 from .processes import no_window_flags
-from .recorder import parse_ffmpeg_options
+from .recorder import parse_ffmpeg_options, track_options
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +91,7 @@ def frame_rate_options(rate, fps_mode=True) -> List[str]:
 
 def build_convert_command(source, target, options, rate=None, fps_mode=True, ffmpeg='ffmpeg'):
     """The ffmpeg argv for an edit-friendly copy. ``options`` come last, so they win."""
+    tracks = [] if '-map' in options else track_options()
     return [
         ffmpeg,
         '-hide_banner',
@@ -99,7 +100,10 @@ def build_convert_command(source, target, options, rate=None, fps_mode=True, ffm
         '-nostats',
         '-progress', 'pipe:1',
         '-y',
+        # Look far into the file, so a track that starts late is not taken for a silent one.
+        '-analyzeduration', '100M', '-probesize', '100M',
         '-i', str(source),
+        *tracks,
         # Broadcast subtitles are pictures, which MP4 cannot hold.
         '-sn', '-dn',
         *frame_rate_options(rate, fps_mode),

@@ -234,9 +234,9 @@ def test_a_recording_keeps_every_language():
         cmd = build_ffmpeg_command('http://host/stream', path, extra_options=extra)
         return [cmd[at + 1] for at, arg in enumerate(cmd) if arg == '-map']
 
-    assert maps('/tmp/a.ts') == ['0:V:0?', '0:a?', '0:s?']
-    assert maps('/tmp/a.mkv') == ['0:V:0?', '0:a?', '0:s:0?']
-    assert maps('/tmp/a.mp4') == ['0:V:0?', '0:a?']
+    assert maps('/tmp/a.ts') == ['0:u', '-0:v', '-0:d', '-0:t', '0:V:0?']
+    assert maps('/tmp/a.mkv') == ['0:u', '-0:v', '-0:d', '-0:t', '-0:s', '0:V:0?', '0:s:0?']
+    assert maps('/tmp/a.mp4') == ['0:u', '-0:v', '-0:d', '-0:t', '-0:s', '0:V:0?']
     # The user's own choice of tracks is the only one.
     assert maps('/tmp/a.ts', ['-map', '0']) == ['0']
 

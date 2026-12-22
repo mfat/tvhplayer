@@ -140,7 +140,7 @@ def test_ffmpeg_looks_longer_at_hls_whose_sound_may_start_late():
 def test_a_channel_keeps_every_language():
     args = tvh_split(ffmpeg_command('ffmpeg', 'http://example.com/a.ts', name='News')[7:])
     maps = [args[at + 1] for at, arg in enumerate(args) if arg == '-map']
-    assert maps == ['0:V:0?', '0:a?', '0:s?']
+    assert maps == ['0:u', '-0:v', '-0:d', '-0:t', '0:V:0?']
     assert args.index('-i') < args.index('-map') < args.index('-c')
     assert ffmpeg_input(' '.join(args)) == ('http://example.com/a.ts', {})
     assert '-map' not in tvh_split(ffmpeg_command('ffmpeg', 'udp://@239.0.0.1:1234')[7:])

@@ -20,6 +20,7 @@ import requests
 
 from .errors import PlaylistError
 from .ffmpeg_starter import is_hls, probe_options
+from .recorder import track_options
 from .proxy import configure_session
 
 NOT_A_PLAYLIST = 'This file is not a TV playlist.'
@@ -437,7 +438,7 @@ def ffmpeg_command(ffmpeg: str, url: str, headers=None, name: str = '', provider
         # On its own ffmpeg keeps one sound track, so a channel lost its other
         # languages (#100). An HLS list of qualities has the same sound once per
         # quality, and a multicast may hold several channels: ffmpeg picks there.
-        args += ['-map', '0:V:0?', '-map', '0:a?', '-map', '0:s?']
+        args += track_options(subtitles=True)
     args += ['-c', 'copy']
     args += _output_args(name, provider)
     return 'pipe://' + ' '.join(_quote(arg) for arg in args)

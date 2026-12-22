@@ -161,3 +161,54 @@ def test_the_default_conversion_works_without_x264(monkeypatch):
     assert convert.usable_options(default, 'bare') == default
     assert convert.usable_options(default, 'gone') == default
     assert convert.usable_options('-c:v libx264 -crf 30', 'flatpak') == '-c:v libx264 -crf 30'
+
+
+def test_a_conversion_keeps_every_language_unless_the_user_picks_tracks():
+    cmd = convert.build_convert_command('/r/a.ts', '/r/a_edit.mp4', ['-crf', '20'])
+    assert [cmd[at + 1] for at, arg in enumerate(cmd) if arg == '-map'] == ['0:u', '-0:v', '-0:d', '-0:t', '-0:s', '0:V:0?']
+    own = convert.build_convert_command('/r/a.ts', '/r/a_edit.mp4', ['-map', '0:a:1'])
+    assert [own[at + 1] for at, arg in enumerate(own) if arg == '-map'] == ['0:a:1']
+
+
+@pytest.mark.skipif(not shutil.which('ffmpeg') or not shutil.which('ffprobe'), reason='needs ffmpeg')
+def test_sound_tracks_survive_and_a_silent_one_breaks_nothing(tmp_path):
+    from tvhplayer.core.playlist import ffmpeg_command, tvh_split
+    from tvhplayer.core.recorder import build_ffmpeg_command
+
+    both = tmp_path / 'both.ts'
+    subprocess.run([
+        'ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=25', '-f', 'lavfi', '-i', 'sine',
+        '-f', 'lavfi', '-i', 'sine=880', '-map', '0', '-map', '1', '-map', '2', '-t', '2',
+        '-c:v', 'mpeg2video', '-c:a', 'mp2', '-f', 'mpegts', str(both),
+    ], check=True, timeout=60)
+    # The second track (PID 0x102) stays announced but has no data, as some broadcasters send it.
+    data = both.read_bytes()
+    packets = (data[at:at + 188] for at in range(0, len(data), 188))
+    silent = tmp_path / 'silent.ts'
+    silent.write_bytes(b''.join(p for p in packets if ((p[1] & 0x1f) << 8 | p[2]) != 0x102))
+
+    mute, radio = tmp_path / 'mute.ts', tmp_path / 'radio.ts'
+    for picked, path in (('0:v', mute), ('0:a', radio)):
+        subprocess.run(['ffmpeg', '-v', 'error', '-i', str(both), '-map', picked, '-c', 'copy', str(path)],
+                       check=True, timeout=60)
+
+    def tracks(path):
+        out = subprocess.run([
+            'ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'json', str(path),
+        ], capture_output=True, text=True, timeout=60).stdout
+        return sorted(stream['codec_type'] for stream in json.loads(out)['streams'])
+
+    options = ['-c:v', 'mpeg4', '-c:a', 'aac']
+    for source, expected in (
+            (both, ['audio', 'audio', 'video']), (silent, ['audio', 'video']),
+            (mute, ['video']), (radio, ['audio', 'audio'])):
+        commands = [convert.build_convert_command(source, tmp_path / 'edit.mp4', options)]
+        commands += [build_ffmpeg_command(str(source), tmp_path / f'rec.{ext}') for ext in ('ts', 'mkv', 'mp4')]
+        channel = tvh_split(ffmpeg_command('ffmpeg', 'http://example.com/a.ts')[7:])
+        reconnect = channel.index('-reconnect')
+        del channel[reconnect:reconnect + 8]
+        channel[channel.index('-i') + 1] = str(source)
+        commands.append(channel[:-1] + ['-y', str(tmp_path / 'channel.ts')])
+        for command in commands:
+            subprocess.run(command, check=True, capture_output=True, timeout=60)
+            assert tracks(command[-1]) == expected, command

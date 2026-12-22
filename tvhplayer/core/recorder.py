@@ -70,6 +70,20 @@ class RecorderStatus:
     stderr: str = ''
 
 
+def track_options(subtitles=False) -> List[str]:
+    """ffmpeg options that keep the picture and every sound track, not just one.
+
+    "u" takes only tracks with something in them: one that is announced but
+    silent, as some broadcasters send, ends ffmpeg. It cannot be marked optional,
+    so ``0:a:u`` would fail without sound; all usable tracks are taken instead,
+    and those not wanted dropped again.
+    """
+    options = ['-map', '0:u', '-map', '-0:v', '-map', '-0:d', '-map', '-0:t']
+    if not subtitles:
+        options += ['-map', '-0:s']
+    return options + ['-map', '0:V:0?']
+
+
 def build_ffmpeg_command(stream_url, file_path, username='', password='', extra_options=()):
     """Return the ffmpeg argv used for a local recording.
 
@@ -94,8 +108,10 @@ def build_ffmpeg_command(stream_url, file_path, username='', password='', extra_
     if '-map' not in extra_options:
         # On its own ffmpeg keeps one sound track; a recording keeps every language.
         # Only MPEG-TS holds every kind of broadcast subtitles, and MP4 none.
-        subtitles = {'ts': ['-map', '0:s?'], 'mkv': ['-map', '0:s:0?']}
-        cmd.extend(['-map', '0:V:0?', '-map', '0:a?', *subtitles.get(recording_format(file_path), [])])
+        extension = recording_format(file_path)
+        cmd.extend(track_options(subtitles=extension == 'ts'))
+        if extension == 'mkv':
+            cmd.extend(['-map', '0:s:0?'])
     cmd.extend(RECORDING_FORMATS[recording_format(file_path)][2])
     cmd.extend(extra_options)
     cmd.append(str(file_path))
