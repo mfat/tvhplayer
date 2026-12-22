@@ -160,6 +160,11 @@ class FakeHost:
     def keep_playlist_job(self, job):
         self.kept.append(job)
 
+    updates = 'never'
+
+    def playlist_updates(self):
+        return self.updates
+
     def hides_dead_channels(self):
         return self.hide_dead
 
@@ -673,6 +678,9 @@ def test_settings_toggle_hiding_and_check_now(app, monkeypatch):
             self.hide = True
             self.jobs = []
             self.checks = 0
+
+        def playlist_updates(self):
+            return 'never'
 
         def hides_dead_channels(self):
             return self.hide
@@ -1493,6 +1501,10 @@ def test_the_list_says_what_happens_to_each_playlist(app):
     assert words() == 'No channels yet' == words(job(dialogs.PlaylistJob.REMOVE, other))
     source.muxes = {str(number): 'm' for number in range(1200)}
     assert words() == '1,200 channels'
+    host.updates = '6h'
+    assert words() == '1,200 channels, updated every 6 hours'
+    source.update_every = 'never'
+    assert words() == '1,200 channels'
     source.update_every = 'daily'
     assert words() == '1,200 channels, updated every day'
     assert words(job(dialogs.PlaylistJob.REMOVE)) == 'Removing…'
@@ -1600,7 +1612,7 @@ def test_an_edit_is_saved_at_once_whatever_the_server_does(app, monkeypatch):
 
     # The schedule is only this app's.
     dialog = edit()
-    assert dialog.update_combo.currentText() == 'Never'
+    assert dialog.update_combo.currentText() == 'As in Settings (never)'
     dialog.update_combo.setCurrentText('Every week')
     dialog.import_btn.click()
     assert dialog.status_label.text() == 'Saved.' and host.sent is None

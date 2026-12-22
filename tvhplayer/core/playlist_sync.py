@@ -80,9 +80,28 @@ NETWORK_CONF = {
 }
 
 
-UPDATE_NEVER, UPDATE_START, UPDATE_DAILY, UPDATE_WEEKLY = '', 'start', 'daily', 'weekly'
-UPDATE_CHOICES = (UPDATE_NEVER, UPDATE_START, UPDATE_DAILY, UPDATE_WEEKLY)
-_UPDATE_SECONDS = {UPDATE_DAILY: 24 * 3600, UPDATE_WEEKLY: 7 * 24 * 3600}
+# '' follows the choice for all playlists in Settings.
+UPDATE_SETTINGS, UPDATE_NEVER, UPDATE_START = '', 'never', 'start'
+_HOUR = 3600
+_UPDATE_SECONDS = {
+    '6h': 6 * _HOUR, '12h': 12 * _HOUR, 'daily': 24 * _HOUR, '3d': 3 * 24 * _HOUR, 'weekly': 7 * 24 * _HOUR,
+}
+# (value, the choice, the same after a comma).
+UPDATE_LABELS = (
+    (UPDATE_NEVER, 'Never', ''),
+    (UPDATE_START, 'When TVHplayer starts', 'updated when TVHplayer starts'),
+    ('6h', 'Every 6 hours', 'updated every 6 hours'),
+    ('12h', 'Every 12 hours', 'updated every 12 hours'),
+    ('daily', 'Every day', 'updated every day'),
+    ('3d', 'Every 3 days', 'updated every 3 days'),
+    ('weekly', 'Every week', 'updated every week'),
+)
+UPDATE_CHOICES = tuple(value for value, _label, _words in UPDATE_LABELS)
+
+
+def clean_updates(value, default):
+    """A saved choice, or ``default`` when it is not one."""
+    return value if isinstance(value, str) and value in UPDATE_CHOICES else default
 
 
 ACCOUNT_SECONDS = 24 * 3600
@@ -119,13 +138,14 @@ def account_state(raw: dict, now: float):
     return 'active', f'expires on {day}'
 
 
-def update_is_due(raw: dict, started: float, now: float) -> bool:
+def update_is_due(raw: dict, started: float, now: float, default: str = UPDATE_NEVER) -> bool:
     """True when a saved playlist should be read again by itself.
 
     ``raw`` is the saved dict, read as it is: turning it into a PlaylistSource
-    copies its whole channel map. ``started`` is when the app started.
+    copies its whole channel map. ``started`` is when the app started, and
+    ``default`` the choice for playlists without their own.
     """
-    every = raw.get('update_every')
+    every = clean_updates(raw.get('update_every'), default)
     last = _seconds(raw.get('last_updated'))
     if every == UPDATE_START:
         return last < started
@@ -163,8 +183,8 @@ class PlaylistSource:
     # All statuses are counted, while ``health`` keeps only channels needing attention.
     health_totals: Dict[str, int] = field(default_factory=dict)
     last_checked: float = 0.0
-    # When the playlist is read again by itself: one of UPDATE_CHOICES.
-    update_every: str = UPDATE_NEVER
+    # When the playlist is read again by itself: one of UPDATE_CHOICES, or UPDATE_SETTINGS.
+    update_every: str = UPDATE_SETTINGS
     last_updated: float = 0.0
     # The provider's account, for playlists with one: see core/playlist.AccountInfo.
     expires: float = 0.0
@@ -198,7 +218,7 @@ class PlaylistSource:
             if isinstance(data.get('health'), dict) else {},
             health_totals=_health_totals(data.get('health_totals')),
             last_checked=_seconds(data.get('last_checked')),
-            update_every=data.get('update_every') if data.get('update_every') in UPDATE_CHOICES else UPDATE_NEVER,
+            update_every=clean_updates(data.get('update_every'), UPDATE_SETTINGS),
             last_updated=_seconds(data.get('last_updated')),
             expires=_seconds(data.get('expires')),
             account_status=str(data.get('account_status') or ''),

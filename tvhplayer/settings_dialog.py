@@ -36,6 +36,7 @@ try:
     )
     from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from .core.player import hardware_decoding_choices
+    from .core.playlist_sync import UPDATE_LABELS
     from .ui_theme import accent_choices, accent_swatch, style_names, window_color_choices, window_swatch
     from .settings_widgets import SettingRow, SettingsGroup, SettingsNav, SettingsPage, ToggleSwitch
 except ImportError:
@@ -46,6 +47,7 @@ except ImportError:
     )
     from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from core.player import hardware_decoding_choices
+    from core.playlist_sync import UPDATE_LABELS
     from ui_theme import accent_choices, accent_swatch, style_names, window_color_choices, window_swatch
     from settings_widgets import SettingRow, SettingsGroup, SettingsNav, SettingsPage, ToggleSwitch
 
@@ -69,6 +71,7 @@ FAST_START_HELP = (
     'Sets mpv --demuxer-lavf-analyzeduration=0.5. Turn off if sound or a sound track is missing. '
     'Applies the next time a channel starts.'
 )
+PLAYLIST_UPDATES_HELP = 'Adds new channels and removes old ones. A playlist can have its own choice in Manage Playlists.'
 LANGUAGE_HELP = 'Used when a channel has it, from the next channel you start.'
 HARDWARE_DECODING_HELP = (
     'Software uses the CPU. Automatic and copy-back use the GPU when available; '
@@ -351,6 +354,14 @@ class SettingsDialog(QDialog):
         logos.add_row(SettingRow('Picons', PICON_HELP, picon_controls))
 
         imported = page.add(SettingsGroup('Imported channels'))
+        self.updates_combo = QComboBox()
+        for value, label, _words in UPDATE_LABELS:
+            self.updates_combo.addItem(label, value)
+        self.updates_combo.setCurrentIndex(max(self.updates_combo.findData(host.playlist_updates()), 0))
+        describe(self.updates_combo, 'Update playlists', PLAYLIST_UPDATES_HELP)
+        self.updates_combo.currentIndexChanged.connect(
+            lambda _index: host.set_playlist_updates(self.updates_combo.currentData()))
+        imported.add_row(SettingRow('&Update playlists', PLAYLIST_UPDATES_HELP, self.updates_combo))
         self.hide_check = ToggleSwitch('Hide channels that do not work')
         self.hide_check.setChecked(host.hides_dead_channels())
         describe(self.hide_check, description=HIDE_HELP)

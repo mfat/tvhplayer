@@ -42,10 +42,8 @@ try:
     )
     from .core.playlist_sync import (
         NETWORK_GONE,
-        UPDATE_DAILY,
-        UPDATE_NEVER,
-        UPDATE_START,
-        UPDATE_WEEKLY,
+        UPDATE_LABELS,
+        UPDATE_SETTINGS,
         PlaylistSource,
         SyncResult,
         account_state,
@@ -82,10 +80,8 @@ except ImportError:
     )
     from core.playlist_sync import (
         NETWORK_GONE,
-        UPDATE_DAILY,
-        UPDATE_NEVER,
-        UPDATE_START,
-        UPDATE_WEEKLY,
+        UPDATE_LABELS,
+        UPDATE_SETTINGS,
         PlaylistSource,
         SyncResult,
         account_state,
@@ -149,24 +145,22 @@ USER_AGENT_PRESETS = (
 # How often a running stream test saves the verdicts it has so far.
 VERDICT_SAVE_SECONDS = 30
 REMOVED_SERVERS = 'Removed servers'
-UPDATE_LABELS = (
-    (UPDATE_NEVER, 'Never'),
-    (UPDATE_START, 'When TVHplayer starts'),
-    (UPDATE_DAILY, 'Every day'),
-    (UPDATE_WEEKLY, 'Every week'),
-)
 # Dots beside the playlists, as beside the servers in Server Management.
 OK_COLOR, BUSY_COLOR, IDLE_COLOR = '#16a34a', '#2563eb', '#9ca3af'
 ACCOUNT_COLORS = {'ended': '#dc2626', 'blocked': '#dc2626', 'soon': '#d97706'}
-UPDATE_WORDS = (
-    (UPDATE_START, 'updated when TVHplayer starts'), (UPDATE_DAILY, 'updated every day'),
-    (UPDATE_WEEKLY, 'updated every week'),
-)
 NOT_CHECKED = 'The channels have not been checked yet.'
 
 
 def _playlists(count):
     return '1 playlist' if count == 1 else f'{count} playlists'
+
+
+def update_label(every):
+    return next((label for value, label, _words in UPDATE_LABELS if value == every), 'Never')
+
+
+def _uncapital(words):
+    return words[:1].lower() + words[1:]
 
 
 def _sentence(words):
@@ -1113,7 +1107,9 @@ class ImportPlaylistDialog(QDialog):
         layout.addWidget(self.headers_input)
 
         self.update_combo = QComboBox()
-        for value, label in UPDATE_LABELS:
+        self.update_combo.addItem(
+            f'As in Settings ({_uncapital(update_label(self._host.playlist_updates()))})', UPDATE_SETTINGS)
+        for value, label, _words in UPDATE_LABELS:
             self.update_combo.addItem(label, value)
         describe(self.update_combo, description='When the playlist is read again to add new channels and remove old ones.')
         layout.addWidget(buddy_label('Update a&utomatically:', self.update_combo))
@@ -1625,7 +1621,8 @@ class PlaylistsDialog(QDialog):
         if not count:
             return IDLE_COLOR, 'No channels yet'
         channels = '1 channel' if count == 1 else f'{count:,} channels'
-        updates = dict(UPDATE_WORDS).get(source.update_every, '')
+        every = source.update_every or self._host.playlist_updates()
+        updates = next((words for value, _label, words in UPDATE_LABELS if value == every), '')
         return OK_COLOR, f'{channels}, {updates}' if updates else channels
 
     def _show_state(self, item, source):

@@ -443,3 +443,10 @@ def test_unusable_pane_settings_fall_back_to_the_defaults(tmp_path):
     path.write_text(json.dumps({'pane_widths': [300, 600, 250], 'tasks_visible': False}))
     data = ConfigStore(path).data
     assert data['pane_widths'] == [300, 600, 250] and data['tasks_visible'] is False
+
+
+def test_playlist_updates_are_off_until_chosen(tmp_path):
+    path = tmp_path / 'tvhplayer.conf'
+    for saved, expected in ((None, 'never'), ('hourly', 'never'), ('', 'never'), (['6h'], 'never'), ('6h', '6h')):
+        path.write_text(json.dumps({'playlist_updates': saved}))
+        assert ConfigStore(path).data['playlist_updates'] == expected

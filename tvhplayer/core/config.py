@@ -22,7 +22,7 @@ from .player import (
     DEINTERLACE_AUTO, DEINTERLACE_MODES, HARDWARE_DECODING_DEFAULT, HARDWARE_DECODING_MODES,
     SUBTITLE_POSITIONS, SUBTITLE_SCALES,
 )
-from .playlist_sync import PlaylistSource, valid_state_id
+from .playlist_sync import UPDATE_NEVER, PlaylistSource, clean_updates, valid_state_id
 from .recorder import DEFAULT_FORMAT, RECORDING_FORMATS
 from .urls import pin_http_port
 
@@ -104,6 +104,8 @@ def default_config():
         'cast_profiles': {},
         'cast_auto_profiles': {},
         'hide_dead_channels': False,
+        # When playlists without a choice of their own are read again by themselves.
+        'playlist_updates': UPDATE_NEVER,
         # Fade channels that failed the server's stream test and say Not working.
         'mark_dead_channels': True,
         # Empty until chosen: the Videos folder, or asked the first time where that cannot be written.
@@ -242,6 +244,7 @@ def _normalize(data):
             cfg[key] = ''
     if cfg.get('deinterlace') not in DEINTERLACE_MODES:
         cfg['deinterlace'] = DEINTERLACE_AUTO
+    cfg['playlist_updates'] = clean_updates(cfg.get('playlist_updates'), UPDATE_NEVER)
     cfg['audio_language'] = clean_language(cfg.get('audio_language'))
     cfg['subtitle_language'] = clean_language(cfg.get('subtitle_language'), subtitles=True)
     if cfg.get('subtitle_scale') not in SUBTITLE_SCALES:

@@ -6767,3 +6767,33 @@ def test_server_management_leaves_every_field_its_whole_height(monkeypatch, tmp_
         dialog.reject()
         window.close()
         app.processEvents()
+
+
+def test_settings_choose_when_playlists_are_updated(monkeypatch, tmp_path):
+    import time
+
+    from tvhplayer.core.playlist_sync import PlaylistSource, server_key
+
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    window._playlist_update_timer.stop()
+    started = []
+    monkeypatch.setattr(ui.PlaylistJob, 'start', lambda job: started.append(job.source.name))
+    server = {'name': 'tv', 'url': 'http://tv:9981', 'protocol': 'http'}
+    window.servers = [server]
+    hours_ago = time.time() - 7 * 3600
+    for name, every in (('Own', 'never'), ('Shared', '')):
+        window.store_playlist_source(PlaylistSource(
+            name, f'http://example.com/{name}', server_key(server), update_every=every, last_updated=hours_ago).to_dict())
+    try:
+        combo = window.show_settings().updates_combo
+        assert combo.currentText() == 'Never' and 'new channels' in combo.accessibleDescription()
+        window._update_due_playlist()
+        assert started == []
+        combo.setCurrentText('Every 6 hours')
+        assert window.config['playlist_updates'] == '6h'
+        window._update_due_playlist()
+        assert started == ['Shared']
+    finally:
+        window._playlist_jobs.clear()
+        window.close()
+        app.processEvents()

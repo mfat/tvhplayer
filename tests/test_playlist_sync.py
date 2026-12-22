@@ -1398,13 +1398,18 @@ def test_when_a_playlist_is_due_for_its_own_update():
 
     day, started, now = 86400, 1_000_000, 1_000_600
 
-    def due(every, last):
-        return update_is_due({'update_every': every, 'last_updated': last}, started, now)
+    def due(every, last, default='never'):
+        return update_is_due({'update_every': every, 'last_updated': last}, started, now, default)
 
     assert not due('', 0) and not due('nonsense', 0) and not update_is_due({}, started, now)
     assert due('start', started - 1) and not due('start', started + 1)
     assert due('daily', 0) and due('daily', now - day) and not due('daily', now - day + 1)
     assert due('weekly', now - 7 * day) and not due('weekly', now - day)
+    assert due('6h', now - 6 * 3600) and not due('6h', now - 5 * 3600)
+    assert due('12h', now - day / 2) and due('3d', now - 3 * day) and not due('3d', now - 2 * day)
+    # Without its own choice a playlist follows Settings; 'never' of its own does not.
+    assert due('', now - day, 'daily') and not due('', now - day, 'weekly') and due('', started - 1, 'start')
+    assert not due('never', 0, 'daily') and due('weekly', now - 7 * day, 'never')
     # Saved while the clock was wrong.
     assert due('weekly', now + 10 * day) and due('daily', 'broken')
     assert PlaylistSource.from_dict({'update_every': 'hourly'}).update_every == ''

@@ -9854,6 +9854,14 @@ class TVHeadendClient(QMainWindow):
             self.config['last_channel'] = last
             self.save_config()
 
+    def playlist_updates(self):
+        return self.config['playlist_updates']
+
+    def set_playlist_updates(self, every):
+        """When playlists that follow Settings are updated; one already due starts within a minute."""
+        self.config['playlist_updates'] = every
+        self.save_config()
+
     def hides_dead_channels(self):
         return self.config['hide_dead_channels']
 
@@ -9973,7 +9981,7 @@ class TVHeadendClient(QMainWindow):
             return
         now = time.time()
         for raw in self.config.get('playlists') or []:
-            due = update_is_due(raw, self._started_at, now)
+            due = update_is_due(raw, self._started_at, now, self.config['playlist_updates'])
             if not due and not (raw.get('applied') and raw.get('network_uuid')):
                 continue
             if self._playlist_retry.get(saved_source_key(raw), 0) > time.monotonic():
