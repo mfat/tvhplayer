@@ -23,11 +23,13 @@
     const status = document.getElementById('status');
     const format = new URLSearchParams(location.search).get('format');
     const pattern = formats[format];
+    // 4.7.6 is the last version for Intel Macs.
+    const release = format === 'macos-x86_64' ? 'tags/v4.7.6' : 'latest';
 
     if (!pattern) {
       status.textContent = 'Unknown download format.';
     } else {
-      fetch('https://api.github.com/repos/mfat/tvhplayer/releases/latest', {
+      fetch(`https://api.github.com/repos/mfat/tvhplayer/releases/${release}`, {
         headers: { Accept: 'application/vnd.github+json' },
       })
         .then(response => {

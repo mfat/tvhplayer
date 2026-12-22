@@ -43,7 +43,7 @@ The app plays with mpv only.
 
 ## GitHub Actions
 
-[macOS build](../.github/workflows/build-macos.yml) builds both apps: Intel on `macos-15-intel` (so it needs macOS 15 or newer) and Apple Silicon on `macos-14` (macOS 14 or newer). It installs the verified official Python 3.15.0 package, builds, uninstalls Homebrew's mpv, and starts the app without a screen to check that it plays with its own libmpv. On a release tag it attaches `tvhplayer-VERSION-macos-x86_64.dmg` and `tvhplayer-VERSION-macos-arm64.dmg` to the release.
+[macOS build](../.github/workflows/build-macos.yml) builds the Apple Silicon app on `macos-15` (so it needs macOS 15 or newer). There is no Intel build after 4.7.6: Homebrew stopped making packages for Intel Macs in September 2026, so on one it compiles mpv and everything it needs, which takes hours. The workflow installs the verified official Python 3.15.0 package, builds, uninstalls Homebrew's mpv, and starts the app without a screen to check that it plays with its own libmpv. On a release tag it attaches `tvhplayer-VERSION-macos-arm64.dmg` to the release.
 
 Builds use ad-hoc signing, not Apple Developer ID signing and notarization.
 
