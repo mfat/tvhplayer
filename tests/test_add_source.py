@@ -209,7 +209,7 @@ def test_source_names():
     assert source_name('DVB-T uk-CrystalPalace', 'DVB-T') == 'Aerial, Crystal Palace'
     assert source_name('DVB-S Astra 28.2°E', 'DVB-S') == 'Satellite, Astra 28.2°E'
     assert source_name('DVB-C de-Berlin', 'DVB-C') == 'Cable, Berlin'
-    assert source_name('DVB-T auto-Default', 'DVB-T') == 'Aerial, all frequencies'
+    assert source_name('DVB-T auto-Default', 'DVB-T') == 'Aerial'
     assert source_name('DVB-T de-All', 'DVB-T') == 'Aerial, whole country'
     assert source_name('My roof', 'DVB-T') == 'My roof'
     assert source_name('', 'DVB-T') == 'Aerial'

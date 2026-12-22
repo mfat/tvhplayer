@@ -447,8 +447,11 @@ def source_name(network: str, kind: str) -> str:
     if kind == 'DVB-S':
         return f'{signal}, {rest}'
     if re.match(r'^[a-z]{2,4}-', rest):
+        if rest in TABLE_WORDS:
+            # Every frequency: there is no place to name.
+            return signal
         words = region_words(rest)
-        if rest in TABLE_WORDS or rest.endswith('-All'):
+        if rest.endswith('-All'):
             # Not the name of a place.
             words = words[:1].lower() + words[1:]
         return f'{signal}, {words}'
