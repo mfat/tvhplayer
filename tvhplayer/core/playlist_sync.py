@@ -132,6 +132,9 @@ class PlaylistSource:
     # When the playlist is read again by itself: one of UPDATE_CHOICES.
     update_every: str = UPDATE_NEVER
     last_updated: float = 0.0
+    # What the server still has, by name, where SERVER_SETTINGS were edited and it
+    # has not been told yet; None when it has them all.
+    applied: Optional[dict] = None
     # Names the file that keeps ``muxes`` and ``health`` beside the settings.
     state_id: str = field(default_factory=lambda: uuid_module.uuid4().hex)
 
@@ -159,6 +162,7 @@ class PlaylistSource:
             last_checked=_seconds(data.get('last_checked')),
             update_every=data.get('update_every') if data.get('update_every') in UPDATE_CHOICES else UPDATE_NEVER,
             last_updated=_seconds(data.get('last_updated')),
+            applied=_applied(data.get('applied')),
             state_id=valid_state_id(data.get('state_id')) or uuid_module.uuid4().hex,
         )
 
@@ -181,12 +185,44 @@ class PlaylistSource:
             'last_checked': self.last_checked,
             'update_every': self.update_every,
             'last_updated': self.last_updated,
+            'applied': dict(self.applied) if self.applied is not None else None,
             'state_id': self.state_id,
         }
+
+    def server_settings(self) -> dict:
+        """The settings the playlist's channels on the server carry."""
+        return {'name': self.name, 'location': self.location, 'request_headers': dict(self.request_headers)}
+
+    def edit(self, name=None, location=None, request_headers=None, update_every=None):
+        """Take the user's changes, remembering what the server still has."""
+        before = self.server_settings()
+        if name is not None:
+            self.name = name
+        if location is not None:
+            self.location = location
+        if request_headers is not None:
+            self.request_headers = dict(request_headers)
+        if update_every is not None:
+            self.update_every = update_every
+        if self.applied is None and self.server_settings() != before:
+            self.applied = before
+        elif self.applied == self.server_settings():
+            self.applied = None
+
+    def mark_applied(self, settings: dict):
+        """The server has ``settings`` now; anything edited since is still to be sent."""
+        self.applied = None if settings == self.server_settings() else dict(settings)
 
     def stream_limit(self) -> int:
         """The network's max_streams: the account's limit, at most MAX_STREAMS."""
         return min(self.max_streams, MAX_STREAMS) if self.max_streams > 0 else MAX_STREAMS
+
+
+def _applied(value) -> Optional[dict]:
+    if not isinstance(value, dict) or not value.get('location'):
+        return None
+    return {'name': str(value.get('name') or ''), 'location': str(value['location']),
+            'request_headers': normalize_request_headers(value.get('request_headers'))}
 
 
 def valid_state_id(value) -> str:

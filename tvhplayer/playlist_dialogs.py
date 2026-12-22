@@ -200,6 +200,10 @@ def _checked_time(seconds):
         return ''
 
 
+def waits_for_server(name):
+    return f'Saved. The channels take the changes once {name} can be reached.'
+
+
 class CheckResultsDialog(QDialog):
     """What the last stream check of a playlist found."""
 
@@ -241,7 +245,7 @@ class PlaylistJob(QObject):
     ``action`` is SYNC (import or refresh), REMOVE, CHECK (test every
     stream now), SHOW (show every channel again), or SAVE (give the
     channels the source's new headers or password without reading the
-    playlist; ``previous`` is the source as it was).
+    playlist; ``source.applied`` is what the server still has).
     ``replaces`` is the saved source a SYNC takes the place of when its
     address or account changed. It is replaced once the playlist has been
     read from the new address, so an address that does not work changes nothing.
@@ -265,10 +269,9 @@ class PlaylistJob(QObject):
 
     def __init__(
         self, host, source, server, first_import=False, ask_commands=None, choose=None, action=SYNC, parent=None,
-        previous=None, replaces=None,
+        replaces=None,
     ):
         super().__init__(parent)
-        self._previous = previous
         self._replaces = replaces
         self._check_streams = action == self.CHECK
         self._host = host
@@ -286,6 +289,8 @@ class PlaylistJob(QObject):
         self._busy = False
         self._checking = False
         self._cancelled = False
+        # The settings this job gives the server; an edit made meanwhile is sent after it.
+        self._sending = None
 
     def _claimed(self):
         # Until it is replaced, the saved source is the one other jobs know.
@@ -348,6 +353,7 @@ class PlaylistJob(QObject):
 
     def _server_ready(self, server):
         self.server = server
+        self._sending = self.source.server_settings()
         # Stream checks run only when explicitly requested.
         self._check_streams = self.action == self.CHECK
         if self._cancelled:
@@ -449,12 +455,14 @@ class PlaylistJob(QObject):
             return result
 
     def _renamed(self):
-        return self._previous is not None and self._previous.name != self.source.name
+        applied = self.source.applied
+        return applied is not None and applied['name'] != self.source.name
 
     def _synced(self, result):
         self.result = result
         if self.action == self.SYNC and not result.cancelled:
             self.source.last_updated = time.time()
+            self.source.mark_applied(self._sending)
         self._host.store_playlist_source(self.source.to_dict())
         if self.action == self.SYNC and not result.cancelled:
             guide_url = self._playlist.guide_url if self._playlist is not None else ''
@@ -527,13 +535,15 @@ class PlaylistJob(QObject):
         self.finished.emit(f'Every channel from {self.source.name} is shown.', [])
 
     def _save(self, task):
-        previous = self._previous or self.source
+        # A copy: the window may take another edit meanwhile.
+        source = PlaylistSource.from_dict(dict(self.source.to_dict(), **self._sending))
+        previous = source.applied or self._sending
         with TvhAdmin(self.server) as admin:
-            if self._renamed():
-                rename_playlist(admin, self.source)
-            changed = update_provider(admin, self.source, previous.request_headers, previous.location)
-            guide_url = xtream_guide_url(self.source.location) if self.source.source_type == 'xc' else ''
-            if guide_url and guide_url != xtream_guide_url(previous.location) and not is_local_server(self.server):
+            if previous['name'] != source.name:
+                rename_playlist(admin, source)
+            changed = update_provider(admin, source, previous['request_headers'], previous['location'])
+            guide_url = xtream_guide_url(source.location) if source.source_type == 'xc' else ''
+            if guide_url and guide_url != xtream_guide_url(previous['location']) and not is_local_server(self.server):
                 # The server's guide grabber has the old password in its address.
                 admin.use_url_grabber(guide_url)
         if changed:
@@ -542,9 +552,10 @@ class PlaylistJob(QObject):
 
     def _saved(self, saved):
         changed, guide_url = saved
+        previous = self.source.applied or self._sending
+        self.source.mark_applied(self._sending)
         self._host.store_playlist_source(self.source.to_dict())
-        previous = self._previous or self.source
-        if guide_url and guide_url != xtream_guide_url(previous.location):
+        if guide_url and guide_url != xtream_guide_url(previous['location']):
             self._host.after_playlist_sync(self.server, self.source, guide_url, SyncResult())
         self._release()
         if changed:
@@ -574,13 +585,20 @@ class PlaylistJob(QObject):
         task = _Task(fn, self)
         task.progress.connect(self.progress.emit)
         task.status.connect(self.status.emit)
-        task.checkpoint.connect(self._host.store_playlist_source)
+        task.checkpoint.connect(self._store_checkpoint)
         task.channels_changed.connect(lambda: self._host.playlist_channels_changed(self.server))
         task.channels_added.connect(lambda: self._host.playlist_channels_changed(self.server, added=True))
         task.succeeded.connect(on_success)
         task.failed.connect(self._failed)
         self._task = task
         task.start()
+
+    def _store_checkpoint(self, data):
+        # Written by the worker a moment ago; what the user edited since then stays.
+        self._host.store_playlist_source(dict(
+            data, **self.source.server_settings(),
+            update_every=self.source.update_every, applied=self.source.applied,
+        ))
 
     def _failed(self, exc):
         self._stop_with(error_message(exc, self.server.get('name', 'the server'), self.action))
@@ -906,6 +924,9 @@ class ImportPlaylistDialog(QDialog):
         self._skipped = []
         self._step_text = ''
         self._done_server = None
+        # After Save: what to tell, and the job still giving the server the edit, if any.
+        self.saved_message = ''
+        self.saved_job = None
         self.setWindowTitle('Edit Source' if source is not None else 'Import Playlist')
         self.setModal(True)
         self.setMinimumWidth(520)
@@ -932,18 +953,19 @@ class ImportPlaylistDialog(QDialog):
                 0 <= index < len(self._targets) and self._targets[index].get('builtin'))
 
     def _server_setup_state(self, *_args):
-        blocked = self._selected_windows_builtin() and not self._setup_supervisor.is_running()
+        # An edit is kept without the server; a new address asks for it when saved.
+        blocked = self._source is None and self._selected_windows_builtin() and not self._setup_supervisor.is_running()
         if self._job is None or not self._job.is_running():
             self.import_btn.setEnabled(not blocked)
         self.setup_btn.setVisible(bool(blocked))
         if blocked:
             self._set_status('Finish built-in server setup before importing a playlist. '
                              'You can choose another server to import there instead.')
-        elif self._job is None:
+        elif self._job is None and self._source is None:
             self._set_status('')
 
     def _prepare_builtin(self, *_args):
-        if self._selected_windows_builtin() and not self._setup_supervisor.is_running():
+        if self._source is None and self._selected_windows_builtin() and not self._setup_supervisor.is_running():
             if self._setup_supervisor.status == 'stopped':
                 self._setup_supervisor.start()
 
@@ -1155,7 +1177,7 @@ class ImportPlaylistDialog(QDialog):
             self._server_setup_state()
 
     def _start(self):
-        if self._selected_windows_builtin() and not self._setup_supervisor.is_running():
+        if self._source is None and self._selected_windows_builtin() and not self._setup_supervisor.is_running():
             self._server_setup_state()
             return
         source_type = self.source_type_combo.currentData()
@@ -1209,13 +1231,13 @@ class ImportPlaylistDialog(QDialog):
                 self._set_status(f'Another playlist on {server.get("name", "this server")} is already called {name}.')
                 self.name_input.setFocus()
                 return
-            source.name = name
+        else:
+            name = source.name
         update_every = self.update_combo.currentData()
-        if self._source is not None or existing is None or update_every:
-            source.update_every = update_every
-        source.location = location
+        if self._source is None and existing is not None and not update_every:
+            update_every = source.update_every
         source.source_type = source_type
-        source.request_headers = normalize_request_headers(headers)
+        source.edit(name, location, normalize_request_headers(headers), update_every)
         # A new address or account is read from there; the channels stay and are updated.
         moved = self._source is not None and not same_source(existing, source)
         if moved:
@@ -1224,29 +1246,17 @@ class ImportPlaylistDialog(QDialog):
                 self._set_status(f'{other.name} already reads from this address on {server.get("name", "this server")}.')
                 self.location_input.setFocus()
                 return
-        if (self._source is not None and not moved and source.update_every != existing.update_every
-                and (source.name, source.location, source.request_headers)
-                == (existing.name, existing.location, existing.request_headers)):
-            # Only this app uses the schedule: the server need not even be running.
-            if self._host.is_playlist_busy(existing):
-                self._set_status(BUSY)
-                return
-            self._host.store_playlist_source(source.to_dict())
-            self._set_status('Saved.')
+        if self._source is not None and not moved:
+            self._save_edit(existing, source, server)
             return
         self.details_btn.hide()
         self.show_btn.hide()
         self.progress_bar.setRange(0, 0)
         self._set_running(True)
-        # An edit of the password or headers keeps the channels and rewrites them, without
-        # reading the playlist. Anything else, or channels never added, needs a refresh.
-        save_only = self._source is not None and bool(source.network_uuid) and not moved
         self._job = PlaylistJob(
             self._host,
             source,
             server,
-            action=PlaylistJob.SAVE if save_only else PlaylistJob.SYNC,
-            previous=existing,
             replaces=existing if moved else None,
             first_import=existing is None,
             ask_commands=lambda count, name: ask_to_run_commands(self, count, name),
@@ -1259,6 +1269,27 @@ class ImportPlaylistDialog(QDialog):
         self._job.finished.connect(self._finished)
         self._job.failed.connect(self._failed)
         self._job.start()
+
+    def _save_edit(self, existing, source, server):
+        """Keep the edit now, whatever the server or an update is doing; its channels follow."""
+        name = server.get('name', 'the server')
+        job = self._host.save_playlist_settings(existing, source, server)
+        if source.applied is None or not source.network_uuid:
+            message = 'Saved.'
+        elif job is None:
+            message = waits_for_server(name)
+        elif job.is_running():
+            message = f'Saved. Updating the channels on {name}…'
+        else:
+            message = 'Saved. The channels take the changes when the current update ends.'
+        self.saved_job = job
+        self._close_saved(message)
+
+    def _close_saved(self, message):
+        """Done: the Playlists window, which opened this one, says what comes of it."""
+        self._set_status(message)
+        self.saved_message = message
+        self.accept()
 
     def _step(self, message):
         self._step_text = message
@@ -1286,6 +1317,9 @@ class ImportPlaylistDialog(QDialog):
         self.show_btn.setVisible(not self._host.is_current_server(self._done_server))
         self._host.playlist_imported(self._done_server)
         self.close_btn.setFocus()
+        if self._source is not None and not self._skipped and not self._job.result.cancelled:
+            # A new address was read and works.
+            self._close_saved(message)
 
     def _failed(self, message):
         self._set_running(False)
@@ -1544,7 +1578,7 @@ class PlaylistsDialog(QDialog):
         has_server = source is not None and self._host.server_for_playlist(source) is not None
         self.refresh_btn.setEnabled(not running and not busy and has_server)
         self.choose_btn.setEnabled(not running and not busy and has_server)
-        self.edit_btn.setEnabled(not running and not busy and has_server)
+        self.edit_btn.setEnabled(not running and has_server)
         checked = source is not None and bool(source.health or source.health_totals)
         self.health_btn.setEnabled(not running and checked)
         self.health_btn.setToolTip(
@@ -1580,8 +1614,25 @@ class PlaylistsDialog(QDialog):
         server = self._host.server_for_playlist(source) if source is not None else None
         if source is None or server is None:
             return
-        ImportPlaylistDialog(self._host, self, server=server, source=source).exec()
+        editor = ImportPlaylistDialog(self._host, self, server=server, source=source)
+        editor.exec()
         self._load()
+        self._follow_edit(editor.saved_message, editor.saved_job, server)
+
+    def _follow_edit(self, message, job, server):
+        if not message:
+            return
+        announce_label(self.status_label, message)
+        self._edited_server = server.get('name', 'the server')
+        if job is not None and job.is_running():
+            job.finished.connect(self._edit_sent)
+            job.failed.connect(self._edit_waits)
+
+    def _edit_sent(self, message, _skipped):
+        announce_label(self.status_label, message)
+
+    def _edit_waits(self, _message):
+        announce_label(self.status_label, waits_for_server(self._edited_server))
 
     def _confirm_remove(self):
         source = self._selected()

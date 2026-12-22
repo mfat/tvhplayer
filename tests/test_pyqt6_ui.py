@@ -6553,3 +6553,68 @@ def test_server_languages_are_edited_for_every_server(monkeypatch, tmp_path):
     finally:
         window.close()
         app.processEvents()
+
+
+def test_playlist_edits_reach_the_server_when_it_can_be_asked(monkeypatch, tmp_path):
+    from tests.test_playlist_dialogs import FakeAdmin
+    from tvhplayer.core.playlist_sync import PlaylistSource, server_key, source_key
+
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    window._playlist_update_timer.stop()
+    monkeypatch.setitem(ui.PlaylistJob._save.__globals__, 'TvhAdmin', FakeAdmin)
+    server = {'name': 'tv', 'url': 'http://tv.edit:9981', 'protocol': 'http'}
+    monkeypatch.setattr(FakeAdmin, 'servers', {
+        server['url']: {'networks': {'net': {'networkname': 'Sport'}}, 'muxes': {}}})
+    window.servers = [server]
+    source = PlaylistSource('Sport', 'http://example.com/a.m3u', server_key(server), network_uuid='net')
+    window.store_playlist_source(source.to_dict())
+    network = FakeAdmin.servers[server['url']]['networks']['net']
+
+    def saved():
+        return window.playlist_sources()[0]
+
+    def edit(name):
+        changed = saved()
+        changed.edit(name=name)
+        return window.save_playlist_settings(saved(), changed, server)
+
+    try:
+        assert edit('Football') is not None and saved().name == 'Football'
+        _wait_until(app, lambda: not window._playlist_jobs, 'the rename')
+        assert network['networkname'] == 'Football' and saved().applied is None
+
+        # While an update runs, the edit is saved and waits its turn, once.
+        window._busy_playlists.add(source_key(source))
+        first = edit('Tennis')
+        assert edit('Golf') is first and saved().name == 'Golf' and network['networkname'] == 'Football'
+        window.release_playlist(source)
+        _wait_until(app, lambda: not window._playlist_jobs, 'the waiting rename')
+        assert network['networkname'] == 'Golf' and saved().applied is None
+
+        # The server is off: kept, and sent later without another edit.
+        def off(_self):
+            raise ui.TvhError('off')
+
+        with monkeypatch.context() as patch:
+            patch.setattr(FakeAdmin, 'check_admin', off)
+            edit('Rugby')
+            _wait_until(app, lambda: not window._playlist_jobs, 'the failed rename')
+        assert saved().name == 'Rugby' and saved().applied['name'] == 'Golf'
+        window._update_due_playlist()
+        assert not window._playlist_jobs
+        window._playlist_retry.clear()
+        window._update_due_playlist()
+        _wait_until(app, lambda: not window._playlist_jobs, 'the later rename')
+        assert network['networkname'] == 'Rugby' and saved().applied is None
+        window._playlist_retry.clear()
+        window._update_due_playlist()
+        assert not window._playlist_jobs
+
+        # The built-in server is not started for it.
+        window.builtin = None
+        with monkeypatch.context() as patch:
+            patch.setattr(ui, 'is_builtin_server', lambda _server: True)
+            assert edit('Chess') is None and saved().name == 'Chess'
+    finally:
+        window.close()
+        app.processEvents()

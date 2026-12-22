@@ -9891,7 +9891,8 @@ class TVHeadendClient(QMainWindow):
             return
         now = time.time()
         for raw in self.config.get('playlists') or []:
-            if not update_is_due(raw, self._started_at, now):
+            due = update_is_due(raw, self._started_at, now)
+            if not due and not (raw.get('applied') and raw.get('network_uuid')):
                 continue
             if self._playlist_retry.get(saved_source_key(raw), 0) > time.monotonic():
                 continue
@@ -9899,9 +9900,12 @@ class TVHeadendClient(QMainWindow):
             server = self.server_for_playlist(source)
             if server is None or self.is_playlist_busy(source):
                 continue
-            if is_builtin_server(server) and not (self.builtin is not None and self.builtin.is_running()):
-                # Not started only for this; the update follows once it runs.
+            if not self._server_can_be_asked(server):
                 continue
+            if not due:
+                # An edit the server could not be given when it was made.
+                self._send_playlist_settings(source, server)
+                return
             self._playlist_retry[source_key(source)] = time.monotonic() + PLAYLIST_RETRY_SECONDS
             job = PlaylistJob(self, source, server, parent=self)
             self._playlist_jobs.append(job)
@@ -9922,6 +9926,39 @@ class TVHeadendClient(QMainWindow):
             self.statusbar.showMessage(f'Updated the channels from {job.source.name}.')
             if self.is_current_server(job.server):
                 self.fetch_channels(keep_place=True)
+
+    def save_playlist_settings(self, existing, source, server):
+        """Keep an edited playlist's name, account, headers and schedule at once.
+
+        An update or check still running takes them too, or its next save would
+        undo them. Returns the job that gives them to the channels on the server,
+        which waits while the playlist is busy, or None when there is nothing to
+        send or the server is not running; ``_update_due_playlist`` sends it later.
+        """
+        settings = dict(source.server_settings(), update_every=source.update_every)
+        for job in self._playlist_jobs:
+            if same_source(job.source, existing):
+                job.source.edit(**settings)
+        self.store_playlist_source(source.to_dict(), replaces=existing.to_dict())
+        if source.applied is None or not source.network_uuid or not self._server_can_be_asked(server):
+            return None
+        waiting = [job for job in self._waiting_playlist_jobs
+                   if job.action == PlaylistJob.SAVE and same_source(job.source, source)]
+        return waiting[0] if waiting else self._send_playlist_settings(source, server)
+
+    def _server_can_be_asked(self, server):
+        # The built-in server is not started only for this.
+        return not is_builtin_server(server) or (self.builtin is not None and self.builtin.is_running())
+
+    def _send_playlist_settings(self, source, server):
+        self._playlist_retry[source_key(source)] = time.monotonic() + PLAYLIST_RETRY_SECONDS
+        job = PlaylistJob(self, source, server, action=PlaylistJob.SAVE, parent=self)
+        self._playlist_jobs.append(job)
+        for signal in (job.finished, job.failed):
+            signal.connect(lambda *_args, job=job: self._playlist_job_ended(job))
+        self._waiting_playlist_jobs.append(job)
+        self._start_waiting_playlist_jobs()
+        return job
 
     def _start_playlist_jobs(self, action):
         # A job doing this already, or waiting to, is enough.

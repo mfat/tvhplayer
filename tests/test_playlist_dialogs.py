@@ -128,6 +128,20 @@ class FakeHost:
     def ensure_server_ready(self, server, on_ready, on_failed):
         on_ready(server)
 
+    # The job that gave the server an edit, and whether it can be asked.
+    sent = None
+    reachable = True
+
+    def save_playlist_settings(self, existing, source, server):
+        self.store_playlist_source(source.to_dict(), replaces=existing.to_dict())
+        self.sent = None
+        if source.applied is not None and source.network_uuid and self.reachable:
+            self.sent = dialogs.PlaylistJob(self, source, server, action=dialogs.PlaylistJob.SAVE)
+            self.sent.finished.connect(lambda message, _skipped: setattr(self, 'sent_message', message))
+            if not self.is_playlist_busy(source):
+                self.sent.start()
+        return self.sent
+
     def is_current_server(self, server):
         return self.current is not None and server.get('url') == self.current.get('url')
 
@@ -196,7 +210,10 @@ def _run(app, dialog, timeout=10):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         app.processEvents()
-        if dialog._job is not None and not dialog._job.is_running():
+        job = dialog._job or dialog._host.sent
+        if job is not None and not job.is_running():
+            break
+        if job is None and dialog.status_label.text().startswith('Saved.'):
             break
         time.sleep(0.02)
     for _ in range(5):
@@ -354,10 +371,8 @@ def test_xtream_settings_rotate_password_without_duplicating_source(app, monkeyp
     dialog.password_input.setText('new')
     dialog.user_agent_input.setText('New App')
     _run(app, dialog)
-    assert loaded == [(
-        'https://provider.example/get.php?username=user&password=new',
-        {'User-Agent': 'New App'},
-    )]
+    # Never imported, it has no channels to change, and saving does not import it.
+    assert loaded == [] and dialog.result() == dialog.DialogCode.Accepted
     assert len(host.stored) == 1
     saved = PlaylistSource.from_dict(host.stored[0])
     assert saved.location.endswith('username=user&password=new')
@@ -454,7 +469,7 @@ def test_playlist_double_click_opens_editor_when_edit_is_available(app, monkeypa
         position = dialog.playlist_list.visualItemRect(item).center()
         QTest.mouseClick(dialog.playlist_list.viewport(), Qt.MouseButton.LeftButton, pos=position)
         QTest.mouseDClick(dialog.playlist_list.viewport(), Qt.MouseButton.LeftButton, pos=position)
-        assert opened == ([('Edit Source', sources[1].location, BUILTIN)] if state == 'ready' else [])
+        assert opened == ([('Edit Source', sources[1].location, BUILTIN)] if state != 'removed_server' else [])
     finally:
         dialog.close()
 
@@ -1294,7 +1309,9 @@ def test_edit_saves_new_agent_and_password_into_channels_without_reading_the_pla
     dialog.user_agent_combo.setCurrentIndex(1)
     _run(app, dialog)
     assert len(loaded) == 1
-    assert dialog.status_label.text().startswith('Saved. 1 channel from')
+    # Saved, the window closes; the server follows on its own.
+    assert dialog.result() == dialog.DialogCode.Accepted
+    assert host.sent_message.startswith('Saved. 1 channel from')
     [mux] = FakeAdmin.servers[BUILTIN['url']]['muxes'].values()
     assert ffmpeg_input(mux['iptv_url'][7:]) == (
         'http://provider.example/live/user/new/1.ts', {'User-Agent': 'VLC/3.0.21 LibVLC/3.0.21'},
@@ -1350,7 +1367,8 @@ def test_edit_moves_a_playlist_to_the_providers_new_address(app, monkeypatch):
     mux = FakeAdmin.servers[BUILTIN['url']]['muxes'][uuid]
     assert ffmpeg_input(mux['iptv_url'][7:])[0] == 'http://new.example/live/renewed/pass/1.ts'
     assert not host.busy
-
+    # The address works, so the window is done.
+    assert dialog.result() == dialog.DialogCode.Accepted and dialog.saved_message
 
 
 def test_edit_playlist_url_updates_existing_streams_without_checks(app, tmp_path, monkeypatch):
@@ -1430,6 +1448,8 @@ def test_edit_to_an_address_that_does_not_work_changes_nothing(app, monkeypatch)
     dialog.location_input.setText('http://wrong.example')
     _run(app, dialog)
     assert 'Could not download the playlist.' in dialog.status_label.text()
+    # Still open, to correct the address.
+    assert dialog.result() != dialog.DialogCode.Accepted and not dialog.saved_message
     assert [PlaylistSource.from_dict(item).location for item in host.stored] == [source.location]
     assert not host.busy
 
@@ -1510,23 +1530,93 @@ def test_two_playlists_on_a_server_cannot_share_a_name(app, tmp_path):
     assert dialog.status_label.text() == 'Another playlist on Built-in Server is already called Sport.'
 
 
-def test_the_update_schedule_is_saved_without_asking_the_server(app, monkeypatch):
+def test_an_edit_is_saved_at_once_whatever_the_server_does(app, monkeypatch):
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    source = PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin', network_uuid='net', muxes={'a': 'm'})
+    host.store_playlist_source(source.to_dict())
+    monkeypatch.setattr(dialogs, 'TvhAdmin', lambda _server: pytest.fail('asked the server'))
+
+    def edit():
+        return dialogs.ImportPlaylistDialog(host, server=BUILTIN, source=PlaylistSource.from_dict(host.stored[-1]))
+
+    # The schedule is only this app's.
+    dialog = edit()
+    assert dialog.update_combo.currentText() == 'Never'
+    dialog.update_combo.setCurrentText('Every week')
+    dialog.import_btn.click()
+    assert dialog.status_label.text() == 'Saved.' and host.sent is None
+    assert host.stored[-1]['update_every'] == 'weekly' and host.stored[-1]['applied'] is None
+
+    # An update is running.
+    host.busy.add(source_key(source))
+    dialog.name_input.setText('Football')
+    dialog.import_btn.click()
+    assert dialog.status_label.text() == 'Saved. The channels take the changes when the current update ends.'
+    assert host.stored[-1]['name'] == 'Football' and host.stored[-1]['applied']['name'] == 'Sport'
+    host.busy.clear()
+
+    # The server is off; what it still has is remembered from the first edit on.
+    host.reachable = False
+    dialog = edit()
+    dialog.user_agent_input.setText('VLC')
+    dialog.import_btn.click()
+    assert dialog.status_label.text() == (
+        'Saved. The channels take the changes once Built-in Server can be reached.')
+    [saved] = [PlaylistSource.from_dict(data) for data in host.stored]
+    assert saved.request_headers == {'User-Agent': 'VLC'} and saved.muxes == {'a': 'm'}
+    assert saved.applied == {'name': 'Sport', 'location': source.location, 'request_headers': {}}
+
+
+def test_an_edit_the_server_refuses_is_kept(app, monkeypatch):
     host = FakeHost([BUILTIN], current=BUILTIN)
     source = PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin', network_uuid='gone')
     host.store_playlist_source(source.to_dict())
-    monkeypatch.setattr(dialogs, 'PlaylistJob', None)
+    window = dialogs.PlaylistsDialog(host)
+
+    def save(editor):
+        editor.name_input.setText('Football')
+        editor.import_btn.click()
+        assert editor.result() == editor.DialogCode.Accepted
+
+    monkeypatch.setattr(dialogs.ImportPlaylistDialog, 'exec', save)
+    window.edit_btn.click()
+    assert window.status_label.text() == 'Saved. Updating the channels on Built-in Server…'
+    assert window.playlist_list.item(0).text().startswith('Football')
+    deadline = time.monotonic() + 10
+    while host.sent.is_running() and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    app.processEvents()
+    assert window.status_label.text() == dialogs.waits_for_server('Built-in Server')
+    assert host.stored[-1]['name'] == 'Football' and host.stored[-1]['applied']['name'] == 'Sport'
+
+
+def test_a_playlist_never_imported_is_renamed_without_importing_it(app, monkeypatch):
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    source = PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin')
+    host.store_playlist_source(source.to_dict())
+    monkeypatch.setattr(dialogs, 'load_playlist', lambda *_a, **_k: pytest.fail('read the playlist'))
     dialog = dialogs.ImportPlaylistDialog(host, server=BUILTIN, source=source)
-    assert dialog.update_combo.currentText() == 'Never'
-    dialog.update_combo.setCurrentText('Every week')
-    # A running update saves its own copy, which would undo the change.
-    host.busy.add(source_key(source))
+    dialog.name_input.setText('Football')
     dialog.import_btn.click()
-    assert dialog.status_label.text() == dialogs.BUSY and host.stored[-1]['update_every'] == ''
-    host.busy.clear()
-    dialog.import_btn.click()
-    assert dialog.status_label.text() == 'Saved.' and host.stored[-1]['update_every'] == 'weekly'
-    assert dialogs.ImportPlaylistDialog(host, server=BUILTIN, source=PlaylistSource.from_dict(
-        host.stored[-1])).update_combo.currentText() == 'Every week'
+    assert dialog.status_label.text() == 'Saved.' and host.stored[-1]['name'] == 'Football'
+
+
+def test_an_update_does_not_undo_an_edit_made_meanwhile(app):
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    source = PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin', network_uuid='net')
+    job = dialogs.PlaylistJob(host, source, BUILTIN)
+    job._sending = source.server_settings()
+    written = dict(source.to_dict(), muxes={'a': 'm'})
+    source.edit(name='Football', update_every='daily')
+    job._store_checkpoint(written)
+    saved = PlaylistSource.from_dict(host.stored[-1])
+    assert (saved.name, saved.update_every, saved.muxes) == ('Football', 'daily', {'a': 'm'})
+    # The update gave the server the old name; the new one is still to be sent.
+    source.mark_applied(job._sending)
+    assert source.applied['name'] == 'Sport'
+    source.edit(name='Sport')
+    assert source.applied is None
 
 
 def test_check_results_group_the_channels_that_need_attention(app):
