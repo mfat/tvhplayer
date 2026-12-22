@@ -134,3 +134,20 @@ def test_hls_rewrites_segments_and_key_uris_to_relay_urls(client):
 def test_media_type_uses_response_headers_for_extensionless_streams():
     assert media_type('video/mp4; codecs=avc1', 'http://tv/stream/channel/abc') == 'video/mp4'
     assert media_type('application/vnd.apple.mpegurl', 'http://tv/stream/channel/abc') == 'application/vnd.apple.mpegurl'
+
+
+def test_the_relay_uses_ports_a_firewall_can_allow_and_notes_requests():
+    import requests
+
+    from tvhplayer.core.cast_relay import RELAY_PORTS, CastRelay
+
+    relays = [CastRelay('http://127.0.0.1:1/a.ts', '127.0.0.1', bind_address='127.0.0.1') for _ in range(2)]
+    try:
+        ports = [relay._server.server_port for relay in relays]
+        assert len(set(ports)) == 2 and set(ports) <= set(RELAY_PORTS)
+        assert not relays[0].requested
+        requests.get(relays[0].url, timeout=5)
+        assert relays[0].requested and not relays[1].requested
+    finally:
+        for relay in relays:
+            relay.close()

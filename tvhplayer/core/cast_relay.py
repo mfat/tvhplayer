@@ -39,6 +39,10 @@ def media_type(value, url):
     return 'video/mp2t'
 
 
+# Always the same few, so that a firewall can be told to let them through.
+RELAY_PORTS = range(47210, 47220)
+
+
 class CastRelay:
     """Expose only explicitly registered media URLs until playback stops.
 
@@ -83,7 +87,17 @@ class CastRelay:
             daemon_threads = True
             address_family = socket.AF_INET6 if ':' in relay.address else socket.AF_INET
 
-        self._server = Server((self.address, 0), Handler)
+        # Whether the receiver has asked for anything: if not, it cannot reach this computer.
+        self.requested = False
+        self._server = None
+        for port in (*RELAY_PORTS, 0):
+            try:
+                self._server = Server((self.address, port), Handler)
+                break
+            except OSError:
+                # Taken, by a stream that is ending or another program; any port is the last resort.
+                if port == 0:
+                    raise
         host = f'[{self.address}]' if ':' in self.address else self.address
         self.origin = f'http://{host}:{self._server.server_port}'
         self.url = self._register(source)
@@ -152,6 +166,7 @@ class CastRelay:
         return ('\n'.join(lines) + '\n').encode('utf-8')
 
     def _serve(self, handler, head):
+        self.requested = True
         with self._lock:
             source = self._paths.get(handler.path)
         if source is None or self._closed.is_set():

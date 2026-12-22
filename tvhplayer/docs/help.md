@@ -72,6 +72,8 @@ The cast button in the player bar plays channels on a Chromecast or a TV with Go
 
 If your TV is not listed, choose **Search Again**, or **More Options → Connect by IP Address…**. If a channel does not play on the TV, try another **Stream Profile** there; **Automatic** tries them in turn and remembers which one worked. TVHplayer has to stay open while you cast: the channel reaches the TV through it.
 
+If the TV shows a black screen and TVHplayer says the TV could not reach this computer, a firewall on this computer is blocking it. Allow incoming connections for TCP ports 47210 to 47219. With Ubuntu's firewall: `sudo ufw allow 47210:47219/tcp`. On Windows, allow TVHplayer when Windows asks, for private networks.
+
 ### Customizing the channel list
 
 Besides the channel name, the list can show the channel number, the program on now (with a bar showing how far it has got), the program on next, the channel type (Radio, SD, HD, UHD, Encrypted), and a status column that says when a channel is playing or recording.

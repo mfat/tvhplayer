@@ -671,3 +671,53 @@ def test_a_search_shows_devices_as_they_answer_and_keeps_the_one_in_use(qapp):
         assert [device.name for device in manager.devices] == ['Bedroom', 'TV']
     finally:
         manager.close()
+
+
+def test_a_tv_that_cannot_reach_this_computer_is_said_so_at_once(casting, qapp):
+    # Behind a firewall the TV showed a black player, and every profile was tried for 30 seconds.
+    manager, clients = casting
+    messages = []
+    manager.failed.connect(messages.append)
+    manager.REACH_TIMEOUT_MS = 20
+    client = clients[-1]
+    client.app_id, client.quits = 'CC1AD845', []
+    client.quit_app = lambda timeout=None: client.quits.append(timeout)
+    client.media_controller.play_media = lambda *_args, **_options: None
+    manager.play('http://localhost:9981/live', 'News')
+    manager._relay.requested = False
+    manager._auto_context = ({}, None, [('a', 'A', None), ('b', 'B', None)], 'key')
+    loading = status('IDLE', manager._expected_url)
+    client.media_controller.status = SimpleNamespace(content_id=manager._expected_url)
+    manager._media_status(manager._connection, loading)
+    _pump(qapp, lambda: messages)
+    assert len(messages) == 1 and 'could not reach this computer' in messages[0]
+    assert not manager._expected_url and client.quits == [2]
+
+    # Once it has asked for the stream, it is only slow.
+    manager.play('http://localhost:9981/live', 'News')
+    manager._relay.requested = False
+    manager._media_status(manager._connection, status('IDLE', manager._expected_url))
+    manager._relay.requested = True
+    _pump(qapp, lambda: not manager._reach.isActive())
+    assert len(messages) == 1 and manager._expected_url
+
+
+def test_only_our_own_player_is_closed_on_the_tv():
+    from tvhplayer.core.chromecast import CastManager
+
+    calls = []
+
+    def cast(app, playing):
+        return SimpleNamespace(
+            app_id=app, quit_app=lambda timeout: calls.append('quit'),
+            media_controller=SimpleNamespace(
+                status=SimpleNamespace(content_id=playing), stop=lambda timeout: calls.append('stop')))
+
+    CastManager._stop_ours(cast('CC1AD845', 'ours'), {'ours'})
+    CastManager._stop_ours(cast('CC1AD845', 'ours'), {'ours'}, False)
+    CastManager._stop_ours(cast('Other', 'ours'), {'ours'})
+    assert calls == ['quit', 'stop', 'stop']
+    CastManager._stop_ours(cast('YouTube', 'video'), {'ours'})
+    CastManager._stop_ours(cast('CC1AD845', 'someone else'), {'ours'})
+    CastManager._stop_ours(cast('CC1AD845', 'ours'), set())
+    assert calls == ['quit', 'stop', 'stop']

@@ -23,6 +23,11 @@ else:
     _IMPORT_ERROR = ''
 
 
+APP_MEDIA_RECEIVER = 'CC1AD845'
+# A receiver still loading does not answer a stop; the next channel must not wait 10 seconds for it.
+STOP_SECONDS = 2
+
+
 @dataclass(frozen=True)
 class CastDevice:
     uuid: str
@@ -146,6 +151,8 @@ class CastManager(QObject):
     SEARCH_SECONDS = 5
     # A receiver reports every step of a volume change; its reports wait this long after the last one asked for.
     VOLUME_SETTLE_MS = 1000
+    # A receiver asks for the stream within a second or two of starting to load it.
+    REACH_TIMEOUT_MS = 8000
     # How long closing waits for the receiver to be told to stop.
     CLOSE_SECONDS = 2.0
 
@@ -182,6 +189,9 @@ class CastManager(QObject):
         self._watchdog = QTimer(self)
         self._watchdog.setSingleShot(True)
         self._watchdog.timeout.connect(self._load_timeout)
+        self._reach = QTimer(self)
+        self._reach.setSingleShot(True)
+        self._reach.timeout.connect(self._check_reached)
 
     @property
     def available(self):
@@ -520,7 +530,7 @@ class CastManager(QObject):
         try:
             return backend.config.APP_MEDIA_RECEIVER
         except AttributeError:
-            return 'CC1AD845'
+            return APP_MEDIA_RECEIVER
 
     def _default_media_player(self, cast, connection):
         # MediaController uses app_must_match=False, so LOAD goes into YouTube
@@ -590,6 +600,8 @@ class CastManager(QObject):
         if self._session_id is not None and session is not None and session != self._session_id:
             return
         state = (status.player_state or '').upper()
+        if not self._playing and not self._reach.isActive() and not getattr(self._relay, 'requested', True):
+            self._reach.start(self.REACH_TIMEOUT_MS)
         if state in ('PLAYING', 'PAUSED'):
             first = not self._playing
             self._playing = True
@@ -610,6 +622,15 @@ class CastManager(QObject):
                 self._cancel_load()
                 self.stopped.emit()
 
+    def _check_reached(self):
+        if self._relay is None or getattr(self._relay, 'requested', True):
+            return
+        # Another profile would not be fetched either.
+        self._auto_context = None
+        self._load_failed(self._connection, self._request,
+                          'The TV could not reach this computer. A firewall may be blocking it: '
+                          'see Watching on a TV in Help.')
+
     def _load_timeout(self):
         self._load_failed(self._connection, self._request,
                           'Chromecast playback did not start. Check connectivity and the stream profile.')
@@ -619,8 +640,9 @@ class CastManager(QObject):
             cast = self._cast
             context = self._auto_context
             self._cancel_load()
+            again = context is not None and len(context[2]) > 1
             if cast is not None:
-                self._submit(self._command, connection, self._stop_ours, cast, self._sent)
+                self._submit(self._command, connection, self._stop_ours, cast, self._sent, not again)
             if cast is not None and context is not None and len(context[2]) > 1:
                 server, channel, candidates, _key = context
                 self._expected_url = 'pending'
@@ -633,6 +655,7 @@ class CastManager(QObject):
     def _cancel_load(self):
         self._request += 1
         self._watchdog.stop()
+        self._reach.stop()
         self._playing = False
         self._expected_url = ''
         self._session_id = None
@@ -733,12 +756,23 @@ class CastManager(QObject):
         self.disconnected.emit()
 
     @staticmethod
-    def _stop_ours(cast, sent):
-        """Stop the receiver only while it plays something this app sent, never someone's video."""
+    def _stop_ours(cast, sent, leave=True):
+        """Stop the receiver only while it plays something this app sent, never someone's video.
+
+        ``leave`` closes the player too, which otherwise stays on the TV as a black screen.
+        """
         if not sent:
             return
         playing = getattr(getattr(cast.media_controller, 'status', None), 'content_id', None)
-        if playing is None or playing in sent:
+        if playing is not None and playing not in sent:
+            return
+        if leave and getattr(cast, 'app_id', None) == APP_MEDIA_RECEIVER:
+            cast.quit_app(timeout=STOP_SECONDS)
+            return
+        try:
+            cast.media_controller.stop(timeout=STOP_SECONDS)
+        except TypeError:
+            # PyChromecast 13 has no timeout.
             cast.media_controller.stop()
 
     def _release(self, cast, sent=()):
