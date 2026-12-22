@@ -34,6 +34,7 @@ try:
     from .core.config import (
         SCHEME_CHOICES, SCHEME_DARK, SCHEME_LIGHT, SCHEME_SYSTEM, THEME_ORGANIC, THEME_TVHPLAYER, TIMESHIFT_MAX_GB,
     )
+    from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from .core.player import hardware_decoding_choices
     from .ui_theme import accent_choices, accent_swatch, style_names, window_color_choices, window_swatch
     from .settings_widgets import SettingRow, SettingsGroup, SettingsNav, SettingsPage, ToggleSwitch
@@ -43,6 +44,7 @@ except ImportError:
     from core.config import (
         SCHEME_CHOICES, SCHEME_DARK, SCHEME_LIGHT, SCHEME_SYSTEM, THEME_ORGANIC, THEME_TVHPLAYER, TIMESHIFT_MAX_GB,
     )
+    from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from core.player import hardware_decoding_choices
     from ui_theme import accent_choices, accent_swatch, style_names, window_color_choices, window_swatch
     from settings_widgets import SettingRow, SettingsGroup, SettingsNav, SettingsPage, ToggleSwitch
@@ -67,6 +69,7 @@ FAST_START_HELP = (
     'Sets mpv --demuxer-lavf-analyzeduration=0.5. Turn off if sound or a sound track is missing. '
     'Applies the next time a channel starts.'
 )
+LANGUAGE_HELP = 'Used when a channel has it, from the next channel you start.'
 HARDWARE_DECODING_HELP = (
     'Software uses the CPU. Automatic and copy-back use the GPU when available; '
     'copy-back is more compatible with this window. Default is Software on Windows, '
@@ -256,6 +259,23 @@ class SettingsDialog(QDialog):
         self.fast_start_check.setChecked(host.starts_channels_fast())
         describe(self.fast_start_check, description=FAST_START_HELP)
         channels.add_row(SettingRow('Start channels &faster', FAST_START_HELP, self.fast_start_check))
+        languages = page.add(SettingsGroup('Languages'))
+        self.language_combos = {}
+        for key, label, name, extra in (
+            ('audio_language', '&Audio language', 'Audio language', []),
+            ('subtitle_language', '&Subtitles', 'Subtitles', [('Off', SUBTITLES_OFF)]),
+        ):
+            combo = QComboBox()
+            for text, value in [('Automatic', LANGUAGE_AUTO), *extra]:
+                combo.addItem(text, value)
+            for code, text in language_choices():
+                combo.addItem(text, code)
+            combo.setCurrentIndex(max(combo.findData(host.language(key)), 0))
+            describe(combo, name, LANGUAGE_HELP)
+            combo.currentIndexChanged.connect(
+                lambda _index, combo=combo, key=key: host.set_language(key, combo.currentData()))
+            languages.add_row(SettingRow(label, LANGUAGE_HELP, combo))
+            self.language_combos[key] = combo
         video = page.add(SettingsGroup('Video'))
         self.hardware_decoding_combo = QComboBox()
         choices = list(hardware_decoding_choices())

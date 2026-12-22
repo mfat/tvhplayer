@@ -66,6 +66,7 @@ try:
     from .core import frozen_libs
     from .core.engine import mpv_missing
     from .core.mpv_player import MpvPlayer
+    from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from .core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from .core.playlist_sync import (
         PlaylistSource, failed_channels, retest_entry, same_source, saved_source_key, server_key, source_key,
@@ -173,6 +174,7 @@ except ImportError:
     from core import frozen_libs
     from core.engine import mpv_missing
     from core.mpv_player import MpvPlayer
+    from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from core.playlist_sync import (
         PlaylistSource, failed_channels, retest_entry, same_source, saved_source_key, server_key, source_key,
@@ -325,6 +327,19 @@ DEINTERLACE_CHOICES = (
     (DEINTERLACE_ON, "Al&ways", "Deinterlace every stream, for channels that are interlaced but not marked as such"),
     (DEINTERLACE_OFF, "&Off", "Show the picture as it is sent"),
 )
+
+
+SUBTITLE_SIZES = ((0.75, "&Small"), (1.0, "&Normal"), (1.5, "&Large"), (2.0, "&Very Large"))
+SUBTITLE_PLACES = ((100, "&Normal"), (90, "&Higher"), (80, "Hi&ghest"))
+SUBTITLE_DELAY_STEP = 0.5
+# Long enough for the player to have tried the subtitles just chosen.
+SUBTITLE_CHECK_MS = 1000
+
+
+def subtitle_delay_text(seconds):
+    if not seconds:
+        return "Subtitles at their normal time"
+    return f"Subtitles {abs(seconds):g} s {'later' if seconds > 0 else 'earlier'}"
 
 
 class LocalJob:
@@ -2485,6 +2500,25 @@ class ServerDialog(QDialog):
         self.pages.addWidget(self._remote_page())
         self.pages.addWidget(self._builtin_page())
         detail.addWidget(self.pages)
+        # For every server, the built-in one too.
+        self.language_box = QWidget()
+        languages = QFormLayout(self.language_box)
+        languages.setContentsMargins(0, 0, 0, 0)
+        languages.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.audio_language_combo = QComboBox()
+        self.subtitle_language_combo = QComboBox()
+        for combo, key, label, extra in (
+            (self.audio_language_combo, 'audio_language', 'Audio &language:', []),
+            (self.subtitle_language_combo, 'subtitle_language', '&Subtitles:', [("Off", SUBTITLES_OFF)]),
+        ):
+            for name, value in [("As in Settings", None), ("Automatic", LANGUAGE_AUTO), *extra]:
+                combo.addItem(name, value)
+            for code, name in language_choices():
+                combo.addItem(name, code)
+            languages.addRow(buddy_label(label, combo), combo)
+            combo.currentIndexChanged.connect(
+                lambda _index, combo=combo, key=key: self._edit_language(key, combo.currentData()))
+        detail.addWidget(self.language_box)
         detail.addStretch(1)
 
         footer = QHBoxLayout()
@@ -2716,6 +2750,13 @@ class ServerDialog(QDialog):
         self.pages.setVisible(server is not None)
         self.duplicate_btn.setVisible(server is not None and not builtin)
         self.remove_btn.setVisible(server is not None and not builtin)
+        self.language_box.setVisible(server is not None)
+        if server is not None:
+            self._loading = True
+            for combo, key in ((self.audio_language_combo, 'audio_language'),
+                               (self.subtitle_language_combo, 'subtitle_language')):
+                combo.setCurrentIndex(max(combo.findData(server.get(key)), 0) if server.get(key) is not None else 0)
+            self._loading = False
         if server is not None and not builtin:
             self._loading = True
             try:
@@ -2815,6 +2856,13 @@ class ServerDialog(QDialog):
         server[key] = value
         if changed and key != 'name':
             self.test_results.pop(id(server), None)
+        self._refresh_selected()
+
+    def _edit_language(self, key, value):
+        server = self._selected_server()
+        if self._loading or server is None:
+            return
+        server[key] = value
         self._refresh_selected()
 
     def _normalize_address(self):
@@ -4545,6 +4593,7 @@ class TVHeadendClient(QMainWindow):
             self.player = self._new_player()
             self.player.set_deinterlace(self.config['deinterlace'])
             self.player.set_fast_start(self.config['fast_channel_start'])
+            self.player.set_subtitle_look(self.config['subtitle_scale'], self.config['subtitle_position'])
             self.player.set_hardware_decoding(self.config['hardware_decoding'])
             self._apply_timeshift_store()
             print("Debug: Media player created successfully")
@@ -7813,8 +7862,9 @@ class TVHeadendClient(QMainWindow):
         player = getattr(self, 'player', None)
         audio = menu.addMenu("&Audio Track")
         tracks = player.audio_tracks() if player is not None else []
+        generation = self._play_generation
         self._add_track_choices(audio, tracks, player.audio_track() if tracks else NO_TRACK,
-                                lambda track_id: self.player.set_audio_track(track_id))
+                                lambda track_id: self._choose_audio(track_id, generation))
         if not tracks:
             audio.addAction("No Sound Tracks").setEnabled(False)
 
@@ -7822,10 +7872,12 @@ class TVHeadendClient(QMainWindow):
         tracks = player.subtitle_tracks() if player is not None else []
         current = player.subtitle_track() if tracks else NO_TRACK
         self._add_track_choices(subtitles, [(NO_TRACK, "Off")] + tracks, current,
-                                lambda track_id: self.player.set_subtitle_track(track_id))
+                                lambda track_id: self._choose_subtitles(track_id, generation))
         if not tracks:
             subtitles.actions()[0].setEnabled(False)
             subtitles.addAction("No Subtitles in This Channel").setEnabled(False)
+        if player is not None:
+            self._add_subtitle_adjustments(subtitles, player, bool(tracks), generation)
 
         deinterlace = menu.addMenu("&Deinterlace")
         group = QActionGroup(deinterlace)
@@ -7874,10 +7926,65 @@ class TVHeadendClient(QMainWindow):
         dialog.finished.connect(closed)
         dialog.show()
 
-    def _add_track_choices(self, menu, tracks, current, choose):
+    def _choose_audio(self, track_id, generation):
+        # The menu may have been open while the channel changed; its tracks are gone.
+        if generation == self._play_generation:
+            self.player.set_audio_track(track_id)
+
+    def _choose_subtitles(self, track_id, generation):
+        if generation != self._play_generation:
+            return
+        self.player.set_subtitle_track(track_id)
+        if track_id != NO_TRACK:
+            QTimer.singleShot(SUBTITLE_CHECK_MS, lambda: self._check_subtitles(generation))
+
+    def _check_subtitles(self, generation):
+        """Say so when the player had to drop the subtitles just chosen: it cannot read every kind."""
+        if self._closing or generation != self._play_generation or not self._playback_active:
+            return
+        if self.player.subtitle_track() == NO_TRACK:
+            self.statusbar.showMessage("These subtitles can't be shown")
+
+    def _add_subtitle_adjustments(self, menu, player, shown, generation):
+        menu.addSeparator()
+        for title, key, choices in (
+            ("Text Si&ze", 'subtitle_scale', SUBTITLE_SIZES), ("&Position", 'subtitle_position', SUBTITLE_PLACES),
+        ):
+            choice_menu = menu.addMenu(title)
+            self._add_track_choices(
+                choice_menu, choices, self.config[key], lambda value, key=key: self._set_subtitle_look(key, value),
+                mnemonics=True)
+        delay = player.subtitle_delay() if shown else 0.0
+        timing = menu.addMenu("&Timing")
+        timing.setEnabled(shown)
+
+        def change(seconds):
+            if generation == self._play_generation:
+                self.player.set_subtitle_delay(seconds)
+                self.statusbar.showMessage(subtitle_delay_text(seconds))
+
+        timing.addAction("Show &Earlier").triggered.connect(lambda: change(delay - SUBTITLE_DELAY_STEP))
+        timing.addAction("Show &Later").triggered.connect(lambda: change(delay + SUBTITLE_DELAY_STEP))
+        reset = timing.addAction("&Reset")
+        reset.setEnabled(bool(delay))
+        reset.triggered.connect(lambda: change(0.0))
+
+    def _set_subtitle_look(self, key, value):
+        self.config[key] = value
+        self.save_config()
+        self.player.set_subtitle_look(self.config['subtitle_scale'], self.config['subtitle_position'])
+
+    def _languages_for(self, server):
+        """``(audio, subtitles)`` to play this server's channels with: its own, or those in Settings."""
+        return tuple(
+            own if own is not None else self.config[key]
+            for key, own in ((key, (server or {}).get(key)) for key in ('audio_language', 'subtitle_language'))
+        )
+
+    def _add_track_choices(self, menu, tracks, current, choose, mnemonics=False):
         group = QActionGroup(menu)
         for track_id, name in tracks:
-            action = menu.addAction(name.replace('&', '&&'))
+            action = menu.addAction(name if mnemonics else name.replace('&', '&&'))
             action.setCheckable(True)
             action.setChecked(track_id == current)
             group.addAction(action)
@@ -9399,6 +9506,14 @@ class TVHeadendClient(QMainWindow):
         self.config['hardware_decoding'] = mode
         self.save_config()
 
+    def language(self, key):
+        return self.config[key]
+
+    def set_language(self, key, value):
+        """Applies the next time a channel starts."""
+        self.config[key] = value
+        self.save_config()
+
     def starts_channels_fast(self):
         return self.config['fast_channel_start']
 
@@ -10318,6 +10433,7 @@ class TVHeadendClient(QMainWindow):
                         'scrambled': '', 'failed_at': None}
         self._show_playback_wait()
         self._mark_playing_channel(scroll=scroll)
+        self.player.set_languages(*self._languages_for(self.current_server()))
         self.player.play(stream_url)
         self.statusbar.showMessage(f"Starting: {channel.name}")
 

@@ -675,6 +675,12 @@ def test_settings_toggle_hiding_and_check_now(app, monkeypatch):
         def set_hardware_decoding(self, mode):
             self.decoder = mode
 
+        def language(self, key):
+            return ''
+
+        def set_language(self, key, value):
+            pass
+
         def starts_channels_fast(self):
             return False
 

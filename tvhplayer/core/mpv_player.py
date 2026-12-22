@@ -11,6 +11,7 @@ from pathlib import Path
 from time import monotonic
 
 from .buffer_recorder import BufferRecorder
+from .languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_codes, language_name
 from .player import (
     BufferRecordingPoint, DEINTERLACE_AUTO, DEINTERLACE_MODES, DEINTERLACE_OFF, DEINTERLACE_ON,
     HARDWARE_DECODING_DEFAULT, HARDWARE_DECODING_MODES, NO_TRACK, Player, Timeshift,
@@ -31,6 +32,10 @@ MPV_OPTIONS = {
     # Deliver frames at their display time: the Qt widget explicitly disables
     # the render API's blocking timing wait to keep the UI responsive.
     'video_timing_offset': 0,
+}
+CODEC_NAMES = {
+    'ac3': 'Dolby Digital', 'eac3': 'Dolby Digital Plus', 'aac': 'AAC', 'aac_latm': 'AAC', 'mp2': 'MP2', 'mp3': 'MP3',
+    'dvb_subtitle': 'DVB', 'dvb_teletext': 'Teletext',
 }
 # mpv's built-in Lua scripts, which load_scripts does not cover. A libmpv built
 # without Lua, as in the Flatpak, has neither the scripts nor these options.
@@ -68,6 +73,7 @@ class MpvPlayer(Player):
         self._timeshift_store = (None, 0)
         self._disk_limit = 0
         self._stream_serial = 0
+        self._languages = (LANGUAGE_AUTO, LANGUAGE_AUTO)
         self._buffer_recorder = None
         # Set by play(); the first picture of that stream reports playback started.
         self._waiting_for_picture = False
@@ -151,6 +157,14 @@ class MpvPlayer(Player):
         self._live_clock = None
         self._timeshift_active = False
         self._mpv['hwdec'] = self._hardware_decoding
+        # mpv keeps a track chosen by hand for the next stream, where the same
+        # number is another language; every stream starts from the languages.
+        audio, subtitles = self._languages
+        self._mpv['alang'] = ','.join(language_codes(audio))
+        self._mpv['slang'] = ','.join(language_codes(subtitles))
+        self._mpv['aid'] = 'auto'
+        self._mpv['sid'] = 'no' if subtitles == SUBTITLES_OFF else 'auto'
+        self._mpv['sub-delay'] = 0
         self._mpv.loadfile(url)
 
     def stop(self):
@@ -202,9 +216,39 @@ class MpvPlayer(Player):
             if track.get('type') != kind:
                 continue
             track_id = int(track['id'])
-            parts = [str(part) for part in (track.get('title'), track.get('lang')) if part]
-            tracks.append((track_id, ' - '.join(parts) or f'Track {track_id}'))
-        return tracks
+            language = language_name(track.get('lang'))
+            parts = [part for part in (str(track.get('title') or ''), language) if part]
+            if track.get('visual-impaired') and language != 'Audio description':
+                parts.append('Audio description')
+            if track.get('hearing-impaired'):
+                parts.append('Hard of hearing')
+            if track.get('forced'):
+                parts.append('Forced')
+            tracks.append((track_id, ' - '.join(parts), str(track.get('codec') or '')))
+        names = [name for _id, name, _codec in tracks]
+        labels = []
+        for track_id, name, codec in tracks:
+            if not name:
+                name = f'Track {track_id}'
+            elif names.count(name) > 1:
+                # Two alike differ by format, as stereo and surround sound do, or else by number.
+                codecs = [c for _id, n, c in tracks if n == name]
+                name += f' ({CODEC_NAMES.get(codec, codec)})' if codec and codecs.count(codec) == 1 else f' ({track_id})'
+            labels.append((track_id, name))
+        return labels
+
+    def set_languages(self, audio, subtitles):
+        self._languages = (audio, subtitles)
+
+    def subtitle_delay(self):
+        return float(self._mpv['sub-delay'] or 0)
+
+    def set_subtitle_delay(self, seconds):
+        self._mpv['sub-delay'] = round(float(seconds), 1)
+
+    def set_subtitle_look(self, scale, position):
+        self._mpv['sub-scale'] = float(scale)
+        self._mpv['sub-pos'] = int(position)
 
     def deinterlace(self):
         return self._deinterlace

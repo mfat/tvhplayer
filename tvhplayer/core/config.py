@@ -16,9 +16,11 @@ from .builtin_server import without_builtin_secrets
 from .channel_info import channel_list_options
 from .guide_feeds import GuideSource
 from .guide_match import Choice
+from .languages import LANGUAGE_AUTO, clean_language
 from .models import ServerConfig
 from .player import (
     DEINTERLACE_AUTO, DEINTERLACE_MODES, HARDWARE_DECODING_DEFAULT, HARDWARE_DECODING_MODES,
+    SUBTITLE_POSITIONS, SUBTITLE_SCALES,
 )
 from .playlist_sync import PlaylistSource, valid_state_id
 from .recorder import DEFAULT_FORMAT, RECORDING_FORMATS
@@ -116,6 +118,12 @@ def default_config():
         # Block sleep until scheduled recordings on this computer are done, not only while recording.
         'stay_awake_for_scheduled': True,
         'deinterlace': DEINTERLACE_AUTO,
+        # Preferred languages, for servers without their own; see core/languages.py.
+        'audio_language': LANGUAGE_AUTO,
+        'subtitle_language': LANGUAGE_AUTO,
+        'subtitle_scale': 1.0,
+        # Percent of the picture's height; 100 is where the broadcaster puts them.
+        'subtitle_position': 100,
         # Probe a new stream for less time, so a channel's picture comes sooner.
         'fast_channel_start': False,
         'hardware_decoding': HARDWARE_DECODING_DEFAULT,
@@ -234,6 +242,12 @@ def _normalize(data):
             cfg[key] = ''
     if cfg.get('deinterlace') not in DEINTERLACE_MODES:
         cfg['deinterlace'] = DEINTERLACE_AUTO
+    cfg['audio_language'] = clean_language(cfg.get('audio_language'))
+    cfg['subtitle_language'] = clean_language(cfg.get('subtitle_language'), subtitles=True)
+    if cfg.get('subtitle_scale') not in SUBTITLE_SCALES:
+        cfg['subtitle_scale'] = 1.0
+    if cfg.get('subtitle_position') not in SUBTITLE_POSITIONS:
+        cfg['subtitle_position'] = 100
     if cfg.get('hardware_decoding') not in HARDWARE_DECODING_MODES:
         cfg['hardware_decoding'] = HARDWARE_DECODING_DEFAULT
     # Legacy Settings choice (auto/mpv/vlc); playback is always libmpv now.

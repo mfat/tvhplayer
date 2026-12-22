@@ -47,6 +47,8 @@ def hardware_decoding_choices(platform: Optional[str] = None) -> Sequence[Tuple[
     return _HARDWARE_DECODING_COMMON
 
 
+SUBTITLE_SCALES = (0.75, 1.0, 1.5, 2.0)
+SUBTITLE_POSITIONS = (100, 90, 80)
 # The track id that turns subtitles off.
 NO_TRACK = -1
 
@@ -140,6 +142,19 @@ class Player(ABC):
 
     def set_subtitle_track(self, track_id: int):
         """Show this subtitle track, or none with ``NO_TRACK``. The default does nothing."""
+
+    def set_languages(self, audio: str, subtitles: str):
+        """Languages to pick from the next stream on, as kept in the settings (core/languages.py)."""
+
+    def subtitle_delay(self) -> float:
+        """Seconds subtitles are shown later than sent. Each stream starts at 0."""
+        return 0.0
+
+    def set_subtitle_delay(self, seconds: float):
+        """Show subtitles later, or earlier when negative. The default does nothing."""
+
+    def set_subtitle_look(self, scale: float, position: int):
+        """Size of text subtitles and height of all subtitles. The default does nothing."""
 
     def deinterlace(self) -> str:
         return DEINTERLACE_AUTO

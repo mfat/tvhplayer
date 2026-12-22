@@ -1,5 +1,8 @@
+import shutil
+import subprocess
 import sys
 import threading
+import time
 import types
 from concurrent.futures import Future
 
@@ -211,7 +214,7 @@ def test_tracks_volume_and_mute(engine):
         {'id': 2, 'type': 'audio', 'title': 'Audio description', 'lang': 'eng'},
         {'id': 1, 'type': 'sub'},
     ]
-    assert player.audio_tracks() == [(1, 'eng'), (2, 'Audio description - eng')]
+    assert player.audio_tracks() == [(1, 'English'), (2, 'Audio description - English')]
     assert player.subtitle_tracks() == [(1, 'Track 1')]
     assert player.subtitle_track() == NO_TRACK
     player.set_subtitle_track(1)
@@ -720,3 +723,83 @@ def test_begin_shutdown_stops_asynchronously_and_rejects_late_playback(engine, m
         pending.set_exception(RuntimeError('decoder already stopped'))
     player.close()
     assert mpv.terminated
+
+
+def test_tracks_that_look_alike_are_told_apart(engine):
+    player, mpv, _seen = engine
+    mpv.track_list = [
+        {'id': 1, 'type': 'audio', 'lang': 'deu', 'codec': 'mp2'},
+        {'id': 2, 'type': 'audio', 'lang': 'ger', 'codec': 'ac3'},
+        {'id': 3, 'type': 'audio', 'lang': 'ger', 'visual-impaired': True},
+        {'id': 4, 'type': 'audio', 'lang': 'xyz'},
+        {'id': 1, 'type': 'sub', 'lang': 'fra', 'codec': 'dvb_subtitle'},
+        {'id': 2, 'type': 'sub', 'lang': 'fra', 'codec': 'dvb_subtitle'},
+        {'id': 3, 'type': 'sub', 'lang': 'fra', 'hearing-impaired': True},
+        {'id': 4, 'type': 'sub', 'lang': 'und'},
+    ]
+    assert [name for _id, name in player.audio_tracks()] == [
+        'German (MP2)', 'German (Dolby Digital)', 'German - Audio description', 'xyz']
+    assert [name for _id, name in player.subtitle_tracks()] == [
+        'French (1)', 'French (2)', 'French - Hard of hearing', 'Track 4']
+
+
+def test_every_stream_starts_from_the_chosen_languages(engine):
+    player, mpv, _seen = engine
+    player.play('http://nas.example/1')
+    assert (mpv.props['alang'], mpv.props['slang'], mpv.props['aid'], mpv.props['sid']) == ('', '', 'auto', 'auto')
+    player.set_languages('de', 'off')
+    player.set_subtitle_delay(1.5)
+    player.play('http://nas.example/2')
+    assert mpv.props['alang'].split(',') == ['deu', 'ger', 'de'] and mpv.props['slang'] == ''
+    assert mpv.props['sid'] == 'no' and mpv.props['sub-delay'] == 0
+
+
+@pytest.mark.skipif(not shutil.which('ffmpeg'), reason='needs ffmpeg')
+def test_real_mpv_picks_the_chosen_languages(tmp_path):
+    mpv = pytest.importorskip('mpv')
+    from tvhplayer.core.mpv_player import MpvPlayer
+
+    srt = tmp_path / 'a.srt'
+    srt.write_text('1\n00:00:00,000 --> 00:00:09,000\nHello\n')
+    source = tmp_path / 'languages.mkv'
+    subprocess.run([
+        'ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=25', '-f', 'lavfi', '-i', 'sine',
+        '-i', str(srt), '-map', '0', '-map', '1', '-map', '1', '-map', '2', '-map', '2', '-t', '8',
+        '-c:v', 'mpeg4', '-c:a', 'aac', '-c:s', 'srt', '-disposition:s', '0',
+        '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=fre',
+        '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=ger', str(source),
+    ], check=True, timeout=60)
+    player = MpvPlayer()
+    player._mpv['ao'] = 'null'
+    player._mpv['vo'] = 'null'
+
+    def play(audio, subtitles):
+        def wait_for(predicate):
+            end = time.monotonic() + 10
+            while not predicate():
+                assert time.monotonic() < end, 'mpv did not reach the expected state'
+                time.sleep(0.02)
+
+        # mpv loads in the background; until then it still tells of the stream before.
+        player.stop()
+        wait_for(lambda: player._mpv.idle_active and not player.audio_tracks())
+        player.set_languages(audio, subtitles)
+        player.play(str(source))
+        wait_for(lambda: len(player.audio_tracks()) == 2 and (player._mpv.time_pos or 0) > 0.05)
+        return player.audio_track(), player.subtitle_track()
+
+    try:
+        assert play('', '') == (1, NO_TRACK)
+        assert play('fr', 'de') == (2, 2)
+        # Chosen by hand, it holds for this stream only.
+        player.set_audio_track(1)
+        player.set_subtitle_track(1)
+        assert play('fr', 'de') == (2, 2)
+        # Not in the stream: the usual track, and no subtitles in another language.
+        assert play('it', 'it') == (1, NO_TRACK)
+        assert play('', 'off') == (1, NO_TRACK)
+        player.set_subtitle_look(1.5, 90)
+        player.set_subtitle_delay(-0.5)
+        assert player.subtitle_delay() == -0.5
+    finally:
+        player.close()

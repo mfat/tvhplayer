@@ -1,6 +1,8 @@
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from .languages import clean_server_language
+
 
 PROTOCOL_HTTP = 'http'
 PROTOCOL_HTSP = 'htsp'
@@ -15,6 +17,9 @@ class ServerConfig:
     protocol: str = PROTOCOL_HTSP
     htsp_port: int = 9982
     builtin: bool = False
+    # This server's own languages; None follows Settings.
+    audio_language: Optional[str] = None
+    subtitle_language: Optional[str] = None
 
     @classmethod
     def from_dict(cls, data):
@@ -35,6 +40,8 @@ class ServerConfig:
             protocol=protocol,
             htsp_port=htsp_port,
             builtin=bool(data.get('builtin')),
+            audio_language=clean_server_language(data.get('audio_language')),
+            subtitle_language=clean_server_language(data.get('subtitle_language'), subtitles=True),
         )
 
     def to_dict(self):
@@ -46,6 +53,8 @@ class ServerConfig:
             'protocol': self.protocol,
             'htsp_port': self.htsp_port,
             'builtin': self.builtin,
+            'audio_language': self.audio_language,
+            'subtitle_language': self.subtitle_language,
         }
 
 

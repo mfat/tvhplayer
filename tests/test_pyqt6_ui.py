@@ -148,6 +148,8 @@ class _FakePlayer:
         self.audio_id = -1
         self.spu = []
         self.spu_id = -1
+        self.delay = 0.0
+        self.languages = None
         self._deinterlace = 'auto'
 
     def set_handlers(self, on_playing=None, on_stopped=None, schedule=None, on_error=None):
@@ -207,6 +209,18 @@ class _FakePlayer:
 
     def set_subtitle_track(self, track_id):
         self.spu_id = int(track_id)
+
+    def set_languages(self, audio, subtitles):
+        self.languages = (audio, subtitles)
+
+    def subtitle_delay(self):
+        return self.delay
+
+    def set_subtitle_delay(self, seconds):
+        self.delay = seconds
+
+    def set_subtitle_look(self, scale, position):
+        self.subtitle_look = (scale, position)
 
     def deinterlace(self):
         return self._deinterlace
@@ -4213,7 +4227,8 @@ def test_playback_menu_lists_tracks_and_deinterlace(monkeypatch, tmp_path):
         assert fake_player.audio_id == 2
 
         subtitles = submenus['&Subtitles']
-        assert [a.text() for a in subtitles.actions()] == ['Off', 'DVB subtitles']
+        assert [a.text() for a in subtitles.actions()] == [
+            'Off', 'DVB subtitles', '', 'Text Si&ze', '&Position', '&Timing']
         assert subtitles.actions()[0].isChecked()
         subtitles.actions()[1].trigger()
         assert fake_player.spu_id == 5
@@ -6408,6 +6423,121 @@ def test_playlists_update_themselves_one_at_a_time(monkeypatch, tmp_path):
         window._playlist_retry.clear()
         window._update_due_playlist()
         assert len(started) == 3
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def _subtitle_menus(window):
+    window._fill_playback_menu(window.playback_menu)
+    subtitles = next(a.menu() for a in window.playback_menu.actions() if a.text() == '&Subtitles')
+    return subtitles, {a.text(): a.menu() for a in subtitles.actions() if a.menu() is not None}
+
+
+def test_subtitles_can_be_moved_resized_and_shifted(monkeypatch, tmp_path):
+    app, _ui, window, player = _make_player(monkeypatch, tmp_path)
+    _use_remote_server(window)
+    try:
+        assert player.subtitle_look == (1.0, 100)
+        _menu, menus = _subtitle_menus(window)
+        assert not menus['&Timing'].isEnabled()
+        menus['Text Si&ze'].actions()[2].trigger()
+        menus['&Position'].actions()[1].trigger()
+        assert player.subtitle_look == (1.5, 90)
+        assert (window.config['subtitle_scale'], window.config['subtitle_position']) == (1.5, 90)
+
+        player.spu = [(5, b'English')]
+        _menu, menus = _subtitle_menus(window)
+        assert menus['Text Si&ze'].actions()[2].isChecked()
+        earlier, later, reset = menus['&Timing'].actions()
+        assert not reset.isEnabled()
+        later.trigger()
+        assert player.delay == 0.5 and window.status_label.text() == 'Subtitles 0.5 s later'
+        _menu, menus = _subtitle_menus(window)
+        menus['&Timing'].actions()[2].trigger()
+        assert player.delay == 0
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_track_chosen_from_the_last_channels_menu_is_ignored(monkeypatch, tmp_path):
+    app, _ui, window, player = _make_player(monkeypatch, tmp_path)
+    _use_remote_server(window)
+    try:
+        player.audio, player.audio_id = [(1, b'English'), (2, b'French')], 1
+        player.spu = [(5, b'English')]
+        subtitles, menus = _subtitle_menus(window)
+        audio = next(a.menu() for a in window.playback_menu.actions() if a.text() == '&Audio Track')
+        later = menus['&Timing'].actions()[1]
+        window._play_generation += 1
+        audio.actions()[1].trigger()
+        subtitles.actions()[1].trigger()
+        later.trigger()
+        assert (player.audio_id, player.spu_id, player.delay) == (1, -1, 0.0)
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_subtitles_the_player_cannot_show_are_reported(monkeypatch, tmp_path):
+    app, _ui, window, player = _make_player(monkeypatch, tmp_path)
+    try:
+        window._playback_active = True
+        player.spu_id = 5
+        window._check_subtitles(window._play_generation)
+        assert "can't be shown" not in window.status_label.text()
+        # mpv turns a track off when it has no decoder for it.
+        player.spu_id = -1
+        window._check_subtitles(window._play_generation - 1)
+        assert "can't be shown" not in window.status_label.text()
+        window._check_subtitles(window._play_generation)
+        assert window.status_label.text() == "These subtitles can't be shown"
+    finally:
+        window._playback_active = False
+        window.close()
+        app.processEvents()
+
+
+def test_a_servers_own_languages_win_over_those_in_settings(monkeypatch, tmp_path):
+    from tvhplayer.core.models import Channel
+
+    app, _ui, window, player = _make_player(monkeypatch, tmp_path)
+    try:
+        window.set_language('audio_language', 'fr')
+        window.set_language('subtitle_language', 'de')
+        assert window._languages_for({'name': 'old'}) == ('fr', 'de')
+        assert window._languages_for({'audio_language': 'en', 'subtitle_language': None}) == ('en', 'de')
+        assert window._languages_for({'audio_language': '', 'subtitle_language': 'off'}) == ('', 'off')
+        window.current_server = lambda: {'name': 'tv', 'url': 'http://tv', 'audio_language': 'es'}
+        window._play_stream(Channel(uuid='c', name='One'), 'http://tv/stream')
+        assert player.languages == ('es', 'de')
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_server_languages_are_edited_for_every_server(monkeypatch, tmp_path):
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    try:
+        dialog = ui.ServerDialog(window)
+        dialog.load_servers([
+            {'name': 'Built-in Server', 'builtin': True, 'url': '', 'subtitle_language': ''},
+            {'name': 'tv', 'url': 'http://tv:9981', 'protocol': 'http', 'audio_language': 'fr'},
+        ])
+        dialog.server_list.setCurrentRow(0)
+        assert dialog.audio_language_combo.currentText() == 'As in Settings'
+        assert dialog.subtitle_language_combo.currentText() == 'Automatic'
+        assert not dialog.apply_btn.isEnabled()
+        dialog.audio_language_combo.setCurrentText('German')
+        assert dialog.servers[0]['audio_language'] == 'de' and dialog.apply_btn.isEnabled()
+        dialog.server_list.setCurrentRow(1)
+        assert dialog.audio_language_combo.currentText() == 'French'
+        dialog.subtitle_language_combo.setCurrentText('Off')
+        dialog.audio_language_combo.setCurrentText('As in Settings')
+        assert dialog.servers[1]['subtitle_language'] == 'off' and dialog.servers[1]['audio_language'] is None
+        assert dialog.servers[0]['audio_language'] == 'de'
+        dialog.reject()
     finally:
         window.close()
         app.processEvents()
