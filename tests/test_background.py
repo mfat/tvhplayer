@@ -146,7 +146,7 @@ os._exit(0)
 
 def test_activation_accepts_only_show_command(qapp, tmp_path):
     from PyQt6.QtNetwork import QLocalSocket
-    from tvhplayer.app_instance import AppInstance
+    from tvhplayer.app_instance import AppInstance, _written
     owner = AppInstance(tmp_path)
     activated = []
     owner.show_requested.connect(lambda: activated.append(True))
@@ -156,13 +156,29 @@ def test_activation_accepts_only_show_command(qapp, tmp_path):
         socket.connectToServer(owner.name)
         assert socket.waitForConnected(1000)
         socket.write(b'quit\n')
-        assert socket.waitForBytesWritten(1000)
+        assert _written(socket)
         wait_for(qapp, lambda: socket.state() == QLocalSocket.LocalSocketState.UnconnectedState)
         assert not activated
         assert owner.server.isListening()
     finally:
         socket.abort()
         owner.close()
+
+
+def test_a_message_already_sent_is_not_a_failure():
+    # Windows sends the second launch's request at once; it then showed an error
+    # instead of the window that was already open.
+    from types import SimpleNamespace
+    from tvhplayer.app_instance import _written
+
+    def socket(waiting, *left):
+        left = iter(left)
+        return SimpleNamespace(bytesToWrite=lambda: next(left), waitForBytesWritten=lambda _timeout: waiting)
+
+    assert _written(socket(False, 0))
+    assert _written(socket(True, 5))
+    assert _written(socket(False, 5, 0))
+    assert not _written(socket(False, 5, 5))
 
 
 def test_login_launch_does_not_activate_existing_instance(qapp, tmp_path):

@@ -11,6 +11,15 @@ from PyQt6.QtCore import QObject, QLockFile, QStandardPaths, QTimer, pyqtSignal
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 
 
+def _written(socket, timeout=1000):
+    """True once everything written to ``socket`` is on its way.
+
+    On Windows the write can be done at once; ``waitForBytesWritten`` then has
+    nothing to wait for and returns False, as it does for a failure.
+    """
+    return socket.bytesToWrite() == 0 or socket.waitForBytesWritten(timeout) or socket.bytesToWrite() == 0
+
+
 class AppInstance(QObject):
     show_requested = pyqtSignal()
 
@@ -76,7 +85,7 @@ class AppInstance(QObject):
                 socket.deleteLater()
                 raise RuntimeError('TVHplayer is already starting or stopping. Try opening it again shortly.')
             socket.write(b'show\n')
-            sent = socket.waitForBytesWritten(1000)
+            sent = _written(socket)
             socket.disconnectFromServer()
             socket.deleteLater()
             if not sent:
