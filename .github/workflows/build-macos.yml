@@ -15,6 +15,11 @@ on:
         description: Existing release to repair (empty builds a CI artifact)
         type: string
         default: ''
+      arch:
+        description: Build only for this kind of Mac
+        type: choice
+        options: [both, x86_64, arm64]
+        default: both
 
 permissions:
   contents: read
@@ -28,12 +33,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Homebrew's libraries need the macOS they were built for or newer.
-          - runner: macos-15-intel
-            arch: x86_64
-          - runner: macos-15
-            arch: arm64
+        # Homebrew's libraries need the macOS they were built for or newer.
+        include: >-
+          ${{ fromJSON(inputs.arch == 'x86_64' && '[{"runner":"macos-15-intel","arch":"x86_64"}]'
+          || inputs.arch == 'arm64' && '[{"runner":"macos-15","arch":"arm64"}]'
+          || '[{"runner":"macos-15-intel","arch":"x86_64"},{"runner":"macos-15","arch":"arm64"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     permissions:
@@ -81,6 +85,25 @@ jobs:
           "$RUNNER_TEMP/tvhplayer-venv/bin/python" -m pip install -r macos/requirements-build.txt
           "$RUNNER_TEMP/tvhplayer-venv/bin/python" -m pip check
           echo "$RUNNER_TEMP/tvhplayer-venv/bin" >> "$GITHUB_PATH"
+
+      # Homebrew stopped building packages for Intel Macs in September 2026, and
+      # compiling mpv's 70 dependencies takes hours. This is its package list of
+      # 24 August, the last month with an Intel build of every one of them.
+      - name: Use Homebrew's last packages for Intel
+        if: matrix.arch == 'x86_64'
+        env:
+          CORE_COMMIT: 83df2e67e3469233319a572feec4ec728c925574
+        run: |
+          set -euo pipefail
+          core="$(brew --repository)/Library/Taps/homebrew/homebrew-core"
+          mkdir -p "$core"
+          git -C "$core" init -q
+          git -C "$core" fetch -q --depth 1 https://github.com/Homebrew/homebrew-core "$CORE_COMMIT"
+          git -C "$core" checkout -q --force FETCH_HEAD
+          {
+            echo HOMEBREW_NO_INSTALL_FROM_API=1
+            echo HOMEBREW_NO_AUTO_UPDATE=1
+          } >> "$GITHUB_ENV"
 
       - name: Install mpv from Homebrew
         run: |
