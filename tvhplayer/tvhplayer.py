@@ -330,10 +330,35 @@ class LocalJob:
         self.end = None
         self.timer = None
         self.stall_noted = False
+        # Set when the recording ended by itself with an error.
+        self.error = ''
+        # The thread that waits for the file to be finished, while there is one.
+        self.finishing = None
+        self.convert_when_finished = False
 
     @property
     def is_running(self):
-        return bool(getattr(self.recorder, 'is_running', False))
+        return self.finishing is None and bool(getattr(self.recorder, 'is_running', False))
+
+    def finish_in_background(self, done):
+        """Stop the recorder on a thread; ``done(job)`` runs there once the file is complete."""
+        def finish():
+            try:
+                self.recorder.stop()
+            except Exception as error:
+                print(f"Debug: Error finishing a local recording: {error}")
+            done(self)
+
+        self.finishing = threading.Thread(target=finish, name='finish-recording', daemon=True)
+        self.finishing.start()
+
+    def wait_until_stopped(self):
+        """Stop the recorder, or wait for the stop already under way. For shutdown."""
+        thread = self.finishing
+        if thread is not None:
+            thread.join()
+        else:
+            self.recorder.stop()
 
     def describe(self):
         name = getattr(self.channel, 'name', '') or 'Unknown channel'
@@ -807,14 +832,14 @@ def _task_status_icon(status):
         painter.drawArc(QRectF(2.5, 2.5, 11, 11), 90 * 16, -270 * 16)
         painter.drawLine(QPointF(8, 2.5), QPointF(10.5, 0.8))
         painter.drawLine(QPointF(8, 2.5), QPointF(10.5, 4.6))
-    elif status in ('Conversion failed', 'Cancelled'):
-        pen = QPen(QColor('#b91c1c' if status == 'Conversion failed' else '#6b7280'))
+    elif status in ('Failed', 'Conversion failed', 'Cancelled'):
+        pen = QPen(QColor('#6b7280' if status == 'Cancelled' else '#b91c1c'))
         pen.setWidthF(2.2)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
         painter.drawLine(QPointF(4, 4), QPointF(12, 12))
         painter.drawLine(QPointF(12, 4), QPointF(4, 12))
-    elif status in ('Scheduled', 'Waiting'):
+    elif status in ('Scheduled', 'Waiting', 'Finishing'):
         pen = QPen(QColor('#1d4ed8'))
         pen.setWidthF(1.6)
         painter.setPen(pen)
@@ -1316,6 +1341,7 @@ class TasksPanel(QFrame):
         server = host.current_server() if host is not None and hasattr(host, 'current_server') else None
         if not server or (hasattr(host, '_server_requests_ready') and not host._server_requests_ready()):
             # Not an answer from the server: its recordings, when they come, are not new.
+            self._server_seen = False
             self._apply_server_entries([], answered=False)
             return
         if self._fetching:
@@ -1388,7 +1414,10 @@ class TasksPanel(QFrame):
             self._apply_server_entries(entries)
             if not self._startup_checked:
                 self._startup_checked = True
-                if any(task['bucket'] in ('recording', 'scheduled') for task in self._server_tasks):
+                # Closed by the user last time, it stays closed until a task is added.
+                config = getattr(self._host, 'config', None) or {}
+                if config.get('tasks_visible') is not False and any(
+                        task['bucket'] in ('recording', 'scheduled') for task in self._server_tasks):
                     self.task_added.emit()
         else:
             print(f"Debug: Error refreshing tasks: {error}")
@@ -1430,10 +1459,10 @@ class TasksPanel(QFrame):
         fresh = {}
         for entry in entries:
             category = entry.category()
-            if category == 'finished':
+            if category in ('finished', 'failed'):
                 raw = entry.raw or {}
-                same = (entry.htsp_id, entry.uuid, entry.start, entry.duration, entry.title,
-                        entry.channel_name, tuple(raw.get(key) for key in _SIZE_KEYS))
+                same = (category, getattr(entry, 'status', ''), getattr(entry, 'error', ''), entry.htsp_id, entry.uuid, entry.start,
+                        entry.duration, entry.title, entry.channel_name, tuple(raw.get(key) for key in _SIZE_KEYS))
                 known = kept.get(same)
                 if known is None:
                     known = self._task_from_entry(entry, category, now, builtin)
@@ -1471,6 +1500,15 @@ class TasksPanel(QFrame):
             finished_text = datetime.fromtimestamp(finished_at).strftime('%Y-%m-%d %H:%M')
             detail = f"Finished {finished_text}, duration {_clock(entry.duration)}"
             brief = f"Completed {_short_when(finished_at, now)}"
+            progress = None
+        elif category == 'failed':
+            # Left out, a recording that went wrong just vanished from the list.
+            bucket = 'completed'
+            status = 'Failed'
+            start_text = datetime.fromtimestamp(entry.start or 0).strftime('%Y-%m-%d %H:%M')
+            reason = entry.error or entry.status
+            detail = f"Was to start {start_text}" + (f": {reason}" if reason else '')
+            brief = f"Failed {_short_when(entry.start or 0, now)}"
             progress = None
         else:
             return None
@@ -1543,6 +1581,16 @@ class TasksPanel(QFrame):
                 brief += ", stalled"
             bucket = 'recording'
             status = 'Recording'
+        elif job.finishing is not None:
+            detail = f"{path}, saving the end of the recording"
+            brief = 'Finishing'
+            bucket = 'finishing'
+            status = 'Finishing'
+        elif job.error:
+            detail = f"{path}: {job.error}"
+            brief = 'Failed'
+            bucket = 'completed'
+            status = 'Failed'
         else:
             detail = path
             brief = 'Completed'
@@ -1615,7 +1663,7 @@ class TasksPanel(QFrame):
         return bool(path) and os.path.exists(path)
 
     def _sort_key(self, task):
-        order = {'recording': 0, 'converting': 1, 'scheduled': 2, 'completed': 3}.get(task['bucket'], 9)
+        order = {'recording': 0, 'finishing': 1, 'converting': 1, 'scheduled': 2, 'completed': 3}.get(task['bucket'], 9)
         start = task['start']
         if task['bucket'] == 'completed':
             start = -start
@@ -1625,7 +1673,8 @@ class TasksPanel(QFrame):
         return bool(task and task.get('kind') in ('Local', 'Convert') and task.get('path'))
 
     def _matches(self, task, query, status_filter):
-        if status_filter == 'Active' and task['bucket'] not in ('recording', 'converting', 'scheduled'):
+        if status_filter == 'Active' and task['bucket'] not in (
+                'recording', 'finishing', 'converting', 'scheduled'):
             return False
         if status_filter == 'Recording' and task['bucket'] != 'recording':
             return False
@@ -1654,14 +1703,29 @@ class TasksPanel(QFrame):
             task for task in self._tasks
             if self._matches(task, query, status_filter)
         ]
+        items = [self.task_list.item(row) for row in range(self.task_list.count())]
+        shown = [(item.data(Qt.ItemDataRole.UserRole) or {}).get('key') for item in items]
+        # Emptying the list scrolled it to the top at every refresh, every 2 to 5 seconds.
+        bar = self.task_list.verticalScrollBar()
+        place = bar.value()
         self.task_list.blockSignals(True)
-        self.task_list.clear()
-        for task in visible:
-            self._add_row(task)
+        same = bool(visible) and shown == [task['key'] for task in visible]
+        if same:
+            for item, task in zip(items, visible):
+                self._fill_row(item, task)
+        else:
+            self.task_list.clear()
+            for task in visible:
+                item = QListWidgetItem()
+                self._fill_row(item, task)
+                self.task_list.addItem(item)
         self.task_list.blockSignals(False)
         if visible:
             self._set_empty("")
-            self._restore_selection(selected)
+            if not same:
+                self._restore_selection(selected)
+                self.task_list.doItemsLayout()
+                bar.setValue(min(place, bar.maximum()))
         else:
             self.task_list.clearSelection()
             if self._tasks:
@@ -1670,16 +1734,18 @@ class TasksPanel(QFrame):
                 self._set_empty("No tasks")
         self._update_action()
 
-    def _add_row(self, task):
+    def _fill_row(self, item, task):
         summary = ", ".join(
             part for part in (
                 task.get('where', task['kind']), task['channel'], task['title'], task['status'],
                 task.get('size') or 'no file yet',
             ) if part
         ) + f". {task['detail']}"
-        item = QListWidgetItem(summary)
-        item.setIcon(_task_status_icon(task['status']))
         item.setData(Qt.ItemDataRole.UserRole, task)
+        if item.text() == summary:
+            return
+        item.setText(summary)
+        item.setIcon(_task_status_icon(task['status']))
         set_item_access(item, summary, task['detail'])
         # The card cuts long titles and paths short; hovering shows all of it.
         tip = [task['title']]
@@ -1689,7 +1755,6 @@ class TasksPanel(QFrame):
         if task.get('size'):
             tip.append(task['size'])
         item.setToolTip("\n".join(tip))
-        self.task_list.addItem(item)
 
     def _restore_selection(self, key):
         if key is None:
@@ -1719,6 +1784,9 @@ class TasksPanel(QFrame):
                 "Completed recordings are finished. There is nothing to stop.",
                 False,
             )
+            return
+        if task['bucket'] == 'finishing':
+            self._set_action("Stop", "The end of this recording is being saved.", False)
             return
         if self._waiting_for_server(task):
             self._set_action(
@@ -4255,6 +4323,8 @@ LAUNCH_ENVIRON = {}
 class TVHeadendClient(QMainWindow):
     # DVR entries of the built-in server, read in the background while another server is selected.
     _builtin_entries_read = pyqtSignal(object)
+    # A LocalJob whose file is complete; sent from the thread that waited for it.
+    _local_job_finished = pyqtSignal(object)
     # Player callbacks. The engine calls from its own threads; a signal runs them on this one.
     _player_callback = pyqtSignal(object)
 
@@ -4430,6 +4500,7 @@ class TVHeadendClient(QMainWindow):
         self._builtin_entries = []
         self._builtin_entries_fetching = False
         self._builtin_entries_read.connect(self._on_builtin_entries_read)
+        self._local_job_finished.connect(self._on_local_job_finished)
         # Per server_key(): (when read, TunerUse or None), the reads running, and the warnings given.
         self._tuner_use = {}
         self._tuner_use_fetches = {}
@@ -4472,6 +4543,7 @@ class TVHeadendClient(QMainWindow):
         # Then setup UI
         self.setup_ui()
         window_frame.restore_window_placement(self, geometry, saved_placement)
+        QTimer.singleShot(0, self._restore_pane_widths)
         self._bind_chromecast()
         self._bind_playback_splash()
         self._check_disk_space()
@@ -4965,8 +5037,9 @@ class TVHeadendClient(QMainWindow):
         view_menu.addAction(self.tasks_action)
         self.tasks_pane.close_requested.connect(self._close_tasks_pane)
         self.tasks_pane.task_added.connect(self._open_tasks_pane)
-        # Hidden until there is something to show; a new task opens it.
-        self.tasks_pane.hide()
+        # Hidden until there is something to show, or as it was left; a new task opens it.
+        self.tasks_pane.setVisible(self.config.get('tasks_visible') is True)
+        self.tasks_action.setChecked(self.config.get('tasks_visible') is True)
 
         guide_action = QAction("TV &Guide", self)
         guide_action.setShortcut("Ctrl+G")
@@ -4975,7 +5048,8 @@ class TVHeadendClient(QMainWindow):
         view_menu.addAction(guide_action)
         
         # Set initial sizes (optional)
-        self.splitter.setSizes([300, 640, 260])
+        self.splitter.setSizes(self.config.get('pane_widths') or [300, 640, 260])
+        self.splitter.splitterMoved.connect(lambda *_args: self._remember_pane_widths())
         
         # Add splitter to main layout
         layout.addWidget(self.splitter)
@@ -5204,6 +5278,8 @@ class TVHeadendClient(QMainWindow):
 
         def finished(result, error):
             self._dvr_changes.discard(job)
+            if getattr(self, '_closing', False):
+                return
             on_done(result, error)
 
         job.done.connect(finished)
@@ -7373,8 +7449,27 @@ class TVHeadendClient(QMainWindow):
                 handles.append(handle)
         return handles
 
+    def _remember_pane_widths(self):
+        """Keep the widths just dragged; a hidden pane keeps the one it had."""
+        if self.is_fullscreen:
+            return
+        kept = self.config.get('pane_widths') or [300, 640, 260]
+        self.config['pane_widths'] = [
+            size if size > 0 else old for size, old in zip(self.splitter.sizes(), kept)
+        ]
+
+    def _restore_pane_widths(self):
+        """Apply the saved widths once the window has its own size, which stretches the panes."""
+        widths = self.config.get('pane_widths')
+        if not widths or self.is_fullscreen:
+            return
+        total = sum(self.splitter.sizes())
+        tasks = widths[2] if self.tasks_pane.isVisibleTo(self.splitter) else 0
+        self.splitter.setSizes([widths[0], max(total - widths[0] - tasks, 1), widths[2]])
+
     def _toggle_tasks_pane(self, checked):
         self.tasks_pane.setVisible(bool(checked))
+        self.config['tasks_visible'] = bool(checked)
 
     def _open_tasks_pane(self):
         if self.is_fullscreen:
@@ -7387,6 +7482,7 @@ class TVHeadendClient(QMainWindow):
         self.tasks_pane.show()
 
     def _close_tasks_pane(self):
+        self.config['tasks_visible'] = False
         self.tasks_action.setChecked(False)
         self.tasks_pane.hide()
 
@@ -8469,8 +8565,11 @@ class TVHeadendClient(QMainWindow):
         try:
             status = job.recorder.status()
             if status.return_code is not None:
-                self.stop_local_recording(job)
                 if not status.exists or status.size == 0 or status.return_code != 0:
+                    lines = [line.strip() for line in (status.stderr or '').splitlines() if line.strip()]
+                    job.error = lines[-1] if lines else 'The recording ended early.'
+                self.stop_local_recording(job)
+                if job.error:
                     QMessageBox.critical(
                         self, "Recording Error",
                         f"Recording {name} failed. {status.stderr or 'No footage was saved.'}"
@@ -8509,7 +8608,9 @@ class TVHeadendClient(QMainWindow):
             if self.recording_monitor is not None and not self.local_recording_running():
                 self.recording_monitor.stop()
                 self.recording_monitor = None
-            self.statusbar.showMessage("Local recording stopped")
+            finishing = any(item.finishing is not None for item in jobs)
+            self.statusbar.showMessage(
+                "Finishing the local recording…" if finishing else "Local recording stopped")
             self._show_on_picture("Recording to this computer stopped")
             self.sync_recording_indicator()
             self._sync_record_controls()
@@ -8525,8 +8626,33 @@ class TVHeadendClient(QMainWindow):
             job.timer.stop()
             job.timer = None
         job.end = None
-        path = job.recorder.file_path
+        if job.finishing is not None:
+            return
+        if getattr(job.recorder, 'stops_in_background', False):
+            job.convert_when_finished = was_running
+            job.finish_in_background(self._local_job_finished_on_thread)
+            return
         job.recorder.stop()
+        self._convert_finished_job(job, was_running)
+
+    def _local_job_finished_on_thread(self, job):
+        try:
+            self._local_job_finished.emit(job)
+        except RuntimeError:
+            # The window closed meanwhile.
+            pass
+
+    def _on_local_job_finished(self, job):
+        job.finishing = None
+        if getattr(self, '_closing', False):
+            return
+        if not any(item.finishing is not None for item in self.local_jobs):
+            self.statusbar.showMessage("Local recording stopped")
+        self._convert_finished_job(job, job.convert_when_finished)
+        self._refresh_tasks(server=False)
+
+    def _convert_finished_job(self, job, was_running):
+        path = job.recorder.file_path
         if was_running and self.converts_after_recording() and not getattr(self, '_closing', False):
             if path and os.path.exists(path) and os.path.getsize(path) > 0:
                 self.convert_for_editing(path, automatic=True)
@@ -8630,7 +8756,7 @@ class TVHeadendClient(QMainWindow):
                 print("Debug: A guide update did not stop in time")
         print(f'Debug: Shutdown: playlist and guide workers took {time.monotonic() - workers_started:.3f}s')
         for job in self.local_jobs:
-            self._shutdown_step('local recorder', job.recorder.stop)
+            self._shutdown_step('local recorder', job.wait_until_stopped)
         self._awake_timer.stop()
         self.sleep_inhibitor.release()
         for conversion in self.conversions:
@@ -8840,6 +8966,10 @@ class TVHeadendClient(QMainWindow):
             from .core.windows_prerequisites import pending_setup
         except ImportError:
             from core.windows_prerequisites import pending_setup
+        # An unfinished setup is remembered. Someone who uses another server was
+        # asked to install WSL at every start, with no way to say no.
+        if not is_builtin_server(self.current_server()) and not self.config.get('builtin_autostart'):
+            return
         if not self.builtin.is_running() and pending_setup(self.builtin.config_dir):
             self.show_windows_backend_setup()
             self.builtin.start()
@@ -9507,7 +9637,7 @@ class TVHeadendClient(QMainWindow):
     def conversion_problem(self, text):
         """Why ``text`` cannot convert with this computer's ffmpeg, or ''. Bad quoting counts."""
         try:
-            return convert.missing_encoder(text) or ''
+            return convert.missing_encoder(convert.usable_options(text)) or ''
         except ValueError as e:
             return f"These options cannot be read ({e})."
 
@@ -9522,6 +9652,7 @@ class TVHeadendClient(QMainWindow):
             else:
                 QMessageBox.warning(self, "Convert for Editing", message)
             return None
+        text = convert.usable_options(text)
         # A file picked through the Flatpak's portal sits in a folder the app cannot write to.
         folder = os.path.dirname(os.path.abspath(path))
         if not os.access(folder, os.W_OK):

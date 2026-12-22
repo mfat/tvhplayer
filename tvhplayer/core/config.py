@@ -84,6 +84,10 @@ def default_config():
         'last_server': 0,
         'recording_path': str(Path.home()),
         'window_geometry': dict(DEFAULT_GEOMETRY),
+        # Widths of the channel list, the player and Tasks; empty until one is dragged.
+        'pane_widths': [],
+        # None until the user shows or hides Tasks; then it starts the way it was left.
+        'tasks_visible': None,
         'servers': [],
         'builtin_autostart': False,
         'keep_builtin_running': True,
@@ -217,6 +221,12 @@ def _normalize(data):
     if choice is None and earlier is True:
         choice = True
     cfg['title_bar'] = None if choice is None else bool(choice)
+    choice = cfg.get('tasks_visible', None)
+    cfg['tasks_visible'] = choice if isinstance(choice, bool) else None
+    widths = cfg.get('pane_widths')
+    usable = (isinstance(widths, list) and len(widths) == 3
+              and all(isinstance(width, int) and not isinstance(width, bool) and 0 < width < 20000 for width in widths))
+    cfg['pane_widths'] = list(widths) if usable else []
     choice = cfg.get('live_resize', None)
     cfg['live_resize'] = None if choice is None else bool(choice)
     for key in ('local_recording_dir', 'local_recording_display', 'local_recording_ffmpeg_options', 'convert_options', 'skipped_update_version'):

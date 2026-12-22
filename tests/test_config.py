@@ -426,3 +426,14 @@ def test_hardware_decoding_default_is_software_on_windows_only():
     assert hardware_decoding_default('win32') == 'no'
     assert hardware_decoding_default('linux') == 'auto-safe'
     assert hardware_decoding_default('darwin') == 'auto-safe'
+
+
+def test_unusable_pane_settings_fall_back_to_the_defaults(tmp_path):
+    path = tmp_path / 'tvhplayer.conf'
+    for widths, visible in (([300, 'x', 1], 'yes'), ([0, 5, 5], 1), ('wide', None), ([1, 2], [])):
+        path.write_text(json.dumps({'pane_widths': widths, 'tasks_visible': visible}))
+        data = ConfigStore(path).data
+        assert data['pane_widths'] == [] and data['tasks_visible'] is None
+    path.write_text(json.dumps({'pane_widths': [300, 600, 250], 'tasks_visible': False}))
+    data = ConfigStore(path).data
+    assert data['pane_widths'] == [300, 600, 250] and data['tasks_visible'] is False

@@ -2794,6 +2794,8 @@ def test_opening_builtin_web_ui_does_not_copy_a_password(monkeypatch, tmp_path):
     assert clipboard.text() == 'keep-me'
     assert password not in window.statusbar.currentMessage()
     assert 'clipboard' not in window.statusbar.currentMessage().lower()
+    # The stand-in server has no recordings to ask about; a failed answer opened a real dialog.
+    window._confirm_quit = lambda: True
     window.close()
     app.processEvents()
 
@@ -4829,8 +4831,8 @@ def test_builtin_server_tasks_do_not_say_where_they_record(monkeypatch, tmp_path
             local = panel._local_task(job)
             server = next(t for t in panel._tasks_from_entries([entry]) if t['entry'] is entry)
             panel.task_list.clear()
-            panel._add_row(local)
-            panel._add_row(server)
+            panel._tasks = [local, server]
+            panel._apply_filter()
             texts = _task_texts(panel)
             if builtin:
                 assert ' · Local' not in local['line'] and not texts[0].startswith('Local')
@@ -4944,7 +4946,8 @@ def test_recording_folder_display_never_becomes_picker_or_writer_path(monkeypatc
         assert window.set_local_recording_dir(str(folder))
         dialog = window.show_settings()
         assert dialog.folder_edit.text() == friendly
-        assert dialog.folder_edit.toolTip() == str(folder)
+        # With a packaged built-in server a second line says when it takes the folder.
+        assert dialog.folder_edit.toolTip().splitlines()[0] == str(folder)
         assert window.config_store.load()['local_recording_display'] == friendly
         calls = []
         monkeypatch.setattr(ui.QFileDialog, 'getExistingDirectory', lambda *args: calls.append(args[2]) or '')
@@ -6076,4 +6079,247 @@ def test_hidden_login_loads_the_last_server_without_play_on_start(monkeypatch, t
     finally:
         window._confirm_quit = lambda: True
         window.background.quit()
+        app.processEvents()
+
+
+def _dvr(name, status='Completed', start=1000, **extra):
+    from tvhplayer.core.models import DvrEntry
+
+    return DvrEntry(uuid=name, title=name, channel_name='BBC', start=start, duration=60, status=status, **extra)
+
+
+class _SlowToFinishRecorder:
+    """A recorder whose file takes a while to complete after the stop."""
+
+    stops_in_background = True
+    stall_count = 0
+    started_at = 50
+
+    def __init__(self, path):
+        import threading
+
+        self.file_path = str(path)
+        self.is_running = True
+        self.gate = threading.Event()
+        self.stops = 0
+
+    def stop(self):
+        self.stops += 1
+        self.is_running = False
+        assert self.gate.wait(10)
+
+
+def test_stopping_a_local_recording_waits_for_its_file_without_freezing(monkeypatch, tmp_path):
+    import time
+
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    path = tmp_path / 'show.mp4'
+    path.write_bytes(b'x' * 100)
+    recorder = _SlowToFinishRecorder(path)
+    job = ui.LocalJob(recorder, types.SimpleNamespace(name='One'))
+    job.end = time.time() + 600
+    window.local_jobs = [job]
+    converted = []
+    window.converts_after_recording = lambda: True
+    window.convert_for_editing = lambda path, automatic=False: converted.append(path)
+    pane = window.tasks_pane
+    pane.update_timer.stop()
+    try:
+        started = time.monotonic()
+        window.stop_local_recording(job)
+        assert time.monotonic() - started < 1
+        assert not job.is_running
+        task = next(task for task in pane._tasks if task['kind'] == 'Local')
+        assert (task['status'], task['bucket']) == ('Finishing', 'finishing')
+        assert pane.status_combo.currentText() == 'Active' and len(_task_texts(pane)) == 1
+        pane.task_list.setCurrentRow(0)
+        assert not pane.action_btn.isEnabled()
+        # Stopped again, it is not stopped twice, and an unfinished file is not converted.
+        window.stop_local_recording(job)
+        assert recorder.stops <= 1 and converted == []
+
+        recorder.gate.set()
+        _wait_until(app, lambda: job.finishing is None, 'the end of the recording')
+        assert recorder.stops == 1 and converted == [str(path)]
+        task = next(task for task in pane._tasks if task['kind'] == 'Local')
+        assert task['status'] == 'Completed'
+    finally:
+        recorder.gate.set()
+        window.close()
+        app.processEvents()
+
+
+def test_quitting_waits_for_a_recording_being_finished(monkeypatch, tmp_path):
+    import threading
+
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    recorder = _SlowToFinishRecorder(tmp_path / 'show.mp4')
+    job = ui.LocalJob(recorder, None)
+    window.local_jobs = [job]
+    window.converts_after_recording = lambda: True
+    window.convert_for_editing = lambda *_a, **_k: pytest.fail('converted while quitting')
+    window.stop_local_recording(job)
+    thread = job.finishing
+    threading.Timer(0.3, recorder.gate.set).start()
+    window.close()
+    assert not thread.is_alive() and recorder.stops == 1
+    app.processEvents()
+
+
+def test_a_local_recording_that_broke_off_is_listed_as_failed(monkeypatch, tmp_path):
+    from tvhplayer.core.recorder import RecorderStatus
+
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    path = tmp_path / 'show.ts'
+    path.write_bytes(b'x')
+
+    class Recorder:
+        is_running = False
+        file_path = str(path)
+        started_at = 50
+
+        def status(self):
+            return RecorderStatus(file_path=str(path), exists=True, size=1, elapsed=30, running=False,
+                                  stalled=False, return_code=1, stderr='warning\nServer returned 404\n')
+
+        def stop(self):
+            pass
+
+    shown = []
+    monkeypatch.setattr(ui.QMessageBox, 'critical', lambda *args: shown.append(args[2]))
+    job = ui.LocalJob(Recorder(), types.SimpleNamespace(name='One'))
+    job.end = 1
+    window.local_jobs = [job]
+    try:
+        window.check_recording_status()
+        window.check_recording_status()
+        assert len(shown) == 1 and 'Server returned 404' in shown[0]
+        task = next(task for task in window.tasks_pane._tasks if task['kind'] == 'Local')
+        assert task['status'] == 'Failed' and 'Server returned 404' in task['detail']
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_tasks_list_failed_server_recordings_under_completed(monkeypatch, tmp_path):
+    app, _ui, window, _player = _make_player(monkeypatch, tmp_path)
+    pane = window.tasks_pane
+    pane.update_timer.stop()
+    try:
+        pane._apply_server_entries([
+            _dvr('Good'), _dvr('Missed', 'Time missed', start=2000), _dvr('Odd', 'Completed', start=500, errorcode=1),
+        ])
+        pane._redraw()
+        assert _task_texts(pane) == []
+        pane.status_combo.setCurrentText('Completed')
+        assert [_task_at(pane, row)['title'] for row in range(3)] == ['Missed', 'Good', 'Odd']
+        assert _task_at(pane, 0)['status'] == 'Failed' and 'Time missed' in _task_at(pane, 0)['detail']
+        pane.task_list.setCurrentRow(0)
+        assert not pane.action_btn.isEnabled()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_tasks_refresh_keeps_the_place_and_the_selection(monkeypatch, tmp_path):
+    app, _ui, window, _player = _make_player(monkeypatch, tmp_path)
+    pane = window.tasks_pane
+    pane.update_timer.stop()
+    entries = [_dvr(f'Show {number}', start=100000 - number * 100) for number in range(200)]
+    try:
+        window.show()
+        window._open_tasks_pane()
+        pane.status_combo.setCurrentText('All')
+        pane._apply_server_entries(entries)
+        pane._redraw()
+        app.processEvents()
+        bar = pane.task_list.verticalScrollBar()
+        assert bar.maximum() > 0
+        place = bar.maximum() // 2
+        bar.setValue(place)
+        pane._apply_server_entries(entries)
+        pane._redraw()
+        app.processEvents()
+        assert bar.value() == place
+        # Also when a recording is added, with a selected row out of sight.
+        pane.task_list.setCurrentRow(0)
+        bar.setValue(place)
+        pane._apply_server_entries(entries + [_dvr('Oldest', start=1)])
+        pane._redraw()
+        app.processEvents()
+        assert bar.value() == place and pane.task_list.count() == 201
+        assert pane.selected_task()['title'] == 'Show 0'
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_reconnected_server_does_not_reopen_a_closed_tasks_pane(monkeypatch, tmp_path):
+    app, _ui, window, _player = _make_player(monkeypatch, tmp_path)
+    pane = window.tasks_pane
+    pane.update_timer.stop()
+    window.current_server = lambda: {'name': 'tv', 'url': 'http://tv'}
+    window.synced_recordings = lambda server: ('synced', [_dvr('Old', 'Scheduled', sched_status='scheduled')])
+    ready = [True]
+    window._server_requests_ready = lambda: ready[0]
+    try:
+        window.show()
+        pane.refresh()
+        pane.close_btn.click()
+        ready[0] = False
+        pane.refresh()
+        ready[0] = True
+        pane.refresh()
+        app.processEvents()
+        assert not pane.isVisible()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_tasks_and_pane_widths_are_remembered(monkeypatch, tmp_path):
+    app, _ui, window, _player = _make_player(monkeypatch, tmp_path)
+    window.show()
+    app.processEvents()
+    window.tasks_action.trigger()
+    app.processEvents()
+    total = sum(window.splitter.sizes())
+    # Not the default 300 and 260, and narrow enough for the 800 px offscreen screen.
+    window.splitter.setSizes([285, total - 285 - 230, 230])
+    window.splitter.splitterMoved.emit(285, 1)
+    app.processEvents()
+    left, _middle, tasks = window.splitter.sizes()
+    window.close()
+    app.processEvents()
+
+    app, _ui, window, _player = _make_player(monkeypatch, tmp_path)
+    window.show()
+    for _ in range(5):
+        app.processEvents()
+    assert window.tasks_pane.isVisible() and window.tasks_action.isChecked()
+    assert abs(window.splitter.sizes()[0] - left) <= 2 and abs(window.splitter.sizes()[2] - tasks) <= 2
+    # Dragged while Tasks is closed, the channel list's width is kept and Tasks keeps its own.
+    window.tasks_pane.close_btn.click()
+    window._remember_pane_widths()
+    assert window.config['pane_widths'][2] == tasks
+    window.close()
+    app.processEvents()
+
+    app, _ui, window, _player = _make_player(monkeypatch, tmp_path)
+    try:
+        window.show()
+        # Closed last time: a recording already scheduled does not open it, a new one does.
+        pane = window.tasks_pane
+        pane.update_timer.stop()
+        old = _dvr('Old', 'Scheduled', sched_status='scheduled')
+        pane._generation += 1
+        pane.clear_server_tasks()
+        pane._startup_checked = False
+        pane._on_server_fetched(pane._generation, [old], None)
+        app.processEvents()
+        assert not pane.isVisible()
+        pane._on_server_fetched(pane._generation, [old, _dvr('New', 'Scheduled', sched_status='scheduled')], None)
+        assert pane.isVisible()
+    finally:
+        window.close()
         app.processEvents()

@@ -62,6 +62,7 @@ def test_reopening_app_resumes_saved_setup_even_without_autostart(tmp_path, qapp
     supervisor = SimpleNamespace(config_dir=tmp_path / 'config', is_running=lambda: False,
                                  start=lambda: calls.append('verify_and_start'))
     host = SimpleNamespace(builtin=supervisor, background=SimpleNamespace(hidden=False),
+                           current_server=lambda: {'builtin': True}, config={},
                            show_windows_backend_setup=lambda: calls.append('show_setup'))
     TVHeadendClient._resume_windows_backend_setup(host)
     assert calls == []
@@ -135,11 +136,32 @@ def test_login_launch_defers_pending_backend_setup_until_window_is_open(tmp_path
                                  start=lambda: calls.append('start'))
     background = SimpleNamespace(hidden=True, deferred_backend_setup=False)
     host = SimpleNamespace(builtin=supervisor, background=background,
+                           current_server=lambda: {'builtin': True}, config={},
                            show_windows_backend_setup=lambda: calls.append('dialog'))
     save_setup(supervisor.config_dir, 'restart_required', 'repair')
     TVHeadendClient._resume_windows_backend_setup(host)
     assert background.deferred_backend_setup
     assert not calls
     background.hidden = False
+    TVHeadendClient._resume_windows_backend_setup(host)
+    assert calls == ['dialog', 'start']
+
+
+def test_unfinished_setup_does_not_nag_someone_who_uses_another_server(tmp_path, qapp):
+    # The setup window opened at every start, whichever server was selected (#101).
+    from types import SimpleNamespace
+    from tvhplayer.tvhplayer import TVHeadendClient
+    from tvhplayer.core.windows_prerequisites import save_setup
+    calls = []
+    supervisor = SimpleNamespace(config_dir=tmp_path / 'config', is_running=lambda: False,
+                                 start=lambda: calls.append('start'))
+    host = SimpleNamespace(builtin=supervisor, background=SimpleNamespace(hidden=False),
+                           current_server=lambda: {'name': 'Remote', 'url': 'http://tv:9981'}, config={},
+                           show_windows_backend_setup=lambda: calls.append('dialog'))
+    save_setup(supervisor.config_dir, 'check_required', 'install')
+    TVHeadendClient._resume_windows_backend_setup(host)
+    assert calls == []
+    # Asked to start with the app, the built-in server is in use.
+    host.config = {'builtin_autostart': True}
     TVHeadendClient._resume_windows_backend_setup(host)
     assert calls == ['dialog', 'start']

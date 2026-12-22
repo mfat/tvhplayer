@@ -20,6 +20,9 @@ from .proxy import child_env
 log = logging.getLogger(__name__)
 
 STALL_LIMIT = 5
+# Stopping an MP4 rewrites the whole file, which takes minutes for a long
+# recording. ffmpeg is only ended by force once the file stops changing this long.
+FINISH_IDLE_SECONDS = 10
 # Keep the tail. A live stream can warn for hours; the pipe only has to stay drained.
 _STDERR_LIMIT = 64 * 1024
 
@@ -88,6 +91,11 @@ def build_ffmpeg_command(stream_url, file_path, username='', password='', extra_
         '-analyzeduration', '10M',
         '-probesize', '10M',
     ])
+    if '-map' not in extra_options:
+        # On its own ffmpeg keeps one sound track; a recording keeps every language.
+        # Only MPEG-TS holds every kind of broadcast subtitles, and MP4 none.
+        subtitles = {'ts': ['-map', '0:s?'], 'mkv': ['-map', '0:s:0?']}
+        cmd.extend(['-map', '0:V:0?', '-map', '0:a?', *subtitles.get(recording_format(file_path), [])])
     cmd.extend(RECORDING_FORMATS[recording_format(file_path)][2])
     cmd.extend(extra_options)
     cmd.append(str(file_path))
@@ -105,6 +113,15 @@ def free_path(path, taken=()) -> str:
         number += 1
         candidate = f'{stem}_{number}{ext}'
     return candidate
+
+
+def _file_stamp(path):
+    """Size and time of the last write, or None without a file."""
+    try:
+        info = os.stat(path)
+    except (OSError, TypeError):
+        return None
+    return info.st_size, info.st_mtime_ns
 
 
 def redact_command(cmd: List[str]) -> str:
@@ -131,6 +148,8 @@ def redact_command(cmd: List[str]) -> str:
 
 
 class LocalRecorder:
+    # ``stop`` may take minutes, so the window runs it on a thread.
+    stops_in_background = True
     # Windows has no SIGTERM: terminate() kills ffmpeg before it writes the end
     # of the file, which an MP4 needs. There ffmpeg is asked to quit with 'q'.
     stops_with_q = sys.platform == 'win32'
@@ -204,7 +223,21 @@ class LocalRecorder:
             data = bytes(self._stderr)
         return data.decode('utf-8', 'replace')
 
-    def stop(self, timeout=5):
+    def _wait_until_written(self, process, timeout):
+        """Wait for ffmpeg to end. False once it neither ended nor wrote for ``timeout`` seconds."""
+        path = self.file_path
+        before = _file_stamp(path)
+        while True:
+            try:
+                process.wait(timeout=timeout)
+                return True
+            except subprocess.TimeoutExpired:
+                now = _file_stamp(path)
+                if now is None or now == before:
+                    return False
+                before = now
+
+    def stop(self, timeout=FINISH_IDLE_SECONDS):
         process = self.process
         thread = self._stderr_thread
         self.process = None
@@ -216,14 +249,12 @@ class LocalRecorder:
                 process.stdin.write(b'q')
                 process.stdin.flush()
                 process.stdin.close()
-                process.wait(timeout=timeout)
-            except (OSError, ValueError, subprocess.TimeoutExpired):
+                self._wait_until_written(process, timeout)
+            except (OSError, ValueError):
                 pass
         if process.poll() is None:
             process.terminate()
-            try:
-                process.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
+            if not self._wait_until_written(process, timeout):
                 process.kill()
                 process.wait(timeout=timeout)
         if thread is not None:

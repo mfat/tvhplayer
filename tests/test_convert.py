@@ -144,3 +144,20 @@ def test_quit_asks_while_converting():
     assert 'Converting for editing: rec.ts' in message
     assert 'original recording is kept' in message
     assert quit_confirmation([], False, conversions=[]) is None
+
+
+def test_the_default_conversion_works_without_x264(monkeypatch):
+    # The Flatpak's ffmpeg has no libx264, and every conversion was refused (#96).
+    default = convert.DEFAULT_CONVERT_OPTIONS
+    monkeypatch.setitem(convert._encoders, 'full', {'libx264', 'mpeg4', 'aac'})
+    monkeypatch.setitem(convert._encoders, 'flatpak', {'mpeg4', 'aac'})
+    monkeypatch.setitem(convert._encoders, 'bare', {'aac'})
+    monkeypatch.setitem(convert._encoders, 'gone', set())
+    assert convert.usable_options(default, 'full') == default
+    swapped = convert.usable_options(default, 'flatpak')
+    assert convert.requested_encoder(convert.parse_ffmpeg_options(swapped)) == 'mpeg4'
+    assert convert.missing_encoder(swapped, 'flatpak') is None
+    # Nothing to swap to, no ffmpeg, or the user's own options: the message still says why.
+    assert convert.usable_options(default, 'bare') == default
+    assert convert.usable_options(default, 'gone') == default
+    assert convert.usable_options('-c:v libx264 -crf 30', 'flatpak') == '-c:v libx264 -crf 30'

@@ -227,3 +227,67 @@ def test_windows_stop_kills_an_ffmpeg_that_does_not_quit(monkeypatch, tmp_path):
     recorder.stop(timeout=0)
     assert process.typed == b'q'
     assert process.terminated is True
+
+
+def test_a_recording_keeps_every_language():
+    def maps(path, extra=()):
+        cmd = build_ffmpeg_command('http://host/stream', path, extra_options=extra)
+        return [cmd[at + 1] for at, arg in enumerate(cmd) if arg == '-map']
+
+    assert maps('/tmp/a.ts') == ['0:V:0?', '0:a?', '0:s?']
+    assert maps('/tmp/a.mkv') == ['0:V:0?', '0:a?', '0:s:0?']
+    assert maps('/tmp/a.mp4') == ['0:V:0?', '0:a?']
+    # The user's own choice of tracks is the only one.
+    assert maps('/tmp/a.ts', ['-map', '0']) == ['0']
+
+
+class _SlowFinish(_FakeProcess):
+    """ffmpeg rewriting a long MP4: it ends only after ``writes`` more waits."""
+
+    def __init__(self, path, writes):
+        super().__init__(io.BytesIO(b''))
+        self.path, self.writes = path, writes
+
+    def terminate(self):
+        self.terminated = True
+
+    def wait(self, timeout=None):
+        if self.killed:
+            return self.returncode
+        if self.writes == 0:
+            self.returncode = 255
+            return 255
+        if self.writes > 0:
+            self.writes -= 1
+            with open(self.path, 'ab') as handle:
+                handle.write(b'more')
+        raise subprocess.TimeoutExpired('ffmpeg', timeout)
+
+
+def _stop_slow(monkeypatch, tmp_path, writes, with_q=False):
+    path = tmp_path / 'a.mp4'
+    path.write_bytes(b'start')
+    process = _SlowFinish(path, writes)
+    process.quits_on_q = False
+    monkeypatch.setattr('tvhplayer.core.recorder.subprocess.Popen', lambda cmd, **kwargs: process)
+    recorder = LocalRecorder()
+    recorder.stops_with_q = with_q
+    recorder.start('http://host/stream', path)
+    recorder.stop()
+    return process
+
+
+def test_stop_waits_while_ffmpeg_still_writes_the_file(monkeypatch, tmp_path):
+    # Killed after 5 seconds, a long MP4 recording could not be played at all.
+    process = _stop_slow(monkeypatch, tmp_path, writes=4)
+    assert process.terminated and not process.killed
+
+
+def test_windows_stop_waits_while_ffmpeg_still_writes_the_file(monkeypatch, tmp_path):
+    process = _stop_slow(monkeypatch, tmp_path, writes=4, with_q=True)
+    assert process.typed == b'q' and not process.terminated and not process.killed
+
+
+def test_stop_ends_ffmpeg_that_no_longer_writes(monkeypatch, tmp_path):
+    process = _stop_slow(monkeypatch, tmp_path, writes=-1)
+    assert process.terminated and process.killed

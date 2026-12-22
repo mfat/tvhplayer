@@ -22,6 +22,11 @@ log = logging.getLogger(__name__)
 
 # Broadcast audio comes as MP2, AC-3, E-AC-3 or AAC; AAC is the one every editor opens.
 DEFAULT_CONVERT_OPTIONS = '-c:v libx264 -preset veryfast -crf 18 -c:a aac -b:a 256k -movflags +faststart'
+# Used in place of the default when this ffmpeg was built without x264, as in the Flatpak.
+_CONVERT_FALLBACKS = (
+    '-c:v libopenh264 -b:v 12M -c:a aac -b:a 256k -movflags +faststart',
+    '-c:v mpeg4 -q:v 2 -c:a aac -b:a 256k -movflags +faststart',
+)
 EDIT_SUFFIX = '_edit'
 EDIT_EXTENSION = '.mp4'
 _STDERR_LIMIT = 64 * 1024
@@ -161,6 +166,20 @@ def missing_encoder(text, ffmpeg='ffmpeg') -> Optional[str]:
     if encoder and encoder != 'copy' and encoder not in encoders:
         return f'This ffmpeg has no {encoder} encoder.'
     return None
+
+
+def usable_options(text, ffmpeg='ffmpeg'):
+    """``text``, or for the default options the first ones this ffmpeg can run.
+
+    Options the user wrote are never swapped. Without ffmpeg ``text`` stays, so
+    ``missing_encoder`` can say so.
+    """
+    if text != DEFAULT_CONVERT_OPTIONS or not available_encoders(ffmpeg):
+        return text
+    for options in (text, *_CONVERT_FALLBACKS):
+        if missing_encoder(options, ffmpeg) is None:
+            return options
+    return text
 
 
 class Conversion:
