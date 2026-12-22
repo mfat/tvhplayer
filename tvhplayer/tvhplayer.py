@@ -55,6 +55,7 @@ try:
     from .core.cast_profiles import AUTO_PROFILE
     from .core.guide_feeds import GuideCache, GuideSource
     from .core.guide_match import Choice
+    from .core.guide_update import GuideSearch
     from .core.xmltv import is_local_server
     from .core.logs import SERVER_LOG, configure_logging, log_dir
     from .core.dvr import instant_recording_title
@@ -103,7 +104,7 @@ try:
         svg_icon,
     )
     from .playlist_dialogs import ImportPlaylistDialog, PlaylistJob, PlaylistsDialog
-    from .guide_dialogs import GuideJob, GuideSourcesDialog
+    from .guide_dialogs import ChooseGuideDialog, GuideDialog, GuideJob
     from .about_dialog import AboutDialog
     from .media_info import MediaInfoDialog
     from .settings_dialog import SettingsDialog
@@ -165,6 +166,7 @@ except ImportError:
     from core.cast_profiles import AUTO_PROFILE
     from core.guide_feeds import GuideCache, GuideSource
     from core.guide_match import Choice
+    from core.guide_update import GuideSearch
     from core.xmltv import is_local_server
     from core.logs import SERVER_LOG, configure_logging, log_dir
     from core.dvr import instant_recording_title
@@ -213,7 +215,7 @@ except ImportError:
         svg_icon,
     )
     from playlist_dialogs import ImportPlaylistDialog, PlaylistJob, PlaylistsDialog
-    from guide_dialogs import GuideJob, GuideSourcesDialog
+    from guide_dialogs import ChooseGuideDialog, GuideDialog, GuideJob
     from about_dialog import AboutDialog
     from media_info import MediaInfoDialog
     from settings_dialog import SettingsDialog
@@ -324,6 +326,8 @@ PLAYLIST_WATCH_MS = 1000
 # After a server starts, its guide loads this long after the channel list, or after this at the latest.
 GUIDE_AFTER_CHANNELS_MS = 3000
 GUIDE_START_FALLBACK_MS = 60000
+# A country's free guides are looked at again after this long, for channels still without one.
+GUIDE_SEARCH_SECONDS = 30 * 86400
 # How long a server's tuner count and channel muxes are trusted before reading them again.
 TUNER_USE_REFRESH_SECONDS = 600
 STATUS_BAR_HEIGHT = 34
@@ -4787,10 +4791,10 @@ class TVHeadendClient(QMainWindow):
         playlists_action = QAction("Manage &Playlists…", self)
         playlists_action.triggered.connect(self.show_playlists)
         file_menu.addAction(playlists_action)
-        guide_sources_action = QAction("&Guide Sources…", self)
-        guide_sources_action.setStatusTip("Choose where the TV guide of a server on this computer comes from")
-        guide_sources_action.triggered.connect(self.show_guide_sources)
-        file_menu.addAction(guide_sources_action)
+        guide_settings_action = QAction("TV &Guide Settings…", self)
+        guide_settings_action.setStatusTip("See which channels have a TV guide, and choose one for those that do not")
+        guide_settings_action.triggered.connect(self.show_guide_settings)
+        file_menu.addAction(guide_settings_action)
         file_menu.addSeparator()
         settings_action = QAction("&Settings…", self)
         settings_action.setShortcut("Ctrl+,")
@@ -9460,9 +9464,16 @@ class TVHeadendClient(QMainWindow):
 
     # Programme guides for servers on this computer -----------------------
 
-    def show_guide_sources(self):
+    def show_guide_settings(self):
         server = self.current_server()
-        GuideSourcesDialog(self, self, server=server if server and is_local_server(server) else None).exec()
+        GuideDialog(self, self, server=server if server and is_local_server(server) else None).exec()
+
+    def choose_guide(self, channel):
+        """Let the user pick the guide of one channel of the current server."""
+        server = self.current_server()
+        dialog = ChooseGuideDialog(self, server, str(channel.uuid), channel.name, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.changed:
+            self.update_guide(server)
 
     def guide_servers(self):
         """Servers on this computer, which take a guide through their XMLTV socket."""
@@ -9495,7 +9506,7 @@ class TVHeadendClient(QMainWindow):
                 continue
             source = GuideSource(location, key, name=name, playlist=playlist)
             if cache.summary(location) is not None:
-                # Find Guides downloaded it already.
+                # The search for guides downloaded it already.
                 try:
                     source.updated = source.tried = os.path.getmtime(cache.file(location))
                 except OSError:
@@ -9522,7 +9533,37 @@ class TVHeadendClient(QMainWindow):
                 source.updated, source.tried, source.error = state.updated, state.tried, state.error
         self._save_guide_sources(sources)
 
-    def remove_guide_source(self, gone):
+    def finds_guides(self):
+        return bool(self.config['find_guides'])
+
+    def set_finds_guides(self, on):
+        self.config['find_guides'] = bool(on)
+        self.save_config()
+
+    def guide_search(self, server, asked=False):
+        """What an update may look for, or None when the user does not want that. ``asked`` looks everywhere again."""
+        if not self.finds_guides():
+            return None
+        key = server_key(server)
+        now = time.time()
+        seen = (self.config['guide_searches'].get(key) or {}).items()
+        recent = () if asked else tuple(country for country, when in seen if 0 <= now - when < GUIDE_SEARCH_SECONDS)
+        return GuideSearch(recent, tuple(self.config['guides_removed'].get(key) or ()))
+
+    def guide_search_done(self, server, report):
+        """Keep the guides an update found, unless the search was turned off meanwhile."""
+        if not (report.searched or report.found) or not self.finds_guides():
+            return
+        key = server_key(server)
+        self.config['guide_searches'][key] = {
+            **(self.config['guide_searches'].get(key) or {}), **dict.fromkeys(report.searched, time.time())}
+        self.add_guide_sources(server, [(source.location, source.name) for source in report.found])
+
+    def remove_guide_source(self, gone, by_user=False):
+        if by_user:
+            removed = self.config['guides_removed'].setdefault(gone.server, [])
+            if gone.location not in removed:
+                removed.append(gone.location)
         remaining = [
             source for source in self.all_guide_sources()
             if (source.server, source.location) != (gone.server, gone.location)
@@ -9621,7 +9662,8 @@ class TVHeadendClient(QMainWindow):
                 if guide.server == key and guide.playlist == source.location and guide.location != guide_url:
                     self.remove_guide_source(guide)
             added = self.add_guide_sources(server, [(guide_url, f'{source.name} guide')], playlist=source.location)
-        if self.guide_sources(server) and (added or result.added or result.updated or result.removed):
+        if (self.guide_sources(server) or self.finds_guides()) and (
+                added or result.added or result.updated or result.removed):
             self.update_guide(server, automatic=not added)
 
     def shows_channel_logos(self):
@@ -10443,6 +10485,10 @@ class TVHeadendClient(QMainWindow):
             epg_action.triggered.connect(lambda: self.show_channel_epg(channel_data))
             guide_action = menu.addAction(with_keys("Show in TV Guide", "Ctrl+G"))
             guide_action.triggered.connect(lambda: self.show_guide(channel_data))
+            if channel_data.uuid and is_local_server(self.current_server()):
+                choose_guide_action = menu.addAction("Choose &Guide…")
+                choose_guide_action.setEnabled(self._server_requests_ready())
+                choose_guide_action.triggered.connect(lambda: self.choose_guide(channel_data))
             if str(channel_data.uuid or '') in self._failed_channels:
                 retest_action = menu.addAction("&Test Stream Again")
                 retest_action.setToolTip("Ask the server to test this channel's stream now.")

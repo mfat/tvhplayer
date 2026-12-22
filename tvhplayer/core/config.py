@@ -162,6 +162,11 @@ def default_config():
         # chosen by hand: {server key: {channel uuid: choice}}.
         'guide_sources': [],
         'guide_choices': {},
+        # Look for free guides for channels that have none, and what is known of that per server:
+        # when each country was looked at, and the guides the user removed.
+        'find_guides': True,
+        'guide_searches': {},
+        'guides_removed': {},
         # Missing from configs saved when a port-less http:// address meant port 80.
         'http_ports_pinned': True,
         # Ask GitHub about a newer release at most once a day; the time is seconds since the epoch.
@@ -202,6 +207,14 @@ def _normalize(data):
         if isinstance(raw, dict) and raw.get('location')
     ]
     cfg['guide_choices'] = _guide_choices(data.get('guide_choices'))
+    cfg['find_guides'] = data.get('find_guides') is not False
+    searches, removed = data.get('guide_searches'), data.get('guides_removed')
+    cfg['guide_searches'] = {
+        str(server): {str(country): when for country, when in seen.items() if isinstance(when, (int, float))}
+        for server, seen in searches.items() if isinstance(seen, dict)} if isinstance(searches, dict) else {}
+    cfg['guides_removed'] = {
+        str(server): [str(location) for location in locations]
+        for server, locations in removed.items() if isinstance(locations, list)} if isinstance(removed, dict) else {}
     try:
         cfg['last_server'] = int(cfg.get('last_server') or 0)
     except (TypeError, ValueError):

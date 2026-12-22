@@ -429,3 +429,58 @@ def test_channels_carry_the_names_of_their_groups():
             return [{'uuid': 'c', 'name': 'x', 'tags': ['t1', 't2', 'gone']}, {'uuid': 'd', 'name': 'y'}]
 
     assert [channel.groups for channel in server_channels(Admin())] == [('UK ✨ SPORT',), ()]
+
+
+# Finding guides for channels without one
+
+def _searched(tmp_path, channels, choices=None, search=None, candidates=(), problems=()):
+    from tvhplayer.core import guide_update
+
+    seen = {}
+
+    def find(missing, _text, fetch_summary, status, cancelled, known, countries):
+        seen.update(missing=[channel.uuid for channel in missing], known=known, countries=countries)
+        return list(candidates), list(problems)
+
+    result = guide_update.search_guides(
+        GuideCache(tmp_path / 'c'), {'builtin': True}, [GuideSource('https://mine/g.xml', 'builtin')], channels, {},
+        choices or {}, search or guide_update.GuideSearch(), lambda _t: None, lambda: False, find)
+    return result, seen
+
+
+def test_only_channels_that_need_a_guide_are_looked_for(tmp_path):
+    from tvhplayer.core.guide_feeds import Candidate
+    from tvhplayer.core.guide_match import ServerChannel
+    from tvhplayer.core.guide_update import GuideSearch
+
+    channels = [ServerChannel(str(at), f'UK: Channel {at}') for at in range(4)]
+    channels += [ServerChannel('dvb', 'UK: BBC One', broadcast=True), ServerChannel('none', 'UK: Chosen')]
+    found = [Candidate('Good', 'https://a/1', 4, 5, True), Candidate('One channel', 'https://a/2', 1, 5, True),
+             Candidate('Not needed', 'https://a/3', 4, 5, False)]
+    (sources, countries), seen = _searched(tmp_path, channels, {'none': Choice()}, GuideSearch((), ('https://gone/x',)), found)
+    assert [(source.name, source.server) for source in sources] == [('Good', 'builtin')] and countries == ['uk']
+    assert seen == {'missing': ['0', '1', '2', '3'], 'countries': ['uk'],
+                    'known': {'https://mine/g.xml', 'https://gone/x'}}
+    # Looked at lately, or nothing says which country.
+    assert _searched(tmp_path, channels, search=GuideSearch(('uk',)))[0] == ([], [])
+    assert _searched(tmp_path, [ServerChannel('x', 'FOX')])[0] == ([], [])
+    # Offline is not looked at.
+    assert _searched(tmp_path, channels, problems=['down'])[0] == ([], [])
+
+
+def test_broadcast_channels_are_told_apart():
+    class Admin:
+        def list_all_muxes(self, fields=None):
+            return [{'uuid': 'm1', 'iptv_epgid': ''}, {'uuid': 'm2'}]
+
+        def list_services_all(self, fields=None):
+            return [{'uuid': 's1', 'multiplex_uuid': 'm1'}, {'uuid': 's2', 'multiplex_uuid': 'm2'}]
+
+        def list_channel_tags(self):
+            return []
+
+        def list_channels(self, fields=None):
+            return [{'uuid': 'a', 'services': ['s1']}, {'uuid': 'b', 'services': ['s2']},
+                    {'uuid': 'c', 'services': ['s1', 's2']}, {'uuid': 'd', 'services': []}]
+
+    assert [channel.broadcast for channel in server_channels(Admin())] == [False, True, False, False]

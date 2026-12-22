@@ -5,11 +5,10 @@ import pytest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PyQt6.QtCore import Qt  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 import tvhplayer.guide_dialogs as dialogs  # noqa: E402
-from tvhplayer.core.guide_feeds import Candidate, GuideCache, GuideSource, format_time  # noqa: E402
+from tvhplayer.core.guide_feeds import GuideCache, GuideSource, format_time  # noqa: E402
 from tvhplayer.core.guide_match import Choice  # noqa: E402
 
 BUILTIN = {'name': 'Built-in Server', 'url': 'http://127.0.0.1:20000', 'builtin': True}
@@ -17,6 +16,7 @@ BUILTIN = {'name': 'Built-in Server', 'url': 'http://127.0.0.1:20000', 'builtin'
 
 class FakeAdmin:
     channels = []
+    tags = []
 
     def __init__(self, _server):
         pass
@@ -37,7 +37,8 @@ class FakeAdmin:
         return getattr(self, 'tags', [])
 
     def list_channels(self, fields=None):
-        return [{'uuid': row['uuid'], 'name': row['name'], 'services': [f's-{row["uuid"]}']} for row in self.channels]
+        return [{'uuid': row['uuid'], 'name': row['name'], 'services': [f's-{row["uuid"]}'],
+                 'tags': row.get('tags', [])} for row in self.channels]
 
 
 class FakeJob:
@@ -68,6 +69,14 @@ class FakeHost:
         self.choices = {}
         self.updates = []
 
+    finds = True
+
+    def finds_guides(self):
+        return self.finds
+
+    def set_finds_guides(self, on):
+        self.finds = on
+
     def guide_servers(self):
         return [BUILTIN]
 
@@ -84,7 +93,8 @@ class FakeHost:
     def store_guide_source(self, changed):
         self.sources = [changed if source.location == changed.location else source for source in self.sources]
 
-    def remove_guide_source(self, gone):
+    def remove_guide_source(self, gone, by_user=False):
+        self.by_user = by_user
         self.sources = [source for source in self.sources if source.location != gone.location]
 
     def guide_choices(self, _server):
@@ -140,36 +150,147 @@ def _guide_file(tmp_path):
     return str(path)
 
 
-def test_sources_window_lists_changes_and_removes(app, tmp_path, monkeypatch):
+def _host(tmp_path, channels):
     host = FakeHost(tmp_path)
     location = _guide_file(tmp_path)
     host.cache.refresh(location)
-    host.sources = [GuideSource(location, 'builtin', name='Mine', updated=time.time() - 7200),
-                    GuideSource('https://example.invalid/g.xml', 'builtin', error='Could not download the guide.')]
-    dialog = dialogs.GuideSourcesDialog(host)
-    texts = [dialog.source_list.item(row).text() for row in range(dialog.source_list.count())]
-    assert texts == ['Mine\n3 channels, updated 2 hours ago',
-                     'example.invalid: g\nNot loaded: Could not download the guide.']
-    assert dialog.hours_combo.currentData() == 12
-    dialog.hours_combo.setCurrentIndex(dialog.hours_combo.findData(0))
-    dialog.hours_combo.activated.emit(dialog.hours_combo.currentIndex())
-    assert host.sources[0].hours == 0
+    host.sources = [GuideSource(location, 'builtin', name='Mine', updated=time.time() - 7200)]
+    FakeAdmin.channels = channels
+    FakeAdmin.tags = [{'uuid': 'uk', 'name': 'UK ✨ TV'}]
+    return host, location
 
+
+CHANNELS = [
+    {'uuid': 'c1', 'name': 'BBC ONE HD', 'tags': ['uk']},
+    {'uuid': 'c2', 'name': 'E4 Extra', 'tags': ['uk']},
+    {'uuid': 'c3', 'name': 'Something else'},
+]
+
+
+def _shown(dialog):
+    model = dialog.model
+    return [f'{model.data(index)}\n{model.data(index, dialogs.STATUS_ROLE)}'
+            for index in (model.index(row) for row in range(model.rowCount()))]
+
+
+def test_the_window_lists_channels_without_a_guide(app, tmp_path):
+    host, _location = _host(tmp_path, CHANNELS)
+    dialog = dialogs.GuideDialog(host)
+    assert _until(app, lambda: dialog.model.rowCount())
+    assert dialog.count_label.text() == '1 of 3 channels have a guide.'
+    assert _shown(dialog) == ['E4 Extra\nNo guide', 'Something else\nNo guide']
+    dialog.show_combo.setCurrentIndex(dialog.ALL)
+    assert _shown(dialog)[0] == 'BBC ONE HD\nBBC One'
+    dialog.filter_edit.setText('some')
+    dialog._fill()
+    assert _shown(dialog) == ['Something else\nNo guide']
     dialog.update_btn.click()
-    assert host.updates == [True]
-    assert not dialog.update_btn.isEnabled()
+    assert host.updates == [True] and not dialog.update_btn.isEnabled()
     host.job.status.emit('Downloading Mine…')
     assert dialog.status_label.text() == 'Downloading Mine…'
+    # Channels that came in meanwhile are shown when the update ends.
+    FakeAdmin.channels = CHANNELS[:1]
     host.job.is_running = lambda: False
     host.job.finished.emit(None)
     assert dialog.status_label.text() == 'TV guide loaded for 1 of 2 channels.'
-    assert dialog.update_btn.isEnabled()
+    assert _until(app, lambda: dialog.count_label.text() == 'The channel has a guide.')
+    dialog.find_check.click()
+    assert host.finds is False
+    dialog.done(0)
 
+
+def test_without_channels_or_a_server(app, tmp_path):
+    host, _location = _host(tmp_path, [])
+    dialog = dialogs.GuideDialog(host)
+    assert _until(app, lambda: 'no channels yet' in dialog.count_label.text())
+    assert not dialog.choose_btn.isEnabled()
+    dialog.done(0)
+    host.guide_servers = lambda: []
+    dialog = dialogs.GuideDialog(host)
+    assert _until(app, lambda: 'needs a server' in dialog.count_label.text())
+    assert not dialog.update_btn.isEnabled()
+    dialog.done(0)
+
+
+def _text(item):
+    return f'{item.text()}\n{item.data(dialogs.STATUS_ROLE)}'
+
+
+def _rows(dialog):
+    return [_text(dialog.guide_list.item(row)) for row in range(dialog.guide_list.count())]
+
+
+def test_choosing_a_guide_for_one_channel(app, tmp_path):
+    host, location = _host(tmp_path, CHANNELS)
+    dialog = dialogs.ChooseGuideDialog(host, BUILTIN, 'c3', 'Something else')
+    assert _until(app, lambda: dialog.guide_list.count())
+    assert _rows(dialog) == ['Choose for me\nNo guide found', 'No guide\nLeave this channel without programmes']
+    dialog.search_edit.setText('dave')
+    dialog._fill()
+    assert _rows(dialog)[2:] == ['Dave\nMine']
+    dialog.guide_list.setCurrentRow(2)
+    dialog.shift_spin.setValue(-30)
+    dialog.accept()
+    assert dialog.changed and host.choices == {'c3': Choice(location, 'Dave.uk', -30)}
+
+    # The choice is shown again, and can be taken back.
+    dialog = dialogs.ChooseGuideDialog(host, BUILTIN, 'c3', 'Something else')
+    assert _until(app, lambda: dialog.guide_list.count())
+    assert _text(dialog.guide_list.currentItem()) == 'Dave\nMine' and dialog.shift_spin.value() == -30
+    dialog.accept()
+    assert not dialog.changed
+    for row, choices in ((1, {'c3': Choice()}), (0, {})):
+        dialog = dialogs.ChooseGuideDialog(host, BUILTIN, 'c3', 'Something else')
+        assert _until(app, lambda: dialog.guide_list.count())
+        dialog.guide_list.setCurrentRow(row)
+        dialog.accept()
+        assert host.choices == choices
+
+
+def test_the_chooser_offers_similar_names_and_an_hour_later(app, tmp_path):
+    host, location = _host(tmp_path, [{'uuid': 'c1', 'name': 'E4 +1'}])
+    dialog = dialogs.ChooseGuideDialog(host, BUILTIN, 'c1', 'E4 +1')
+    assert _until(app, lambda: dialog.guide_list.count() == 3)
+    dialog.guide_list.setCurrentRow(2)
+    assert dialog.shift_spin.value() == 60
+    dialog.accept()
+    assert host.choices == {'c1': Choice(location, 'E4.uk', 60)}
+
+
+def test_a_channel_that_is_gone(app, tmp_path):
+    host, _location = _host(tmp_path, CHANNELS)
+    dialog = dialogs.ChooseGuideDialog(host, BUILTIN, 'gone', 'Gone')
+    assert _until(app, lambda: 'no longer' in dialog.status_label.text())
+    dialog.accept()
+    assert host.choices == {} and not dialog.changed
+    dialog.done(0)
+
+
+def test_my_guides_lists_changes_and_removes(app, tmp_path, monkeypatch):
+    host, _location = _host(tmp_path, [])
+    host.sources.append(GuideSource('https://example.invalid/g.xml', 'builtin', error='Could not download the guide.'))
+    dialog = dialogs.MyGuidesDialog(host, BUILTIN)
+    assert [_text(dialog.source_list.item(row)) for row in range(2)] == [
+        'Mine\n3 channels, updated 2 hours ago', 'example.invalid: g\nNot loaded: Could not download the guide.']
+    dialog.hours_combo.setCurrentIndex(dialog.hours_combo.findData(0))
+    dialog.hours_combo.activated.emit(dialog.hours_combo.currentIndex())
+    assert host.sources[0].hours == 0 and not dialog.changed
     monkeypatch.setattr(QMessageBox, 'question', lambda *_args: QMessageBox.StandardButton.Yes)
     dialog.source_list.setCurrentRow(1)
     dialog.remove_btn.click()
     assert [source.label() for source in host.sources] == ['Mine']
-    assert host.updates == [True, False]
+    assert host.by_user and dialog.changed
+    dialog.done(0)
+
+
+def test_a_very_long_channel_list_stays_quick(app, tmp_path):
+    host, _location = _host(tmp_path, [{'uuid': str(at), 'name': f'Channel {at}'} for at in range(30_000)])
+    dialog = dialogs.GuideDialog(host)
+    assert _until(app, lambda: dialog.model.rowCount() == 30_000, 30)
+    begun = time.monotonic()
+    dialog.filter_edit.setText('99')
+    dialog._fill()
+    assert time.monotonic() - begun < 0.2
     dialog.done(0)
 
 
@@ -183,91 +304,7 @@ def test_add_guide_checks_files(app, tmp_path):
     assert dialog.location == 'https://example.com/g.xml.gz'
 
 
-def test_find_guides_ticks_the_recommended_ones(app, tmp_path, monkeypatch):
-    host = FakeHost(tmp_path)
-    FakeAdmin.channels = [{'uuid': 'c1', 'name': 'BBC One', 'epg': 'BBCOne.uk'}]
-    seen = {}
-
-    def find(ids, fetch_text, fetch_summary, status, cancelled):
-        seen['ids'] = ids
-        status('Looking…')
-        return [Candidate('iptv-epg.org GB', 'https://a/gb.xml.gz', 1, 1, True),
-                Candidate('epgshare01 UK1', 'https://b/uk1.xml.gz', 1, 1, False)], ['epgshare01 DE1 could not be read.']
-
-    monkeypatch.setattr(dialogs, 'find_guides', find)
-    dialog = dialogs.FindGuidesDialog(host, BUILTIN)
-    assert _until(app, lambda: dialog.result_list.count() == 2)
-    assert seen['ids'] == ['BBCOne.uk']
-    states = [dialog.result_list.item(row).checkState() for row in range(2)]
-    assert states == [Qt.CheckState.Checked, Qt.CheckState.Unchecked]
-    assert dialog.status_label.text() == 'Found 2 guides with your channels. epgshare01 DE1 could not be read.'
-    dialog._accept()
-    assert dialog.chosen == [('https://a/gb.xml.gz', 'iptv-epg.org GB')]
-
-
-def test_find_guides_without_ids(app, tmp_path):
-    host = FakeHost(tmp_path)
-    FakeAdmin.channels = [{'uuid': 'c1', 'name': 'BBC One'}]
-    dialog = dialogs.FindGuidesDialog(host, BUILTIN)
-    assert _until(app, lambda: 'no guide IDs' in dialog.status_label.text())
-    assert not dialog.add_btn.isEnabled()
-    dialog.done(0)
-
-
-def test_match_channels_by_id_suggestion_and_hand(app, tmp_path):
-    host = FakeHost(tmp_path)
-    location = _guide_file(tmp_path)
-    host.cache.refresh(location)
-    host.sources = [GuideSource(location, 'builtin', name='Mine')]
-    FakeAdmin.channels = [
-        {'uuid': 'c1', 'name': 'BBC One HD', 'epg': 'BBCOne.uk@HD'},
-        {'uuid': 'c2', 'name': 'E4 +1'},
-        {'uuid': 'c3', 'name': 'Something else'},
-    ]
-    dialog = dialogs.MatchChannelsDialog(host, BUILTIN)
-    assert _until(app, lambda: dialog.channel_list.count() == 3)
-    lines = [dialog.channel_list.item(row).text() for row in range(3)]
-    assert lines == [
-        'BBC One HD: BBC One (Mine, same ID)',
-        'E4 +1: no guide. Suggested: E4 (Mine, 93%), +60 min',
-        'Something else: no guide',
-    ]
-    assert dialog.status_label.text() == '1 of 3 channels have a guide.'
-    assert dialog.channel_list.item(1).checkState() == Qt.CheckState.Checked
-    assert dialog.use_btn.isEnabled()
-    dialog.use_btn.click()
-    assert host.choices == {'c2': Choice(location, 'E4.uk', 60)}
-    assert host.saves == 1
-    assert dialog.changed
-    assert dialog.channel_list.item(1).text() == 'E4 +1: E4 (Mine, chosen), +60 min'
-
-    # Pick a guide by hand for the last channel through a search.
-    dialog.channel_list.setCurrentRow(2)
-    dialog.search_edit.setText('dave')
-    dialog._search()
-    row = dialog.guide_combo.findText('Dave (Mine, Dave.uk)')
-    assert row >= 0
-    dialog.guide_combo.setCurrentIndex(row)
-    dialog.guide_combo.activated.emit(row)
-    assert host.choices['c3'] == Choice(location, 'Dave.uk', 0)
-    dialog.shift_spin.setValue(-30)
-    dialog.shift_spin.editingFinished.emit()
-    assert host.choices['c3'] == Choice(location, 'Dave.uk', -30)
-
-    # "No guide" turns off the match by ID; "Same ID" brings it back.
-    dialog.show_combo.setCurrentIndex(dialog.SHOW_ALL)
-    dialog.channel_list.setCurrentRow(0)
-    dialog.guide_combo.setCurrentIndex(1)
-    dialog.guide_combo.activated.emit(1)
-    assert host.choices['c1'] == Choice()
-    assert dialog.channel_list.item(0).text() == 'BBC One HD: no guide (chosen)'
-    dialog.guide_combo.setCurrentIndex(0)
-    dialog.guide_combo.activated.emit(0)
-    assert 'c1' not in host.choices
-    dialog.done(0)
-
-
-@pytest.mark.parametrize('which', ['find', 'match'])
+@pytest.mark.parametrize('which', ['window', 'chooser'])
 def test_closing_while_the_server_answers_does_not_wait_for_it(app, tmp_path, monkeypatch, which):
     # Closing waited for the server's answer, up to 15 seconds, with the whole app frozen.
     import threading
@@ -286,14 +323,13 @@ def test_closing_while_the_server_answers_does_not_wait_for_it(app, tmp_path, mo
 
     monkeypatch.setattr(dialogs, 'TvhAdmin', SlowAdmin)
     FakeAdmin.channels = [{'uuid': 'c1', 'name': 'BBC One', 'epg': 'BBCOne.uk'}]
-    monkeypatch.setattr(dialogs, 'find_guides', lambda *a, **k: ([], []))
     host = FakeHost(tmp_path)
-    if which == 'find':
-        dialog = dialogs.FindGuidesDialog(host, BUILTIN)
+    if which == 'window':
+        dialog = dialogs.GuideDialog(host)
     else:
-        dialog = dialogs.MatchChannelsDialog(host, BUILTIN)
+        dialog = dialogs.ChooseGuideDialog(host, BUILTIN, 'c1', 'BBC One')
     assert _until(app, asked.is_set)
-    task = dialog._task
+    task = dialog._loader._task
     try:
         started = time.monotonic()
         dialog.reject()

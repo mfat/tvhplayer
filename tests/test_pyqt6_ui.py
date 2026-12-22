@@ -63,6 +63,84 @@ def _onboarding_channels(ui, window, server, channels):
     _load_channels(window, fetch, {'channels': channels, 'tags': [], 'services': [], 'now_next': {}})
 
 
+def test_guides_an_update_finds_are_kept_until_the_user_removes_them(monkeypatch, tmp_path):
+    from tvhplayer.core.guide_feeds import GuideSource
+    from tvhplayer.core.guide_update import GuideReport
+
+    app, ui, window, player = _make_player(monkeypatch, tmp_path)
+    try:
+        server = {'name': 'Built-in Server', 'builtin': True, 'url': 'http://127.0.0.1:24111'}
+        assert window.guide_search(server) == ui.GuideSearch()
+        found = GuideSource('https://a/uk.xml.gz', 'builtin', name='UK')
+        window.guide_search_done(server, GuideReport(found=[found], searched=['uk']))
+        assert [source.label() for source in window.guide_sources(server)] == ['UK']
+        assert window.guide_search(server) == ui.GuideSearch(('uk',))
+        # Asked by the user, it looks everywhere again.
+        assert window.guide_search(server, asked=True) == ui.GuideSearch()
+        window.remove_guide_source(window.guide_sources(server)[0], by_user=True)
+        assert window.guide_search(server, asked=True) == ui.GuideSearch((), ('https://a/uk.xml.gz',))
+        saved = ui.ConfigStore().data
+        assert saved['guides_removed'] == {'builtin': ['https://a/uk.xml.gz']}
+        window.config['guide_searches']['builtin']['uk'] -= ui.GUIDE_SEARCH_SECONDS + 1
+        assert window.guide_search(server).skip_countries == ()
+        # Turned off while an update ran.
+        window.set_finds_guides(False)
+        window.guide_search_done(server, GuideReport(found=[found], searched=['uk']))
+        assert window.guide_search(server) is None and window.guide_sources(server) == []
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_an_import_loads_guides_even_when_there_are_none_yet(monkeypatch, tmp_path):
+    app, ui, window, player = _make_player(monkeypatch, tmp_path)
+    try:
+        server = {'name': 'Built-in Server', 'builtin': True, 'url': 'http://127.0.0.1:24111'}
+        updates = []
+        monkeypatch.setattr(window, 'update_guide', lambda server, **kw: updates.append(kw))
+        result = types.SimpleNamespace(added=3, updated=0, removed=0)
+        source = types.SimpleNamespace(location='http://a/x.m3u', name='x')
+        window.after_playlist_sync(server, source, '', result)
+        assert len(updates) == 1
+        window.set_finds_guides(False)
+        window.after_playlist_sync(server, source, '', result)
+        assert len(updates) == 1
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_choosing_a_guide_from_the_channel_list_loads_it(monkeypatch, tmp_path):
+    from PyQt6.QtWidgets import QDialog
+
+    app, ui, window, player = _make_player(monkeypatch, tmp_path)
+    try:
+        server = {'name': 'Built-in Server', 'builtin': True, 'url': 'http://127.0.0.1:24111'}
+        monkeypatch.setattr(window, 'current_server', lambda: server)
+        updates, opened = [], []
+        monkeypatch.setattr(window, 'update_guide', updates.append)
+
+        class Chooser:
+            changed = True
+
+            def __init__(self, *args):
+                opened.append(args[1:4])
+
+            def exec(self):
+                return QDialog.DialogCode.Accepted
+
+        monkeypatch.setattr(ui, 'ChooseGuideDialog', Chooser)
+        channel = types.SimpleNamespace(uuid='c1', name='ITV HD')
+        window.choose_guide(channel)
+        assert opened == [(server, 'c1', 'ITV HD')] and updates == [server]
+        Chooser.changed = False
+        window.choose_guide(channel)
+        assert updates == [server]
+    finally:
+        window.close()
+        app.processEvents()
+
+
 def test_legacy_offered_flag_does_not_suppress_incomplete_onboarding(monkeypatch, tmp_path):
     app, ui, window, player = _make_player(monkeypatch, tmp_path)
     try:

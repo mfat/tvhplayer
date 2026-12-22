@@ -17,16 +17,16 @@ from tvhplayer.core.guide_feeds import (
     GuideSource,
     GuideSummary,
     build_index,
+    channels_in_list,
     epgshare_files,
     find_guides,
     format_time,
     guide_name,
-    ids_in_list,
     parse_time,
     summarize,
     write_server_guide,
 )
-from tvhplayer.core.guide_match import Assignment, GuideChannel
+from tvhplayer.core.guide_match import Assignment, GuideChannel, ServerChannel
 
 NOW = 1_800_000_000  # 2027-01-15 08:00:00 UTC
 
@@ -211,11 +211,13 @@ def test_epgshare_lists():
     assert epgshare_files(html, ['uk']) == ['UK1']
     assert epgshare_files(html, ['us', 'de']) == ['US2', 'US_LOCALS1', 'DE1']
     text = '202610260537\n\n\n-- epg_ripper_UK1 --\n\n4seven.uk\nBBC.One.HD.uk\n'
-    assert ids_in_list(text) == {'4seven.uk', 'bbc.one.hd.uk'}
+    assert [(c.id, c.names) for c in channels_in_list(text, 'x')] == [
+        ('4seven.uk', ('4seven',)), ('BBC.One.HD.uk', ('BBC One HD',))]
 
 
 def test_find_guides_ranks_and_recommends():
-    ids = [f'C{n}.uk' for n in range(10)] + ['X.de']
+    channels = [ServerChannel(f'c{n}', '', epg_ids=(f'C{n}.uk',)) for n in range(10)]
+    channels.append(ServerChannel('x', '', epg_ids=('X.de',)))
     index = '<a>epg_ripper_UK1.xml.gz</a><a>epg_ripper_DE1.xml.gz</a>'
     lists = {
         'epg_ripper_UK1.txt': '\n'.join(f'C{n}.uk' for n in range(3)),
@@ -229,27 +231,48 @@ def test_find_guides_ranks_and_recommends():
 
     def fetch_summary(url):
         if url == IPTV_EPG_FILE.format(code='gb'):
-            return GuideSummary({f'c{n}.uk': {} for n in range(9)})
+            return GuideSummary({f'c{n}.uk': {'programmes': 1} for n in range(9)})
         raise GuideError('Could not download the guide.')
 
     seen = []
-    candidates, problems = find_guides(ids, fetch_text, fetch_summary, status=seen.append)
+    candidates, problems = find_guides(channels, fetch_text, fetch_summary, status=seen.append)
     assert [(c.name, c.matched, c.total, c.recommended) for c in candidates] == [
         ('iptv-epg.org GB', 9, 11, True),
         ('epgshare01 UK1', 3, 11, False),
     ]
     assert problems == []
-    assert seen[0] == 'Looking at epgshare01…'
+    assert seen[0] == 'Looking for TV guides…'
 
 
 def test_find_guides_reports_unreachable_sites():
     def broken(_url):
         raise OSError('down')
 
-    candidates, problems = find_guides(['A.uk'], broken, lambda url: GuideSummary({'a.uk': {}}))
+    candidates, problems = find_guides(
+        [ServerChannel('a', '', epg_ids=('A.uk',))], broken, lambda url: GuideSummary({'a.uk': {'programmes': 1}}))
     assert [c.name for c in candidates] == ['iptv-epg.org GB']
     assert problems == ['epgshare01 could not be reached.']
-    assert find_guides(['NoCountry'], broken, broken) == ([], [])
+    assert find_guides([ServerChannel('a', 'No country')], broken, broken) == ([], [])
+
+
+def test_guides_are_found_by_name_in_the_channels_country():
+    channels = [ServerChannel('1', 'BBC ONE FHD', groups=('UK ✨ ENGLAND',)), ServerChannel('2', 'UK: Dave'),
+                ServerChannel('3', 'FOX')]
+
+    def fetch_text(url):
+        if url.endswith('/'):
+            return '<a>epg_ripper_UK1.xml.gz</a><a>epg_ripper_US2.xml.gz</a>'
+        assert 'US2' not in url
+        return 'BBC.One.HD.uk\nFOX.uk'
+
+    def fetch_summary(url):
+        return GuideSummary({'Dave.uk': {'names': ['UK - Dave'], 'programmes': 3},
+                             'BBCOne.uk': {'names': ['UK - BBC One'], 'programmes': 0}})
+
+    candidates, problems = find_guides(channels, fetch_text, fetch_summary)
+    assert {c.name: c.matched for c in candidates} == {'epgshare01 UK1': 1, 'iptv-epg.org GB': 1} and not problems
+    known = [c.location for c in candidates]
+    assert find_guides(channels, fetch_text, fetch_summary, known=known) == ([], [])
 
 
 def test_index_uses_good_copies_only(tmp_path):

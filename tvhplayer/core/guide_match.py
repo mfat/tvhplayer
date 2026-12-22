@@ -103,6 +103,8 @@ class ServerChannel:
     epggrab: Tuple[str, ...] = ()
     # The names of the groups the channel is in, which often start with its country.
     groups: Tuple[str, ...] = ()
+    # From an aerial, dish or cable, whose broadcast has a guide of its own.
+    broadcast: bool = False
 
 
 @dataclass(frozen=True)
@@ -305,17 +307,22 @@ def named_country(text: str) -> str:
     return code if len(first) == 2 and first.isascii() and first.isupper() and code not in _NOT_COUNTRIES else ''
 
 
+def channel_country(channel: ServerChannel) -> str:
+    """The one country the channel's name, or else its groups, name; empty when none or several."""
+    prefix = _REGION_PREFIX.match(channel.name)
+    own = named_country(prefix.group()) if prefix else ''
+    countries = {own} if own else {named_country(group) for group in channel.groups} - {''}
+    return countries.pop() if len(countries) == 1 else ''
+
+
 def name_match(channel: ServerChannel, index: GuideIndex) -> Optional[Assignment]:
     """The guide channel with this channel's name in its country, or None when no country is named.
 
     A name alone says little: FOX is in many countries, with other programmes in each.
     """
-    prefix = _REGION_PREFIX.match(channel.name)
-    own = named_country(prefix.group()) if prefix else ''
-    countries = {own} if own else {named_country(group) for group in channel.groups} - {''}
-    if len(countries) != 1:
+    region = '' if channel.broadcast else channel_country(channel)
+    if not region:
         return None
-    region = countries.pop()
     for guide, shift in index.same_name(channel.name):
         if id_country(guide.id) == region:
             return Assignment(guide, shift, 'name')

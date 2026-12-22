@@ -18,7 +18,10 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
 from .errors import PlaylistError
-from .guide_feeds import CHANNEL_PREFIX, GuideCache, GuideError, GuideSource, build_index, guide_channel_id, write_server_guide
+from .guide_feeds import (
+    CHANNEL_PREFIX, GuideCache, GuideError, GuideSource, build_index, fetch_text, find_guides, guide_channel_id,
+    guide_countries, write_server_guide,
+)
 from .guide_match import Assignment, Choice, ServerChannel, assign
 from .xmltv import send_guide, usable_socket
 
@@ -38,6 +41,9 @@ class GuideReport:
     unmatched: List[str] = field(default_factory=list)
     # Sources that could not be updated, with the reason; their last copy was used.
     failed: Dict[str, str] = field(default_factory=dict)
+    # Guides found for channels that had none, and the countries looked at for them.
+    found: List[GuideSource] = field(default_factory=list)
+    searched: List[str] = field(default_factory=list)
     # Nothing changed since the last load and the server still had it, so nothing was sent.
     unchanged: bool = False
 
@@ -67,8 +73,12 @@ def server_channels(admin) -> List[ServerChannel]:
     """The server's channels with the guide IDs of their services."""
     muxes = {row.get('uuid'): row for row in admin.list_all_muxes(fields=MUX_FIELDS)}
     service_ids = {}
+    streamed = set()
     for service in admin.list_services_all(fields=SERVICE_FIELDS):
         mux = muxes.get(service.get('multiplex_uuid')) or {}
+        if 'iptv_epgid' in mux:
+            # Only the muxes of playlists have the field at all.
+            streamed.add(service.get('uuid'))
         epg_id = (mux.get('iptv_epgid') or '').strip()
         if epg_id:
             service_ids[service.get('uuid')] = epg_id
@@ -90,6 +100,7 @@ def server_channels(admin) -> List[ServerChannel]:
             epg_ids=tuple(ids),
             enabled=bool(row.get('enabled', True)),
             epggrab=tuple(row.get('epggrab') or ()),
+            broadcast=bool(row.get('services')) and not streamed.intersection(row['services']),
             groups=tuple(groups[tag] for tag in row.get('tags') or () if groups.get(tag)),
         ))
     return channels
@@ -125,6 +136,54 @@ def refresh_sources(
         source.updated = source.tried
         source.error = ''
     return failed
+
+
+@dataclass
+class GuideSearch:
+    """Looking for free guides for channels that have none."""
+
+    # Countries looked at lately; nothing new is expected there.
+    skip_countries: tuple = ()
+    # Guides the user removed.
+    skip_guides: tuple = ()
+
+
+# A guide is a large download: not for a channel or two of many.
+MIN_FOUND = 3
+
+
+def search_guides(cache, server, sources, channels, assignments, choices, search, status, cancelled, find=find_guides):
+    """``(new sources, countries looked at)`` for channels without a guide.
+
+    A site that fails raises nothing, but then no country counts as looked at.
+    """
+    missing = [channel for channel in channels
+               if channel.uuid not in assignments and channel.uuid not in choices and not channel.broadcast]
+    countries = [country for country in guide_countries(missing) if country not in search.skip_countries]
+    if not countries:
+        return [], []
+    known = {source.location for source in sources} | set(search.skip_guides)
+    downloaded = []
+
+    def fetch_summary(location):
+        summary = cache.summary(location)
+        if summary is None:
+            summary = cache.refresh(location, cancelled=cancelled)
+            downloaded.append(location)
+        return summary
+
+    candidates, problems = find(missing, fetch_text, fetch_summary, status=status, cancelled=cancelled,
+                                 known=known, countries=countries)
+    if cancelled():
+        return [], []
+    chosen = [candidate for candidate in candidates
+              if candidate.recommended and candidate.matched >= min(MIN_FOUND, len(missing))]
+    locations = {candidate.location for candidate in chosen}
+    for location in downloaded:
+        if location not in locations:
+            cache.forget(location)
+    key = 'builtin' if server.get('builtin') else (server.get('url') or '').strip().rstrip('/')
+    return [GuideSource(candidate.location, key, name=candidate.name) for candidate in chosen], [] if problems else countries
 
 
 # The module id of channels that came in through the External XMLTV socket.
@@ -270,8 +329,13 @@ def update_server_guide(
     cancelled: Callable[[], bool] = lambda: False,
     now: Optional[float] = None,
     sleep: Callable[[float], None] = time.sleep,
+    search: Optional[GuideSearch] = None,
 ) -> GuideReport:
-    """Update the due sources and load the guide into ``server``, which runs on this computer."""
+    """Update the due sources and load the guide into ``server``, which runs on this computer.
+
+    With ``search`` free guides are looked for when channels have none; those
+    found are used at once and named in the report.
+    """
     report = GuideReport()
     report.failed = refresh_sources(cache, sources, force, status, progress, cancelled, now)
     if cancelled():
@@ -281,6 +345,15 @@ def update_server_guide(
     report.channels = len(channels)
     index = build_index(cache, sources)
     assignments = assign(channels, index, choices)
+    if search is not None:
+        report.found, report.searched = search_guides(
+            cache, server, sources, channels, assignments, choices, search, status, cancelled)
+        if report.found:
+            report.failed.update(refresh_sources(cache, report.found, False, status, progress, cancelled, now))
+            index = build_index(cache, [*sources, *report.found])
+            assignments = assign(channels, index, choices)
+        if cancelled():
+            raise GuideError('Stopped.')
     report.unmatched = [channel.name for channel in channels if channel.uuid not in assignments]
     socket_path = admin.enable_xmltv_socket()
     container = server.get('_guide_container') if server.get('builtin') else None

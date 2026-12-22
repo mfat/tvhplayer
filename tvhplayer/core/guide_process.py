@@ -15,9 +15,9 @@ from .tvh_admin import TvhAdmin
 CANCEL_GRACE = 2.0
 
 
-def _update(server, cache, sources, choices, force, **callbacks):
+def _update(server, cache, sources, choices, force, search=None, **callbacks):
     with TvhAdmin(server) as admin:
-        return update_server_guide(admin, server, cache, sources, choices, force, **callbacks)
+        return update_server_guide(admin, server, cache, sources, choices, force, search=search, **callbacks)
 
 
 def _fetch_portal_guides(cache, sources, force, work_folder, status, cancelled):
@@ -58,7 +58,7 @@ def _fetched_guide(fetched):
     return write
 
 
-def _worker(pipe, stop, server, folder, work_folder, sources, choices, force, update, fetched):
+def _worker(pipe, stop, server, folder, work_folder, sources, choices, force, update, fetched, search):
     last_progress = 0.0
 
     def progress(done, total):
@@ -70,7 +70,7 @@ def _worker(pipe, stop, server, folder, work_folder, sources, choices, force, up
 
     try:
         cache = GuideCache(folder, work_folder=work_folder, portal_guide=_fetched_guide(fetched))
-        report = update(server, cache, sources, choices, force,
+        report = update(server, cache, sources, choices, force, **({'search': search} if search else {}),
                         status=lambda message: pipe.send(('status', message)),
                         progress=progress, cancelled=stop.is_set)
         pipe.send(('done', (report, sources)))
@@ -85,7 +85,7 @@ def _worker(pipe, stop, server, folder, work_folder, sources, choices, force, up
 
 def run_guide_update(server, cache, sources, choices, force=False, *,
                      status=lambda text: None, progress=lambda done, total: None,
-                     cancelled=lambda: False, update=_update):
+                     cancelled=lambda: False, update=_update, search=None):
     """Wait on a spawned worker; call this from the job's monitoring thread.
 
     Source timestamps/errors are copied back even when the import fails. The
@@ -101,7 +101,7 @@ def run_guide_update(server, cache, sources, choices, force=False, *,
     with tempfile.TemporaryDirectory(prefix='guide-job-', dir=cache.folder) as work_folder:
         fetched = _fetch_portal_guides(cache, sources, force, work_folder, status, cancelled)
         process = ctx.Process(target=_worker, args=(
-            writer, stop, server, str(cache.folder), work_folder, sources, choices, force, update, fetched,
+            writer, stop, server, str(cache.folder), work_folder, sources, choices, force, update, fetched, search,
         ), name='guide-import', daemon=True)
         started = False
         try:

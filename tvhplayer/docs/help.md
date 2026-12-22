@@ -103,13 +103,14 @@ These need a login that may change the server's settings. The built-in server al
 
 ### Adding channels from a playlist
 
-You can add internet TV channels from an M3U playlist or an Xtream Codes provider.
+You can add internet TV channels from an M3U playlist, an Xtream Codes provider or a Stalker portal.
 
 1. Choose **File → Import Playlist…** (Ctrl+I).
 2. Choose **M3U playlist** and paste its web address or pick a file, or choose **Xtream Codes** and enter the provider server, username, and password.
 3. If the provider requires them, add its user agent and other HTTP headers. These are used both to fetch the channel list and to open its streams; headers attached to an individual M3U entry take precedence. If a provider accepts only well-known players, pick VLC or Chrome from the **User agent** list.
-4. If you have more than one server, choose where the channels go. The built-in server is chosen for you.
-5. Click **Import**.
+4. For a Stalker portal, choose **Stalker portal** and enter the portal address and MAC address your provider gave you. Fill in the serial number and device IDs only if this account already uses them in another app. Its channels go to the built-in server on Linux and play while TVHplayer is open.
+5. If you have more than one server, choose where the channels go. The built-in server is chosen for you.
+6. Click **Import**.
 
 The channels appear in the channel list when the import finishes. Importing does not test their streams. To find channels that do not work, choose **Settings → Channels → Check channels now**.
 
@@ -125,16 +126,20 @@ The server keeps the channels, so TVHplayer does not read the playlist again by 
 
 ### TV guide for internet channels
 
-Internet channels get their TV guide from XMLTV guide files. For the built-in server, and any server running on this computer, choose **File → Guide Sources…**:
+After you import channels, TVHplayer looks for free TV guides for them by itself and keeps them up to date while it runs. The first time takes a few minutes, because a country's guide is a large download. This works for the built-in server and any other server running on this computer.
 
-- **Find Guides…** compares your channels' guide IDs (the `tvg-id` in the playlist) with the free guides of epgshare01 and iptv-epg.org, and ticks the ones that cover the most channels. A country's guide can be tens of MB, so the first search takes a few minutes.
-- **Add…** takes the web address of any XMLTV guide, packed or not, or a guide file on this computer, for example one made by WebGrab+Plus.
-- A playlist that names its own guide adds it here by itself.
-- **Update** sets how often each guide is downloaded again while TVHplayer runs; **Update Now** downloads them all at once.
+A channel gets a guide by itself when a guide has the same channel for its country. TVHplayer reads the country from the channel's group or name, such as "UK SPORT" or "UK: BBC One". When no country is given it does not guess, because channels in different countries often share a name.
 
-A guide that fails to download, has no programmes, or has far fewer than last time is not used; the last good copy stays.
+To give a channel a guide yourself, right-click it and choose **Choose Guide…**. Pick one from the list, or search for another name. Some channels are listed by region, such as "ITV1 London". **Show programmes later by** moves the times, for example 60 minutes for a "+1" channel.
 
-A channel takes the guide whose channel has the same ID. **Match Channels…** shows where each channel's programmes come from. Channels without an ID, or whose ID no guide has, get suggestions by name; tick them and choose **Use Ticked Suggestions**, or pick a guide channel yourself (**Search the guides** finds one by name or ID). Names are never used without asking, because many networks share a name across regions. **Shift times by** moves a channel's programmes, for example 60 minutes for a "+1" channel. Each channel, the SD and HD versions included, gets its own copy of the programmes.
+To see all channels without a guide, choose **File → TV Guide Settings…**:
+
+- **Choose Guide…** picks a guide for the selected channel.
+- **Update Now** downloads the guides again and looks for new ones.
+- **Find guides for my channels automatically** turns the search on or off.
+- **My Guides…** lists the guides in use. You can add your own by its web address or from a file, remove one, or change how often it is updated. A guide you remove is not added again.
+
+Playlists and portals that come with their own guide need nothing else. If a guide cannot be downloaded, or has far fewer programmes than before, the last good copy stays in use.
 
 A server on another computer cannot take a guide from TVHplayer. Its own guide grabbers are set up in its web interface.
 

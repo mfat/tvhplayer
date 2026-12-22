@@ -31,7 +31,9 @@ from xml.sax.saxutils import escape, quoteattr
 
 import requests
 
-from .guide_match import Assignment, GuideChannel, GuideIndex, id_country, normalize_id
+from .guide_match import (
+    Assignment, GuideChannel, GuideIndex, ServerChannel, assign, channel_country, id_country,
+)
 from .proxy import configure_session
 
 MAX_GUIDE_BYTES = 2 * 1024 * 1024 * 1024
@@ -231,8 +233,6 @@ class GuideSummary:
             for channel_id, info in self.channels.items()
         ]
 
-    def ids(self) -> set:
-        return {normalize_id(channel_id) for channel_id in self.channels}
 
 
 def summarize(path: str, cancelled: Callable[[], bool] = lambda: False) -> GuideSummary:
@@ -568,6 +568,17 @@ def _write_programme(out, element, receivers, now, result) -> None:
 
 # --- Finding guides for the server's channels ---------------------------------
 
+TEXT_TIMEOUT = (30, 120)
+
+
+def fetch_text(url: str) -> str:
+    with requests.Session() as session:
+        configure_session(session, url)
+        response = session.get(url, timeout=TEXT_TIMEOUT)
+        response.raise_for_status()
+        return response.text
+
+
 EPGSHARE_FOLDER = 'https://epgshare01.online/epgshare01/'
 IPTV_EPG_FILE = 'https://iptv-epg.org/files/epg-{code}.xml.gz'
 # Countries searched at most, the ones most channels are from.
@@ -593,11 +604,12 @@ def iptv_epg_code(country: str) -> str:
     return 'gb' if country == 'uk' else country
 
 
-def countries_of(epg_ids: Iterable[str], limit: int = MAX_COUNTRIES) -> List[str]:
+def guide_countries(channels: Iterable[ServerChannel], limit: int = MAX_COUNTRIES) -> List[str]:
+    """The countries these channels name in their guide IDs, names or groups, the most frequent first."""
     counts: Dict[str, int] = {}
-    for epg_id in epg_ids:
-        country = id_country(epg_id)
-        if country:
+    for channel in channels:
+        countries = {id_country(epg_id) for epg_id in channel.epg_ids} - {''} or {channel_country(channel)} - {''}
+        for country in countries:
             counts[country] = counts.get(country, 0) + 1
     return [country for country, _count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))][:limit]
 
@@ -613,14 +625,15 @@ def epgshare_files(index_html: str, countries: Iterable[str]) -> List[str]:
     return wanted
 
 
-def ids_in_list(text: str) -> set:
-    """The guide IDs in one of epgshare01's ``.txt`` lists."""
-    ids = set()
+def channels_in_list(text: str, source: str) -> List[GuideChannel]:
+    """The guide channels in one of epgshare01's ``.txt`` lists, which hold only IDs such as ``BBC.One.HD.uk``."""
+    channels = []
     for line in (text or '').splitlines():
         line = line.strip()
         if line and not line.startswith('--') and not line.isdigit():
-            ids.add(normalize_id(line))
-    return ids
+            name = re.sub(r'\.[a-z]{2}\d?$', '', line).replace('.', ' ')
+            channels.append(GuideChannel(source, line, (name,), 1))
+    return channels
 
 
 def recommend(candidates: List[Candidate], total: int, covered: Dict[str, set]) -> None:
@@ -635,28 +648,38 @@ def recommend(candidates: List[Candidate], total: int, covered: Dict[str, set]) 
 
 
 def find_guides(
-    epg_ids: List[str],
+    channels: List[ServerChannel],
     fetch_text: Callable[[str], str],
     fetch_summary: Callable[[str], GuideSummary],
     status: Callable[[str], None] = lambda _text: None,
     cancelled: Callable[[], bool] = lambda: False,
+    known: Iterable[str] = (),
+    countries: Optional[List[str]] = None,
 ) -> Tuple[List[Candidate], List[str]]:
-    """Free guides that hold the channels with these IDs, best first, and what failed.
+    """Free guides that hold these channels, best first, and what failed.
 
+    A channel is held when the guide would be used for it by itself: by its
+    guide ID, or by its name in its country. ``known`` addresses are left out.
     epgshare01 publishes a list of the IDs in each file, so only those lists
     are read. iptv-epg.org has one file per country, which ``fetch_summary``
     downloads; the copy is kept for when the guide is added.
     """
-    wanted = {normalize_id(epg_id) for epg_id in epg_ids if normalize_id(epg_id)}
-    total = len(wanted)
-    countries = countries_of(epg_ids)
+    known = set(known)
+    total = len(channels)
+    countries = guide_countries(channels) if countries is None else countries
     candidates: List[Candidate] = []
     covered: Dict[str, set] = {}
     problems: List[str] = []
     if not countries:
         return candidates, problems
 
-    status('Looking at epgshare01…')
+    def offer(name, location, guide_channels):
+        hits = set(assign(channels, GuideIndex(guide_channels, [location]), {}))
+        if hits:
+            candidates.append(Candidate(name, location, len(hits), total))
+            covered[location] = hits
+
+    status('Looking for TV guides…')
     try:
         files = epgshare_files(fetch_text(EPGSHARE_FOLDER), countries)
     except Exception:
@@ -665,26 +688,25 @@ def find_guides(
     for name in files:
         if cancelled():
             return candidates, problems
-        status(f'Looking at epgshare01 {name}…')
+        location = f'{EPGSHARE_FOLDER}epg_ripper_{name}.xml.gz'
+        if location in known:
+            continue
         try:
-            ids = ids_in_list(fetch_text(f'{EPGSHARE_FOLDER}epg_ripper_{name}.txt'))
+            listed = channels_in_list(fetch_text(f'{EPGSHARE_FOLDER}epg_ripper_{name}.txt'), location)
         except Exception:
             problems.append(f'epgshare01 {name} could not be read.')
             continue
-        hits = wanted & ids
-        if hits:
-            location = f'{EPGSHARE_FOLDER}epg_ripper_{name}.xml.gz'
-            candidates.append(Candidate(f'epgshare01 {name}', location, len(hits), total))
-            covered[location] = hits
+        offer(f'epgshare01 {name}', location, listed)
 
     for country in countries:
         if cancelled():
             return candidates, problems
         code = iptv_epg_code(country)
         location = IPTV_EPG_FILE.format(code=code)
-        status(f'Downloading iptv-epg.org {code.upper()}…')
+        if location in known:
+            continue
         try:
-            ids = fetch_summary(location).ids()
+            summary = fetch_summary(location)
         except GuideError as exc:
             if str(exc) != DOWNLOAD_FAILED:
                 problems.append(f'iptv-epg.org {code.upper()}: {exc}')
@@ -692,10 +714,7 @@ def find_guides(
         except Exception:
             problems.append(f'iptv-epg.org {code.upper()} could not be read.')
             continue
-        hits = wanted & ids
-        if hits:
-            candidates.append(Candidate(f'iptv-epg.org {code.upper()}', location, len(hits), total))
-            covered[location] = hits
+        offer(f'iptv-epg.org {code.upper()}', location, summary.guide_channels(location))
 
     candidates.sort(key=lambda c: (-c.matched, c.name))
     recommend(candidates, total, covered)
