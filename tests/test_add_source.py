@@ -6,7 +6,8 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QPoint, QPointF, Qt
+from PyQt6.QtGui import QWheelEvent
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from tvhplayer import add_source, sources_panel
@@ -110,8 +111,13 @@ class Tvh:
             self.nodes[uuid] = dict(json.loads(data['conf']), **{'class': data['class']})
             return {'uuid': uuid}
         if path == 'api/idnode/load':
-            node = self.nodes[params['uuid']]
-            return {'entries': [{'params': [{'id': key, 'value': value} for key, value in node.items()]}]}
+            node = self.nodes.get(params['uuid'])
+            if node is None:
+                return {'entries': []}
+            return {'entries': [{'params': [dict({'id': key, 'value': value}, **({'enum': self.enums[key]} if key in self.enums else {}))
+                                            for key, value in node.items()]}]}
+        if path == 'api/intlconv/charsets':
+            return {'entries': [{'key': 'UTF-8', 'val': 'UTF-8'}]}
         if path == 'api/service/streams':
             return {'streams': [{'type': 'H264'}]}
         if path == 'api/service/mapper/save':
@@ -181,6 +187,8 @@ class Tvh:
     def mux_state(self, uuid):
         return self.nodes.get(uuid) or next((mux for mux in self.muxes if mux['uuid'] == uuid), {})
 
+    # Choices of settings, by name.
+    enums = {}
     # Addresses that play. The server gives a stream it could play a service.
     plays = ()
 
@@ -738,7 +746,7 @@ def test_streams_the_server_has_by_itself_become_channels(tvh, monkeypatch):
     assert panel.source_list.item(0).data(sources_panel.STATUS_ROLE) == '1 channel'
     assert panel.detail_text.text() == (
         'This source was not added with TVHplayer. Some of its streams are not channels yet.')
-    assert panel.refresh_btn.isHidden() and not panel.web_btn.isHidden() and panel.streams_btn.isEnabled()
+    assert panel.refresh_btn.isHidden() and not panel.edit_btn.isHidden() and panel.streams_btn.isEnabled()
     assert [stream.name for stream in unused_streams(tvh, 'web')] == ['Radio 1', 'Radio 2']
     offered = []
 
@@ -955,17 +963,51 @@ def test_settings_that_cannot_be_read_are_not_saved_over(tvh, monkeypatch):
     dialog.reject()
 
 
-def test_a_source_that_is_not_iptv_is_only_shown(tvh):
-    tvh.nodes['odd'] = {'class': 'dvb_network_isdb_c', 'networkname': 'Odd'}
+def test_a_source_that_is_not_iptv_has_only_the_settings_it_has(tvh):
+    tvh.nodes['odd'] = {'class': 'dvb_network_isdb_c', 'networkname': 'Odd', 'enabled': True, 'nid': 7}
     panel = sources_panel.SourcesPanel(Host(SERVER))
     panel.show_server(SERVER)
     _until(lambda: panel.source_list.count())
-    assert panel.streams_btn.isHidden() and not panel.web_btn.isHidden()
-    asked = []
-    panel.web_requested.connect(lambda: asked.append(True))
-    panel.web_btn.click()
-    assert asked == [True]
+    assert panel.streams_btn.isHidden() and not panel.edit_btn.isHidden()
+    dialog = sources_panel.EditOtherDialog(SERVER, panel.selected())
+    _until(lambda: dialog.fields.isEnabled())
+    assert list(dialog.settings) == ['nid'] and 'max_streams' not in dialog._values()
+    dialog.reject()
     panel.close_down()
+
+
+def test_more_options_have_the_servers_other_settings(tvh, monkeypatch):
+    _own_streams(tvh, monkeypatch)
+    tvh.nodes['irib'].update(
+        channel_number='12', ignore_chnum=False, priority=-2, icon_url=None, charset=None, localtime=60,
+        max_bandwidth=0, unknown_setting='kept')
+    tvh.enums = {'charset': {'type': 'api', 'uri': 'intlconv/charsets'}, 'localtime': [{'key': 0, 'val': 'UTC'}, {'key': 60, 'val': 'UTC+1'}]}
+    [source] = read_sources(tvh).others
+    dialog = sources_panel.EditOtherDialog(SERVER, source)
+    dialog.show()
+    _until(lambda: dialog.fields.isEnabled())
+    settings = dialog.settings
+    assert set(settings) == {'channel_number', 'ignore_chnum', 'priority', 'icon_url', 'charset', 'localtime', 'max_bandwidth'}
+    assert dialog.more.isHidden()
+    dialog.more_btn.click()
+    assert dialog.more.isVisible()
+    assert settings['channel_number'].field.value() == 12 and settings['priority'].field.value() == -2
+    assert settings['charset'].field.currentText() == 'Automatic' and settings['localtime'].field.currentText() == 'UTC+1'
+    # The wheel scrolls the form; it does not change what the pointer is over.
+    for field in (settings['priority'].field, settings['localtime'].field):
+        value = settings['priority'].value(), settings['localtime'].value()
+        middle = QPointF(field.rect().center())
+        turn = QWheelEvent(middle, QPointF(field.mapToGlobal(field.rect().center())), QPoint(), QPoint(0, -120),
+                           Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        QApplication.sendEvent(field, turn)
+        assert (settings['priority'].value(), settings['localtime'].value()) == value
+    before = dict(tvh.nodes['irib'])
+    settings['charset'].field.setCurrentIndex(settings['charset'].field.findText('UTF-8'))
+    settings['ignore_chnum'].field.setChecked(True)
+    dialog.save_btn.click()
+    _until(lambda: dialog.result() == dialog.DialogCode.Accepted)
+    # Only those two.
+    assert tvh.nodes['irib'] == dict(before, charset='UTF-8', ignore_chnum=True)
 
 
 def test_an_aerial_the_server_has_is_scanned_again_not_added_twice(tvh):

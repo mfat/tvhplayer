@@ -518,12 +518,33 @@ def unused_streams(admin, network: str) -> List[Stream]:
     return sorted(found, key=lambda stream: stream.name.casefold())
 
 
-def source_settings(admin, network: str) -> dict:
-    """The settings of a source as the server has them, by the server's names."""
-    settings = admin.mux_state(network)
-    if not settings:
+@dataclass
+class SourceSettings:
+    """The settings of a source by the server's names, and the choices of those with a fixed set."""
+
+    values: Dict[str, object]
+    choices: Dict[str, List[Tuple[object, str]]] = field(default_factory=dict)
+
+
+def source_settings(admin, network: str) -> SourceSettings:
+    entries = admin.request('api/idnode/load', params={'uuid': network}).get('entries') or []
+    if not entries:
         raise TvhError('The source is no longer on the server')
-    return settings
+    found = SourceSettings({})
+    for param in entries[0].get('params') or []:
+        key = param.get('id')
+        if not key or param.get('rdonly') or param.get('noui'):
+            continue
+        found.values[key] = param.get('value')
+        choices = param.get('enum')
+        if isinstance(choices, dict) and choices.get('uri'):
+            # The server lists long ones separately.
+            data = admin.request(f"api/{choices['uri']}", params={'enum': 1})
+            choices = data.get('entries') if isinstance(data, dict) else None
+        if isinstance(choices, list):
+            found.choices[key] = [(item['key'], str(item.get('val', item['key']))) if isinstance(item, dict)
+                                  else (item, str(item)) for item in choices]
+    return found
 
 
 def change_source(admin, network: str, changes: dict) -> List[str]:

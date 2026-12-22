@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 import time
 
-from PyQt6.QtCore import QRect, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
     QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -164,8 +165,6 @@ class SourcesPanel(QWidget):
 
     # Something here runs that the window must not be closed on.
     busy_changed = pyqtSignal()
-    # The user wants the web interface of the server shown.
-    web_requested = pyqtSignal()
 
     def __init__(self, host, parent=None):
         super().__init__(parent)
@@ -264,11 +263,9 @@ class SourcesPanel(QWidget):
         self.remove_btn = self._button('Re&move', 'Remove the source and its channels.', self._confirm_remove)
         self.streams_btn = self._button('Add C&hannels…', 'Choose streams of this source to make channels of.',
                                         self._show_streams)
-        self.web_btn = self._button('Open &Web Interface', 'Open the web interface of the server in the browser.',
-                                    self.web_requested.emit)
         self._iptv_buttons = (self.refresh_btn, self.choose_btn, self.health_btn, self.edit_btn)
         self._tuner_buttons = (self.scan_btn, self.tuners_btn, self.region_btn, self.details_btn)
-        for button in (self.streams_btn, *self._iptv_buttons, *self._tuner_buttons, self.web_btn):
+        for button in (self.streams_btn, *self._iptv_buttons, *self._tuner_buttons):
             buttons.addWidget(button)
         buttons.addStretch(1)
         buttons.addWidget(self.remove_btn)
@@ -503,7 +500,6 @@ class SourcesPanel(QWidget):
             button.setVisible(tuner)
         self.streams_btn.setVisible(other and source.iptv)
         self.edit_btn.setVisible(not tuner)
-        self.web_btn.setVisible(other)
         self.detail_title.setText(source.name)
         # A removal is not a check: the health of channels on their way out would read as one.
         removing = self._stopping is not None or (
@@ -914,20 +910,125 @@ REREAD_CHOICES = ((60, 'Every hour'), (360, 'Every 6 hours'), (720, 'Every 12 ho
                   (10080, 'Every week'))
 
 
+# The rest of the server's settings for a source: (its name for it, the words, the kind of field).
+# Numbers have the words for 0. A server that does not have one of them does not get the field.
+MORE_SETTINGS = (
+    ('Channels', (
+        ('channel_number', 'Number new channels from', 'number', 'Not set'),
+        ('ignore_chnum', "Ignore the provider's channel numbers", 'check', ''),
+        ('sid_chnum', 'Number channels by their programme number in the stream', 'check', ''),
+        ('epgauto_default', 'Look for a TV guide for new channels', 'check', ''),
+        ('bouquet', 'Make a bouquet of all its streams', 'check', ''),
+        ('icon_url', 'Web address of channel logos', 'text', ''),
+    )),
+    ('Playing', (
+        ('priority', 'Preference over other sources with the same channel', 'rank', ''),
+        ('spriority', 'The same, for watching on other devices', 'rank', ''),
+        ('max_bandwidth', 'Data limit, in kilobits per second', 'number', 'No limit'),
+        ('use_libav', 'Convert streams the server cannot read as they are', 'check', ''),
+        ('remove_scrambled', 'Play streams that are wrongly marked as encrypted', 'check', ''),
+        ('service_sid', 'Programme number in the stream', 'number', 'Any'),
+        ('tsid_zero', 'Accept streams without an ID', 'check', ''),
+    )),
+    ('Scanning', (
+        ('scan_create', 'Try new streams when they are added', 'check', ''),
+        ('skipinitscan', 'Do not try all streams when the server starts', 'check', ''),
+        ('idlescan', 'Keep trying streams while nothing plays', 'check', ''),
+        ('nid', 'Only take the network with this number', 'number', 'Any'),
+        ('satip_source', 'Number for sharing it with other TV devices', 'number', 'None'),
+    )),
+    ('Playlist', (
+        ('ssl_peer_verify', 'Only read it from an address with a valid certificate', 'check', ''),
+        ('ctx_charset', 'Text encoding of the playlist', 'choice', ''),
+        ('remove_args', 'Parts to leave out of stream addresses', 'text', ''),
+        ('ignore_args', 'Parts to ignore when looking for the same stream', 'text', ''),
+        ('ignore_path', 'Steps to ignore at the end of an address when looking for the same stream', 'number', 'None'),
+    )),
+    ('Names and times in the streams', (
+        ('pnetworkname', "Provider's name", 'text', ''),
+        ('charset', 'Text encoding of names', 'choice', ''),
+        ('localtime', 'Time zone of the TV guide in the streams', 'choice', ''),
+    )),
+)
+
+
+class _WheelGuard(QObject):
+    """Scrolls the form when the wheel turns over a field that is not in use, rather than changing it."""
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Wheel and not watched.hasFocus():
+            event.ignore()
+            return True
+        return super().eventFilter(watched, event)
+
+    def guard(self, form):
+        for field in [*form.findChildren(QSpinBox), *form.findChildren(QComboBox)]:
+            # Without this the wheel itself gives the field the focus.
+            field.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            field.installEventFilter(self)
+
+
+def _whole(value):
+    try:
+        return int(float(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+class _Setting:
+    """One setting with its field. ``value()`` is what it says now, in the server's form."""
+
+    def __init__(self, layout, words, kind, zero, value, choices):
+        self.kind = kind
+        if kind == 'check':
+            self.field = QCheckBox(words)
+            self.field.setChecked(bool(value))
+            layout.addWidget(self.field)
+            return
+        if kind in ('number', 'rank'):
+            self.field = QSpinBox()
+            self.field.setRange(-9999 if kind == 'rank' else 0, 2147483647 if kind == 'number' else 9999)
+            if zero:
+                self.field.setSpecialValueText(zero)
+            self.field.setValue(_whole(value))
+        elif kind == 'choice':
+            self.field = QComboBox()
+            self.field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            self.field.setMinimumContentsLength(12)
+            value = '' if value is None else value
+            if value not in [key for key, _text in choices]:
+                self.field.addItem('Automatic' if value == '' else str(value), value)
+            for key, text in choices:
+                self.field.addItem(text, key)
+            self.field.setCurrentIndex(self.field.findData(value))
+        else:
+            self.field = QLineEdit(str(value or ''))
+        layout.addWidget(buddy_label(f'{words}:', self.field))
+        layout.addWidget(self.field)
+
+    def value(self):
+        if self.kind == 'check':
+            return self.field.isChecked()
+        if self.kind == 'choice':
+            return self.field.currentData()
+        return self.field.text().strip() if self.kind == 'text' else self.field.value()
+
+
 class EditOtherDialog(_SourceWindow):
-    """The settings of an IPTV source the server has by itself."""
+    """The settings of a source the server has by itself."""
 
     def __init__(self, server, source, parent=None):
         super().__init__(server, source, f'Edit {source.name}', parent)
-        self.setMinimumSize(460, 0)
-        self.resize(540, 0)
+        self.resize(560, 620 if source.address else 460)
         self.message = ''
         # Those it had, when its playlist is another one now.
         self.channels = []
         self._before = None
+        self.settings = {}
+        self._wheel = _WheelGuard(self)
         self.fields = QWidget()
-        form = QVBoxLayout(self.fields)
-        form.setContentsMargins(0, 0, 0, 0)
+        form = self._form = QVBoxLayout(self.fields)
+        form.setContentsMargins(0, 0, 8, 0)
         form.setSpacing(8)
         self.name_input = QLineEdit(source.name)
         self.address_input = QLineEdit(source.address)
@@ -949,21 +1050,39 @@ class EditOtherDialog(_SourceWindow):
             form.addWidget(small('Channels that are not at a new address are removed.'))
             form.addWidget(buddy_label('&Read the playlist again:', self.reread_combo))
             form.addWidget(self.reread_combo)
-        form.addWidget(buddy_label('Streams at the same &time:', self.streams_spin))
-        form.addWidget(self.streams_spin)
-        form.addWidget(small('As many as your provider allows.'))
-        form.addWidget(buddy_label('&Wait for a stream to start:', self.wait_spin))
-        form.addWidget(self.wait_spin)
-        form.addSpacing(4)
+        if source.iptv:
+            form.addWidget(buddy_label('Streams at the same &time:', self.streams_spin))
+            form.addWidget(self.streams_spin)
+            form.addWidget(small('As many as your provider allows.'))
+            form.addWidget(buddy_label('&Wait for a stream to start:', self.wait_spin))
+            form.addWidget(self.wait_spin)
+            form.addSpacing(4)
         form.addWidget(self.enabled_check)
         form.addWidget(small('When off, its channels stay in the list but do not play.'))
-        self.layout_.addWidget(self.fields)
+        self.more_btn = QToolButton()
+        self.more_btn.setText('&More Options')
+        self.more_btn.setCheckable(True)
+        self.more_btn.setAutoRaise(True)
+        self.more_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.more_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.more_btn.setArrowType(Qt.ArrowType.RightArrow)
+        describe(self.more_btn, 'More options')
+        form.addWidget(self.more_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        self.more = QWidget()
+        self._more = QVBoxLayout(self.more)
+        self._more.setContentsMargins(0, 0, 0, 0)
+        self._more.setSpacing(8)
+        self.more.hide()
+        form.addWidget(self.more)
+        form.addStretch(1)
+        self.more_btn.toggled.connect(self._show_more)
+        self.area = page_area(self.fields)
+        self.layout_.addWidget(self.area, 1)
         self.status = QLabel('')
         self.status.setWordWrap(True)
         self.layout_.addWidget(self.status)
         self.save_btn = QPushButton('&Save')
         self.save_btn.clicked.connect(self._save)
-        self.layout_.addStretch(1)
         self.layout_.addLayout(_footer(self, primary=self.save_btn)[0])
         self._set_busy('Reading the settings…')
         self.call(lambda admin: source_settings(admin, source.uuid), self._read)
@@ -973,21 +1092,36 @@ class EditOtherDialog(_SourceWindow):
         self.save_btn.setEnabled(False)
         announce_label(self.status, text)
 
+    def _show_more(self, on):
+        self.more_btn.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
+        self.more.setVisible(on)
+
     def _read(self, settings, error):
         if error:
             announce_label(self.status, f'Could not read the settings: {error}')
             return
-        self.streams_spin.setValue(int(settings.get('max_streams') or 0))
-        self.wait_spin.setValue(int(settings.get('max_timeout') or 0))
-        self.enabled_check.setChecked(bool(settings.get('enabled', True)))
+        values = settings.values
+        self.streams_spin.setValue(_whole(values.get('max_streams')))
+        self.wait_spin.setValue(_whole(values.get('max_timeout')))
+        self.enabled_check.setChecked(bool(values.get('enabled', True)))
         self.reread_combo.clear()
-        minutes = int(settings.get('refetch_period') or 0)
+        minutes = _whole(values.get('refetch_period'))
         choices = dict(REREAD_CHOICES)
         if minutes not in choices:
             choices[minutes] = 'Every minute' if minutes < 2 else f'Every {minutes:,} minutes'
         for value in sorted(choices):
             self.reread_combo.addItem(choices[value], value)
         self.reread_combo.setCurrentIndex(self.reread_combo.findData(minutes))
+        for title, group in MORE_SETTINGS:
+            group = [setting for setting in group if setting[0] in values
+                     and (setting[2] != 'choice' or settings.choices.get(setting[0]))]
+            if group:
+                self._more.addSpacing(6)
+                self._more.addWidget(_Section(title))
+            for key, words, kind, zero in group:
+                self.settings[key] = _Setting(self._more, words, kind, zero, values[key], settings.choices.get(key))
+        self.more_btn.setVisible(bool(self.settings))
+        self._wheel.guard(self.fields)
         self._before = self._values()
         self.fields.setEnabled(True)
         self.save_btn.setEnabled(True)
@@ -996,14 +1130,12 @@ class EditOtherDialog(_SourceWindow):
 
     def _values(self):
         """The fields by the server's names for them."""
-        values = {
-            'networkname': ' '.join(self.name_input.text().split()),
-            'max_streams': self.streams_spin.value(),
-            'max_timeout': self.wait_spin.value(),
-            'enabled': self.enabled_check.isChecked(),
-        }
+        values = {'networkname': ' '.join(self.name_input.text().split()), 'enabled': self.enabled_check.isChecked()}
+        if self._source.iptv:
+            values.update(max_streams=self.streams_spin.value(), max_timeout=self.wait_spin.value())
         if self._source.address:
             values.update(url=self.address_input.text().strip(), refetch_period=self.reread_combo.currentData())
+        values.update({key: setting.value() for key, setting in self.settings.items()})
         return values
 
     def _save(self):
