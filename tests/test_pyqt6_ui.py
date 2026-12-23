@@ -3410,6 +3410,11 @@ class _ExtrasBackend:
         return f'http://tv.example/stream/{channel.uuid}'
 
 
+def _hold_logo_timer(window):
+    """Logos are asked for only when the test emits the timer, however slow the machine."""
+    window._visible_logo_timer.setInterval(3_600_000)
+
+
 def test_logos_load_for_the_rows_on_screen(monkeypatch, tmp_path):
     from tvhplayer.core.models import Channel
 
@@ -3417,6 +3422,7 @@ def test_logos_load_for_the_rows_on_screen(monkeypatch, tmp_path):
     requested = []
     app, ui, window = _channel_list_window(monkeypatch, tmp_path, backend)
     window.logo_loader.request = lambda server, reference, url: requested.append(reference)
+    _hold_logo_timer(window)
     try:
         window.channel_options['logos'] = True
         window._channels = [
@@ -3460,6 +3466,7 @@ def test_channel_list_columns_and_options_are_user_settings(monkeypatch, tmp_pat
     # The loader finds the address itself, in the background; here at once.
     window.logo_loader.request = lambda server, reference, url: requested.append(
         (reference, url() if callable(url) else url))
+    _hold_logo_timer(window)
     try:
         table = window.channel_list
         header = table.horizontalHeader()
@@ -3481,6 +3488,9 @@ def test_channel_list_columns_and_options_are_user_settings(monkeypatch, tmp_pat
         assert 'Now: Headlines.' in _cell(table, news_row, ui.COL_NAME).data(Qt.ItemDataRole.AccessibleDescriptionRole)
         assert backend.service_calls == 0
         # Logos are asked for once the rows are on screen, not while the list fills.
+        # A slow machine gets here after the logo timer's own interval has passed.
+        time.sleep(0.2)
+        app.processEvents()
         assert requested == []
         window._visible_logo_timer.timeout.emit()
         assert requested == [('imagecache/1', 'http://127.0.0.1:9981/imagecache/1')]
