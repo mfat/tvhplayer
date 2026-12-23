@@ -6,7 +6,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import QPoint, QPointF, Qt
+from PyQt6.QtCore import QPoint, QPointF, QRect, Qt
 from PyQt6.QtGui import QWheelEvent
 from PyQt6.QtWidgets import QApplication, QWidget
 
@@ -31,7 +31,7 @@ from tvhplayer.core.tuner_sources import (
     source_name,
     unused_streams,
 )
-from tvhplayer.core.tuners import read_tuners
+from tvhplayer.core.tuners import Tuner, read_tuners
 
 SERVER = {'name': 'Living Room', 'url': 'http://tv.lan:9981'}
 OTHER = {'name': 'Office', 'url': 'http://office.lan:9981'}
@@ -593,15 +593,28 @@ def test_every_tuner_found_is_listed_on_the_first_step(tvh):
     window.show()
     page = window.source_page
     _until(lambda: window.devices)
-    rows = page.found.findChildren(add_source.TunerRow)
-    assert [(row.name.text(), row.detail.text()) for row in rows] == [
-        ('usb dvbt', 'Aerial'), ('usb dvbc', 'Cable'),
-        ('usb isdb_s', 'TVHplayer cannot set up this kind yet'),
-        *[(f'HDHomeRun DVB-T Tuner #{index} (192.168.8.148)', 'Aerial') for index in range(4)]]
+    boxes = page.found.findChildren(add_source.TunerBox)
+    # By device, each with all of its tuners.
+    assert [(box.name.text(), box.where.text(), [(chip.name.text(), chip.detail.text()) for chip in box.chips]) for box in boxes] == [
+        ('usb', 'Connected to the server',
+         [('dvbt', 'Aerial'), ('dvbc', 'Cable'), ('isdb_s', 'Cannot be set up here yet')]),
+        ('HDHomeRun 1240C1F5', 'On your network, 192.168.8.148', [(f'DVB-T Tuner #{index}', 'Aerial') for index in range(4)])]
+    assert boxes[1].chips[0].toolTip() == 'HDHomeRun DVB-T Tuner #0 (192.168.8.148)'
     assert page.count_label.text() == '7 tuners found'
-    # Also while IPTV is chosen, and each with its whole name.
+    # Also while IPTV is chosen, and whole in the smallest window: those without room go to the next line.
     page.iptv_radio.click()
-    _until(lambda: all(row.isVisible() and row.name.height() >= row.name.heightForWidth(row.name.width()) for row in rows))
+    window.resize(window.minimumSize())
+
+    def whole():
+        for box in boxes:
+            for chip in box.chips:
+                place = QRect(chip.mapTo(box, QPoint(0, 0)), chip.size())
+                if not chip.isVisible() or chip.width() < chip.sizeHint().width() or not box.rect().contains(place):
+                    return False
+        return True
+
+    _until(whole)
+    assert len({chip.y() for chip in boxes[1].chips}) > 1
     # Another server has its own.
     tvh.children['root'].remove('hdhr')
     page.server_combo.setCurrentIndex(1)
@@ -609,6 +622,20 @@ def test_every_tuner_found_is_listed_on_the_first_step(tvh):
     _until(lambda: len(window.devices) == 1)
     assert page.count_label.text() == '3 tuners found'
     window.reject()
+
+
+@pytest.mark.parametrize('hardware, device_class, name, device, where, tuner', [
+    ('HDHomeRun(1240C1F5) - 192.168.8.148', 'tvhdhomerun_client', 'HDHomeRun DVB-T Tuner #0 (192.168.8.148)',
+     'HDHomeRun 1240C1F5', 'On your network, 192.168.8.148', 'DVB-T Tuner #0'),
+    ('Attic Box - 10.0.0.7', 'satip_client', 'SAT>IP DVB-S Tuner #1 (10.0.0.7)',
+     'Attic Box', 'On your network, 10.0.0.7', 'SAT>IP DVB-S Tuner #1'),
+    ('/dev/dvb/adapter0', 'linuxdvb_adapter', 'Sony CXD2880 #0 : DVB-T #0', 'Sony CXD2880 #0', 'Connected to the server', 'DVB-T #0'),
+    ('/dev/dvb/adapter0', 'linuxdvb_adapter', 'Sony CXD2880', 'Sony CXD2880', 'Connected to the server', 'DVB-T'),
+    ('', '', 'Tuner', 'Tuner', 'Connected to the server', 'DVB-T'),
+])
+def test_what_a_device_and_its_tuners_are_called(hardware, device_class, name, device, where, tuner):
+    found = Tuner('u', name, 'DVB-T', True, hardware, device='d', device_class=device_class)
+    assert add_source.device_words([found]) == (device, where) and add_source.tuner_words(found, device) == tuner
 
 
 def test_a_late_answer_of_another_server_is_dropped(tvh, monkeypatch):

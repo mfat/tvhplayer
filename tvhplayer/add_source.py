@@ -9,12 +9,13 @@ the steps.
 
 from __future__ import annotations
 
+import re
 import sys
 import threading
 import time
 from pathlib import Path
 
-from PyQt6.QtCore import QEvent, QLocale, QObject, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QLocale, QObject, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
     QApplication,
@@ -27,6 +28,7 @@ from PyQt6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -42,7 +44,7 @@ from PyQt6.QtWidgets import (
 )
 
 try:
-    from .a11y import announce_label, buddy_label, describe, explain, set_item_access
+    from .a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast, set_item_access
     from .core.errors import PlaylistError, TvhAuthError, TvhConnectionError
     from .core.hdhomerun import (
         firewall_allow_command,
@@ -98,7 +100,7 @@ try:
     from .source_form import PLAYLIST, PORTAL, XTREAM, SourceForm
     from .ui_theme import color as theme_color, is_active as theme_is_active, is_organic
 except ImportError:
-    from a11y import announce_label, buddy_label, describe, explain, set_item_access
+    from a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast, set_item_access
     from core.errors import PlaylistError, TvhAuthError, TvhConnectionError
     from core.hdhomerun import (
         firewall_allow_command,
@@ -166,6 +168,7 @@ DISCOVERY_WAIT_SECONDS = 4
 SOURCE_ICONS = {
     AERIAL: 'source_aerial.svg', CABLE: 'source_cable.svg', SATELLITE: 'source_satellite.svg',
     'iptv': 'source_iptv.svg', 'playlist': 'source_playlist.svg',
+    'network': 'device_network.svg', 'tuner': 'device_tuner.svg',
 }
 SIGN_IN_FAILED = 'Could not sign in'
 # What to look at when a source could not be read, by its kind.
@@ -499,17 +502,16 @@ class _Card(QFrame):
 class SourceIcon(QLabel):
     """The icon of a kind of source, in the color of the text."""
 
-    SIZE = 22
-
-    def __init__(self, folder, kind, words):
+    def __init__(self, folder, kind, words, size=22):
         super().__init__()
+        self._size = size
         self._path = Path(folder) / SOURCE_ICONS[kind]
         self.setToolTip(words)
         self._draw()
 
     def _draw(self):
         ink = self.palette().color(QPalette.ColorRole.WindowText).name()
-        self.setPixmap(file_icon(str(self._path), ink, self.SIZE).pixmap(QSize(self.SIZE, self.SIZE)))
+        self.setPixmap(file_icon(str(self._path), ink, self._size).pixmap(QSize(self._size, self._size)))
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -656,28 +658,148 @@ class DeviceRow(QWidget):
         super().showEvent(event)
 
 
-class TunerRow(QWidget):
-    """One tuner the server found: its whole name, then what it receives and the device it is in."""
+class FlowLayout(QLayout):
+    """Puts its widgets side by side, and on to the next line where there is no more room."""
 
-    def __init__(self, tuner):
+    def __init__(self, spacing=8):
         super().__init__()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        self.name = QLabel(tuner.name)
-        self.name.setTextFormat(Qt.TextFormat.PlainText)
-        self.name.setWordWrap(True)
+        self._items = []
+        self.setContentsMargins(0, 0, 0, 0)
+        self.setSpacing(spacing)
+
+    def addItem(self, item):
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, index):
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index):
+        return self._items.pop(index) if 0 <= index < len(self._items) else None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._place(QRect(0, 0, width, 0), False)
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def minimumSize(self):
+        # One that is wider than the window is cut off rather than widening it.
+        return QSize(60, max((item.sizeHint().height() for item in self._items), default=0))
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._place(rect, True)
+
+    def _place(self, rect, move):
+        x, y, line = rect.x(), rect.y(), 0
+        for item in self._items:
+            size = item.sizeHint()
+            width = min(size.width(), rect.width())
+            if line and x + width > rect.x() + rect.width():
+                x, y, line = rect.x(), y + line + self.spacing(), 0
+            if move:
+                item.setGeometry(QRect(x, y, width, size.height()))
+            x, line = x + width + self.spacing(), max(line, size.height())
+        return y + line - rect.y()
+
+
+class _TunerChip(QFrame):
+    """One tuner of a device and what it receives."""
+
+    def __init__(self, folder, tuner, name):
+        super().__init__()
+        self.setToolTip(tuner.name)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(11, 5, 11, 5)
+        row.setSpacing(7)
         signal = SIGNAL_OF.get(tuner.kind)
-        words = [SIGNAL_WORDS[signal] if signal else 'TVHplayer cannot set up this kind yet']
-        hardware = (tuner.hardware or '').strip()
-        # Network tuners carry the address of their device in their own name.
-        address = hardware.rpartition(' - ')[2]
-        if hardware and not hardware.startswith('/') and hardware not in tuner.name and address not in tuner.name:
-            words.append(hardware)
-        self.detail = small(', '.join(words))
-        self.detail.setTextFormat(Qt.TextFormat.PlainText)
-        layout.addWidget(self.name)
-        layout.addWidget(self.detail)
+        if signal:
+            row.addWidget(SourceIcon(folder, signal, tuner.name, 14))
+        self.name = QLabel(name)
+        self.detail = small(SIGNAL_WORDS[signal] if signal else 'Cannot be set up here yet')
+        self.detail.setWordWrap(False)
+        for label in (self.name, self.detail):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            row.addWidget(label)
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        ink = self.palette().color(QPalette.ColorRole.WindowText)
+        painter.setPen(ink if prefers_high_contrast() else Qt.PenStyle.NoPen)
+        ink.setAlpha(18)
+        painter.setBrush(ink)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+
+
+def device_words(tuners):
+    """``(name, where it is)`` of the device these tuners are in."""
+    tuner = tuners[0]
+    hardware = (tuner.hardware or '').strip()
+    if tuner.device_class.startswith(('satip', 'tvhdhomerun')):
+        name, _dash, address = hardware.rpartition(' - ')
+        serial = re.match(r'^HDHomeRun\((\w+)\)$', name)
+        name = f'HDHomeRun {serial[1]}' if serial else name or hardware
+        return name or 'Tuner', f'On your network, {address}' if name and address != name else 'On your network'
+    if not hardware or hardware.startswith('/'):
+        # Only a path: the tuner says what it is.
+        hardware = tuner.name.partition(' : ')[0]
+    return hardware, 'Connected to the server'
+
+
+def tuner_words(tuner, device):
+    """The name of a tuner without that of its device, which stands above it, and without its address."""
+    name = re.sub(r'\s*\([\d.:a-fA-F]+\)$', '', tuner.name).rpartition(' : ')[2]
+    if not name or name == device:
+        return tuner.kind
+    for start in ((tuner.hardware or '').strip(), device, device.partition(' ')[0]):
+        if start and name.startswith(f'{start} '):
+            name = name[len(start):].strip()
+            break
+    return name or tuner.kind
+
+
+class TunerBox(QWidget):
+    """A device the server found, with each of its tuners."""
+
+    def __init__(self, folder, tuners):
+        super().__init__()
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        frame, inner = card()
+        inner.setContentsMargins(12, 12, 12, 12)
+        outer.addWidget(frame)
+        name, where = device_words(tuners)
+        network = where.startswith('On your network')
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        row.addWidget(SourceIcon(folder, 'network' if network else 'tuner', where), 0, Qt.AlignmentFlag.AlignTop)
+        words = QVBoxLayout()
+        words.setSpacing(0)
+        self.name = _Section(name)
+        self.where = small(where)
+        for label in (self.name, self.where):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setWordWrap(True)
+            words.addWidget(label)
+        words.addSpacing(8)
+        flow = FlowLayout()
+        self.chips = [_TunerChip(folder, tuner, tuner_words(tuner, name)) for tuner in tuners]
+        for chip in self.chips:
+            flow.addWidget(chip)
+        words.addLayout(flow)
+        row.addLayout(words, 1)
+        inner.addLayout(row)
 
 
 def search_button(folder):
@@ -1072,6 +1194,7 @@ class SourcePage(_Page):
 
     def __init__(self, window, folder):
         super().__init__(window, 'Select your TV source')
+        self._folder = folder
         self.server_combo = QComboBox()
         self.server_combo.setMinimumWidth(200)
         for entry in window.servers:
@@ -1173,8 +1296,11 @@ class SourcePage(_Page):
 
     def _show_found(self, tuners):
         clear_layout(self._found)
+        found = {}
         for tuner in tuners:
-            self._found.addWidget(TunerRow(tuner))
+            found.setdefault(tuner.device or tuner.uuid, []).append(tuner)
+        for same in found.values():
+            self._found.addWidget(TunerBox(self._folder, same))
         self.found.setVisible(bool(tuners))
 
     def is_tuner(self):
