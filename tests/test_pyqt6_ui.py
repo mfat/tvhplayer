@@ -4494,9 +4494,9 @@ def test_spinner_shows_tuner_signal(monkeypatch, tmp_path):
         spinner = ui.PlaybackSpinner()
         spinner.resize(400, 300)
         spinner.set_caption('Waiting for channel')
-        spinner.set_signal('poor', 'Signal too weak (SNR 5 dB): check the aerial, dish, or cable')
+        spinner.set_signal('poor', 'Signal too weak (SNR 5 dB): check the antenna, dish, or cable')
         assert spinner.accessibleName() == (
-            'Waiting for channel Signal too weak (SNR 5 dB): check the aerial, dish, or cable'
+            'Waiting for channel Signal too weak (SNR 5 dB): check the antenna, dish, or cable'
         )
         assert not spinner.grab().isNull()
         spinner.set_signal('', '')
@@ -4505,10 +4505,10 @@ def test_spinner_shows_tuner_signal(monkeypatch, tmp_path):
         window._awaiting_playback = True
         watch = types.SimpleNamespace(stop=lambda: None)
         window._start_watch = watch
-        window._on_start_signal(watch, 'none', 'No signal: check the aerial, dish, or cable')
+        window._on_start_signal(watch, 'none', 'No signal: check the antenna, dish, or cable')
         window._on_start_given_up(watch)
         assert window.status_label.text() == (
-            'This channel is not working right now. No signal: check the aerial, dish, or cable.'
+            'This channel is not working right now. No signal: check the antenna, dish, or cable.'
         )
     finally:
         window.close()
@@ -7241,7 +7241,7 @@ def test_saving_on_the_way_to_another_server_shows_that_server(monkeypatch, tmp_
 # Buttons whose label says it all, or whose explanation stands beside them.
 SAYS_IT_ALL = {
     'Cancel', 'Close', 'Save', 'Save and Connect', 'Back', 'Next', 'Add', 'Add Channels', 'OK',
-    'Use this source', 'Rescan', 'Aerial, cable or satellite', 'IPTV', 'Aerial', 'Cable', 'Satellite',
+    'Use this source', 'Rescan', 'Antenna, cable or satellite', 'IPTV', 'Antenna', 'Cable', 'Satellite',
     'Also add encrypted channels, which need a subscription card', 'Don’t open setup automatically',
     'Switch to another transmitter or region',
 }
@@ -7271,7 +7271,7 @@ def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
     server = {'name': 'tv', 'url': 'http://127.0.0.1:9981', 'protocol': 'http'}
     source = PlaylistSource('News', 'http://example.com/a', server_key(server))
     stream = SourceStream('s', 'One', 'http://example.com/s')
-    aerial, other = TunerSource('a', 'Aerial', 'aerial', 9, tuners=1), OtherSource('o', 'Mine', 1, 2)
+    antenna, other = TunerSource('a', 'Antenna', 'aerial', 9, tuners=1), OtherSource('o', 'Mine', 1, 2)
     monkeypatch.setattr(source_pages.SourcePart, 'call', lambda *_args: None)
     monkeypatch.setattr(ui.AddSourceDialog, 'call', lambda *_args: None)
     monkeypatch.setattr(guide_dialogs._Loader, 'start', lambda *_args: None)
@@ -7282,8 +7282,8 @@ def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
         servers, _tests = _servers_window(ui, window, monkeypatch, server)
         opened = [
             window, servers, ui.SourcesDialog(window, server=server), ui.LanguagesDialog(window, server), ui.AddSourceDialog(window, None, server=server),
-            source_pages.TunersCard(window, server, aerial), source_pages.LastScanCard(server, aerial),
-            source_pages.ScanStep(server, aerial), source_pages.StreamsCard(server, other), source_pages.StreamForm(),
+            source_pages.TunersCard(window, server, antenna), source_pages.LastScanCard(server, antenna),
+            source_pages.ScanStep(server, antenna), source_pages.StreamsCard(server, other), source_pages.StreamForm(),
             source_pages._StreamLine(stream, None, None), source_pages.OtherSettings(server, other),
             source_pages.PlaylistParts(window, server, source),
             source_pages.ChooseStep([ChannelPlan('a', 'A', '')], source), playlist_dialogs.SourceEditor(window, source),

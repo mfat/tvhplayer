@@ -83,7 +83,7 @@ DOT_ROLE = STATUS_ROLE + 1
 KIND_ROLE = STATUS_ROLE + 2
 TYPE_ROLE = STATUS_ROLE + 3
 IPTV_TYPES = {'m3u': 'Playlist', 'xc': 'Xtream Codes', 'stalker': 'Stalker portal'}
-KIND_WORDS = {'aerial': 'Aerial', 'cable': 'Cable', 'satellite': 'Satellite', 'iptv': 'IPTV', 'playlist': 'IPTV'}
+KIND_WORDS = {'aerial': 'Antenna', 'cable': 'Cable', 'satellite': 'Satellite', 'iptv': 'IPTV', 'playlist': 'IPTV'}
 ACCOUNT_COLORS = {'ended': '#dc2626', 'blocked': '#dc2626', 'soon': NEWS_COLOR}
 BUSY_POLL_MS = 1000
 # How often a server that is scanning is asked how many channels it has now.
@@ -255,7 +255,7 @@ class SourcesPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
         row = self.top_row = QHBoxLayout()
-        self.add_btn = button_for('+ Add S&ource…', 'Add channels from an aerial, cable, satellite or IPTV', self._add, 'Add source')
+        self.add_btn = button_for('+ Add S&ource…', 'Add channels from an antenna, cable, satellite or IPTV', self._add, 'Add source')
         self.add_btn.setProperty('primary', True)
         font = QFont(self.add_btn.font())
         font.setWeight(QFont.Weight.DemiBold)
@@ -1065,7 +1065,7 @@ class SourcesPanel(QWidget):
         self._say(message)
         self.busy_changed.emit()
 
-    # Aerials, cables and dishes -----------------------------------------------
+    # Antennas, cables and dishes -----------------------------------------------
 
     def _remove_network(self, source):
         server = self._server

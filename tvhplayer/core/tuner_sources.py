@@ -1,6 +1,6 @@
-"""The aerials, cables and dishes set up on a server: what they are, their tuners, and changing them. No Qt imports.
+"""The antennas, cables and dishes set up on a server: what they are, their tuners, and changing them. No Qt imports.
 
-Each is a DVB network on the server. An aerial or cable tuner takes its
+Each is a DVB network on the server. An antenna or cable tuner takes its
 networks itself. A satellite tuner takes them on the ports of its dish:
 
 * a Linux DVB tuner has one dish setup below it, whose type says which switch
@@ -35,7 +35,7 @@ from .tuners import Tuner, read_tuners
 
 AERIAL, CABLE, SATELLITE = 'aerial', 'cable', 'satellite'
 SIGNALS = (AERIAL, CABLE, SATELLITE)
-SIGNAL_WORDS = {AERIAL: 'Aerial', CABLE: 'Cable', SATELLITE: 'Satellite'}
+SIGNAL_WORDS = {AERIAL: 'Antenna', CABLE: 'Cable', SATELLITE: 'Satellite'}
 SIGNAL_OF = {
     'DVB-T': AERIAL, 'ATSC-T': AERIAL, 'ISDB-T': AERIAL,
     'DVB-C': CABLE, 'ATSC-C': CABLE,
@@ -632,7 +632,7 @@ def _other_kind(node_class: str) -> str:
 
 
 def source_name(network: str, kind: str) -> str:
-    """``DVB-T uk-CrystalPalace`` as ``Aerial, Crystal Palace``; a name given by hand as it is."""
+    """``DVB-T uk-CrystalPalace`` as ``Antenna, Crystal Palace``; a name given by hand as it is."""
     signal = SIGNAL_WORDS[SIGNAL_OF[kind]]
     prefix = f'{kind} '
     if not network.startswith(prefix):

@@ -262,12 +262,12 @@ def test_scan_summary_says_what_went_wrong():
     text = scan_summary(_progress(FREQ_NO_DATA), ChannelPlan(), 0, advice)
     assert text.endswith('can cause this. ' + advice)
     assert scan_summary(_progress(FREQ_NO_SIGNAL, FREQ_NO_SIGNAL), ChannelPlan(), 0) == (
-        'No channels were found. No frequency had a signal. Check that the aerial, cable, or dish is '
+        'No channels were found. No frequency had a signal. Check that the antenna, cable, or dish is '
         'connected to the tuner, and that you chose the right region or satellite.')
     assert scan_summary(_progress(FREQ_NO_DATA), ChannelPlan(), 0).startswith(
         'No channels were found. On 1 frequency the tuner found a signal, but no data reached the server.')
     assert scan_summary(_progress(FREQ_EMPTY), ChannelPlan(), 0).startswith(
-        'No channels were found. Check that the aerial')
+        'No channels were found. Check that the antenna')
     assert scan_summary(_progress(FREQ_CHANNELS), ChannelPlan(['s1', 's2']), 0).startswith(
         'The server did not add any of the 2 services found.')
 

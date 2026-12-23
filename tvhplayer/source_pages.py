@@ -73,7 +73,7 @@ OK_COLOR, BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, BAD_COLOR = '#2e8b57', '#2563eb', 
 DISCOVERY_WAIT_SECONDS = 4
 # A source can have thousands of streams; this many rows are made at a time.
 STREAM_ROWS = 50
-RECEIVER = {'aerial': 'aerial', 'cable': 'cable', 'satellite': 'dish'}
+RECEIVER = {'aerial': 'antenna', 'cable': 'cable', 'satellite': 'dish'}
 
 
 class TintedBar(QFrame):
@@ -273,7 +273,7 @@ class SourcePart(QWidget):
         self._calls.drop()
 
 
-# Aerials, cables and dishes -------------------------------------------------------
+# Antennas, cables and dishes -------------------------------------------------------
 
 
 class TunersCard(SourcePart):
@@ -482,7 +482,7 @@ class LastScanCard(SourcePart):
 
 
 class ScanStep(SourcePart):
-    """Scan an aerial, cable or dish: again for new channels, or for another place it is to receive instead."""
+    """Scan an antenna, cable or dish: again for new channels, or for another place it is to receive instead."""
 
     OTHER = {
         'aerial': 'Switch to another transmitter or re&gion',

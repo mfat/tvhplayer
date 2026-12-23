@@ -1,4 +1,4 @@
-"""Add Source: channels from an aerial, cable or dish, or from an IPTV provider.
+"""Add Source: channels from an antenna, cable or dish, or from an IPTV provider.
 
 One window with a page for each step. A tuner is set up here: pick the tuners
 and the place, then the server scans and makes channels of what it finds.
@@ -1213,13 +1213,13 @@ class SourcePage(_Page):
             self.server_row.hide()
             self.set_destination(window.servers[0].get('name') or 'the server')
         self.group = QButtonGroup(self)
-        self.tuner_radio = QRadioButton('&Aerial, cable or satellite')
+        self.tuner_radio = QRadioButton('&Antenna, cable or satellite')
         self.iptv_radio = QRadioButton('&IPTV')
         tuner_words = 'Uses a TV tuner on this server.'
-        describe(self.tuner_radio, 'Aerial, cable or satellite', tuner_words)
+        describe(self.tuner_radio, 'Antenna, cable or satellite', tuner_words)
         for radio in (self.tuner_radio, self.iptv_radio):
             self.group.addButton(radio)
-        self.tuner_card = ChoiceCard(self.tuner_radio, tuner_words, SourceIcon(folder, SATELLITE, 'Aerial, cable or satellite'))
+        self.tuner_card = ChoiceCard(self.tuner_radio, tuner_words, SourceIcon(folder, SATELLITE, 'Antenna, cable or satellite'))
         self.iptv_card = ChoiceCard(self.iptv_radio, '', SourceIcon(folder, 'iptv', 'IPTV'))
 
         self.tuner_box = QWidget()
@@ -1462,7 +1462,7 @@ class TunerPage(_Page):
         row.setSpacing(28)
         self.signal_group = QButtonGroup(self)
         self.signal_radios = {}
-        for signal, text in ((AERIAL, '&Aerial'), (CABLE, '&Cable'), (SATELLITE, '&Satellite')):
+        for signal, text in ((AERIAL, '&Antenna'), (CABLE, '&Cable'), (SATELLITE, '&Satellite')):
             radio = self.signal_radios[signal] = QRadioButton(text)
             self.signal_group.addButton(radio)
             row.addWidget(radio)

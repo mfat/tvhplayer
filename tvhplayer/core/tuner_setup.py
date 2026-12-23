@@ -41,12 +41,12 @@ NETWORKS = {
 }
 # What each type receives, in words.
 KIND_WORDS = {
-    'DVB-T': 'Aerial (DVB-T/T2)',
+    'DVB-T': 'Antenna (DVB-T/T2)',
     'DVB-C': 'Cable (DVB-C)',
     'DVB-S': 'Satellite dish (DVB-S/S2)',
-    'ATSC-T': 'Aerial (ATSC)',
+    'ATSC-T': 'Antenna (ATSC)',
     'ATSC-C': 'Cable (ATSC/QAM)',
-    'ISDB-T': 'Aerial (ISDB-T)',
+    'ISDB-T': 'Antenna (ISDB-T)',
 }
 # Mux scan_state and scan_result values (Tvheadend's mpegts.h).
 SCAN_IDLE = 0
@@ -191,7 +191,7 @@ def scan_progress(admin, network_uuid, seen: Optional[dict] = None) -> ScanProgr
     ``network_uuid`` is a network, or the list of a dish's networks.
     ``seen`` keeps, across calls, what the tuners reported for each frequency
     while it was scanned: a frequency that failed with a good signal but no
-    data points at the network between tuner and server, not at the aerial.
+    data points at the network between tuner and server, not at the antenna.
     """
     seen = {} if seen is None else seen
     muxes = _muxes(admin, network_uuid)
@@ -372,10 +372,10 @@ def scan_summary(progress: ScanProgress, plan: ChannelPlan, made: int, advice: s
     elif not plan.services:
         received = progress.count(FREQ_CHANNELS) + progress.count(FREQ_EMPTY)
         if progress.frequencies and not received:
-            lines.append('No frequency had a signal. Check that the aerial, cable, or dish is connected to the tuner, '
+            lines.append('No frequency had a signal. Check that the antenna, cable, or dish is connected to the tuner, '
                          'and that you chose the right region or satellite.')
         else:
-            lines.append('Check that the aerial, cable, or dish is connected to the tuner, '
+            lines.append('Check that the antenna, cable, or dish is connected to the tuner, '
                          'or try another region.')
     if plan.silent:
         lines.append(f"{_count(plan.silent, 'channel has', 'channels have')} no picture or sound information "

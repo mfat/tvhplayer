@@ -248,13 +248,13 @@ def test_places_have_readable_names():
 
 
 def test_source_names():
-    assert source_name('DVB-T uk-CrystalPalace', 'DVB-T') == 'Aerial, Crystal Palace'
+    assert source_name('DVB-T uk-CrystalPalace', 'DVB-T') == 'Antenna, Crystal Palace'
     assert source_name('DVB-S Astra 28.2°E', 'DVB-S') == 'Satellite, Astra 28.2°E'
     assert source_name('DVB-C de-Berlin', 'DVB-C') == 'Cable, Berlin'
-    assert source_name('DVB-T auto-Default', 'DVB-T') == 'Aerial'
-    assert source_name('DVB-T de-All', 'DVB-T') == 'Aerial, whole country'
+    assert source_name('DVB-T auto-Default', 'DVB-T') == 'Antenna'
+    assert source_name('DVB-T de-All', 'DVB-T') == 'Antenna, whole country'
     assert source_name('My roof', 'DVB-T') == 'My roof'
-    assert source_name('', 'DVB-T') == 'Aerial'
+    assert source_name('', 'DVB-T') == 'Antenna'
 
 
 def test_an_aerial_network_goes_to_each_tuner_and_keeps_theirs():
@@ -326,14 +326,14 @@ def test_removing_a_source_keeps_channels_that_have_another_one():
     tvh.satip('box')
     tvh.stick('usb', 'dvbt')
     [sat] = create_networks(tvh, [_place('DVB-S', 'Astra 28.2°E')], read_tuners(tvh))
-    [aerial] = create_networks(tvh, [_place('DVB-T', 'Crystal Palace')], read_tuners(tvh))
+    [antenna] = create_networks(tvh, [_place('DVB-T', 'Crystal Palace')], read_tuners(tvh))
     tvh.found(sat)
-    tvh.found(aerial, services=1)
+    tvh.found(antenna, services=1)
     tvh.channel('sat', f'{sat}-s0')
-    tvh.channel('both', f'{sat}-s1', f'{aerial}-s0')
+    tvh.channel('both', f'{sat}-s1', f'{antenna}-s0')
     remove_networks(tvh, [sat])
     assert [channel['uuid'] for channel in tvh.channels] == ['ch-both']
-    assert [row['uuid'] for row in tvh.list_networks()] == [aerial]
+    assert [row['uuid'] for row in tvh.list_networks()] == [antenna]
 
 
 def test_another_place_uses_the_same_tuners_and_port():
@@ -357,7 +357,7 @@ def test_reading_a_servers_sources():
     tvh.nodes['web'] = {'class': 'iptv_network', 'networkname': 'Cameras'}
     found = read_sources(tvh, ['mine'])
     [source] = found.tuners
-    assert (source.name, source.words()) == ('Aerial, Crystal Palace', '1 channel, 1 tuner')
+    assert (source.name, source.words()) == ('Antenna, Crystal Palace', '1 channel, 1 tuner')
     assert [other.name for other in found.others] == ['Cameras']
     tvh.stick('usb 2', 'dvbt')
     [source] = read_sources(tvh).tuners
@@ -375,7 +375,7 @@ def test_devices_say_what_they_are():
     for index in range(4):
         tvh.add(f'h{index}', 'tvhdhomerun_frontend_dvbt', f'T{index}', 'hdhr', networks=[])
     usb, box = devices(read_tuners(tvh))
-    assert usb.detail('aerial') == 'Aerial or cable'
+    assert usb.detail('aerial') == 'Antenna or cable'
     assert (box.name, box.detail('aerial')) == ('HDHomeRun 1240C1F5', '4 tuners on your network, 192.168.8.148')
 
 
@@ -598,8 +598,8 @@ def test_every_tuner_found_is_listed_on_the_first_step(tvh):
     # By device, each with all of its tuners.
     assert [(box.name.text(), box.where.text(), [(chip.name.text(), chip.detail.text()) for chip in box.chips]) for box in boxes] == [
         ('usb', 'Connected to the server',
-         [('dvbt', 'Aerial'), ('dvbc', 'Cable'), ('isdb_s', 'Cannot be set up here yet')]),
-        ('HDHomeRun 1240C1F5', 'On your network, 192.168.8.148', [(f'DVB-T Tuner #{index}', 'Aerial') for index in range(4)])]
+         [('dvbt', 'Antenna'), ('dvbc', 'Cable'), ('isdb_s', 'Cannot be set up here yet')]),
+        ('HDHomeRun 1240C1F5', 'On your network, 192.168.8.148', [(f'DVB-T Tuner #{index}', 'Antenna') for index in range(4)])]
     assert boxes[1].chips[0].toolTip() == 'HDHomeRun DVB-T Tuner #0 (192.168.8.148)'
     assert page.count_label.text() == '7 tuners found'
     # Also while IPTV is chosen, and whole in the smallest window: those without room go to the next line.
@@ -793,7 +793,7 @@ def test_the_tuners_of_a_source_are_taken_at_once(tvh):
     rows = panel.tuners.rows
     assert [(row.name.text(), row.check.isChecked(), row.where.text()) for row in rows] == [
         ('usb', True, 'Connected to the server'), ('usb 2', False, 'New. Connected to the server')]
-    assert panel.notice.title.text() == 'A new tuner can be used with this aerial'
+    assert panel.notice.title.text() == 'A new tuner can be used with this antenna'
     assert panel.notice.text.text() == 'usb 2 has 1 tuner. With it you can watch and record more channels at once.'
     panel.notice_btn.click()
     assert rows[1].check.isChecked()
@@ -901,12 +901,12 @@ def test_the_panel_lists_and_removes_an_aerial(tvh):
     panel.show_server(SERVER)
     assert panel.note_text.text() == 'Reading the sources…'
     _until(lambda: panel.source_list.count())
-    assert panel.source_list.item(0).text() == 'Aerial, Crystal Palace'
+    assert panel.source_list.item(0).text() == 'Antenna, Crystal Palace'
     _open(panel)
-    assert panel.stack.currentWidget() is panel._page_view and panel.page_title.text() == 'Aerial, Crystal Palace'
+    assert panel.stack.currentWidget() is panel._page_view and panel.page_title.text() == 'Antenna, Crystal Palace'
     assert panel.refresh_btn.isHidden() and not panel.scan_btn.isHidden()
     panel.remove_btn.click()
-    assert panel.confirm.title.text() == 'Remove Aerial, Crystal Palace and its 2 channels from Living Room?'
+    assert panel.confirm.title.text() == 'Remove Antenna, Crystal Palace and its 2 channels from Living Room?'
     panel.confirm.keep_btn.click()
     assert panel.confirm.isHidden() and not panel.remove_btn.isHidden() and len(tvh.list_networks()) == 1
     panel.remove_btn.click()
@@ -923,7 +923,7 @@ def test_switching_region_from_the_page(tvh):
     panel = _aerial_page(tvh, host)
     panel.scan_btn.click()
     step = panel.step
-    assert panel.stack.currentWidget() is panel._step_view and panel.step_back_btn.text() == 'Aerial, Crystal Palace'
+    assert panel.stack.currentWidget() is panel._step_view and panel.step_back_btn.text() == 'Antenna, Crystal Palace'
     step.other_radio.click()
     _until(lambda: step.picker.country_combo.count())
     _choose(step.picker, 'Winter Hill')
@@ -937,7 +937,7 @@ def test_switching_region_from_the_page(tvh):
     assert panel.step is step and step.again_btn.isHidden()
     step.done_btn.click()
     _until(lambda: panel.stack.currentWidget() is panel._list_view)
-    assert _rows(panel) == ['Aerial, Winter Hill'] and 'channels' in panel.status_label.text() and host.imported
+    assert _rows(panel) == ['Antenna, Winter Hill'] and 'channels' in panel.status_label.text() and host.imported
     panel.close_down()
 
 
@@ -1711,10 +1711,10 @@ def test_every_source_shows_its_type(tvh):
     _until(lambda: panel.source_list.count() == 7)
     rows = [panel.source_list.item(row) for row in range(7)]
     assert [(row.text(), row.data(sources_panel.TYPE_ROLE)) for row in rows] == [
-        ('Aerial, Crystal Palace', 'DVB-T'), ('a', 'Playlist'), ('b', 'Xtream Codes'), ('c', 'Stalker portal'),
+        ('Antenna, Crystal Palace', 'DVB-T'), ('a', 'Playlist'), ('b', 'Xtream Codes'), ('c', 'Stalker portal'),
         ('hand', 'IPTV'), ('list', 'Playlist'), ('odd', 'ISDB-C')]
     assert [row.data(sources_panel.KIND_ROLE) for row in rows] == ['aerial', *['playlist'] * 3, 'iptv', 'iptv', 'iptv']
-    assert rows[0].data(Qt.ItemDataRole.AccessibleTextRole).startswith('Aerial, Crystal Palace, Aerial, DVB-T, 2 channels')
+    assert rows[0].data(Qt.ItemDataRole.AccessibleTextRole).startswith('Antenna, Crystal Palace, Antenna, DVB-T, 2 channels')
     panel.close_down()
 
 
@@ -1763,7 +1763,7 @@ def test_escape_answers_the_question_and_leaves_the_window_open(tvh):
     panel = dialog.panel
     _until(lambda: panel.source_list.count())
     QTest.keyClick(panel.source_list, Qt.Key.Key_Return)
-    assert panel.page_title.text() == 'Aerial, Crystal Palace'
+    assert panel.page_title.text() == 'Antenna, Crystal Palace'
     panel.remove_btn.click()
     QTest.keyClick(panel.confirm.keep_btn, Qt.Key.Key_Escape)
     assert panel.confirm.isHidden() and dialog.isVisible() and len(tvh.list_networks()) == 1

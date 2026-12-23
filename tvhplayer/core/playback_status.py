@@ -101,13 +101,13 @@ def signal_report(tuner: Optional[InputStatus]) -> Optional[Tuple[str, str]]:
     readings = [value for value, scale in ((tuner.signal, tuner.signal_scale), (tuner.snr, tuner.snr_scale)) if scale]
     # Nothing at all, or too weak for any data to come through.
     if not any(readings) or (level == SIGNAL_POOR and not tuner.bps):
-        return SIGNAL_NONE, 'No signal: check the aerial, dish, or cable'
+        return SIGNAL_NONE, 'No signal: check the antenna, dish, or cable'
     if level == SIGNAL_GOOD and tuner.unc:
         level = SIGNAL_FAIR
     words = {
         SIGNAL_GOOD: f'Signal good ({reading})',
         SIGNAL_FAIR: f'Signal weak ({reading}): the picture may break up',
-        SIGNAL_POOR: f'Signal too weak ({reading}): check the aerial, dish, or cable',
+        SIGNAL_POOR: f'Signal too weak ({reading}): check the antenna, dish, or cable',
     }[level]
     return level, words
 

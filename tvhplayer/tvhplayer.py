@@ -4928,12 +4928,12 @@ class TVHeadendClient(QMainWindow):
 
         self.add_source_action = QAction("&Add TV Source…", self)
         self.add_source_action.setShortcut("Ctrl+I")
-        self.add_source_action.setStatusTip("Add channels from an aerial, cable, satellite or IPTV")
+        self.add_source_action.setStatusTip("Add channels from an antenna, cable, satellite or IPTV")
         self.add_source_action.triggered.connect(lambda: self.show_add_source())
         file_menu.addAction(self.add_source_action)
 
         self.sources_action = QAction("&Manage TV Sources…", self)
-        self.sources_action.setStatusTip("Your playlists, aerials, cables and satellites")
+        self.sources_action.setStatusTip("Your playlists, antennas, cables and satellites")
         self.sources_action.triggered.connect(lambda: self.manage_sources())
         file_menu.addAction(self.sources_action)
 
@@ -5003,9 +5003,9 @@ class TVHeadendClient(QMainWindow):
         describe(
             self.manage_sources_btn,
             "Manage TV sources",
-            "Your playlists, aerials, cables and satellites",
+            "Your playlists, antennas, cables and satellites",
         )
-        self.manage_sources_btn.setToolTip("Your playlists, aerials, cables and satellites")
+        self.manage_sources_btn.setToolTip("Your playlists, antennas, cables and satellites")
         server_layout.addWidget(self.manage_sources_btn)
         self.reload_channels_btn = IconToolButton(self.icons_dir / 'refresh.svg', 18)
         self.reload_channels_btn.clicked.connect(lambda: self.fetch_channels(keep_place=True))

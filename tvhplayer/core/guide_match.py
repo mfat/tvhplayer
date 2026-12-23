@@ -103,7 +103,7 @@ class ServerChannel:
     epggrab: Tuple[str, ...] = ()
     # The names of the groups the channel is in, which often start with its country.
     groups: Tuple[str, ...] = ()
-    # From an aerial, dish or cable, whose broadcast has a guide of its own.
+    # From an antenna, dish or cable, whose broadcast has a guide of its own.
     broadcast: bool = False
 
 
