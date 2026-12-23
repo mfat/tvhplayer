@@ -33,7 +33,7 @@ from PyQt6.QtWidgets import (
 
 try:
     from .a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast
-    from .add_source import ChoiceCard, PlacePicker, ScanView, _Section, card, clear_layout, heading, page_area, run_unwatched, search_button, small, Calls
+    from .add_source import ChoiceCard, DeviceRow, PlacePicker, ScanView, _Section, card, clear_layout, heading, page_area, run_unwatched, search_button, small, Calls
     from .core.channel_edit import check_number
     from .core.playlist import xtream_account
     from .core.playlist_sync import account_state, health_counts
@@ -51,7 +51,7 @@ try:
     from .two_line_list import status_dot
 except ImportError:
     from a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast
-    from add_source import ChoiceCard, PlacePicker, ScanView, _Section, card, clear_layout, heading, page_area, run_unwatched, search_button, small, Calls
+    from add_source import ChoiceCard, DeviceRow, PlacePicker, ScanView, _Section, card, clear_layout, heading, page_area, run_unwatched, search_button, small, Calls
     from core.channel_edit import check_number
     from core.playlist import xtream_account
     from core.playlist_sync import account_state, health_counts
@@ -276,23 +276,6 @@ class SourcePart(QWidget):
 # Aerials, cables and dishes -------------------------------------------------------
 
 
-class _TunerLine(QWidget):
-    """A tuner device with a check box, and at the end what it is."""
-
-    def __init__(self, device, detail, checked):
-        super().__init__()
-        self.device = device
-        row = QHBoxLayout(self)
-        row.setContentsMargins(0, 4, 0, 4)
-        self.check = QCheckBox(device.name.replace('&', '&&'))
-        self.check.setChecked(checked)
-        describe(self.check, device.name, detail)
-        self.detail = small(detail)
-        self.detail.setWordWrap(False)
-        row.addWidget(self.check, 1)
-        row.addWidget(self.detail)
-
-
 class TunersCard(SourcePart):
     """Which tuners receive a source, taken at once. Its channels stay as they are."""
 
@@ -366,7 +349,7 @@ class TunersCard(SourcePart):
             detail = device.detail(self._source.signal)
             if device.uuid in free and device.uuid not in known:
                 detail = f'New. {detail}'
-            row = _TunerLine(device, detail, device.uuid in self._wanted)
+            row = DeviceRow(getattr(self._host, 'icons_dir', ''), device, self._source.signal, detail, device.uuid in self._wanted)
             row.check.toggled.connect(lambda on, uuid=device.uuid: self._choose([uuid], on))
             self._rows.addWidget(row)
             self.rows.append(row)

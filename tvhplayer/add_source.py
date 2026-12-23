@@ -635,26 +635,32 @@ class PlacePicker(QWidget):
 
 
 class DeviceRow(QWidget):
-    """A tuner device with a check box and what it is."""
+    """A tuner device with a check box, at the end what it is, and under it each of its tuners for ``signal``."""
 
-    def __init__(self, device, detail, checked=True):
+    def __init__(self, folder, device, signal, detail, checked=True):
         super().__init__()
         self.device = device
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+        layout.setContentsMargins(0, 4, 0, 4)
+        layout.setSpacing(6)
+        row = QHBoxLayout()
         self.check = QCheckBox(device.name.replace('&', '&&'))
         self.check.setChecked(checked)
         describe(self.check, device.name, detail)
         self.detail = small(detail)
-        layout.addWidget(self.check)
-        layout.addWidget(self.detail)
+        self.detail.setWordWrap(False)
+        row.addWidget(self.check, 1)
+        row.addWidget(self.detail)
+        layout.addLayout(row)
+        self._flow, self.chips = tuner_chips(folder, device.name, device.of(signal))
+        layout.addLayout(self._flow)
 
     def showEvent(self, event):
+        # The tuners start where the name does.
         option = QStyleOptionButton()
         self.check.initStyleOption(option)
         indent = self.check.style().subElementRect(QStyle.SubElement.SE_CheckBoxContents, option, self.check).x()
-        self.detail.setContentsMargins(max(indent, 0), 0, 0, 0)
+        self._flow.setContentsMargins(max(indent, 0), 0, 0, 0)
         super().showEvent(event)
 
 
@@ -686,7 +692,7 @@ class FlowLayout(QLayout):
         return True
 
     def heightForWidth(self, width):
-        return self._place(QRect(0, 0, width, 0), False)
+        return self._place(QRect(0, 0, width - self.contentsMargins().left(), 0), False)
 
     def sizeHint(self):
         return self.minimumSize()
@@ -697,7 +703,7 @@ class FlowLayout(QLayout):
 
     def setGeometry(self, rect):
         super().setGeometry(rect)
-        self._place(rect, True)
+        self._place(rect.marginsRemoved(self.contentsMargins()), True)
 
     def _place(self, rect, move):
         x, y, line = rect.x(), rect.y(), 0
@@ -769,6 +775,15 @@ def tuner_words(tuner, device):
     return name or tuner.kind
 
 
+def tuner_chips(folder, device, tuners):
+    """A layout with a label for each tuner of the device called ``device``, and the labels."""
+    flow = FlowLayout()
+    chips = [_TunerChip(folder, tuner, tuner_words(tuner, device)) for tuner in tuners]
+    for chip in chips:
+        flow.addWidget(chip)
+    return flow, chips
+
+
 class TunerBox(QWidget):
     """A device the server found, with each of its tuners."""
 
@@ -793,10 +808,7 @@ class TunerBox(QWidget):
             label.setWordWrap(True)
             words.addWidget(label)
         words.addSpacing(8)
-        flow = FlowLayout()
-        self.chips = [_TunerChip(folder, tuner, tuner_words(tuner, name)) for tuner in tuners]
-        for chip in self.chips:
-            flow.addWidget(chip)
+        flow, self.chips = tuner_chips(folder, name, tuners)
         words.addLayout(flow)
         row.addLayout(words, 1)
         inner.addLayout(row)
@@ -1549,7 +1561,7 @@ class TunerPage(_Page):
         self.device_rows = []
         for device in self.window_.devices:
             if device.of(signal):
-                row = DeviceRow(device, device.detail(signal))
+                row = DeviceRow(getattr(self.window_.host, 'icons_dir', ''), device, signal, device.detail(signal))
                 row.check.toggled.connect(lambda _on: self.changed.emit())
                 self._rows.addWidget(row)
                 self.device_rows.append(row)

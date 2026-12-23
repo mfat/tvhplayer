@@ -1893,3 +1893,29 @@ def test_resizing_the_window_ends_a_slide(tvh):
     dialog.resize(dialog.width() + 60, dialog.height())
     _until(lambda: not stack.is_sliding(), timeout=0.15)
     dialog.reject()
+
+
+def test_each_tuner_of_a_device_is_shown_where_tuners_are_chosen(tvh):
+    # A device with two tuners read as one.
+    tvh.stick('usb', 'dvbt', 'dvbc')
+    [net] = create_networks(tvh, [_place('DVB-T', 'Crystal Palace')], read_tuners(tvh))
+    tvh.found(net, 1)
+    tvh.add('hdhr', 'tvhdhomerun_client', 'HDHomeRun(1240C1F5) - 192.168.8.148')
+    for index in range(2):
+        tvh.add(f'h{index}', 'tvhdhomerun_frontend_dvbt', f'HDHomeRun DVB-T Tuner #{index} (192.168.8.148)', 'hdhr', networks=[net])
+    expected = [('usb', ['dvbt']), ('HDHomeRun 1240C1F5', ['DVB-T Tuner #0', 'DVB-T Tuner #1'])]
+
+    def shown(rows):
+        return [(row.device.name, [chip.name.text() for chip in row.chips]) for row in rows]
+
+    panel = _aerial_page(tvh)
+    # Only those that receive this kind of source.
+    assert shown(panel.tuners.rows) == expected
+    assert panel.tuners.rows[1].detail.text() == '2 tuners on your network'
+    panel.close_down()
+    window = _at_tuners(tvh)
+    assert shown(window.tuner_page.device_rows) == expected
+    window.show()
+    _until(lambda: all(chip.isVisible() and chip.geometry().bottom() < row.height()
+                       for row in window.tuner_page.device_rows for chip in row.chips))
+    window.reject()
