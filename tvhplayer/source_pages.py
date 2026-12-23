@@ -411,9 +411,9 @@ class TunersCard(SourcePart):
         self.write(change, saved)
 
 
-def _channels_on(words):
-    """How many channels a line of ``scan_results`` says were received."""
-    found = re.match(r'(\d+) channel', words)
+def _services_on(words):
+    """How many services a line of ``scan_results`` says were received."""
+    found = re.match(r'(\d+) service', words)
     return int(found[1]) if found else 0
 
 
@@ -421,9 +421,10 @@ def scan_words(results):
     """What the last scan came to, from the lines of ``scan_results``."""
     if not results:
         return 'Nothing has been scanned yet.'
-    counts = [count for count in (_channels_on(words) for _name, words in results) if count]
-    text = f"{channel_count(sum(counts))} on {len(counts)} {'frequency' if len(counts) == 1 else 'frequencies'}" if counts \
-        else 'No channels'
+    counts = [count for count in (_services_on(words) for _name, words in results) if count]
+    total = sum(counts)
+    text = f"{'1 service' if total == 1 else f'{total:,} services'} on {len(counts)} {'frequency' if len(counts) == 1 else 'frequencies'}" if counts \
+        else 'No services'
     silent = sum(words == 'No signal' for _name, words in results)
     return f'{text}, no signal on {silent}' if silent else text
 
@@ -433,9 +434,10 @@ class LastScanCard(SourcePart):
 
     def __init__(self, server, source, parent=None):
         super().__init__(server, source, parent)
-        self.show_btn = button_for('Sho&w', 'See how many channels were found on each frequency', self._flip, 'Show frequencies')
+        self.show_btn = button_for('Sho&w', 'See how many services were found on each frequency', self._flip, 'Show frequencies')
         self.group = SettingsGroup()
         self.row = self.group.add_row(SettingRow('Last scan', 'Reading…', self.show_btn))
+        self.row.description.setToolTip('Services are TV, radio and data. Not all of them become channels')
         self.table = QTableWidget(0, 2)
         self.table.setHorizontalHeaderLabels(['Frequency', 'Received'])
         self.table.verticalHeader().hide()
@@ -463,8 +465,8 @@ class LastScanCard(SourcePart):
         for row, texts in enumerate(results or []):
             for column, text in enumerate(texts):
                 item = QTableWidgetItem(text)
-                if _channels_on(texts[1]):
-                    # Those that brought channels stand out.
+                if _services_on(texts[1]):
+                    # Those that brought something stand out.
                     font = item.font()
                     font.setBold(True)
                     item.setFont(font)
@@ -475,6 +477,8 @@ class LastScanCard(SourcePart):
         self.group.set_row_visible(self.table, on)
         self.show_btn.setText('&Hide' if on else 'Sho&w')
         self.show_btn.setAccessibleName('Hide frequencies' if on else 'Show frequencies')
+        if on:
+            bring_into_view(self.table)
 
 
 class ScanStep(SourcePart):

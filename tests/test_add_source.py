@@ -365,7 +365,7 @@ def test_reading_a_servers_sources():
     # Seen and left out by the user, it is not new any more.
     [source] = read_sources(tvh, known=['usb 2']).tuners
     assert source.words() == '1 channel, 1 tuner'
-    assert scan_results(tvh, net) == [('490 MHz', '2 channels')]
+    assert scan_results(tvh, net) == [('490 MHz', '2 services')]
 
 
 def test_devices_say_what_they_are():
@@ -469,7 +469,7 @@ def test_an_aerial_is_scanned_and_its_channels_added(tvh):
     _until(lambda: view.finished)
     assert view.status.text().startswith('Added 2 channels.') and view.added == 2
     row = view.frequency_list.item(0)
-    assert row.data(Qt.ItemDataRole.AccessibleTextRole) == '490MHz: 2 channels'
+    assert row.data(Qt.ItemDataRole.AccessibleTextRole) == '490MHz: 2 services'
     assert host.imported == ['Living Room'] and host.seen == ['usb'] and window.cancel_btn.text() == 'Close'
     window.reject()
     # Closed after the end, nothing is taken back.
@@ -879,19 +879,19 @@ def test_the_last_scan_lists_each_frequency(tvh):
     panel = _aerial_page(tvh)
     scan = panel.last_scan
     _until(lambda: scan.table.rowCount())
-    assert scan.row.description.text() == '2 channels on 1 frequency' and scan.table.isHidden()
+    assert scan.row.description.text() == '2 services on 1 frequency' and scan.table.isHidden()
     scan.show_btn.click()
     assert not scan.table.isHidden() and scan.show_btn.text() == '&Hide'
-    assert [scan.table.item(0, column).text() for column in (0, 1)] == ['490 MHz', '2 channels']
-    # Those that brought channels are bold.
-    scan._show([('490 MHz', '2 channels'), ('514 MHz', 'No signal'), ('546 MHz', '1 channel'), ('554 MHz', 'No channels')], '')
+    assert [scan.table.item(0, column).text() for column in (0, 1)] == ['490 MHz', '2 services']
+    # Those that brought something are bold.
+    scan._show([('490 MHz', '2 services'), ('514 MHz', 'No signal'), ('546 MHz', '1 service'), ('554 MHz', 'No services')], '')
     assert [[scan.table.item(row, column).font().bold() for column in (0, 1)] for row in range(4)] == [
         [True] * 2, [False] * 2, [True] * 2, [False] * 2]
     panel.close_down()
     words = source_pages.scan_words
-    assert words([]) == 'Nothing has been scanned yet.' and words([('490 MHz', 'No signal')]) == 'No channels, no signal on 1'
-    assert words([('a', '1,200 channels'.replace(',', '')), ('b', '1 channel'), ('c', 'No signal')]) == (
-        '1,201 channels on 2 frequencies, no signal on 1')
+    assert words([]) == 'Nothing has been scanned yet.' and words([('490 MHz', 'No signal')]) == 'No services, no signal on 1'
+    assert words([('a', '1,200 services'.replace(',', '')), ('b', '1 service'), ('c', 'No signal')]) == (
+        '1,201 services on 2 frequencies, no signal on 1')
 
 
 def test_the_panel_lists_and_removes_an_aerial(tvh):

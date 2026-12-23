@@ -418,9 +418,9 @@ def _scan_activity(progress):
 
 
 def _scan_counts(progress):
-    """The scan so far: how far it got, and the channels found. Each frequency's result is in the list."""
+    """The scan so far: how far it got, and the services found: not all of them become channels. Each frequency's result is in the list."""
     checked = f'Checked {progress.scanned} of {_plural(progress.muxes, "frequency", "frequencies")}.'
-    return f"{checked} {_plural(progress.services, 'channel', 'channels')} found so far."
+    return f"{checked} {_plural(progress.services, 'service', 'services')} found so far."
 
 
 def _frequency_text(item):
@@ -431,9 +431,9 @@ def _frequency_text(item):
             return f'{item.label}: scanning, looking for a signal'
         return f'{item.label}: scanning'
     if item.state == FREQ_CHANNELS:
-        return f"{item.label}: {_plural(item.services, 'channel', 'channels')}"
+        return f"{item.label}: {_plural(item.services, 'service', 'services')}"
     if item.state == FREQ_EMPTY:
-        return f'{item.label}: received, but no channels on it'
+        return f'{item.label}: received, but no services on it'
     if item.state == FREQ_NO_DATA:
         return f'{item.label}: signal found, but no data reached the server'
     if item.state == FREQ_SKIPPED:

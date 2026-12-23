@@ -358,7 +358,7 @@ def scan_summary(progress: ScanProgress, plan: ChannelPlan, made: int, advice: s
     if made:
         lines.append(f"Added {_count(made, 'channel', 'channels')}.")
     elif plan.services:
-        lines.append(f"The server did not add any of the {_count(len(plan.services), 'channel', 'channels')} found.")
+        lines.append(f"The server did not add any of the {_count(len(plan.services), 'service', 'services')} found.")
     else:
         lines.append('No channels were found.')
     no_data = progress.count(FREQ_NO_DATA)

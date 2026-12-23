@@ -227,9 +227,9 @@ def test_scan_progress_tells_why_each_frequency_failed():
 def test_scan_counts_line():
     from tvhplayer.add_source import _scan_counts
     assert _scan_counts(ScanProgress(muxes=57, scanned=46, services=76)) == (
-        'Checked 46 of 57 frequencies. 76 channels found so far.')
+        'Checked 46 of 57 frequencies. 76 services found so far.')
     assert _scan_counts(ScanProgress(muxes=1, scanned=0, services=1)) == (
-        'Checked 0 of 1 frequency. 1 channel found so far.')
+        'Checked 0 of 1 frequency. 1 service found so far.')
 
 
 def test_scan_activity_line():
@@ -269,7 +269,7 @@ def test_scan_summary_says_what_went_wrong():
     assert scan_summary(_progress(FREQ_EMPTY), ChannelPlan(), 0).startswith(
         'No channels were found. Check that the aerial')
     assert scan_summary(_progress(FREQ_CHANNELS), ChannelPlan(['s1', 's2']), 0).startswith(
-        'The server did not add any of the 2 channels found.')
+        'The server did not add any of the 2 services found.')
 
 
 def test_a_dish_with_several_networks_is_followed_as_one_scan():

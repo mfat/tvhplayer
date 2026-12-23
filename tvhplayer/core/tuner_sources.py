@@ -699,8 +699,8 @@ def scan_results(admin, network: str) -> List[Tuple[str, str]]:
         state = frequency_state(mux, None)
         count = int(mux.get('num_svc') or 0)
         words = {
-            FREQ_CHANNELS: '1 channel' if count == 1 else f'{count} channels',
-            FREQ_EMPTY: 'No channels',
+            FREQ_CHANNELS: '1 service' if count == 1 else f'{count} services',
+            FREQ_EMPTY: 'No services',
             FREQ_SCANNING: 'Scanning…',
             FREQ_WAITING: 'Not scanned yet',
             FREQ_SKIPPED: 'Skipped',
