@@ -1694,6 +1694,28 @@ def test_an_edit_the_server_refuses_is_kept(app):
     window.close_down()
 
 
+def test_a_playlist_is_renamed_by_its_title(app):
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    for name in ('Films', 'Sport'):
+        host.store_playlist_source(PlaylistSource(name, f'http://example.com/{name}.m3u', 'builtin', muxes={'a': 'm'}).to_dict())
+    window = open_page(panel(host), 'Sport')
+
+    def rename(name):
+        window.page_title.clicked.emit()
+        window.title_edit.setText(name)
+        window.title_edit.ended.emit(True)
+
+    rename('Films')
+    assert window.status_label.text() == 'Another playlist on Built-in Server is already called Films.'
+    rename('Football')
+    assert window.page_title.text() == 'Football' and window.status_label.text() == 'Saved.'
+    assert sorted(item['name'] for item in host.stored) == ['Films', 'Football'] and host.stored[-1]['muxes'] == {'a': 'm'}
+    # Its editor has a field for the name, so there is only one place to type it.
+    window.playlist.edit()
+    assert not window._can_rename(window._opened) and 'rename' not in window.page_title.toolTip()
+    window.close_down()
+
+
 def test_when_a_playlist_updates_is_chosen_on_its_page(app):
     host = FakeHost([BUILTIN], current=BUILTIN)
     source = PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin', network_uuid='net', muxes={'a': 'm'})

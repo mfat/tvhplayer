@@ -922,6 +922,22 @@ def show_skipped(parent, skipped):
 CHECK_HINT = 'Channels were imported successfully. You can close this window now; checking goes on in background.'
 
 
+def save_edit(host, existing, source, server):
+    """Keep an edit now, whatever the server or an update is doing; its channels follow.
+
+    Returns what to tell, and the job that gives it to the server, if any.
+    """
+    name = server.get('name', 'the server')
+    job = host.save_playlist_settings(existing, source, server)
+    if source.applied is None or not source.network_uuid:
+        return 'Saved.', job
+    if job is None:
+        return waits_for_server(name), job
+    if job.is_running():
+        return f'Saved. Updating the channels on {name}…', job
+    return 'Saved. The channels take the changes when the current update ends.', job
+
+
 class SourceEditor(QWidget):
     """Change a saved IPTV source, on its page in Manage Sources.
 
@@ -1007,19 +1023,8 @@ class SourceEditor(QWidget):
         self.running_changed.emit()
 
     def _save_edit(self, request):
-        """Keep the edit now, whatever the server or an update is doing; its channels follow."""
-        source, name = request.source, request.server.get('name', 'the server')
-        job = self._host.save_playlist_settings(request.existing, source, request.server)
-        if source.applied is None or not source.network_uuid:
-            message = 'Saved.'
-        elif job is None:
-            message = waits_for_server(name)
-        elif job.is_running():
-            message = f'Saved. Updating the channels on {name}…'
-        else:
-            message = 'Saved. The channels take the changes when the current update ends.'
-        self.saved_job = job
-        self._close_saved(message, source)
+        message, self.saved_job = save_edit(self._host, request.existing, request.source, request.server)
+        self._close_saved(message, request.source)
 
     def _close_saved(self, message, source):
         """Done: the page says what comes of it."""

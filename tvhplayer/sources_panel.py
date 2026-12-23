@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QProgressBar,
@@ -37,19 +38,19 @@ try:
     from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from .core.playlist import ChannelPlan
     from .core.playlist_sync import (
-        UPDATE_LABELS, PlaylistSource, account_state, choose_channels, find_server, find_source, same_source, server_key,
+        UPDATE_LABELS, PlaylistSource, account_state, choose_channels, find_server, find_source, same_source, server_key, unique_name,
     )
     from .core.tuner_setup import follow_new_channels, map_services
     from .core.tuner_sources import (
-        OtherSource, ServerSources, TunerSource, drop_empty_channels, read_sources, remove_networks, unused_streams,
+        OtherSource, ServerSources, TunerSource, change_source, drop_empty_channels, read_sources, remove_networks, unused_streams,
     )
     from .core.xmltv import is_local_server
     from .guide_dialogs import ChannelGuides, GuideDialog
     from .player_bar import file_icon
-    from .playlist_dialogs import BUSY, CHECK_HINT, PlaylistJob, channel_count, waits_for_server
+    from .playlist_dialogs import BUSY, CHECK_HINT, PlaylistJob, channel_count, save_edit, waits_for_server
     from .settings_widgets import SettingRow, SettingsGroup, SlidingStack
     from .source_pages import (
-        BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, NameCard, OtherSettings, PlaylistParts,
+        BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, OtherSettings, PlaylistParts,
         ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, color_button,
     )
     from .two_line_list import STATUS_ROLE, smaller_font, status_dot
@@ -62,19 +63,19 @@ except ImportError:
     from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from core.playlist import ChannelPlan
     from core.playlist_sync import (
-        UPDATE_LABELS, PlaylistSource, account_state, choose_channels, find_server, find_source, same_source, server_key,
+        UPDATE_LABELS, PlaylistSource, account_state, choose_channels, find_server, find_source, same_source, server_key, unique_name,
     )
     from core.tuner_setup import follow_new_channels, map_services
     from core.tuner_sources import (
-        OtherSource, ServerSources, TunerSource, drop_empty_channels, read_sources, remove_networks, unused_streams,
+        OtherSource, ServerSources, TunerSource, change_source, drop_empty_channels, read_sources, remove_networks, unused_streams,
     )
     from core.xmltv import is_local_server
     from guide_dialogs import ChannelGuides, GuideDialog
     from player_bar import file_icon
-    from playlist_dialogs import BUSY, CHECK_HINT, PlaylistJob, channel_count, waits_for_server
+    from playlist_dialogs import BUSY, CHECK_HINT, PlaylistJob, channel_count, save_edit, waits_for_server
     from settings_widgets import SettingRow, SettingsGroup, SlidingStack
     from source_pages import (
-        BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, NameCard, OtherSettings, PlaylistParts,
+        BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, OtherSettings, PlaylistParts,
         ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, color_button,
     )
     from two_line_list import STATUS_ROLE, smaller_font, status_dot
@@ -165,17 +166,81 @@ class SourceDelegate(QStyledItemDelegate):
 
 
 class _PageTitle(_Title):
-    """The name of a source, cut short when there is no room for it."""
+    """The name of a source, cut short when there is no room for it. A click on it, or Enter, is to change it."""
+
+    clicked = pyqtSignal()
+    MARGIN = 6
+
+    def __init__(self, text):
+        super().__init__(text)
+        self._can_rename = False
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+
+    def set_can_rename(self, on):
+        if on == self._can_rename:
+            return
+        self._can_rename = on
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus if on else Qt.FocusPolicy.NoFocus)
+        self.setCursor(Qt.CursorShape.IBeamCursor if on else Qt.CursorShape.ArrowCursor)
+        self.setAccessibleDescription('Press Enter to rename' if on else '')
+        self.update()
+
+    def sizeHint(self):
+        size = super().sizeHint()
+        # As tall as the field that takes its place, so nothing below moves.
+        return QSize(size.width() + 2 * self.MARGIN, size.height() + 6)
 
     def minimumSizeHint(self):
-        return QSize(60, super().minimumSizeHint().height())
+        return QSize(60, self.sizeHint().height())
+
+    def mouseReleaseEvent(self, event):
+        if self._can_rename and event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+
+    def keyPressEvent(self, event):
+        if self._can_rename and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_F2, Qt.Key.Key_Space):
+            self.clicked.emit()
+            return
+        super().keyPressEvent(event)
 
     def paintEvent(self, _event):
         painter = QPainter(self)
-        painter.setPen(self.palette().color(QPalette.ColorRole.WindowText))
+        ink = self.palette().color(QPalette.ColorRole.WindowText)
+        if self._can_rename and (self.underMouse() or self.hasFocus()):
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(ink if self.hasFocus() else Qt.PenStyle.NoPen)
+            fill = QColor(ink)
+            fill.setAlpha(20)
+            painter.setBrush(fill)
+            painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 6, 6)
+        painter.setPen(ink)
         painter.setFont(self.font())
-        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width())
-        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+        room = self.rect().adjusted(self.MARGIN, 0, -self.MARGIN, 0)
+        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, room.width())
+        painter.drawText(room, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+
+
+class _TitleEdit(QLineEdit):
+    """The name while it is changed, in the place of the title. ``ended`` says whether to keep it."""
+
+    ended = pyqtSignal(bool)
+
+    def __init__(self):
+        super().__init__()
+        self.setMaxLength(100)
+        describe(self, 'Name', 'Press Enter to keep it, or Escape to leave it as it was.')
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape):
+            # Here Escape means no, not to close the window.
+            self.ended.emit(event.key() != Qt.Key.Key_Escape)
+            return
+        super().keyPressEvent(event)
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        if event.reason() not in (Qt.FocusReason.PopupFocusReason, Qt.FocusReason.ActiveWindowFocusReason):
+            self.ended.emit(True)
 
 
 class _BackButton(QToolButton):
@@ -226,9 +291,11 @@ class SourcesPanel(QWidget):
         # The source whose page is shown, its parts, and the step opened from it.
         self._opened = None
         self.parts = []
-        self.tuners = self.last_scan = self.name_card = self.streams = self.settings = self.playlist = None
+        self.tuners = self.last_scan = self.streams = self.settings = self.playlist = None
         self.step = None
         self._leave_step = lambda: None
+        # The name being saved, shown until the server has it.
+        self._new_name = ''
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.stack = SlidingStack()
@@ -332,9 +399,14 @@ class SourcesPanel(QWidget):
         line.setSpacing(10)
         self.page_title = _PageTitle('')
         self.page_title.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        self.page_title.clicked.connect(self._start_rename)
+        self.title_edit = _TitleEdit()
+        self.title_edit.ended.connect(self._end_rename)
+        self.title_edit.hide()
         self.type_label = QLabel('')
         self.type_label.setObjectName('rowDesc')
         line.addWidget(self.page_title)
+        line.addWidget(self.title_edit, 1)
         line.addWidget(self.type_label)
         line.addStretch(1)
         words.addLayout(line)
@@ -650,7 +722,6 @@ class SourcesPanel(QWidget):
         if tuner:
             self.tuners = self._part(TunersCard(self._host, self._server, source))
             self.last_scan = self._part(LastScanCard(self._server, source))
-            self.name_card = self._part(NameCard(self._host, self._server, source))
         elif other:
             self._open_other(source)
         else:
@@ -731,10 +802,12 @@ class SourcesPanel(QWidget):
                 part.close_down()
             clear_layout(self._body)
             self.parts = []
-            self.tuners = self.last_scan = self.name_card = self.streams = self.settings = self.playlist = None
+            self.tuners = self.last_scan = self.streams = self.settings = self.playlist = None
             self.confirm.dismiss()
             words = self.page_status.text()
             self._opened = None
+            self._new_name = ''
+            self._show_title_edit(False)
             for row in range(self.source_list.count()):
                 item = self.source_list.item(row)
                 source = next((source for source in self._read.tuners
@@ -761,9 +834,13 @@ class SourcesPanel(QWidget):
         if source is None:
             return
         tuner, other = isinstance(source, TunerSource), isinstance(source, OtherSource)
-        self.page_title.setText(source.name)
-        self.page_title.setAccessibleName(source.name)
-        self.page_title.setToolTip(source.name)
+        name = self._new_name or source.name
+        self.page_title.setText(name)
+        self.page_title.setAccessibleName(name)
+        can_rename = self._can_rename(source)
+        self.page_title.set_can_rename(can_rename)
+        cut = self.page_title.fontMetrics().horizontalAdvance(name) > self.page_title.width()
+        self.page_title.setToolTip('\n'.join(([name] if cut else []) + (['Click to rename'] if can_rename else [])))
         self.type_label.setText(self._type(source))
         self._show_progress()
         self.remove_btn.setEnabled(not running)
@@ -851,6 +928,110 @@ class SourcesPanel(QWidget):
             self.notice_btn.setEnabled(not self.is_running() and (
                 isinstance(source, TunerSource) or self._server_of(source) is not None))
 
+    # Its name ---------------------------------------------------------------------------
+
+    def _can_rename(self, source):
+        if self.is_running() or self._new_name:
+            return False
+        if isinstance(source, (TunerSource, OtherSource)):
+            return True
+        # The editor has a field for the name too.
+        return self.playlist.editor is None and self._server_of(source) is not None
+
+    def _show_title_edit(self, on):
+        self.title_edit.setVisible(on)
+        self.page_title.setVisible(not on)
+        self.type_label.setVisible(not on)
+
+    def _start_rename(self):
+        source = self._opened
+        self._say('')
+        self.title_edit.setFont(self.page_title.font())
+        self.title_edit.setFixedHeight(self.page_title.height())
+        self.title_edit.setText(source.name)
+        # Emptied, an antenna, cable or dish is called by its place.
+        self.title_edit.setPlaceholderText(source.usual_name() if isinstance(source, TunerSource) else '')
+        self._show_title_edit(True)
+        self.title_edit.setFocus()
+        self.title_edit.selectAll()
+
+    def _end_rename(self, keep):
+        if self.title_edit.isHidden():
+            # Hiding it takes its focus, which ends it once more.
+            return
+        name = ' '.join(self.title_edit.text().split())
+        focused = self.title_edit.hasFocus()
+        self._show_title_edit(False)
+        if focused:
+            self.page_title.setFocus()
+        if keep:
+            self._rename(name)
+
+    def _rename(self, name):
+        source, server = self._opened, self._server
+        if isinstance(source, TunerSource):
+            usual = source.usual_name()
+            if (name or usual) in ('', source.name):
+                return
+            stored = source.place if name in ('', usual) else name
+            if stored != source.place and source.place:
+                # Before the server has the name: from then on only this tells which place it is for.
+                self._host.remember_source_place(server, source.uuid, source.place)
+            self._rename_network(source, stored, name or usual)
+        elif not name or name == source.name:
+            return
+        elif isinstance(source, OtherSource):
+            self._rename_network(source, name, name)
+        else:
+            self._rename_playlist(source, name)
+
+    def _rename_network(self, source, stored, shown):
+        server = self._server
+        self._new_name = shown
+        self._sync()
+
+        def renamed(error):
+            # Seen through also when the page or the window was left meanwhile.
+            if self._closed or self._server is not server:
+                return
+            here = self._opened is not None and self._identity(self._opened) == source.uuid
+            if here:
+                self._new_name = ''
+            if error:
+                self._sync()
+                self._say(f'Could not rename {source.name}: {error}')
+                return
+            for item in [*self._read.tuners, *self._read.others]:
+                if item.uuid == source.uuid:
+                    item.name = shown
+            self._changed()
+
+        run_unwatched(server, lambda admin: change_source(admin, source.uuid, {'networkname': stored}), renamed)
+
+    def _rename_playlist(self, source, name):
+        server = self._server_of(source)
+        sources = self._sources()
+        existing = next((item for item in sources if same_source(item, source)), None)
+        if server is None or existing is None:
+            return
+        others = [item for item in sources if item is not existing]
+        if unique_name(others, name, server_key(server)) != name:
+            self._say(f"Another playlist on {server.get('name', 'this server')} is already called {name}.")
+            return
+        renamed = PlaylistSource.from_dict(existing.to_dict())
+        renamed.edit(name=name)
+        message, job = save_edit(self._host, existing, renamed, server)
+        self.reload()
+        self._follow_edit(message, job, server)
+
+    def _follow_edit(self, message, job, server):
+        """Tell what comes of an edit that was kept: the server takes it a moment later, or once it can be reached."""
+        self._say(message)
+        self._edited_server = (server or {}).get('name', 'the server')
+        if job is not None and job.is_running():
+            job.finished.connect(self._edit_sent)
+            job.failed.connect(self._edit_waits)
+
     # A step opened from the page -----------------------------------------------------
 
     def _show_step(self, step, leave):
@@ -928,13 +1109,7 @@ class SourcesPanel(QWidget):
         self._opened = next((item for item in self._sources() if same_source(item, saved)
                              or (item.network_uuid and item.network_uuid == source.network_uuid)), source)
         self.reload()
-        self._say(editor.saved_message)
-        server = self._server_of(self._opened)
-        self._edited_server = (server or {}).get('name', 'the server')
-        job = editor.saved_job
-        if job is not None and job.is_running():
-            job.finished.connect(self._edit_sent)
-            job.failed.connect(self._edit_waits)
+        self._follow_edit(editor.saved_message, editor.saved_job, self._server_of(self._opened))
 
     def _editing_changed(self):
         self._sync()

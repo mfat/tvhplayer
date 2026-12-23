@@ -1957,32 +1957,77 @@ def test_each_tuner_of_a_device_is_shown_where_tuners_are_chosen(tvh):
     window.reject()
 
 
-def _name(panel, name):
-    card = panel.name_card
-    card.edit_btn.click()
-    card.name_input.setText(name)
-    card.save_btn.click()
+def _name(panel, name, key=Qt.Key.Key_Return):
+    """Click the title, type, and press Enter."""
+    from PyQt6.QtTest import QTest
+
+    QTest.mouseClick(panel.page_title, Qt.MouseButton.LeftButton)
+    assert not panel.title_edit.isHidden() and panel.page_title.isHidden()
+    panel.title_edit.setText(name)
+    QTest.keyClick(panel.title_edit, key)
+    assert panel.title_edit.isHidden() and not panel.page_title.isHidden()
 
 
-def test_an_antenna_can_have_a_name_of_its_own(tvh):
+def test_an_antenna_is_renamed_by_clicking_its_title(tvh):
     net, _source = _aerial(tvh)
     host = Host(SERVER)
     panel = _aerial_page(tvh, host)
-    card = panel.name_card
-    card.edit_btn.click()
-    assert card.name_input.text() == '' and card.name_input.placeholderText() == 'Antenna, Crystal Palace'
-    assert card.hint.text() == 'Leave it empty to call it Antenna, Crystal Palace.'
-    # Nothing typed, nothing sent.
-    card.save_btn.click()
-    assert card.fields.isHidden() and host.places is None
+    assert panel.page_title.toolTip().endswith('Click to rename')
+    # Escape leaves it, and nothing typed sends nothing.
+    _name(panel, 'No', Qt.Key.Key_Escape)
+    _name(panel, 'Antenna, Crystal Palace')
+    assert host.places is None and panel.page_title.text() == 'Antenna, Crystal Palace'
     _name(panel, '  Rooftop  mast ')
-    _until(lambda: panel.page_title.text() == 'Rooftop mast')
-    assert tvh.nodes[net]['networkname'] == 'Rooftop mast' and host.places == {net: 'DVB-T uk-CrystalPalace'}
-    assert panel.stack.currentWidget() is panel._page_view and card.row.description.text() == 'Rooftop mast'
+    # Shown at once.
+    assert panel.page_title.text() == 'Rooftop mast'
+    _until(lambda: tvh.nodes[net]['networkname'] == 'Rooftop mast' and not panel._new_name and not panel._reading)
+    assert host.places == {net: 'DVB-T uk-CrystalPalace'}
+    assert panel.page_title.text() == 'Rooftop mast' == panel.selected().name and panel.stack.currentWidget() is panel._page_view
+    panel.page_title.clicked.emit()
+    assert panel.title_edit.selectedText() == 'Rooftop mast' and panel.title_edit.placeholderText() == 'Antenna, Crystal Palace'
+    panel.title_edit.ended.emit(False)
     # Emptied, it has its usual one again, on the server too.
     _name(panel, '')
-    _until(lambda: panel.page_title.text() == 'Antenna, Crystal Palace')
-    assert tvh.nodes[net]['networkname'] == 'DVB-T uk-CrystalPalace'
+    _until(lambda: tvh.nodes[net]['networkname'] == 'DVB-T uk-CrystalPalace' and not panel._reading and not panel._new_name)
+    assert panel.page_title.text() == 'Antenna, Crystal Palace'
+    panel.close_down()
+
+
+def test_leaving_the_title_keeps_the_name_and_escape_does_not_close_the_window(tvh):
+    from PyQt6.QtTest import QTest
+
+    net, _source = _aerial(tvh)
+    dialog = sources_panel.SourcesDialog(Manager(SERVER))
+    dialog.show()
+    panel = dialog.panel
+    _until(lambda: panel.source_list.count())
+    _open(panel)
+    _until(lambda: not panel.stack.is_sliding())
+    panel.page_title.setFocus()
+    QTest.keyClick(panel.page_title, Qt.Key.Key_Return)
+    QTest.keyClick(panel.title_edit, Qt.Key.Key_Escape)
+    assert dialog.isVisible() and panel.title_edit.isHidden()
+    below = panel.dot_label.mapTo(panel, QPoint(0, 0))
+    QTest.mouseClick(panel.page_title, Qt.MouseButton.LeftButton)
+    QApplication.processEvents()
+    assert panel.dot_label.mapTo(panel, QPoint(0, 0)) == below
+    panel.title_edit.setText('Rooftop')
+    panel.scan_btn.setFocus()
+    assert panel.title_edit.isHidden() and panel.page_title.text() == 'Rooftop'
+    _until(lambda: tvh.nodes[net]['networkname'] == 'Rooftop')
+    dialog.reject()
+
+
+def test_a_source_the_server_has_by_itself_is_renamed_by_its_title(tvh):
+    panel = _by_hand(tvh, 'http://list.example/a.m3u')
+    _until(lambda: panel.settings.edit_btn.isEnabled())
+    _name(panel, '')
+    assert panel.page_title.text() == 'German'
+    _name(panel, 'Radio')
+    _until(lambda: tvh.nodes['web']['networkname'] == 'Radio' and not panel._reading and not panel._new_name)
+    # The editor further down knows it.
+    panel.settings.edit_btn.click()
+    assert panel.settings.name_input.text() == 'Radio'
     panel.close_down()
 
 
@@ -1991,7 +2036,7 @@ def test_a_named_antenna_is_not_added_twice(tvh):
     host = Host(SERVER)
     panel = _aerial_page(tvh, host)
     _name(panel, 'Rooftop')
-    _until(lambda: panel.page_title.text() == 'Rooftop')
+    _until(lambda: tvh.nodes[net]['networkname'] == 'Rooftop' and not panel._reading and not panel._new_name)
     # Scanning for the place it has replaces nothing.
     panel.scan_btn.click()
     step = panel.step
@@ -2032,24 +2077,19 @@ def test_a_name_the_server_refuses_or_gave_itself(tvh, monkeypatch):
     # Named in the web interface: its place is not known, so there is no usual name to go back to.
     tvh.nodes[net]['networkname'] = 'Attic'
     panel = _aerial_page(tvh)
-    card = panel.name_card
-    card.edit_btn.click()
-    assert card.name_input.text() == 'Attic' and card.hint.isHidden()
-    card.name_input.clear()
-    card.save_btn.click()
-    assert card.status.text() == 'Give this source a name.'
-    monkeypatch.setattr(source_pages, 'change_source', lambda *_args: (_ for _ in ()).throw(TvhError('refused')))
-    card.name_input.setText('Loft')
-    card.save_btn.click()
-    _until(lambda: card.status.text() == 'Could not save: refused')
-    assert card.fields.isEnabled() and card.name_input.text() == 'Loft' and tvh.nodes[net]['networkname'] == 'Attic'
+    _name(panel, '')
+    assert panel.page_title.text() == 'Attic' and not panel._new_name
+    monkeypatch.setattr(sources_panel, 'change_source', lambda *_args: (_ for _ in ()).throw(TvhError('refused')))
+    _name(panel, 'Loft')
+    _until(lambda: panel.status_label.text() == 'Could not rename Attic: refused')
+    assert panel.page_title.text() == 'Attic' and tvh.nodes[net]['networkname'] == 'Attic'
     panel.close_down()
 
 
 def test_a_name_is_kept_when_the_page_is_left_while_saving(tvh, monkeypatch):
     net, _source = _aerial(tvh)
-    release, real = threading.Event(), source_pages.change_source
-    monkeypatch.setattr(source_pages, 'change_source', lambda *args: release.wait(10) and real(*args))
+    release, real = threading.Event(), sources_panel.change_source
+    monkeypatch.setattr(sources_panel, 'change_source', lambda *args: release.wait(10) and real(*args))
     panel = _aerial_page(tvh)
     _name(panel, 'Rooftop')
     panel.back()

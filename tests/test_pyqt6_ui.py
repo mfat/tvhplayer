@@ -7295,7 +7295,7 @@ def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
         servers, _tests = _servers_window(ui, window, monkeypatch, server)
         opened = [
             window, servers, ui.SourcesDialog(window, server=server), ui.LanguagesDialog(window, server), ui.AddSourceDialog(window, None, server=server),
-            source_pages.TunersCard(window, server, antenna), source_pages.LastScanCard(server, antenna), source_pages.NameCard(window, server, antenna),
+            source_pages.TunersCard(window, server, antenna), source_pages.LastScanCard(server, antenna),
             source_pages.ScanStep(server, antenna), source_pages.StreamsCard(server, other), source_pages.StreamForm(),
             source_pages._StreamLine(stream, None, None), source_pages.OtherSettings(server, other),
             source_pages.PlaylistParts(window, server, source),
