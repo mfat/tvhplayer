@@ -41,7 +41,7 @@ try:
     from .core.stalker import portal_account
     from .core.tuner_setup import discover_satip, scan_regions
     from .core.tuner_sources import (
-        KIND_OF_CLASS, SATELLITE, Prepared, change_source, copy_tuners, devices, places, scan_results, set_devices, source_settings,
+        KIND_OF_CLASS, SATELLITE, Prepared, change_source, copy_tuners, devices, place_of, places, scan_results, set_devices, source_settings,
         tuner_networks,
     )
     from .core.tuners import read_tuners
@@ -59,7 +59,7 @@ except ImportError:
     from core.stalker import portal_account
     from core.tuner_setup import discover_satip, scan_regions
     from core.tuner_sources import (
-        KIND_OF_CLASS, SATELLITE, Prepared, change_source, copy_tuners, devices, places, scan_results, set_devices, source_settings,
+        KIND_OF_CLASS, SATELLITE, Prepared, change_source, copy_tuners, devices, place_of, places, scan_results, set_devices, source_settings,
         tuner_networks,
     )
     from core.tuners import read_tuners
@@ -481,6 +481,98 @@ class LastScanCard(SourcePart):
             bring_into_view(self.table)
 
 
+class NameCard(SourcePart):
+    """The name of a source. The user's own is kept on the server; without one it is called by its place."""
+
+    def __init__(self, host, server, source, parent=None):
+        super().__init__(server, source, parent)
+        self._host = host
+        self.edit_btn = button_for('&Edit…', 'Give it a name of your own', self.edit)
+        self.group = SettingsGroup()
+        self.row = self.group.add_row(SettingRow('Name', source.name, self.edit_btn))
+        self.row.description.setTextFormat(Qt.TextFormat.PlainText)
+        self.fields = QWidget()
+        form = QVBoxLayout(self.fields)
+        form.setContentsMargins(16, 14, 16, 14)
+        form.setSpacing(8)
+        self.name_input = QLineEdit()
+        self.name_input.setMaxLength(100)
+        form.addWidget(buddy_label('&Name:', self.name_input))
+        form.addWidget(self.name_input)
+        self.hint = small()
+        self.hint.setTextFormat(Qt.TextFormat.PlainText)
+        form.addWidget(self.hint)
+        self.status = QLabel('')
+        self.status.setWordWrap(True)
+        self.status.hide()
+        form.addWidget(self.status)
+        self.cancel_btn = button_for('Cancel', 'Go back without changing anything', self.close_editor)
+        self.save_btn = button_for('&Save', 'Keep this name on the server', self._save)
+        self.save_btn.setProperty('primary', True)
+        self.name_input.returnPressed.connect(self.save_btn.click)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        buttons.addWidget(self.cancel_btn)
+        buttons.addWidget(self.save_btn)
+        form.addLayout(buttons)
+        self.group.add_row(self.fields)
+        self.group.set_row_visible(self.fields, False)
+        self.layout_.addWidget(self.group)
+
+    def show_source(self, source):
+        super().show_source(source)
+        set_words(self.row, source.name)
+
+    def _say(self, text):
+        self.status.setVisible(bool(text))
+        announce_label(self.status, text)
+
+    def edit(self):
+        usual = self._source.usual_name()
+        self.name_input.setText('' if self._source.name == usual else self._source.name)
+        self.name_input.setPlaceholderText(usual)
+        self.hint.setText(f'Leave it empty to call it {usual}.' if usual else '')
+        self.hint.setVisible(bool(usual))
+        self._say('')
+        self.group.set_row_visible(self.row, False)
+        self.group.set_row_visible(self.fields, True)
+        self.name_input.setFocus()
+        bring_into_view(self.fields)
+
+    def close_editor(self):
+        self.group.set_row_visible(self.fields, False)
+        self.group.set_row_visible(self.row, True)
+        self.edit_btn.setFocus()
+
+    def _save(self):
+        source = self._source
+        name = ' '.join(self.name_input.text().split())
+        if not name and not source.place:
+            self._say('Give this source a name.')
+            self.name_input.setFocus()
+            return
+        if (name or source.usual_name()) == source.name:
+            self.close_editor()
+            return
+        if name and source.place:
+            # Before the server has the name: from then on only this tells which place it is for.
+            self._host.remember_source_place(self._server, source.uuid, source.place)
+        self.fields.setEnabled(False)
+        self._say('Saving…')
+
+        def saved(_result, error):
+            if self._closed:
+                return
+            self.fields.setEnabled(True)
+            if error:
+                self._say(f'Could not save: {error}')
+                return
+            self.close_editor()
+            self.changed.emit('')
+
+        self.write(lambda admin: change_source(admin, source.uuid, {'networkname': name or source.place}), saved)
+
+
 class ScanStep(SourcePart):
     """Scan an antenna, cable or dish: again for new channels, or for another place it is to receive instead."""
 
@@ -559,7 +651,9 @@ class ScanStep(SourcePart):
         self._sync()
 
     def _places_read(self, result, error):
-        found, self._current = result or ([], '')
+        found, name = result or ([], '')
+        # Also when the user calls it something else.
+        self._current = place_of(name, self._source.place) or name
         announce_label(self.status, f'Could not read the list: {error}' if error else '')
         self.picker.set_places(found)
         self._sync()

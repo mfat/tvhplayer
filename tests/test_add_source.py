@@ -23,6 +23,7 @@ from tvhplayer.core.tuner_sources import (
     devices,
     dish_ports,
     drop_empty_channels,
+    place_of,
     places,
     prepare_networks,
     read_sources,
@@ -412,6 +413,14 @@ class Host(QWidget):
 
     def remember_tuner_devices(self, _server, uuids):
         self.seen = [*self.seen, *uuids]
+
+    places = None
+
+    def source_places(self, _server):
+        return dict(self.places or {})
+
+    def remember_source_place(self, _server, uuid, place):
+        self.places = dict(self.places or {}, **{uuid: place})
 
 
 def _until(condition, timeout=10):
@@ -1946,3 +1955,114 @@ def test_each_tuner_of_a_device_is_shown_where_tuners_are_chosen(tvh):
     _until(lambda: all(chip.isVisible() and chip.geometry().bottom() < row.height()
                        for row in window.tuner_page.device_rows for chip in row.chips))
     window.reject()
+
+
+def _name(panel, name):
+    card = panel.name_card
+    card.edit_btn.click()
+    card.name_input.setText(name)
+    card.save_btn.click()
+
+
+def test_an_antenna_can_have_a_name_of_its_own(tvh):
+    net, _source = _aerial(tvh)
+    host = Host(SERVER)
+    panel = _aerial_page(tvh, host)
+    card = panel.name_card
+    card.edit_btn.click()
+    assert card.name_input.text() == '' and card.name_input.placeholderText() == 'Antenna, Crystal Palace'
+    assert card.hint.text() == 'Leave it empty to call it Antenna, Crystal Palace.'
+    # Nothing typed, nothing sent.
+    card.save_btn.click()
+    assert card.fields.isHidden() and host.places is None
+    _name(panel, '  Rooftop  mast ')
+    _until(lambda: panel.page_title.text() == 'Rooftop mast')
+    assert tvh.nodes[net]['networkname'] == 'Rooftop mast' and host.places == {net: 'DVB-T uk-CrystalPalace'}
+    assert panel.stack.currentWidget() is panel._page_view and card.row.description.text() == 'Rooftop mast'
+    # Emptied, it has its usual one again, on the server too.
+    _name(panel, '')
+    _until(lambda: panel.page_title.text() == 'Antenna, Crystal Palace')
+    assert tvh.nodes[net]['networkname'] == 'DVB-T uk-CrystalPalace'
+    panel.close_down()
+
+
+def test_a_named_antenna_is_not_added_twice(tvh):
+    net, _source = _aerial(tvh)
+    host = Host(SERVER)
+    panel = _aerial_page(tvh, host)
+    _name(panel, 'Rooftop')
+    _until(lambda: panel.page_title.text() == 'Rooftop')
+    # Scanning for the place it has replaces nothing.
+    panel.scan_btn.click()
+    step = panel.step
+    step.other_radio.click()
+    _until(lambda: step.picker.country_combo.count())
+    _choose(step.picker, 'Crystal Palace')
+    step.scan_btn.click()
+    _until(lambda: step.view.finished)
+    assert tvh.scanned == [net] and [row['uuid'] for row in tvh.list_networks()] == [net] and len(tvh.channels) == 2
+    panel.close_down()
+    # Added again, it is only scanned.
+    place = _place('DVB-T', 'Crystal Palace')
+    prepared = prepare_networks(tvh, [place], read_tuners(tvh), host.places)
+    assert (prepared.networks, prepared.made) == ([net], []) and tvh.nodes[net]['networkname'] == 'Rooftop'
+    # Another place is another source.
+    assert prepare_networks(tvh, [_place('DVB-T', 'Winter Hill')], read_tuners(tvh), host.places).made
+
+
+def test_add_source_knows_the_places_of_named_antennas(tvh):
+    net, _source = _aerial(tvh)
+    tvh.nodes[net]['networkname'] = 'Rooftop'
+    host = Host(SERVER)
+    host.places = {net: 'DVB-T uk-CrystalPalace'}
+    window = add_source.AddSourceDialog(host)
+    window.source_page.tuner_radio.click()
+    _until(lambda: window.devices)
+    window.next()
+    _until(lambda: not window.tuner_page._reading)
+    _choose(window.tuner_page.place, 'Crystal Palace')
+    window.next()
+    _until(lambda: window.scan_page.view.finished)
+    assert [row['uuid'] for row in tvh.list_networks()] == [net] and tvh.nodes[net]['networkname'] == 'Rooftop'
+    window.reject()
+
+
+def test_a_name_the_server_refuses_or_gave_itself(tvh, monkeypatch):
+    net, _source = _aerial(tvh)
+    # Named in the web interface: its place is not known, so there is no usual name to go back to.
+    tvh.nodes[net]['networkname'] = 'Attic'
+    panel = _aerial_page(tvh)
+    card = panel.name_card
+    card.edit_btn.click()
+    assert card.name_input.text() == 'Attic' and card.hint.isHidden()
+    card.name_input.clear()
+    card.save_btn.click()
+    assert card.status.text() == 'Give this source a name.'
+    monkeypatch.setattr(source_pages, 'change_source', lambda *_args: (_ for _ in ()).throw(TvhError('refused')))
+    card.name_input.setText('Loft')
+    card.save_btn.click()
+    _until(lambda: card.status.text() == 'Could not save: refused')
+    assert card.fields.isEnabled() and card.name_input.text() == 'Loft' and tvh.nodes[net]['networkname'] == 'Attic'
+    panel.close_down()
+
+
+def test_a_name_is_kept_when_the_page_is_left_while_saving(tvh, monkeypatch):
+    net, _source = _aerial(tvh)
+    release, real = threading.Event(), source_pages.change_source
+    monkeypatch.setattr(source_pages, 'change_source', lambda *args: release.wait(10) and real(*args))
+    panel = _aerial_page(tvh)
+    _name(panel, 'Rooftop')
+    panel.back()
+    release.set()
+    _until(lambda: _rows(panel) == ['Rooftop'])
+    panel.close_down()
+
+
+def test_which_place_a_name_stands_for():
+    old = 'DVB-T uk-CrystalPalace'
+    assert place_of(old) == old and place_of('Rooftop', old) == old and place_of('Rooftop') == ''
+    # Put back or changed on the server, that counts and not what was remembered.
+    assert place_of('DVB-T uk-WinterHill', old) == 'DVB-T uk-WinterHill'
+    assert place_of('DVB-S Astra 28.2°E') == 'DVB-S Astra 28.2°E'
+    # A name of the user's that only starts like one.
+    assert place_of('DVB-T on the roof', old) == old

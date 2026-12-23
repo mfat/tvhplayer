@@ -1917,8 +1917,9 @@ class AddSourceDialog(QDialog):
         self.scan_page.view.ended.connect(self._scan_ended)
         self.show_page(self.scan_page)
         self.host.remember_tuner_devices(server, [device.uuid for device in self.devices])
+        remembered = self.host.source_places(server)
         self.scan_page.view.start(
-            lambda admin: prepare_networks(admin, chosen, tuners),
+            lambda admin: prepare_networks(admin, chosen, tuners, remembered),
             encrypted=page.encrypted_check.isChecked(), advice=_firewall_advice(server, tuners))
 
     def _scan_ended(self, added):

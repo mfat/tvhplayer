@@ -8380,6 +8380,15 @@ class TVHeadendClient(QMainWindow):
             self.config['tuners_seen'][server_key(server)] = seen + added
             self.save_config()
 
+    def source_places(self, server):
+        """``{network: name}`` for the places of the sources the user gave another name."""
+        return dict(self.config['source_places'].get(server_key(server)) or {})
+
+    def remember_source_place(self, server, uuid, place):
+        if self.source_places(server).get(uuid) != place:
+            self.config['source_places'].setdefault(server_key(server), {})[uuid] = place
+            self.save_config()
+
     def save_config(self):
         """Save current configuration"""
         try:

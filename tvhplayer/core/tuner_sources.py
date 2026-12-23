@@ -321,27 +321,45 @@ class Prepared:
     made: List[str]
 
 
-def _present(admin, chosen: List[Place]) -> Dict[str, str]:
-    """``{network name: uuid}`` of the places the server has already.
+def place_of(name: str, remembered: str = '') -> str:
+    """The network name of a source's place. ``remembered`` is that of one the user gave another name."""
+    # As this app names them: a scan table's region, or a satellite with its position.
+    ours = re.match(r'^(DVB|ATSC|ISDB)-[TCS] ([a-z]{2,4}-\S|.*\d°[EW]$)', name)
+    return name if ours else remembered
+
+
+def _present(admin, chosen: List[Place], remembered: Dict[str, str]) -> Dict[str, str]:
+    """``{network name: uuid}`` of the places the server has already, whatever the user called them.
 
     Of several copies, the one with the most channels, then one with a tuner.
     """
     names = {place.network for place in chosen}
-    rows = [row for row in admin.list_networks() if row.get('uuid') and row.get('networkname') in names]
+    called = {}
+    rows = []
+    for row in admin.list_networks():
+        name = row.get('networkname') or ''
+        name = place_of(name, remembered.get(row.get('uuid'), '')) or name
+        if row.get('uuid') and name in names:
+            called[row['uuid']] = name
+            rows.append(row)
     if not rows:
         return {}
     classes = admin.node_classes([row['uuid'] for row in rows])
     used = {net for tuner in read_tuners(admin) for net in tuner_networks(admin, tuner)}
     rows.sort(key=lambda row: (int(row.get('num_chn') or 0), row['uuid'] in used))
     wanted = {(place.network, NETWORKS[place.kind][0]) for place in chosen}
-    return {row['networkname']: row['uuid'] for row in rows
-            if (row['networkname'], classes.get(row['uuid'])) in wanted}
+    return {called[row['uuid']]: row['uuid'] for row in rows
+            if (called[row['uuid']], classes.get(row['uuid'])) in wanted}
 
 
-def prepare_networks(admin, chosen: List[Place], tuners: Iterable[Tuner]) -> Prepared:
-    """Scan the places with the tuners. One the server has already is scanned again, not made twice."""
+def prepare_networks(admin, chosen: List[Place], tuners: Iterable[Tuner],
+                     remembered: Optional[Dict[str, str]] = None) -> Prepared:
+    """Scan the places with the tuners. One the server has already is scanned again, not made twice.
+
+    ``remembered`` are the places of the networks the user gave another name, by uuid.
+    """
     tuners = [tuner for tuner in tuners if tuner.kind == chosen[0].kind]
-    present = _present(admin, chosen)
+    present = _present(admin, chosen, remembered or {})
     if not present:
         made = create_networks(admin, chosen, tuners)
         return Prepared(made, made)
@@ -498,6 +516,12 @@ class TunerSource:
     new_devices: List[Device] = field(default_factory=list)
     # How it is broadcast, such as DVB-T.
     kind: str = ''
+    # What the server's network for its place is called, also when the user gave it a name; '' when not known.
+    place: str = ''
+
+    def usual_name(self) -> str:
+        """The name it has without one of the user's, or '' when its place is not known."""
+        return source_name(self.place, self.kind) if self.place else ''
 
     def words(self) -> str:
         """The line under its name."""
@@ -652,12 +676,14 @@ def source_name(network: str, kind: str) -> str:
     return network
 
 
-def read_sources(admin, playlist_networks: Iterable[str] = (), known: Iterable[str] = ()) -> ServerSources:
+def read_sources(admin, playlist_networks: Iterable[str] = (), known: Iterable[str] = (),
+                 remembered: Optional[Dict[str, str]] = None) -> ServerSources:
     """The server's networks, apart from the playlists' own.
 
     ``known`` are the devices the user has seen and decided on: one of them
-    without a network is not new.
+    without a network is not new. ``remembered`` is as for ``prepare_networks``.
     """
+    remembered = remembered or {}
     mine = set(playlist_networks)
     rows = [row for row in admin.list_networks() if row.get('uuid') and row['uuid'] not in mine]
     classes = admin.node_classes([row['uuid'] for row in rows])
@@ -685,7 +711,8 @@ def read_sources(admin, playlist_networks: Iterable[str] = (), known: Iterable[s
                and not any(receives[tuner.uuid] for tuner in box.tuners)]
         found.tuners.append(TunerSource(
             uuid, source_name(name, kind), signal, channels, bool(int(row.get('scanq_length') or 0)), used,
-            sum(1 for box in used for tuner in box.tuners if uuid in receives[tuner.uuid]), new, kind))
+            sum(1 for box in used for tuner in box.tuners if uuid in receives[tuner.uuid]), new, kind,
+            place_of(name, remembered.get(uuid, ''))))
     found.tuners.sort(key=lambda source: source.name.casefold())
     found.others.sort(key=lambda source: source.name.casefold())
     return found

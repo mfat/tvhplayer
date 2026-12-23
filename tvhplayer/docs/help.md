@@ -37,6 +37,7 @@ Channels come from sources: an antenna, cable or satellite dish, or IPTV. Choose
 - **Scan…** it: **Rescan** looks for new channels, or switch to another transmitter, region or satellite, for example after a move. The old channels stay until the scan has found new ones.
 - tick the **Tuners** that receive it. A tuner you connected later is pointed out here. With more tuners you can watch and record more channels at once.
 - see what was received on each frequency (**Show**, beside **Last scan**). A scan counts services: TV, radio and data. Not all of them become channels, so there can be more services than channels.
+- give it a **Name** of your own, which the server and your other devices show too. Empty, it is called by its place again.
 - **Remove Source** with its channels.
 
 Adding an antenna, cable or satellite that the server already has scans it again for new channels, rather than adding it twice.

@@ -49,7 +49,7 @@ try:
     from .playlist_dialogs import BUSY, CHECK_HINT, PlaylistJob, channel_count, waits_for_server
     from .settings_widgets import SettingRow, SettingsGroup, SlidingStack
     from .source_pages import (
-        BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, OtherSettings, PlaylistParts,
+        BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, NameCard, OtherSettings, PlaylistParts,
         ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, color_button,
     )
     from .two_line_list import STATUS_ROLE, smaller_font, status_dot
@@ -74,7 +74,7 @@ except ImportError:
     from playlist_dialogs import BUSY, CHECK_HINT, PlaylistJob, channel_count, waits_for_server
     from settings_widgets import SettingRow, SettingsGroup, SlidingStack
     from source_pages import (
-        BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, OtherSettings, PlaylistParts,
+        BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, NameCard, OtherSettings, PlaylistParts,
         ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, color_button,
     )
     from two_line_list import STATUS_ROLE, smaller_font, status_dot
@@ -226,7 +226,7 @@ class SourcesPanel(QWidget):
         # The source whose page is shown, its parts, and the step opened from it.
         self._opened = None
         self.parts = []
-        self.tuners = self.last_scan = self.streams = self.settings = self.playlist = None
+        self.tuners = self.last_scan = self.name_card = self.streams = self.settings = self.playlist = None
         self.step = None
         self._leave_step = lambda: None
         layout = QVBoxLayout(self)
@@ -440,7 +440,8 @@ class SourcesPanel(QWidget):
         self._reading = True
         mine = [source.network_uuid for source in self._sources() if source.network_uuid]
         known = self._host.known_tuner_devices(self._server)
-        self._calls.start(self._server, lambda admin: read_sources(admin, mine, known), self._server_read)
+        places = self._host.source_places(self._server)
+        self._calls.start(self._server, lambda admin: read_sources(admin, mine, known, places), self._server_read)
 
     def _try_again(self):
         self.read_server()
@@ -649,6 +650,7 @@ class SourcesPanel(QWidget):
         if tuner:
             self.tuners = self._part(TunersCard(self._host, self._server, source))
             self.last_scan = self._part(LastScanCard(self._server, source))
+            self.name_card = self._part(NameCard(self._host, self._server, source))
         elif other:
             self._open_other(source)
         else:
@@ -729,7 +731,7 @@ class SourcesPanel(QWidget):
                 part.close_down()
             clear_layout(self._body)
             self.parts = []
-            self.tuners = self.last_scan = self.streams = self.settings = self.playlist = None
+            self.tuners = self.last_scan = self.name_card = self.streams = self.settings = self.playlist = None
             self.confirm.dismiss()
             words = self.page_status.text()
             self._opened = None

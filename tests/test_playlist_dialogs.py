@@ -125,6 +125,9 @@ class FakeHost:
     def remember_tuner_devices(self, _server, _uuids):
         pass
 
+    def source_places(self, _server):
+        return {}
+
     def supports_portals(self):
         return self.portals is not None
 

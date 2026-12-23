@@ -169,6 +169,8 @@ def default_config():
         'guides_removed': {},
         # Tuners the user has seen, by server; another one is offered as new.
         'tuners_seen': {},
+        # What the server called a source for its place before the user named it, by server and network.
+        'source_places': {},
         # Missing from configs saved when a port-less http:// address meant port 80.
         'http_ports_pinned': True,
         # Ask GitHub about a newer release at most once a day; the time is seconds since the epoch.
@@ -221,6 +223,10 @@ def _normalize(data):
     cfg['tuners_seen'] = {
         str(server): [str(uuid) for uuid in uuids]
         for server, uuids in seen.items() if isinstance(uuids, list)} if isinstance(seen, dict) else {}
+    named = data.get('source_places')
+    cfg['source_places'] = {
+        str(server): {str(uuid): str(place) for uuid, place in places.items() if place}
+        for server, places in named.items() if isinstance(places, dict)} if isinstance(named, dict) else {}
     try:
         cfg['last_server'] = int(cfg.get('last_server') or 0)
     except (TypeError, ValueError):

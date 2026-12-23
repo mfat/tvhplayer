@@ -7147,6 +7147,19 @@ def test_the_subscription_warning_opens_its_source(monkeypatch, tmp_path):
         app.processEvents()
 
 
+def test_places_of_named_sources_are_remembered_by_server(monkeypatch, tmp_path):
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    try:
+        server, other = {'name': 'tv', 'url': 'http://tv:9981'}, {'url': 'http://other:9981'}
+        window.remember_source_place(server, 'n', 'DVB-T uk-CrystalPalace')
+        assert window.source_places(server) == {'n': 'DVB-T uk-CrystalPalace'} and window.source_places(other) == {}
+        window.config_store.save()
+        assert ui.ConfigStore().data['source_places'] == {'http://tv:9981': {'n': 'DVB-T uk-CrystalPalace'}}
+    finally:
+        window.close()
+        app.processEvents()
+
+
 def test_tuners_seen_are_remembered_by_server(monkeypatch, tmp_path):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     try:
@@ -7282,7 +7295,7 @@ def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
         servers, _tests = _servers_window(ui, window, monkeypatch, server)
         opened = [
             window, servers, ui.SourcesDialog(window, server=server), ui.LanguagesDialog(window, server), ui.AddSourceDialog(window, None, server=server),
-            source_pages.TunersCard(window, server, antenna), source_pages.LastScanCard(server, antenna),
+            source_pages.TunersCard(window, server, antenna), source_pages.LastScanCard(server, antenna), source_pages.NameCard(window, server, antenna),
             source_pages.ScanStep(server, antenna), source_pages.StreamsCard(server, other), source_pages.StreamForm(),
             source_pages._StreamLine(stream, None, None), source_pages.OtherSettings(server, other),
             source_pages.PlaylistParts(window, server, source),
