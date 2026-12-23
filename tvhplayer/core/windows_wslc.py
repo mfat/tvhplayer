@@ -106,6 +106,7 @@ class WslcRuntimeAdapter:
         self.archive_verified = False
         self.skipped_image_inspect = False
         self.established = False
+        self._wslc_version = ()
 
     def _progress(self, message):
         if self.progress:
@@ -165,6 +166,7 @@ class WslcRuntimeAdapter:
 
     def check(self):
         from .windows_prerequisites import probe_windows, prerequisite_issue, setup_checks
+        self._wslc_version = ()
         if self.executable is None:
             self.executable = find_wslc()
         # Normal starts use the runtime itself. CIM diagnostics are relatively
@@ -178,9 +180,11 @@ class WslcRuntimeAdapter:
             try:
                 version = self.command('version')
                 match = re.search(r'(\d+)\.(\d+)\.(\d+)', version)
-                if match and tuple(map(int, match.groups())) >= (2, 9, 3):
+                parsed_version = tuple(map(int, match.groups())) if match else None
+                if parsed_version and parsed_version >= (2, 9, 3):
                     self.command('info')
-                    self.setup_checks = setup_checks({}, True, tuple(map(int, match.groups())))
+                    self._wslc_version = parsed_version
+                    self.setup_checks = setup_checks({}, True, self._wslc_version)
                     return
             except WslcError as exc:
                 if self.cancel is not None and self.cancel.is_set():
@@ -201,13 +205,13 @@ class WslcRuntimeAdapter:
             except WslcError as exc:
                 version_error = exc
         match = re.search(r'(\d+)\.(\d+)\.(\d+)', version)
-        self.setup_checks = setup_checks(self._prerequisite_state, bool(self.executable),
-                                        tuple(map(int, match.groups())) if match else None)
+        parsed_version = tuple(map(int, match.groups())) if match else None
+        self.setup_checks = setup_checks(self._prerequisite_state, bool(self.executable), parsed_version)
         if issue:
             raise WslcPrerequisiteError(*issue)
         if version_error:
             raise version_error
-        if not match or tuple(map(int, match.groups())) < (2, 9, 3):
+        if not parsed_version or parsed_version < (2, 9, 3):
             raise WslcPrerequisiteError('WSL 2.9.3 or newer is required. Update WSL and restart TVHplayer.', 'update')
         try:
             self.command('info')
@@ -219,6 +223,8 @@ class WslcRuntimeAdapter:
                 'hypervisor and system policy, or connect to an existing server.\n\n'
                 f'Diagnostic details:\n{exc}', 'diagnose') from exc
 
+        self._wslc_version = parsed_version
+
     def name_localhost(self):
         """Answer "localhost" inside WSLc's session, without its DNS servers.
 
@@ -226,6 +232,8 @@ class WslcRuntimeAdapter:
         settings are not touched, and a new session needs it again. A failure
         only leaves containers slower to start, so it does not stop the server.
         """
+        if self._wslc_version >= (3, 1, 0):
+            return
         try:
             self.command('system', 'session', 'run', '/bin/sh', '-c', NAME_LOCALHOST)
         except WslcPrerequisiteError:

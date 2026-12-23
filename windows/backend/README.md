@@ -203,12 +203,20 @@ simultaneous RF locks, and the advertised targets. Run it only while the tuner
 is free, and run real WSLc acceptance scripts sequentially. Do not run a second
 scanner against the same physical frontends.
 
-WSL before 3.1.0 leaves the hosts file of its container session empty, so Docker
-asks the session's DNS servers for `localhost` whenever a container starts. With
-some VPNs those servers do not answer, and each start waits 20 seconds. The app
-adds `127.0.0.1 localhost` inside the session before it uses a container. The
-entry is gone when the session ends. Windows' hosts file and WSL's settings are
-not changed.
+Before WSL 3.1.0, Docker can spend 20 seconds resolving `localhost` through DNS
+when a new WSLc session starts. TVHplayer can run a command in the session only
+after Docker starts. It adds `127.0.0.1 localhost` then to prevent repeat delays
+for the rest of the session. The first delay can still occur.
+
+In [WSLc 3.0.5](https://github.com/microsoft/WSL/blob/3.0.5/src/windows/common/wslc/settings/WSLCUserSettings.h),
+networking mode and DNS tunneling are shared user settings. The default
+[Consomme mode](https://github.com/microsoft/WSL/blob/3.0.5/src/windows/wslcsession/WSLCVirtualMachine.cpp)
+uses a host DNS proxy. The CLI has no per-app setting for DNS servers or hosts
+entries before Docker starts. Container DNS settings apply later.
+
+[WSL 3.1.0](https://github.com/microsoft/WSL/pull/42140) sets up localhost before
+Docker starts. TVHplayer skips the session command on that version and newer.
+It leaves Windows' hosts file and WSL settings unchanged on all versions.
 
 On Windows 10, WSLc cannot look up names when the DNS server is also the network's
 gateway, such as a home router or a VPN. WSL answers for that address itself, with

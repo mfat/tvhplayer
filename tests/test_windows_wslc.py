@@ -533,6 +533,23 @@ def test_cancel_before_provision_completes_never_launches(tmp_path, monkeypatch,
     assert supervisor._thread is None
 
 
+@pytest.mark.parametrize('established', [False, True])
+def test_localhost_workaround_tracks_checked_wslc_version(established):
+    cli = Cli()
+    runtime = WslcRuntimeAdapter('wslc.exe', cli)
+    runtime.established = established
+    for version, needs_entry in [('3.0.5.0', True), ('3.1.0.0', False),
+                                 ('3.10.0', False), ('2.9.3', True)]:
+        cli.calls.clear()
+        cli.output = f'wslc {version}'
+        runtime.check()
+        runtime.name_localhost()
+        expected = [['wslc.exe', 'version'], ['wslc.exe', 'info']]
+        if needs_entry:
+            expected.append(['wslc.exe', 'system', 'session', 'run', '/bin/sh', '-c', NAME_LOCALHOST])
+        assert cli.calls == expected
+
+
 def test_localhost_is_named_inside_the_session_only():
     cli = Cli()
     WslcRuntimeAdapter('wslc.exe', cli).name_localhost()
