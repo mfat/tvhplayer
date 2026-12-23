@@ -207,6 +207,15 @@ adds `127.0.0.1 localhost` inside the session before it uses a container. The
 entry is gone when the session ends. Windows' hosts file and WSL's settings are
 not changed.
 
+On Windows 10, WSLc cannot look up names when the DNS server is also the network's
+gateway, such as a home router or a VPN. WSL answers for that address itself, with
+the Windows function `DnsQueryRaw`, which Windows 10 does not have, so the container
+gets SERVFAIL at once. `core/container_dns.py` therefore runs a small Perl relay in
+the container on `127.0.0.1:53`, and the app looks the names up in Windows. The
+questions and answers use the pipes of `wslc exec -i`; no port is published. The
+container's list is a Custom DNS server if one is set, then this relay, then the
+servers Windows has, three at most.
+
 Runtime operations run in a background thread. A per-config QLockFile rejects
 duplicate windows. A persisted random name and owner label identify an orphan
 after a crash; both must match before stopping or removing it. No global cleanup,

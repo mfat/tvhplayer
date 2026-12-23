@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .windows_backend_paths import bind_mount
 from .backend_bundle import read_manifest, verify_bundle
+from .container_dns import RELAY_ADDRESS
 from .portal_tunnel import RELAY_PORT
 
 
@@ -356,6 +357,10 @@ class WslcRuntimeAdapter:
                 '--label', f'tvhplayer.owner={owner}', '--stop-timeout', '5']
         for address in dns:
             args += ['--dns', address]
+        if RELAY_ADDRESS in dns:
+            # Windows adds its own suffixes to a short name. The container would
+            # ask for every name that does not exist once more, with a suffix.
+            args += ['--dns-search', '.']
         for host, guest in zip(ports, GUEST_PORTS):
             args += ['--publish', f'127.0.0.1:{int(host)}:{guest}/tcp']
         # HDHomeRun MPEG-TS return path: tuner n sends to local_port+n on the

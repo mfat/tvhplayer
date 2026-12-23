@@ -96,6 +96,14 @@ def merge_dns_servers(inherited, additional):
     return [extra] + [server for server in servers if server != extra]
 
 
+def container_dns_servers(inherited, relay, additional=''):
+    """The container's list, with ``relay``, which asks Windows, before Windows' own servers."""
+    servers = merge_dns_servers(inherited, relay)
+    if additional:
+        servers = merge_dns_servers(servers, additional)
+    return servers[:INHERITED_DNS_LIMIT]
+
+
 def select_inherited_dns(adapters, best_index, *, include_ipv6=False, limit=INHERITED_DNS_LIMIT):
     """Order adapters the way WSL does, then take up to ``limit`` resolvers.
 

@@ -21,6 +21,7 @@ try:
                                      apply_builtin_defaults, apply_hdhomerun_transport,
                                      set_padding, pick_port_pair, use_guest_ffmpeg, defaults_verdict, htsp_ready)
     from .core.windows_backend_paths import bind_mount
+    from .core.container_dns import RELAY_ADDRESS, ContainerDns
     from .core.logs import sanitize, SERVER_LOGGER
     from .core.portal_tunnel import CHANNEL_PORT, PortalTunnel
     from .core.stalker_helper import PortalHelper
@@ -32,6 +33,7 @@ except ImportError:  # PyInstaller/source script imports
                                     apply_builtin_defaults, apply_hdhomerun_transport,
                                     set_padding, pick_port_pair, use_guest_ffmpeg, defaults_verdict, htsp_ready)
     from core.windows_backend_paths import bind_mount
+    from core.container_dns import RELAY_ADDRESS, ContainerDns
     from core.logs import sanitize, SERVER_LOGGER
     from core.portal_tunnel import CHANNEL_PORT, PortalTunnel
     from core.stalker_helper import PortalHelper
@@ -249,6 +251,7 @@ class WslcBuiltinSupervisor(QObject):
         self.portals = PortalHelper(channel_port=CHANNEL_PORT)
         self.portal_port = 0
         self._tunnel = None
+        self._names = None
         self.username = self.password = ''
         self.recordings_dir = ''
         self.padding = None
@@ -443,7 +446,7 @@ class WslcBuiltinSupervisor(QObject):
                     # Read once, before any container exists, so a discovery failure
                     # does not leave a container behind and retries keep the same list.
                     extra_dns = self.extra_dns
-                    dns_servers = self._startup_step('DNS discovery', self._extra_dns_servers, extra_dns)
+                    dns_servers = self._startup_step('DNS discovery', self._dns_servers, extra_dns)
                     if self._cancel.is_set():
                         return
                     for attempt in range(3):
@@ -492,6 +495,7 @@ class WslcBuiltinSupervisor(QObject):
                         launched = False
                     self._phase.emit('installing')
             launch_returned = time.monotonic()
+            self._answer_names(name, dns_servers)
             self._open_tunnel(name, ports[2])
             readiness_started = launch_returned
             deadline = readiness_started + 60
@@ -638,6 +642,9 @@ class WslcBuiltinSupervisor(QObject):
             tunnel, self._tunnel = self._tunnel, None
             if tunnel is not None:
                 tunnel.stop()
+            names, self._names = self._names, None
+            if names is not None:
+                names.stop()
             if launched:
                 try:
                     self.runtime.stop_owned(name, owner)
@@ -701,30 +708,32 @@ class WslcBuiltinSupervisor(QObject):
             logging.getLogger(__name__).info('Built-in startup: %s took %.3fs',
                                              label, time.monotonic() - started)
 
-    def _extra_dns_servers(self, address):
-        """Full ``--dns`` list, or none when the extra server is off.
+    def _dns_servers(self, address):
+        """Full ``--dns`` list for the container, or none to keep WSL's own.
 
-        Discovery stays on this thread. An empty Windows list is reported
-        instead of launching with only the address the user added.
+        Windows is asked first, through core/container_dns.py, or right after
+        the server the user added. The servers WSL would have given are kept
+        for when that does not run. Discovery stays on this thread. If it
+        fails, a server the user added is not used alone, and that is reported.
         """
         address = (address or '').strip()
-        if not address:
-            return ()
         self._progress('Reading Windows DNS servers…')
         try:
-            from .core.windows_dns import DnsDiscoveryError, discover_windows_dns, merge_dns_servers
+            from .core.windows_dns import DnsDiscoveryError, container_dns_servers, discover_windows_dns
         except ImportError:
-            from core.windows_dns import DnsDiscoveryError, discover_windows_dns, merge_dns_servers
+            from core.windows_dns import DnsDiscoveryError, container_dns_servers, discover_windows_dns
         try:
-            servers = tuple(merge_dns_servers(discover_windows_dns(), address))
+            return tuple(container_dns_servers(discover_windows_dns(), RELAY_ADDRESS, address))
         except DnsDiscoveryError as exc:
-            raise WslcError(str(exc)) from exc
-        if len(servers) > 3:
-            self._emit_log(
-                'The configured DNS server is first. The container resolver uses only '
-                'the first three DNS servers; later inherited Windows DNS servers '
-                'may not be consulted.\n')
-        return servers
+            if address:
+                raise WslcError(str(exc)) from exc
+            logging.getLogger(__name__).warning('Built-in startup: name lookups are left to WSL: %s', exc)
+            return ()
+
+    def _answer_names(self, name, dns_servers):
+        if RELAY_ADDRESS in dns_servers:
+            self._names = ContainerDns(self.runtime.relay_command(name))
+            self._names.start()
 
     @staticmethod
     def _udp_specs(transport):

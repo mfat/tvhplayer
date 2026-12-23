@@ -68,6 +68,20 @@ class Runtime:
         self.stops.append((name, owner))
 
 
+class Names:
+    made = []
+
+    def __init__(self, command):
+        self.command, self.calls = command, []
+        self.made.append(self)
+
+    def start(self):
+        self.calls.append('start')
+
+    def stop(self):
+        self.calls.append('stop')
+
+
 def supervisor(tmp_path, monkeypatch, runtime):
     monkeypatch.delenv('TVHPLAYER_TRACE_STARTUP', raising=False)
     monkeypatch.setattr(module, 'tcp_accepts', lambda port, timeout=0.05: False)
@@ -80,6 +94,9 @@ def supervisor(tmp_path, monkeypatch, runtime):
     monkeypatch.setattr(module, 'apply_hdhomerun_transport', lambda *args, **kwargs: True)
     monkeypatch.setattr(module, 'use_guest_ffmpeg', lambda *args: 0)
     monkeypatch.setattr(module.socket, 'create_connection', lambda *args, **kwargs: contextlib.nullcontext())
+    monkeypatch.setattr('tvhplayer.core.windows_dns.discover_windows_dns', lambda: ['192.168.8.1'])
+    monkeypatch.setattr(module, 'ContainerDns', Names)
+    monkeypatch.setattr(Names, 'made', [])
     s = module.WslcBuiltinSupervisor(tmp_path / 'config', tmp_path, 24111, 24112, runtime=runtime)
     s.recordings_dir = str(tmp_path / 'recordings')
     s.ready.connect(lambda *_ports: s.stop())
@@ -731,6 +748,24 @@ def test_without_a_portal_the_tunnel_waits_until_one_is_added(tmp_path, monkeypa
     s.start_portals()
     assert tunnels[1].calls == ['start']
     s.portals.stop()
+
+
+def test_names_are_looked_up_for_the_container_that_started(tmp_path, monkeypatch):
+    runtime = Runtime(collisions=1)
+    s = supervisor(tmp_path, monkeypatch, runtime)
+    s._run()
+    assert runtime.dns_servers == ('127.0.0.1', '192.168.8.1')
+    assert [(names.command, names.calls) for names in Names.made] == [
+        (runtime.relay_command(runtime.starts[-1][0]), ['start', 'stop'])]
+    assert s._names is None
+
+
+def test_names_are_left_to_wsl_when_windows_servers_are_unknown(tmp_path, monkeypatch):
+    runtime = Runtime()
+    s = supervisor(tmp_path, monkeypatch, runtime)
+    monkeypatch.setattr('tvhplayer.core.windows_dns.discover_windows_dns', lambda: [])
+    s._run()
+    assert len(runtime.starts) == 1 and runtime.dns_servers == () and not Names.made
 
 
 def test_a_failed_launch_opens_no_tunnel(tmp_path, monkeypatch, tunnels):

@@ -145,10 +145,20 @@ def test_launch_uses_preferred_dns_first_without_changing_tcp_udp_publication():
     assert args[args.index('--dns') + 1] == '172.23.160.1'
     flags = [args[index + 1] for index, arg in enumerate(args) if arg == '--dns']
     assert flags == ['172.23.160.1', '192.168.8.1']
+    assert '--dns-search' not in args
     assert '127.0.0.1:24111:9981/tcp' in args
     assert '127.0.0.1:24112:9982/tcp' in args
     assert '192.168.8.211:30000:30000/udp' in args
     assert '--noacl' in args[-1].split()
+
+
+def test_launch_leaves_suffixes_to_windows_when_it_is_asked():
+    runtime = _runtime()
+    runtime.launch(IMAGE, NAME, OWNER, r'C:\Config', r'D:\TV', (24111, 24112),
+                   dns_servers=('127.0.0.1', '192.168.8.1'))
+    args = runtime.runner.calls[0]
+    assert args[args.index('--dns-search') + 1] == '.'
+    assert args.index('--dns-search') < args.index(IMAGE)
 
 
 def test_launch_rejects_an_invalid_dns_server_before_starting():
@@ -159,39 +169,31 @@ def test_launch_rejects_an_invalid_dns_server_before_starting():
     assert runtime.runner.calls == []
 
 
-def test_supervisor_skips_discovery_when_extra_dns_is_off(monkeypatch):
+def _dns_servers(address):
     pytest.importorskip('PyQt6')
     from tvhplayer.wslc_builtin_supervisor import WslcBuiltinSupervisor
-    calls = []
-    monkeypatch.setattr(
-        'tvhplayer.core.windows_dns.discover_windows_dns',
-        lambda: calls.append(True) or ['192.168.8.1'])
-    supervisor = SimpleNamespace()
-    assert WslcBuiltinSupervisor._extra_dns_servers(supervisor, '') == ()
-    assert calls == []
+    return WslcBuiltinSupervisor._dns_servers(SimpleNamespace(_progress=lambda message: None), address)
 
 
-def test_supervisor_appends_discovered_dns_and_reports_a_failed_lookup(monkeypatch):
-    pytest.importorskip('PyQt6')
-    from tvhplayer.wslc_builtin_supervisor import WslcBuiltinSupervisor
-    calls = []
+def test_the_container_asks_windows_before_the_servers_wsl_would_give_it(monkeypatch):
+    monkeypatch.setattr('tvhplayer.core.windows_dns.discover_windows_dns', lambda: ['172.19.0.2', '192.168.8.1'])
+    assert _dns_servers('') == ('127.0.0.1', '172.19.0.2', '192.168.8.1')
+    # What the user chose still comes first, and glibc reads three.
+    assert _dns_servers(' 1.1.1.1 ') == ('1.1.1.1', '127.0.0.1', '172.19.0.2')
 
+
+@pytest.mark.parametrize('found', [[], DnsDiscoveryError(DISCOVERY_FAILED)])
+def test_a_failed_discovery_stops_the_start_only_for_a_custom_server(monkeypatch, caplog, found):
     def discover():
-        calls.append(True)
-        return ['192.168.8.1']
-
+        if isinstance(found, Exception):
+            raise found
+        return found
     monkeypatch.setattr('tvhplayer.core.windows_dns.discover_windows_dns', discover)
-    supervisor = SimpleNamespace(_progress=lambda message: None, _emit_log=lambda text: None)
-    assert WslcBuiltinSupervisor._extra_dns_servers(supervisor, '172.23.160.1') == (
-        '172.23.160.1', '192.168.8.1')
-    assert WslcBuiltinSupervisor._extra_dns_servers(supervisor, '172.23.160.1') == (
-        '172.23.160.1', '192.168.8.1')
-    assert len(calls) == 2
-    monkeypatch.setattr('tvhplayer.core.windows_dns.discover_windows_dns', lambda: [])
+    assert _dns_servers('') == ()
+    assert 'left to WSL' in caplog.text
     with pytest.raises(WslcError, match='was not applied') as error:
-        WslcBuiltinSupervisor._extra_dns_servers(supervisor, '1.1.1.1')
+        _dns_servers('1.1.1.1')
     assert '1.1.1.1' not in str(error.value)
-    assert DISCOVERY_FAILED.split('.')[0] in str(error.value)
 
 
 def test_saving_the_setting_does_not_discover_dns_on_the_ui_thread(monkeypatch, tmp_path):
