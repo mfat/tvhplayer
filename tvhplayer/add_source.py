@@ -76,11 +76,13 @@ try:
     from .core.tuner_sources import (
         AERIAL,
         CABLE,
+        NETWORK_DEVICES,
         SATELLITE,
         SIGNAL_OF,
         SIGNAL_WORDS,
         SIGNALS,
         Prepared,
+        device_name,
         devices,
         places,
         prepare_networks,
@@ -132,11 +134,13 @@ except ImportError:
     from core.tuner_sources import (
         AERIAL,
         CABLE,
+        NETWORK_DEVICES,
         SATELLITE,
         SIGNAL_OF,
         SIGNAL_WORDS,
         SIGNALS,
         Prepared,
+        device_name,
         devices,
         places,
         prepare_networks,
@@ -751,16 +755,10 @@ class _TunerChip(QFrame):
 def device_words(tuners):
     """``(name, where it is)`` of the device these tuners are in."""
     tuner = tuners[0]
-    hardware = (tuner.hardware or '').strip()
-    if tuner.device_class.startswith(('satip', 'tvhdhomerun')):
-        name, _dash, address = hardware.rpartition(' - ')
-        serial = re.match(r'^HDHomeRun\((\w+)\)$', name)
-        name = f'HDHomeRun {serial[1]}' if serial else name or hardware
-        return name or 'Tuner', f'On your network, {address}' if name and address != name else 'On your network'
-    if not hardware or hardware.startswith('/'):
-        # Only a path: the tuner says what it is.
-        hardware = tuner.name.partition(' : ')[0]
-    return hardware, 'Connected to the server'
+    if not tuner.device_class.startswith(NETWORK_DEVICES):
+        return device_name(tuner), 'Connected to the server'
+    address = (tuner.hardware or '').rpartition(' - ')
+    return device_name(tuner), f'On your network, {address[2]}' if address[0] else 'On your network'
 
 
 def tuner_words(tuner, device):

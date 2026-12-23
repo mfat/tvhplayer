@@ -1895,6 +1895,22 @@ def test_resizing_the_window_ends_a_slide(tvh):
     dialog.reject()
 
 
+def test_a_stick_is_called_by_its_name_not_its_path(tvh):
+    # As Tvheadend names them.
+    for number in range(2):
+        tvh.add(f'a{number}', 'linuxdvb_adapter', f'/dev/dvb/adapter{number} [Sony CXD2880 #{number}]')
+        for kind, words in (('dvbt', 'DVB-T'), ('dvbc', 'DVB-C')):
+            tvh.add(f'a{number}{kind}', f'linuxdvb_frontend_{kind}', f'Sony CXD2880 #{number} : {words} #0', f'a{number}', networks=[])
+    tvh.add('old', 'linuxdvb_adapter', '/dev/dvb/adapter7')
+    tvh.add('oldt', 'linuxdvb_frontend_dvbt', 'Old Stick #7 : DVB-T #0', 'old', networks=[])
+    names = ['Sony CXD2880 #0', 'Sony CXD2880 #1', 'Old Stick #7']
+    window = _at_tuners(tvh)
+    assert [box.name.text() for box in window.source_page.found.findChildren(add_source.TunerBox)] == names
+    rows = window.tuner_page.device_rows
+    assert [row.device.name for row in rows] == names and [chip.name.text() for row in rows for chip in row.chips] == ['DVB-T #0'] * 3
+    window.reject()
+
+
 def test_each_tuner_of_a_device_is_shown_where_tuners_are_chosen(tvh):
     # A device with two tuners read as one.
     tvh.stick('usb', 'dvbt', 'dvbc')

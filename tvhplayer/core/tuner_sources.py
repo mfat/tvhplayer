@@ -41,6 +41,8 @@ SIGNAL_OF = {
     'DVB-C': CABLE, 'ATSC-C': CABLE,
     'DVB-S': SATELLITE,
 }
+# How the server's names for network devices start.
+NETWORK_DEVICES = ('satip', 'tvhdhomerun')
 KIND_OF_CLASS = {network_class: kind for kind, (network_class, _table) in NETWORKS.items()}
 # Ports of a switch -> the Linux dish setup with that many (linuxdvb_satconf.c).
 SWITCHES = ((1, 'simple'), (2, '2port'), (4, '4port'))
@@ -158,9 +160,18 @@ class Device:
         return f'{text} on your network' if self.on_network else text
 
 
-def _device_name(text: str) -> str:
-    found = re.match(r'^HDHomeRun\((\w+)\) - (\S+)$', text)
-    return f'HDHomeRun {found[1]}' if found else text
+def device_name(tuner: Tuner) -> str:
+    """What the device of a tuner is called, without the path or address the server puts with it."""
+    hardware = (tuner.hardware or '').strip()
+    if tuner.device_class.startswith(NETWORK_DEVICES):
+        found = re.match(r'^HDHomeRun\((\w+)\)', hardware)
+        return f'HDHomeRun {found[1]}' if found else hardware.rpartition(' - ')[0] or hardware or tuner.name
+    # Such as "/dev/dvb/adapter0 [Sony CXD2880 #0]".
+    found = re.match(r'^/\S+ \[(.+)\]$', hardware)
+    if found:
+        return found[1]
+    # Only a path, or nothing: the tuner says what it is.
+    return tuner.name.partition(' : ')[0] if not hardware or hardware.startswith('/') else hardware
 
 
 def devices(tuners: Iterable[Tuner]) -> List[Device]:
@@ -173,8 +184,7 @@ def devices(tuners: Iterable[Tuner]) -> List[Device]:
         device = found.get(key)
         if device is None:
             device = found[key] = Device(
-                key, _device_name(tuner.hardware or tuner.name),
-                on_network=tuner.device_class.startswith(('satip', 'tvhdhomerun')))
+                key, device_name(tuner), on_network=tuner.device_class.startswith(NETWORK_DEVICES))
         device.tuners.append(tuner)
     return list(found.values())
 
