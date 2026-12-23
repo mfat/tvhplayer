@@ -375,7 +375,7 @@ def test_devices_say_what_they_are():
         tvh.add(f'h{index}', 'tvhdhomerun_frontend_dvbt', f'T{index}', 'hdhr', networks=[])
     usb, box = devices(read_tuners(tvh))
     assert usb.detail('aerial') == 'Aerial or cable'
-    assert (box.name, box.detail('aerial')) == ('HDHomeRun 1240C1F5', '4 tuners on your network')
+    assert (box.name, box.detail('aerial')) == ('HDHomeRun 1240C1F5', '4 tuners on your network, 192.168.8.148')
 
 
 # The windows ----------------------------------------------------------------------
@@ -1927,7 +1927,7 @@ def test_each_tuner_of_a_device_is_shown_where_tuners_are_chosen(tvh):
     panel = _aerial_page(tvh)
     # Only those that receive this kind of source.
     assert shown(panel.tuners.rows) == expected
-    assert panel.tuners.rows[1].detail.text() == '2 tuners on your network'
+    assert panel.tuners.rows[1].detail.text() == '2 tuners on your network, 192.168.8.148'
     panel.close_down()
     window = _at_tuners(tvh)
     assert shown(window.tuner_page.device_rows) == expected

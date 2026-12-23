@@ -82,6 +82,7 @@ try:
         SIGNAL_WORDS,
         SIGNALS,
         Prepared,
+        device_address,
         device_name,
         devices,
         places,
@@ -140,6 +141,7 @@ except ImportError:
         SIGNAL_WORDS,
         SIGNALS,
         Prepared,
+        device_address,
         device_name,
         devices,
         places,
@@ -757,8 +759,8 @@ def device_words(tuners):
     tuner = tuners[0]
     if not tuner.device_class.startswith(NETWORK_DEVICES):
         return device_name(tuner), 'Connected to the server'
-    address = (tuner.hardware or '').rpartition(' - ')
-    return device_name(tuner), f'On your network, {address[2]}' if address[0] else 'On your network'
+    address = device_address(tuner)
+    return device_name(tuner), f'On your network, {address}' if address else 'On your network'
 
 
 def tuner_words(tuner, device):

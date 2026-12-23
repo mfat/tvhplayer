@@ -146,6 +146,8 @@ class Device:
     name: str
     tuners: List[Tuner] = field(default_factory=list)
     on_network: bool = False
+    # Of a network device, where the server says it.
+    address: str = ''
 
     def of(self, signal: str) -> List[Tuner]:
         return [tuner for tuner in self.tuners if SIGNAL_OF.get(tuner.kind) == signal]
@@ -157,7 +159,9 @@ class Device:
             return ' or '.join(words).capitalize()
         count = len(self.of(signal))
         text = '1 tuner' if count == 1 else f'{count} tuners'
-        return f'{text} on your network' if self.on_network else text
+        if not self.on_network:
+            return text
+        return f'{text} on your network, {self.address}' if self.address else f'{text} on your network'
 
 
 def device_name(tuner: Tuner) -> str:
@@ -174,6 +178,14 @@ def device_name(tuner: Tuner) -> str:
     return tuner.name.partition(' : ')[0] if not hardware or hardware.startswith('/') else hardware
 
 
+def device_address(tuner: Tuner) -> str:
+    """The address of the network device a tuner is in, or ''."""
+    if not tuner.device_class.startswith(NETWORK_DEVICES):
+        return ''
+    name, _dash, address = (tuner.hardware or '').strip().rpartition(' - ')
+    return address if name else ''
+
+
 def devices(tuners: Iterable[Tuner]) -> List[Device]:
     """The tuners TVHplayer can set up, by device, in the server's order."""
     found: Dict[str, Device] = {}
@@ -184,7 +196,8 @@ def devices(tuners: Iterable[Tuner]) -> List[Device]:
         device = found.get(key)
         if device is None:
             device = found[key] = Device(
-                key, device_name(tuner), on_network=tuner.device_class.startswith(NETWORK_DEVICES))
+                key, device_name(tuner), on_network=tuner.device_class.startswith(NETWORK_DEVICES),
+                address=device_address(tuner))
         device.tuners.append(tuner)
     return list(found.values())
 
