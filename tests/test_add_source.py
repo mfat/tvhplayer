@@ -618,8 +618,7 @@ def test_every_tuner_found_is_listed_on_the_first_step(tvh):
     def whole():
         for box in boxes:
             for chip in box.chips:
-                place = QRect(chip.mapTo(box, QPoint(0, 0)), chip.size())
-                if not chip.isVisible() or chip.width() < chip.sizeHint().width() or not box.rect().contains(place):
+                if not chip.isVisible() or not _whole(chip, box):
                     return False
         return True
 
@@ -647,6 +646,31 @@ def test_what_a_device_and_its_tuners_are_called(hardware, device_class, name, d
     found = Tuner('u', name, 'DVB-T', True, hardware, device='d', device_class=device_class)
     assert (device_name(found), add_source.device_place(found)) == (device, where)
     assert add_source.tuner_words(found, device) == tuner
+
+
+def test_a_long_tuner_label_wraps_with_a_wide_font(tvh):
+    # Windows has a wider one, and the end was cut off in a small window.
+    tvh.stick('usb', 'isdb_s')
+    window = add_source.AddSourceDialog(Host(SERVER))
+    font = window.font()
+    font.setPointSizeF(font.pointSizeF() * 2.4)
+    window.setFont(font)
+    window.resize(window.minimumSize())
+    window.show()
+    _until(lambda: window.source_page.found.findChildren(add_source.TunerBox))
+    [box] = window.source_page.found.findChildren(add_source.TunerBox)
+    [chip] = box.chips
+    _until(lambda: chip.isVisible() and _whole(chip, box) and chip.width() < chip.sizeHint().width())
+    window.reject()
+
+
+def _whole(chip, box):
+    """All of its text is shown, on more than one line where it must, and none of it outside of the box."""
+    words = chip.detail
+    if not words.wordWrap() and words.width() < words.sizeHint().width():
+        return False
+    return (chip.height() >= chip.heightForWidth(chip.width()) and words.height() >= words.heightForWidth(words.width())
+            and box.rect().contains(QRect(chip.mapTo(box, QPoint(0, 0)), chip.size())))
 
 
 def test_a_late_answer_of_another_server_is_dropped(tvh, monkeypatch):

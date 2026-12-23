@@ -110,7 +110,7 @@ try:
     from .about_dialog import AboutDialog
     from .media_info import MediaInfoDialog
     from .settings_dialog import SettingsDialog
-    from .two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, TwoLineDelegate, smaller_font, status_dot
+    from .two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, TwoLineDelegate, on_enter, smaller_font, status_dot
     from .sleep_inhibit import SleepInhibitor
     from .core.sleep_guard import awake_reason, server_on_this_computer
     from .core.storage import free_bytes, low_space_message
@@ -222,7 +222,7 @@ except ImportError:
     from about_dialog import AboutDialog
     from media_info import MediaInfoDialog
     from settings_dialog import SettingsDialog
-    from two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, TwoLineDelegate, smaller_font, status_dot
+    from two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, TwoLineDelegate, on_enter, smaller_font, status_dot
     from sleep_inhibit import SleepInhibitor
     from core.sleep_guard import awake_reason, server_on_this_computer
     from core.storage import free_bytes, low_space_message
@@ -2552,6 +2552,7 @@ class ServerDialog(QDialog):
             button.setAutoDefault(False)
 
         self.server_list.itemActivated.connect(lambda _item: self.edit_server())
+        on_enter(self.server_list, self.edit_server)
         self.server_list.currentRowChanged.connect(self._row_changed)
         delete = QShortcut(QKeySequence(Qt.Key.Key_Delete), self.server_list)
         delete.setContext(Qt.ShortcutContext.WidgetShortcut)

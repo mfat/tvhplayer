@@ -1,3 +1,4 @@
+import os
 import threading
 import time
 
@@ -31,7 +32,11 @@ def test_faulthandler_dump_comes_with_the_late_tick():
     watch = spinner_debug.SpinnerWatch(out=out.append)
     watch.started()
     watch.tick()
-    time.sleep(spinner_debug.FAULT_SECONDS + 0.05)
+    # A busy machine writes the dump later than asked.
+    deadline = time.monotonic() + REPORT_SECONDS
+    while time.monotonic() < deadline and not os.fstat(watch._dump.fileno()).st_size:
+        time.sleep(0.01)
+    time.sleep(0.05)
     watch.tick()
     watch.stopped()
     deadline = time.monotonic() + REPORT_SECONDS

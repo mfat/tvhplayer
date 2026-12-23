@@ -676,7 +676,7 @@ class FlowLayout(QLayout):
         return self.minimumSize()
 
     def minimumSize(self):
-        # One that is wider than the window is cut off rather than widening it.
+        # One that is wider than the window wraps rather than widening it.
         return QSize(60, max((item.sizeHint().height() for item in self._items), default=0))
 
     def setGeometry(self, rect):
@@ -688,11 +688,12 @@ class FlowLayout(QLayout):
         for item in self._items:
             size = item.sizeHint()
             width = min(size.width(), rect.width())
+            height = item.heightForWidth(width) if width < size.width() and item.hasHeightForWidth() else size.height()
             if line and x + width > rect.x() + rect.width():
                 x, y, line = rect.x(), y + line + self.spacing(), 0
             if move:
-                item.setGeometry(QRect(x, y, width, size.height()))
-            x, line = x + width + self.spacing(), max(line, size.height())
+                item.setGeometry(QRect(x, y, width, height))
+            x, line = x + width + self.spacing(), max(line, height)
         return y + line - rect.y()
 
 
@@ -710,10 +711,16 @@ class _TunerChip(QFrame):
             row.addWidget(SourceIcon(folder, signal, tuner.name, 14))
         self.name = QLabel(name)
         self.detail = small(SIGNAL_WORDS[signal] if signal else 'Cannot be set up here yet')
-        self.detail.setWordWrap(False)
         for label in (self.name, self.detail):
             label.setTextFormat(Qt.TextFormat.PlainText)
-            row.addWidget(label)
+            row.addWidget(label, int(label is self.detail))
+
+    def sizeHint(self):
+        """With all of it on one line. With less room the second part wraps."""
+        size = super().sizeHint()
+        whole = self.detail.fontMetrics().horizontalAdvance(self.detail.text()) + 2
+        width = size.width() - self.detail.sizeHint().width() + whole
+        return QSize(width, self.heightForWidth(width))
 
     def paintEvent(self, _event):
         painter = QPainter(self)

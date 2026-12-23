@@ -7212,6 +7212,23 @@ def _servers_window(ui, window, monkeypatch, *servers):
     return dialog, tests
 
 
+def test_enter_in_the_list_of_servers_goes_to_the_fields(monkeypatch, tmp_path):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    try:
+        dialog, _tests = _servers_window(ui, window, monkeypatch, {'name': 'one', 'url': 'http://one:9981', 'protocol': 'http'})
+        for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            dialog.server_list.setFocus()
+            QTest.keyClick(dialog.server_list, key)
+            assert dialog.focusWidget() is dialog.name_input
+        dialog.reject()
+    finally:
+        window.close()
+        app.processEvents()
+
+
 def test_the_servers_window_has_only_the_connection(monkeypatch, tmp_path):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     first, second = ({'name': name, 'url': f'http://{name}:9981', 'protocol': 'http', 'audio_language': 'fr'}

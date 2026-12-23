@@ -2,6 +2,8 @@ import json
 import time
 from datetime import datetime
 
+import pytest
+
 from tvhplayer.core.guide import epg_htsp_transport, epg_http_params
 from tvhplayer.core.guide_grid import (
     RECORDING,
@@ -133,6 +135,7 @@ def test_timing_and_spoken_descriptions():
     assert day_label(local_midnight(now) + 86400 + 3600, now) == 'Tomorrow'
 
 
+@pytest.mark.skipif(not hasattr(time, 'tzset'), reason='Windows cannot change the time zone of a running program')
 def test_the_times_a_search_can_be_limited_to(monkeypatch):
     import time
 

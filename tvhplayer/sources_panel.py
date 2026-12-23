@@ -53,7 +53,7 @@ try:
         BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, OtherSettings, PlaylistParts,
         ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, color_button,
     )
-    from .two_line_list import STATUS_ROLE, smaller_font, status_dot
+    from .two_line_list import STATUS_ROLE, on_enter, smaller_font, status_dot
 except ImportError:
     from a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast, set_item_access
     from add_source import (
@@ -78,7 +78,7 @@ except ImportError:
         BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, OtherSettings, PlaylistParts,
         ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, color_button,
     )
-    from two_line_list import STATUS_ROLE, smaller_font, status_dot
+    from two_line_list import STATUS_ROLE, on_enter, smaller_font, status_dot
 
 DOT_ROLE = STATUS_ROLE + 1
 KIND_ROLE = STATUS_ROLE + 2
@@ -309,6 +309,7 @@ class SourcesPanel(QWidget):
 
         self.source_list.itemClicked.connect(lambda _item: self.open_source())
         self.source_list.itemActivated.connect(lambda _item: self.open_source())
+        on_enter(self.source_list, self.open_source)
         # Updates started elsewhere (at startup, from Settings, or by an Add
         # Source window that was closed) end on their own; follow them.
         self._busy_timer = QTimer(self)
