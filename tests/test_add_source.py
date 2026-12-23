@@ -1787,6 +1787,24 @@ def test_the_languages_of_a_server_are_set_where_its_sources_are(tvh, monkeypatc
     dialog.reject()
 
 
+def test_enter_works_in_a_list_where_qt_activates_nothing(qapp):
+    # As on macOS: only our own handling is there, without itemActivated.
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QListWidget
+
+    from tvhplayer.two_line_list import on_enter
+
+    rows, pressed = QListWidget(), []
+    rows.addItems(['a', 'b'])
+    on_enter(rows, lambda: pressed.append(rows.currentRow()))
+    rows.setCurrentRow(0)
+    # Not shown, and so not the active window either.
+    QTest.keyClick(rows, Qt.Key.Key_Return)
+    QTest.keyClick(rows, Qt.Key.Key_Down)
+    QTest.keyClick(rows, Qt.Key.Key_Enter)
+    assert pressed == [0, 1]
+
+
 def test_escape_answers_the_question_and_leaves_the_window_open(tvh):
     from PyQt6.QtTest import QTest
 
