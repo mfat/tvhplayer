@@ -7405,3 +7405,80 @@ def test_manage_sources_opens_at_the_server_in_use(monkeypatch, tmp_path):
     finally:
         window.close()
         app.processEvents()
+
+
+def test_the_server_picker_leads_to_the_servers(monkeypatch, tmp_path):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    opened, changed = [], []
+    monkeypatch.setattr(window, 'manage_servers', lambda: opened.append(True))
+    monkeypatch.setattr(window, 'fetch_channels', lambda *_args, **_kwargs: changed.append(window.server_combo.currentIndex()))
+    try:
+        combo = window.server_combo
+        window.servers = [{'name': name, 'url': f'http://{name}:9981'} for name in ('one', 'two')]
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItems(['one', 'two'])
+        combo.setCurrentIndex(0)
+        combo.blockSignals(False)
+        window.show()
+        app.processEvents()
+
+        def rows():
+            return [combo.itemText(row) for row in range(combo.count())]
+
+        def click(row):
+            view = combo.view()
+            place = view.visualRect(combo.model().index(row, 0)).center()
+            QTest.mouseMove(view.viewport(), place)
+            # Qt takes no click as a choice in the first moment after the list opens.
+            QTest.qWait(app.doubleClickInterval() + 50)
+            QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=place)
+            app.processEvents()
+
+        combo.showPopup()
+        assert rows() == ['one', 'two', '', 'Manage Servers…']
+        # The end of the click that opened the list, when the list comes up under the mouse.
+        view = combo.view()
+        QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton,
+                           pos=view.visualRect(combo.model().index(3, 0)).center())
+        app.processEvents()
+        assert not opened and view.isVisible()
+        click(3)
+        assert opened == [True] and rows() == ['one', 'two'] and combo.currentIndex() == 0 and not changed
+        # From the keyboard.
+        combo.showPopup()
+        combo.view().setCurrentIndex(combo.model().index(3, 0))
+        QTest.keyClick(combo.view(), Qt.Key.Key_Return)
+        app.processEvents()
+        assert opened == [True] * 2 and combo.currentIndex() == 0 and not changed
+        # A server is chosen as before.
+        combo.showPopup()
+        click(1)
+        assert combo.currentIndex() == 1 and changed == [1] and rows() == ['one', 'two'] and len(opened) == 2
+        # With the list closed, the keys stop at the last server.
+        QTest.keyClick(combo, Qt.Key.Key_Down)
+        assert combo.currentIndex() == 1 and len(opened) == 2
+        # Where the system draws the list, it can choose the row itself.
+        window.on_server_changed(2)
+        app.processEvents()
+        assert combo.currentIndex() == 1 and len(opened) == 3 and changed == [1]
+        # It is there without any server too.
+        window.servers = []
+        combo.clear()
+        app.processEvents()
+        opened.clear()
+        combo.showPopup()
+        app.processEvents()
+        assert rows() == ['Manage Servers…'] and combo.currentIndex() == -1 and not opened
+        combo.hidePopup()
+        app.processEvents()
+        assert rows() == [] and not opened
+        combo.showPopup()
+        click(0)
+        assert rows() == [] and opened == [True] and changed == [1]
+    finally:
+        window.close()
+        app.processEvents()

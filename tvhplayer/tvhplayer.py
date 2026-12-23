@@ -3804,6 +3804,75 @@ class PlaybackSpinner(QWidget):
         painter.drawText(QRectF(left + dot + gap, top, width + 1, metrics.height()), Qt.AlignmentFlag.AlignLeft, text)
 
 
+class ServerPicker(QComboBox):
+    """The servers to choose from, with Manage Servers under them while the list is open.
+
+    That row is no server. It is there only in the open list, so the arrow
+    keys and the wheel never come upon it, and it is not counted as one.
+    """
+
+    manage_requested = pyqtSignal()
+    MANAGE = object()
+
+    def __init__(self):
+        super().__init__()
+        self._opened_at = 0.0
+        self.view().viewport().installEventFilter(self)
+        self.view().installEventFilter(self)
+
+    def showPopup(self):
+        self._drop_extra()
+        chosen = self.currentIndex()
+        blocked = self.blockSignals(True)
+        if self.count():
+            self.insertSeparator(self.count())
+            self.setItemData(self.count() - 1, self.MANAGE)
+        self.addItem("Manage Servers…", self.MANAGE)
+        # Qt chooses the first row that comes into an empty list.
+        self.setCurrentIndex(chosen)
+        self.blockSignals(blocked)
+        self._opened_at = time.monotonic()
+        super().showPopup()
+        if not self.view().isVisible():
+            # A list drawn by the system has already closed again.
+            self._drop_extra()
+
+    def hidePopup(self):
+        super().hidePopup()
+        self._drop_extra()
+
+    def _drop_extra(self):
+        blocked = self.blockSignals(True)
+        while self.count() and self.itemData(self.count() - 1) is self.MANAGE:
+            self.removeItem(self.count() - 1)
+        self.blockSignals(blocked)
+
+    def _on_manage(self, index):
+        return index.isValid() and index.row() == self.count() - 1 and self.itemData(index.row()) is self.MANAGE
+
+    def eventFilter(self, watched, event):
+        view = self.view()
+        chosen = None
+        if watched is view.viewport() and event.type() == QEvent.Type.MouseButtonRelease:
+            # As Qt does for the servers: the click that opened the list chooses nothing.
+            if time.monotonic() - self._opened_at > QApplication.doubleClickInterval() / 1000:
+                chosen = view.indexAt(event.position().toPoint())
+        elif watched is view and event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress) and event.key() in (
+                Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Select, Qt.Key.Key_Space):
+            chosen = view.currentIndex()
+            if event.type() == QEvent.Type.ShortcutOverride and self._on_manage(chosen):
+                # Qt would close the list here and choose the server left at the
+                # end of it. The key press that follows opens the window.
+                event.accept()
+                return True
+        if chosen is not None and self._on_manage(chosen):
+            self.hidePopup()
+            # After the list is gone: the window opened then waits for its own events.
+            QTimer.singleShot(0, self.manage_requested.emit)
+            return True
+        return super().eventFilter(watched, event)
+
+
 class IconToolButton(QToolButton):
     """A tool button that draws an icon file in its text color, again when the palette changes."""
 
@@ -5017,7 +5086,8 @@ class TVHeadendClient(QMainWindow):
         # Server selection with add/remove buttons. In a narrow pane the
         # server names are cut short.
         server_layout = QHBoxLayout()
-        self.server_combo = QComboBox()
+        self.server_combo = ServerPicker()
+        self.server_combo.manage_requested.connect(lambda: self.manage_servers())
         self.server_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.server_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.server_combo.setMinimumContentsLength(8)
@@ -8435,6 +8505,13 @@ class TVHeadendClient(QMainWindow):
             index (int): Index of the newly selected server in self.servers list
         """
         print(f"Debug: Server changed to index {index}")
+        if index >= len(self.servers):
+            # A list drawn by the system chose Manage Servers itself.
+            self.server_combo.blockSignals(True)
+            self.server_combo.setCurrentIndex(min(self.config.get('last_server', 0), len(self.servers) - 1))
+            self.server_combo.blockSignals(False)
+            QTimer.singleShot(0, self.manage_servers)
+            return
         if index >= 0:  # Valid index selected
             print(f"Debug: Switching to server: {self.servers[index]['name']}")
             
