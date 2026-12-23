@@ -854,6 +854,10 @@ def test_the_last_scan_lists_each_frequency(tvh):
     scan.show_btn.click()
     assert not scan.table.isHidden() and scan.show_btn.text() == '&Hide'
     assert [scan.table.item(0, column).text() for column in (0, 1)] == ['490 MHz', '2 channels']
+    # Those that brought channels are bold.
+    scan._show([('490 MHz', '2 channels'), ('514 MHz', 'No signal'), ('546 MHz', '1 channel'), ('554 MHz', 'No channels')], '')
+    assert [[scan.table.item(row, column).font().bold() for column in (0, 1)] for row in range(4)] == [
+        [True] * 2, [False] * 2, [True] * 2, [False] * 2]
     panel.close_down()
     words = source_pages.scan_words
     assert words([]) == 'Nothing has been scanned yet.' and words([('490 MHz', 'No signal')]) == 'No channels, no signal on 1'

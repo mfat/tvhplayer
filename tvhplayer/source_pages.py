@@ -310,12 +310,10 @@ class TunersCard(SourcePart):
         frame, inner = card()
         inner.setContentsMargins(14, 12, 14, 8)
         head = QHBoxLayout()
-        head.setSpacing(4)
-        head.addWidget(_Section('Tuners'))
+        head.addWidget(_Section('Tuners'), 1)
         self.look_btn = search_button(getattr(host, 'icons_dir', ''))
         self.look_btn.clicked.connect(lambda: self.read(look=True))
         head.addWidget(self.look_btn)
-        head.addStretch(1)
         words = QVBoxLayout()
         words.setSpacing(0)
         words.addLayout(head)
@@ -432,11 +430,17 @@ class TunersCard(SourcePart):
         self.write(change, saved)
 
 
+def _channels_on(words):
+    """How many channels a line of ``scan_results`` says were received."""
+    found = re.match(r'(\d+) channel', words)
+    return int(found[1]) if found else 0
+
+
 def scan_words(results):
     """What the last scan came to, from the lines of ``scan_results``."""
     if not results:
         return 'Nothing has been scanned yet.'
-    counts = [int(found[1]) for found in (re.match(r'(\d+) channel', words) for _name, words in results) if found]
+    counts = [count for count in (_channels_on(words) for _name, words in results) if count]
     text = f"{channel_count(sum(counts))} on {len(counts)} {'frequency' if len(counts) == 1 else 'frequencies'}" if counts \
         else 'No channels'
     silent = sum(words == 'No signal' for _name, words in results)
@@ -477,7 +481,13 @@ class LastScanCard(SourcePart):
         self.table.setRowCount(len(results or []))
         for row, texts in enumerate(results or []):
             for column, text in enumerate(texts):
-                self.table.setItem(row, column, QTableWidgetItem(text))
+                item = QTableWidgetItem(text)
+                if _channels_on(texts[1]):
+                    # Those that brought channels stand out.
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                self.table.setItem(row, column, item)
 
     def _flip(self):
         on = self.table.isHidden()
