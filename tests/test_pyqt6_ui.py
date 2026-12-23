@@ -7163,22 +7163,19 @@ def test_tuners_seen_are_remembered_by_server(monkeypatch, tmp_path):
 
 
 def test_the_playback_menu_leads_to_the_servers_languages(monkeypatch, tmp_path):
-    from tvhplayer import sources_panel
-
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     shown = []
 
-    class Dialog(ui.SourcesDialog):
+    class Dialog(ui.LanguagesDialog):
         def exec(self):
             self.show()
             for _ in range(4):
                 app.processEvents()
-            shown.append((self.windowTitle(), self.focusWidget() is self.panel.audio_combo))
+            shown.append((self.windowTitle(), self.focusWidget() is self.same_check))
             self.reject()
 
     try:
-        monkeypatch.setattr(ui, 'SourcesDialog', Dialog)
-        monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
+        monkeypatch.setattr(ui, 'LanguagesDialog', Dialog)
         first, second = ({'name': name, 'url': f'http://{name}:9981'} for name in ('one', 'R&D'))
         window.servers = [first, second]
         window.current_server = lambda: second
@@ -7187,7 +7184,7 @@ def test_the_playback_menu_leads_to_the_servers_languages(monkeypatch, tmp_path)
         item = next(action for action in menu.actions() if 'guages' in action.text())
         assert item.text() == 'Lan&guages for R&&D…'
         item.trigger()
-        assert shown == [('Sources on R&D', True)]
+        assert shown == [('Audio/Subtitle settings for R&D', True)]
     finally:
         window.close()
         app.processEvents()
@@ -7284,7 +7281,7 @@ def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
         window.store_playlist_source(source.to_dict())
         servers, _tests = _servers_window(ui, window, monkeypatch, server)
         opened = [
-            window, servers, ui.SourcesDialog(window, server=server), ui.AddSourceDialog(window, None, server=server),
+            window, servers, ui.SourcesDialog(window, server=server), ui.LanguagesDialog(window, server), ui.AddSourceDialog(window, None, server=server),
             source_pages.TunersCard(window, server, aerial), source_pages.LastScanCard(server, aerial),
             source_pages.ScanStep(server, aerial), source_pages.StreamsCard(server, other), source_pages.StreamForm(),
             source_pages._StreamLine(stream, None, None), source_pages.OtherSettings(server, other),

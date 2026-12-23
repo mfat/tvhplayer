@@ -8,8 +8,10 @@ from PyQt6.QtCore import QItemSelectionModel, QPointF, QRect, QSize, Qt, QTimer,
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -301,24 +303,9 @@ class SourcesPanel(QWidget):
         self.bottom = QWidget()
         row = QHBoxLayout(self.bottom)
         row.setContentsMargins(0, 0, 0, 0)
-        self.audio_combo, self.subtitles_combo = QComboBox(), QComboBox()
-        # Taken at once.
-        for combo, key, label, extra in (
-            (self.audio_combo, 'audio_language', 'Audio la&nguage:', []),
-            (self.subtitles_combo, 'subtitle_language', 'Su&btitles:', [('Off', SUBTITLES_OFF)]),
-        ):
-            for name, value in [('As in Settings', None), ('Automatic', LANGUAGE_AUTO), *extra]:
-                combo.addItem(name, value)
-            for code, name in language_choices():
-                combo.addItem(name, code)
-            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            combo.setMinimumContentsLength(10)
-            describe(combo, description="For this server's channels, from the next one you start.")
-            combo.currentIndexChanged.connect(
-                lambda _index, combo=combo, key=key: self._set_language(key, combo.currentData()))
-            row.addWidget(buddy_label(label, combo))
-            row.addWidget(combo)
-            row.addSpacing(10)
+        self.languages_btn = button_for('A&udio/Subtitle settings', 'Set preferred language for audio/subtitle for all sources',
+                                        self._languages)
+        row.addWidget(self.languages_btn)
         row.addStretch(1)
         self.guide_btn = button_for('T&V Guide Settings…', 'See which channels have no TV guide, and choose one for them',
                                     self._guide_settings, 'TV guide settings')
@@ -428,7 +415,6 @@ class SourcesPanel(QWidget):
 
         ``orphans`` lists the sources whose server is no longer there.
         """
-        self._show_languages(server)
         # The login too: another one may see and do other things on the same server.
         shown = (server and server_key(server), *((server or {}).get(name) for name in (
             'url', 'username', 'password', 'protocol')), orphans, message, action and action[0])
@@ -882,16 +868,10 @@ class SourcesPanel(QWidget):
 
     # The languages and the TV guide -------------------------------------------------------------
 
-    def _show_languages(self, server):
-        for combo, key in ((self.audio_combo, 'audio_language'), (self.subtitles_combo, 'subtitle_language')):
-            value = (server or {}).get(key)
-            combo.blockSignals(True)
-            combo.setCurrentIndex(max(combo.findData(value), 0) if value is not None else 0)
-            combo.blockSignals(False)
-
-    def _set_language(self, key, value):
-        if self._server is not None:
-            self._host.set_server_language(self._server, key, value)
+    def _languages(self):
+        dialog = LanguagesDialog(self._host, self._server, self.window())
+        dialog.exec()
+        dialog.deleteLater()
 
     def _guides_read(self, channels, guides):
         """How many channels have a guide, when pointing at the button. ``guides`` is None when that is not known."""
@@ -1228,15 +1208,81 @@ class SourcesPanel(QWidget):
             part.close_down()
 
 
+class LanguagesDialog(QDialog):
+    """The languages of sound and subtitles for the channels of one server. Taken at once."""
+
+    def __init__(self, host, server, parent=None):
+        super().__init__(parent)
+        title = f"Audio/Subtitle settings for {server.get('name') or 'the server'}"
+        self.setWindowTitle(title)
+        self.setAccessibleName(title)
+        self.setModal(True)
+        self.setMinimumWidth(440)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 16)
+        layout.setSpacing(16)
+        self._host, self._server = host, server
+        self.same_check = QCheckBox('&Use the languages from Settings')
+        explain(self.same_check, 'Clear it to choose other ones for this server', 'Use the languages from Settings')
+        layout.addWidget(self.same_check)
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        self.audio_combo, self.subtitles_combo = QComboBox(), QComboBox()
+        self._combos = {'audio_language': self.audio_combo, 'subtitle_language': self.subtitles_combo}
+        for key, label, extra in (('audio_language', '&Audio:', []), ('subtitle_language', '&Subtitles:', [(SUBTITLES_OFF, 'Off')])):
+            combo = self._combos[key]
+            for code, name in [(LANGUAGE_AUTO, 'Automatic'), *extra, *language_choices()]:
+                combo.addItem(name, code)
+            self._show(key, server.get(key))
+            describe(combo, description="For this server's channels, from the next one you start.")
+            combo.currentIndexChanged.connect(lambda _index, key=key: self._keep(key))
+            form.addRow(buddy_label(label, combo), combo)
+        self.same_check.setChecked(all(server.get(key) is None for key in self._combos))
+        self._sync()
+        self.same_check.toggled.connect(self._same_changed)
+        layout.addLayout(form)
+        layout.addStretch(1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.close_btn = QPushButton('&Close')
+        self.close_btn.clicked.connect(self.reject)
+        row.addWidget(self.close_btn)
+        layout.addLayout(row)
+
+    def _show(self, key, value):
+        """The language in use: the server's own, or without one that of Settings."""
+        combo = self._combos[key]
+        combo.blockSignals(True)
+        combo.setCurrentIndex(max(combo.findData(self._host.config.get(key) if value is None else value), 0))
+        combo.blockSignals(False)
+
+    def _keep(self, key):
+        self._host.set_server_language(self._server, key, self._combos[key].currentData())
+
+    def _same_changed(self, same):
+        for key in self._combos:
+            if same:
+                self._show(key, None)
+                self._host.set_server_language(self._server, key, None)
+            else:
+                # Those shown are the server's own from now on, also when Settings changes.
+                self._keep(key)
+        self._sync()
+
+    def _sync(self):
+        for combo in self._combos.values():
+            combo.setEnabled(not self.same_check.isChecked())
+
+
 class SourcesDialog(QDialog):
     """Manage Sources: where the channels of a server come from.
 
     It opens on ``server``, or the one in use. Only who has several servers
-    is offered another. ``source`` is the one to open, and ``languages`` starts
-    at the languages of the server.
+    is offered another. ``source`` is the one to open.
     """
 
-    def __init__(self, host, parent=None, server=None, source=None, languages=False):
+    def __init__(self, host, parent=None, server=None, source=None):
         super().__init__(parent)
         self._host = host
         self._closed = False
@@ -1285,9 +1331,6 @@ class SourcesDialog(QDialog):
             self.panel.open_source()
         self.server_combo.currentIndexChanged.connect(lambda _index: self._show())
         self.panel.busy_changed.connect(self._busy_changed)
-        if languages:
-            # Once the window is up: opening it gives the focus to its first field.
-            QTimer.singleShot(0, self.panel.audio_combo.setFocus)
         self._supervisor = getattr(host, 'builtin', None)
         if self._supervisor is not None:
             self._supervisor.status_changed.connect(self._builtin_changed)

@@ -104,7 +104,7 @@ try:
     )
     from .add_source import AddSourceDialog, _Section as section_title, card as source_card, page_area
     from .playlist_dialogs import PlaylistJob
-    from .sources_panel import SourcesDialog
+    from .sources_panel import LanguagesDialog, SourcesDialog
     from .guide_dialogs import ChooseGuideDialog, GuideJob
     from .about_dialog import AboutDialog
     from .media_info import MediaInfoDialog
@@ -215,7 +215,7 @@ except ImportError:
     )
     from add_source import AddSourceDialog, _Section as section_title, card as source_card, page_area
     from playlist_dialogs import PlaylistJob
-    from sources_panel import SourcesDialog
+    from sources_panel import LanguagesDialog, SourcesDialog
     from guide_dialogs import ChooseGuideDialog, GuideJob
     from about_dialog import AboutDialog
     from media_info import MediaInfoDialog
@@ -8181,7 +8181,7 @@ class TVHeadendClient(QMainWindow):
         if server is not None:
             name = (server.get('name') or UNTITLED_SERVER).replace('&', '&&')
             languages = menu.addAction(f"Lan&guages for {name}…")
-            languages.triggered.connect(lambda: self.manage_sources(server, languages=True))
+            languages.triggered.connect(lambda: self.show_server_languages(server))
 
         deinterlace = menu.addMenu("&Deinterlace")
         group = QActionGroup(deinterlace)
@@ -8328,9 +8328,14 @@ class TVHeadendClient(QMainWindow):
         dialog.exec()
         dialog.deleteLater()
 
-    def manage_sources(self, server=None, source=None, languages=False):
-        """Open Manage Sources at ``server``, or the one in use, and at ``source`` or its ``languages`` when given."""
-        dialog = SourcesDialog(self, self, server=server, source=source, languages=languages)
+    def manage_sources(self, server=None, source=None):
+        """Open Manage Sources at ``server``, or the one in use, and at ``source`` when given."""
+        dialog = SourcesDialog(self, self, server=server, source=source)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def show_server_languages(self, server):
+        dialog = LanguagesDialog(self, server, self)
         dialog.exec()
         dialog.deleteLater()
 
