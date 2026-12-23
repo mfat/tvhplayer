@@ -43,6 +43,18 @@
   <url type="bugtracker">https://github.com/mfat/tvhplayer/issues</url>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="4.9.1" date="2026-12-23">
+      <description>
+        <ul>
+          <li>Stalker portals can be added on the built-in server on Windows too</li>
+          <li>Channels with a host name in their address play on the built-in server on Windows 10</li>
+          <li>The built-in server on Windows starts quickly with a VPN on</li>
+          <li>HDHomeRun tuners work on Windows when a VPN is on</li>
+          <li>DNS errors are named as such, in the window and in the log</li>
+          <li>The Flatpak carries FFmpeg 9.1</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.9.0" date="2026-12-23">
       <description>
         <ul>

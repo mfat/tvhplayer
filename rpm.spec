@@ -11,7 +11,7 @@
 %global mpv_wheel_sha256 dcf77f612e3f5ce49bd89393f37d286de7ac290db6b0800f1fdcfe0aeb5ba9b8
 
 Name:           tvhplayer
-Version:        4.9.0
+Version:        4.9.1
 Release:        1%{?dist}
 Summary:        Tvheadend desktop client with a built-in server
 
@@ -119,6 +119,14 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.mfat.tvhpla
 %{_metainfodir}/io.github.mfat.tvhplayer.metainfo.xml
 
 %changelog
+* Wed Dec 23 2026 mFat <newmfat@gmail.com> - 4.9.1-1
+- Stalker portals can be added on the built-in server on Windows too
+- Channels with a host name in their address play on the built-in server on Windows 10
+- The built-in server on Windows starts quickly with a VPN on
+- HDHomeRun tuners work on Windows when a VPN is on
+- DNS errors are named as such, in the window and in the log
+- The Flatpak carries FFmpeg 9.1
+
 * Wed Dec 23 2026 mFat <newmfat@gmail.com> - 4.9.0-1
 - Manage TV Sources: your antennas, cables, satellites and playlists in one place, each with its own page
 - Stalker portals can be added on the built-in server on Linux
