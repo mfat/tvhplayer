@@ -11,7 +11,7 @@
 %global mpv_wheel_sha256 dcf77f612e3f5ce49bd89393f37d286de7ac290db6b0800f1fdcfe0aeb5ba9b8
 
 Name:           tvhplayer
-Version:        4.8.1
+Version:        4.9.0
 Release:        1%{?dist}
 Summary:        Tvheadend desktop client with a built-in server
 
@@ -119,6 +119,18 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.mfat.tvhpla
 %{_metainfodir}/io.github.mfat.tvhplayer.metainfo.xml
 
 %changelog
+* Wed Dec 23 2026 mFat <newmfat@gmail.com> - 4.9.0-1
+- Manage TV Sources: your antennas, cables, satellites and playlists in one place, each with its own page
+- Stalker portals can be added on the built-in server on Linux
+- TV guides are found automatically, and one window shows which channels have none
+- Search the TV guide for programmes by name, description or people
+- Edit channels and settings of IPTV sources made on the server
+- Give your sources names of your own
+- Add Source lists every tuner it finds, by device
+- Simpler Servers window
+- Fixed a crash when closing a window while the server was answering
+- Bug fixes and improvements
+
 * Tue Dec 22 2026 mFat <newmfat@gmail.com> - 4.8.1-1
 - Casting works on more TVs, starts faster and keeps the original picture size
 - Casting no longer stops what someone else is watching on the TV
