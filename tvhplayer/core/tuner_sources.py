@@ -152,7 +152,7 @@ class Device:
         signals = [name for name in SIGNALS if self.of(name)]
         if len(signals) > 1 and not self.on_network:
             words = [SIGNAL_WORDS[name].lower() for name in signals]
-            return f"{' or '.join(words)}, one at a time".capitalize()
+            return ' or '.join(words).capitalize()
         count = len(self.of(signal))
         text = '1 tuner' if count == 1 else f'{count} tuners'
         return f'{text} on your network' if self.on_network else text

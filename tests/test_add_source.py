@@ -374,7 +374,7 @@ def test_devices_say_what_they_are():
     for index in range(4):
         tvh.add(f'h{index}', 'tvhdhomerun_frontend_dvbt', f'T{index}', 'hdhr', networks=[])
     usb, box = devices(read_tuners(tvh))
-    assert usb.detail('aerial') == 'Aerial or cable, one at a time'
+    assert usb.detail('aerial') == 'Aerial or cable'
     assert (box.name, box.detail('aerial')) == ('HDHomeRun 1240C1F5', '4 tuners on your network')
 
 
