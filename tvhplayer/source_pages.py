@@ -33,7 +33,7 @@ from PyQt6.QtWidgets import (
 
 try:
     from .a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast
-    from .add_source import ChoiceCard, PlacePicker, ScanView, _Section, card, clear_layout, heading, page_area, run_unwatched, small, Calls
+    from .add_source import ChoiceCard, PlacePicker, ScanView, _Section, card, clear_layout, heading, page_area, run_unwatched, search_button, small, Calls
     from .core.channel_edit import check_number
     from .core.playlist import xtream_account
     from .core.playlist_sync import UPDATE_LABELS, UPDATE_SETTINGS, account_state, health_counts
@@ -51,7 +51,7 @@ try:
     from .two_line_list import status_dot
 except ImportError:
     from a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast
-    from add_source import ChoiceCard, PlacePicker, ScanView, _Section, card, clear_layout, heading, page_area, run_unwatched, small, Calls
+    from add_source import ChoiceCard, PlacePicker, ScanView, _Section, card, clear_layout, heading, page_area, run_unwatched, search_button, small, Calls
     from core.channel_edit import check_number
     from core.playlist import xtream_account
     from core.playlist_sync import UPDATE_LABELS, UPDATE_SETTINGS, account_state, health_counts
@@ -310,15 +310,18 @@ class TunersCard(SourcePart):
         frame, inner = card()
         inner.setContentsMargins(14, 12, 14, 8)
         head = QHBoxLayout()
+        head.setSpacing(4)
+        head.addWidget(_Section('Tuners'))
+        self.look_btn = search_button(getattr(host, 'icons_dir', ''))
+        self.look_btn.clicked.connect(lambda: self.read(look=True))
+        head.addWidget(self.look_btn)
+        head.addStretch(1)
         words = QVBoxLayout()
-        words.setSpacing(2)
-        words.addWidget(_Section('Tuners'))
+        words.setSpacing(0)
+        words.addLayout(head)
         self.status = small(self.INTRO)
         words.addWidget(self.status)
-        head.addLayout(words, 1)
-        self.look_btn = button_for('&Look Again', 'Search again, for example after you plugged in a tuner', lambda: self.read(look=True))
-        head.addWidget(self.look_btn)
-        inner.addLayout(head)
+        inner.addLayout(words)
         self._rows = QVBoxLayout()
         self._rows.setSpacing(2)
         inner.addLayout(self._rows)

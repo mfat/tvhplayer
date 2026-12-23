@@ -97,6 +97,7 @@ try:
         PILL_DARK_HOVER,
         RECORD_RED,
         FloatingBar,
+        IconToolButton,
         PlayerBar,
         RecordingBadge,
         file_icon,
@@ -208,6 +209,7 @@ except ImportError:
         PILL_DARK_HOVER,
         RECORD_RED,
         FloatingBar,
+        IconToolButton,
         PlayerBar,
         RecordingBadge,
         file_icon,
@@ -3781,25 +3783,6 @@ class ServerPicker(QComboBox):
             QTimer.singleShot(0, self.manage_requested.emit)
             return True
         return super().eventFilter(watched, event)
-
-
-class IconToolButton(QToolButton):
-    """A tool button that draws an icon file in its text color, again when the palette changes."""
-
-    def __init__(self, path, size, parent=None):
-        super().__init__(parent)
-        self._path = path
-        self.setIconSize(QSize(size, size))
-        self._paint_icon()
-
-    def changeEvent(self, event):
-        super().changeEvent(event)
-        if event.type() == QEvent.Type.PaletteChange:
-            self._paint_icon()
-
-    def _paint_icon(self):
-        color = self.palette().color(QPalette.ColorRole.ButtonText).name()
-        self.setIcon(file_icon(self._path, color, self.iconSize().width()))
 
 
 class BusyRing(QWidget):

@@ -9,8 +9,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from PyQt6.QtCore import QByteArray, QPoint, QRectF, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap
+from PyQt6.QtCore import QByteArray, QEvent, QPoint, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPixmap
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QSlider,
     QStyle,
+    QToolButton,
     QVBoxLayout,
     QWidget,
     QWidgetAction,
@@ -93,6 +94,25 @@ def file_icon(path, color, size, pad=0):
             return f'viewBox="{x - pad} {y - pad} {w + 2 * pad} {h + 2 * pad}"'
         markup = re.sub(r'viewBox="([^"]+)"', padded, markup, count=1)
     return svg_icon(markup.replace('currentColor', '{c}'), color, size)
+
+
+class IconToolButton(QToolButton):
+    """A tool button that draws an icon file in its text color, again when the palette changes."""
+
+    def __init__(self, path, size, parent=None):
+        super().__init__(parent)
+        self._path = path
+        self.setIconSize(QSize(size, size))
+        self._paint_icon()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:
+            self._paint_icon()
+
+    def _paint_icon(self):
+        color = self.palette().color(QPalette.ColorRole.ButtonText).name()
+        self.setIcon(file_icon(self._path, color, self.iconSize().width()))
 
 
 def _icon_label(markup, color, size):

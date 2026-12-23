@@ -651,7 +651,7 @@ def test_a_firewall_that_hides_an_hdhomerun(tvh, monkeypatch):
     assert page.status.text() == 'No tuner the server can use was found.'
     assert page.firewall_note.text() == (
         'Found an HDHomeRun at 192.168.8.148, but a firewall on this computer blocks it from the built-in '
-        'server. To allow it, run this in a terminal, then choose Look Again:')
+        'server. To allow it, run this in a terminal, then press the refresh button:')
     _until(lambda: page.firewall_note.height() >= page.firewall_note.heightForWidth(page.firewall_note.width()))
     page.copy_command_btn.click()
     assert QApplication.clipboard().text() == 'sudo ufw allow from 192.168.8.148 proto udp'
@@ -826,6 +826,7 @@ def test_looking_again_for_the_tuners_of_a_source(tvh, monkeypatch):
     panel = _aerial_page(tvh)
     tuners = panel.tuners
     assert tuners.status.text() == tuners.INTRO
+    assert tuners.look_btn.toolTip() == tuners.look_btn.accessibleName() == 'Search for new tuners'
     tuners.look_btn.click()
     assert tuners.status.text() == 'Looking for tuners…' and not tuners.look_btn.isEnabled()
     _until(lambda: tuners.look_btn.isEnabled())

@@ -86,7 +86,7 @@ try:
     )
     from .core.tuners import read_tuners
     from .core.tvh_admin import TvhAdmin
-    from .player_bar import file_icon
+    from .player_bar import IconToolButton, file_icon
     from .playlist_dialogs import (
         ChannelChooser,
         PlaylistJob,
@@ -142,7 +142,7 @@ except ImportError:
     )
     from core.tuners import read_tuners
     from core.tvh_admin import TvhAdmin
-    from player_bar import file_icon
+    from player_bar import IconToolButton, file_icon
     from playlist_dialogs import (
         ChannelChooser,
         PlaylistJob,
@@ -680,6 +680,16 @@ class TunerRow(QWidget):
         layout.addWidget(self.detail)
 
 
+def search_button(folder):
+    """Searches for tuners again, small beside what was found."""
+    button = IconToolButton(Path(folder) / 'refresh.svg', 14)
+    # No taller than the words beside it need.
+    button.setFixedSize(26, 26)
+    explain(button, 'Search for new tuners')
+    describe(button, 'Search for new tuners')
+    return button
+
+
 def clear_layout(layout):
     while layout.count():
         widget = layout.takeAt(0).widget()
@@ -1093,12 +1103,12 @@ class SourcePage(_Page):
         rows = QVBoxLayout(self.tuner_box)
         rows.setContentsMargins(0, 0, 0, 0)
         self.count_label = small()
-        self.look_btn = QPushButton('&Look Again')
-        explain(self.look_btn, 'Search again, for example after you plugged in a tuner', 'Look again')
+        self.look_btn = search_button(folder)
         self.look_btn.clicked.connect(self.look_again)
         row = QHBoxLayout()
-        row.addWidget(self.count_label, 1)
+        row.addWidget(self.count_label)
         row.addWidget(self.look_btn)
+        row.addStretch(1)
         rows.addLayout(row)
         self.found = QWidget()
         self._found = QVBoxLayout(self.found)
@@ -1276,7 +1286,7 @@ class SourcePage(_Page):
             self._say('No tuner the server can use was found.')
         else:
             self._say('No tuner found. Plug in a USB tuner, or turn on a SAT>IP or HDHomeRun tuner on this '
-                      'network, then choose Look Again.')
+                      'network, then press the refresh button.')
         self._show_firewall()
         if found and not self._picked:
             self.tuner_radio.setChecked(True)
@@ -1292,12 +1302,12 @@ class SourcePage(_Page):
         commands = [firewall_allow_command(address) for address in blocked]
         if all(commands):
             them = 'it' if len(blocked) == 1 else 'them'
-            how = f'To allow {them}, run this in a terminal, then choose Look Again:'
+            how = f'To allow {them}, run this in a terminal, then press the refresh button:'
             self.firewall_command.setText(' && '.join(commands))
             # Show its start, "sudo ufw", when the box is too narrow for all of it.
             self.firewall_command.setCursorPosition(0)
         else:
-            how = f'Allow UDP traffic from {where} in the firewall, then choose Look Again.'
+            how = f'Allow UDP traffic from {where} in the firewall, then press the refresh button.'
             self.firewall_command.clear()
         for widget in (self.firewall_command, self.copy_command_btn):
             widget.setVisible(all(commands))
