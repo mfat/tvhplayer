@@ -334,6 +334,12 @@ class ChoiceCard(QFrame):
         painter.drawRoundedRect(rect, max(0, radius - width / 2), max(0, radius - width / 2))
 
 
+# Calls whose answer has not been delivered yet. Python may clear a closed window on any
+# thread; on a worker's, Qt deletes the call only later, and would first deliver the
+# answer to a function that was cleared, which crashed the app.
+_UNDELIVERED = set()
+
+
 class ServerCall(QObject):
     """Run ``fn(admin)`` off the UI thread. ``done`` carries the result, or an error message."""
 
@@ -346,7 +352,13 @@ class ServerCall(QObject):
 
     def start(self):
         """Once ``done`` is connected: a quick answer sent before that was lost."""
+        _UNDELIVERED.add(self)
+        # Connected last, so it comes after whoever waits for the answer.
+        self.done.connect(self._delivered)
         threading.Thread(target=self._run, name='setup-call', daemon=True).start()
+
+    def _delivered(self, _result, _error):
+        _UNDELIVERED.discard(self)
 
     def _run(self):
         result, error = None, ''
