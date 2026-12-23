@@ -5012,7 +5012,7 @@ class TVHeadendClient(QMainWindow):
         self.server_combo.currentIndexChanged.connect(self.on_server_changed)
         describe(self.server_combo, description="TVHeadend server used for the channel list")
         
-        self.manage_sources_btn = IconToolButton(self.icons_dir / 'playlist_play.svg', 18)
+        self.manage_sources_btn = IconToolButton(self.icons_dir / 'source_playlist.svg', 18)
         self.manage_sources_btn.clicked.connect(lambda: self.manage_sources())
         
         server_layout.addWidget(buddy_label("&Server:", self.server_combo))

@@ -82,7 +82,7 @@ DOT_ROLE = STATUS_ROLE + 1
 KIND_ROLE = STATUS_ROLE + 2
 TYPE_ROLE = STATUS_ROLE + 3
 IPTV_TYPES = {'m3u': 'Playlist', 'xc': 'Xtream Codes', 'stalker': 'Stalker portal'}
-KIND_WORDS = {'aerial': 'Aerial', 'cable': 'Cable', 'satellite': 'Satellite', 'iptv': 'IPTV'}
+KIND_WORDS = {'aerial': 'Aerial', 'cable': 'Cable', 'satellite': 'Satellite', 'iptv': 'IPTV', 'playlist': 'IPTV'}
 ACCOUNT_COLORS = {'ended': '#dc2626', 'blocked': '#dc2626', 'soon': NEWS_COLOR}
 BUSY_POLL_MS = 1000
 # How often a server that is scanning is asked how many channels it has now.
@@ -590,6 +590,14 @@ class SourcesPanel(QWidget):
         return OK_COLOR, f'{channel_count(count)}, {updates}' if updates else channel_count(count)
 
     @staticmethod
+    def _kind(source):
+        """Which icon it has."""
+        if isinstance(source, TunerSource):
+            return source.signal
+        # Streams entered by hand on the server come from no playlist.
+        return 'iptv' if isinstance(source, OtherSource) and not source.address else 'playlist'
+
+    @staticmethod
     def _type(source):
         return source.kind if isinstance(source, (TunerSource, OtherSource)) else IPTV_TYPES.get(source.source_type, 'IPTV')
 
@@ -597,7 +605,7 @@ class SourcesPanel(QWidget):
         color, words = self._state(source)
         if item.data(STATUS_ROLE) == words and item.text() == source.name and item.data(DOT_ROLE) == color:
             return
-        kind = source.signal if isinstance(source, TunerSource) else 'iptv'
+        kind = self._kind(source)
         item.setText(source.name)
         item.setData(STATUS_ROLE, words)
         item.setData(DOT_ROLE, color)
@@ -648,7 +656,7 @@ class SourcesPanel(QWidget):
         self._opened = source
         self._say('')
         tuner, other = isinstance(source, TunerSource), isinstance(source, OtherSource)
-        kind = source.signal if tuner else 'iptv'
+        kind = self._kind(source)
         clear_layout(self._icon_box)
         self._icon_box.addWidget(SourceIcon(getattr(self._host, 'icons_dir', ''), kind, KIND_WORDS[kind]), 0,
                                  Qt.AlignmentFlag.AlignCenter)

@@ -1679,6 +1679,7 @@ def test_every_source_shows_its_type(tvh):
     assert [(row.text(), row.data(sources_panel.TYPE_ROLE)) for row in rows] == [
         ('Aerial, Crystal Palace', 'DVB-T'), ('a', 'Playlist'), ('b', 'Xtream Codes'), ('c', 'Stalker portal'),
         ('hand', 'IPTV'), ('list', 'Playlist'), ('odd', 'ISDB-C')]
+    assert [row.data(sources_panel.KIND_ROLE) for row in rows] == ['aerial', *['playlist'] * 3, 'iptv', 'iptv', 'iptv']
     assert rows[0].data(Qt.ItemDataRole.AccessibleTextRole).startswith('Aerial, Crystal Palace, Aerial, DVB-T, 2 channels')
     panel.close_down()
 

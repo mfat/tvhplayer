@@ -165,7 +165,7 @@ ADD_WAIT_SECONDS = 30
 DISCOVERY_WAIT_SECONDS = 4
 SOURCE_ICONS = {
     AERIAL: 'source_aerial.svg', CABLE: 'source_cable.svg', SATELLITE: 'source_satellite.svg',
-    'iptv': 'source_iptv.svg',
+    'iptv': 'source_iptv.svg', 'playlist': 'source_playlist.svg',
 }
 SIGN_IN_FAILED = 'Could not sign in'
 # What to look at when a source could not be read, by its kind.
