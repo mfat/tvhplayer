@@ -1995,6 +1995,12 @@ def test_a_portal_that_sends_no_channels_changes_nothing(portal_host, monkeypatc
     assert portal_host.stored[0]['muxes'] == before
 
 
+def test_a_portal_the_server_cannot_reach_adds_nothing(portal_host, monkeypatch):
+    monkeypatch.setattr(portal_host.portals, 'wait_reached', lambda cancelled: False)
+    assert _portal_job(portal_host) == [dialogs.PORTAL_NOT_REACHED]
+    assert not FakeAdmin.servers.get(BUILTIN['url'], {}).get('muxes')
+
+
 def test_a_portal_cannot_go_to_another_server(portal_host):
     assert _portal_job(portal_host, OTHER) == [dialogs.PORTAL_NEEDS_BUILTIN]
     assert portal_host.fake.asked == []

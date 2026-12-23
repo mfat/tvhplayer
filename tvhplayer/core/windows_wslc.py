@@ -13,6 +13,11 @@ from pathlib import Path
 
 from .windows_backend_paths import bind_mount
 from .backend_bundle import read_manifest, verify_bundle
+from .portal_tunnel import RELAY_PORT
+
+
+# The server's HTTP and HTSP, and core/portal_tunnel.py's relay.
+GUEST_PORTS = (9981, 9982, RELAY_PORT)
 
 
 class WslcError(RuntimeError):
@@ -328,7 +333,7 @@ class WslcRuntimeAdapter:
                 '--label', f'tvhplayer.owner={owner}', '--stop-timeout', '5']
         for address in dns:
             args += ['--dns', address]
-        for host, guest in zip(ports, (9981, 9982)):
+        for host, guest in zip(ports, GUEST_PORTS):
             args += ['--publish', f'127.0.0.1:{int(host)}:{guest}/tcp']
         # HDHomeRun MPEG-TS return path: tuner n sends to local_port+n on the
         # Windows LAN address, and WSLc forwards the same guest UDP port.
@@ -375,14 +380,14 @@ class WslcRuntimeAdapter:
             raise WslcError('The built-in container stopped before it was ready.')
         # WSLc 3.x uses top-level Ports; Docker-compatible versions may nest it.
         mappings = data.get('Ports', data.get('NetworkSettings', {}).get('Ports', {}))
-        expected = {'9981/tcp', '9982/tcp'}
+        expected = {f'{guest}/tcp' for _host, guest in zip(ports, GUEST_PORTS)}
         for host_ip, port in udp_ports:
             expected.add(f'{int(port)}/udp')
         if set(mappings) != expected:
             raise WslcError('Unexpected backend port publication.')
-        for host, guest in zip(ports, (9981, 9982)):
+        for host, guest in zip(ports, GUEST_PORTS):
             if mappings.get(f'{guest}/tcp') != [{'HostIp': '127.0.0.1', 'HostPort': str(host)}]:
-                raise WslcError('Cannot verify loopback-only publication of both server ports.')
+                raise WslcError('Cannot verify loopback-only publication of the server ports.')
         for host_ip, port in udp_ports:
             port = int(port)
             published = mappings.get(f'{port}/udp')
@@ -390,6 +395,10 @@ class WslcRuntimeAdapter:
                 raise WslcError('Cannot verify the HDHomeRun stream port publication.')
             if host_ip in ('0.0.0.0', '::') or host_ip.startswith('127.'):
                 raise WslcError('HDHomeRun stream ports must be published on one LAN address.')
+
+    def relay_command(self, name):
+        """Runs the Perl script it is given on its input, in the container."""
+        return [self.executable, 'exec', '-i', name, 'perl', '-']
 
     def stop_owned(self, name, owner):
         data = self._cleanup_step('inspect', self.inspect_owned, name, owner,

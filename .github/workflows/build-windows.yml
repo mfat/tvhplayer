@@ -102,7 +102,7 @@ jobs:
       - name: Test WSLc contracts without virtualization
         run: |
           python -m pip install pytest -r windows/requirements-build.txt
-          python -m pytest tests/test_windows_wslc.py tests/test_windows_backend_storage.py tests/test_hdhomerun.py tests/test_builtin_server.py tests/test_tuner_setup.py tests/test_backend_bundle.py tests/test_backend_fingerprint.py tests/test_wslc_lifecycle.py tests/test_windows_backend_setup.py tests/test_windows_setup_checks.py tests/test_windows_prerequisites.py tests/test_config.py tests/test_logs.py tests/test_pyqt6_ui.py::test_onboarding_cancel_is_not_completion_and_explicit_dismissal_is_saved tests/test_pyqt6_ui.py::test_legacy_offered_flag_does_not_suppress_incomplete_onboarding -q
+          python -m pytest tests/test_windows_wslc.py tests/test_windows_backend_storage.py tests/test_hdhomerun.py tests/test_builtin_server.py tests/test_tuner_setup.py tests/test_backend_bundle.py tests/test_backend_fingerprint.py tests/test_wslc_lifecycle.py tests/test_portal_tunnel.py tests/test_windows_backend_setup.py tests/test_windows_setup_checks.py tests/test_windows_prerequisites.py tests/test_config.py tests/test_logs.py tests/test_pyqt6_ui.py::test_onboarding_cancel_is_not_completion_and_explicit_dismissal_is_saved tests/test_pyqt6_ui.py::test_legacy_offered_flag_does_not_suppress_incomplete_onboarding -q
 
       - name: Download the offline backend bundle
         uses: actions/download-artifact@v8

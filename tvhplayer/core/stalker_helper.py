@@ -10,7 +10,9 @@ sends ffmpeg there. A stream that needs the account's login is on the portal's
 own host and passes through the helper, since a redirect cannot carry a login.
 
 The helper runs in the app, which also owns the built-in server: neither is
-there without the other. The state_id is random, so a web page in a browser on
+there without the other. On Windows the server is in a container, where
+127.0.0.1 is the container itself; core/portal_tunnel.py brings its requests
+here. The state_id is random, so a web page in a browser on
 this computer cannot guess an address.
 """
 
@@ -46,6 +48,7 @@ KEEP_ALIVE_HOURS = 6
 # Tvheadend ends a channel that sends nothing for 30 s.
 LINK_TIMEOUT = 12
 STREAM_TIMEOUT = 20
+REACH_TIMEOUT = 20
 _PATH = re.compile(r'^/portal/([0-9a-f]{32})/([A-Za-z0-9_-]+)$')
 _HLS_TYPES = ('mpegurl',)
 
@@ -96,7 +99,11 @@ class PortalHelper:
     window's thread; everything that asks a portal runs in threads of its own.
     """
 
-    def __init__(self, portal=Portal, clock=time.monotonic):
+    def __init__(self, portal=Portal, clock=time.monotonic, channel_port=0):
+        # The port channels hold when they reach the helper through a tunnel; 0 for the helper's own.
+        self._channel_port = channel_port
+        # Set while the tunnel works.
+        self.reached = threading.Event()
         self._portal_class = portal
         self._clock = clock
         self._lock = threading.Lock()
@@ -152,7 +159,25 @@ class PortalHelper:
             raise GuideError(DOWNLOAD_FAILED) from exc
 
     def address(self, state_id: str, cmd: str) -> str:
-        return f'http://127.0.0.1:{self.port}{channel_path(state_id, cmd)}'
+        return f'http://127.0.0.1:{self._channel_port or self.port}{channel_path(state_id, cmd)}'
+
+    def wait_reached(self, cancelled, timeout=REACH_TIMEOUT) -> bool:
+        """Whether the server can open the addresses. Waits for a tunnel that is starting; not for the window's thread."""
+        if not self._channel_port:
+            return True
+        deadline = time.monotonic() + timeout
+        while not self.reached.wait(0.1):
+            if cancelled() or time.monotonic() >= deadline:
+                return False
+        return True
+
+    def answer(self, sock) -> None:
+        """Answer a request that came through the tunnel, in a thread of its own."""
+        server = self._server
+        if server is None:
+            sock.close()
+            return
+        server.process_request(sock, ('127.0.0.1', 0))
 
     @property
     def has_accounts(self) -> bool:

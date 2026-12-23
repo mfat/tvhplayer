@@ -147,7 +147,8 @@ and starts a randomly named container with `--pull never`. The backend uses host
 ports on `127.0.0.1`, generated credentials in the dedicated ACL-protected config
 directory, and Linux paths `/config` and `/recordings`. Only absolute local-drive
 folders without commas are supported. Stop the backend before changing recordings
-folders. IPTV playlists use `/usr/bin/ffmpeg`. Tuner setup reads the backend's
+folders. A third loopback port leads to the relay for Stalker portals (see
+[the portal notes](../../docs/stalker-portals.md)). IPTV playlists use `/usr/bin/ffmpeg`. Tuner setup reads the backend's
 hardware tree. If container broadcasts find no tuners, Windows performs a local
 HDHomeRun discovery and configures directed discovery when exactly one device
 responds. This can take about 20 seconds.

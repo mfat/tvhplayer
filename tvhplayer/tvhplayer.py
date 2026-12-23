@@ -10523,7 +10523,7 @@ class TVHeadendClient(QMainWindow):
         return [PlaylistSource.from_dict(raw) for raw in self.config.get('playlists') or []]
 
     def supports_portals(self):
-        """Stalker portals need the built-in server on this computer, not in a container."""
+        """Stalker portals need the built-in server, which runs with the app that asks the portal."""
         return self.builtin is not None and self.builtin.available and hasattr(self.builtin, 'portals')
 
     def portal_helper(self):

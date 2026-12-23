@@ -106,6 +106,7 @@ class _Task(QThread):
             self.failed.emit(exc)
 
 
+PORTAL_NOT_REACHED = 'The built-in server is not ready for Stalker portals. Restart TVHplayer and try again.'
 PORTAL_NEEDS_BUILTIN = 'Channels from a Stalker portal can only be added to the built-in server.'
 BUSY = 'This playlist is being updated. Try again in a moment.'
 NONE_CHOSEN = 'None of the channels you selected are in this playlist any more. Use Select Channels to pick others.'
@@ -368,9 +369,15 @@ class PlaylistJob(QObject):
             return
         # The helper's own session: a second sign-in would end the first, and what plays on it.
         portal, state_id = helper.portal(self.source.location), self.source.state_id
-        self._run(lambda _task: load_portal(
-            portal, lambda cmd: helper.address(state_id, cmd), state_id, cancelled=lambda: self._cancelled,
-        ), self._loaded)
+
+        def read(_task):
+            playlist = load_portal(
+                portal, lambda cmd: helper.address(state_id, cmd), state_id, cancelled=lambda: self._cancelled)
+            if not helper.wait_reached(lambda: self._cancelled) and not self._cancelled:
+                raise PlaylistError(PORTAL_NOT_REACHED)
+            return playlist
+
+        self._run(read, self._loaded)
 
     def _loaded(self, playlist):
         self._playlist = playlist

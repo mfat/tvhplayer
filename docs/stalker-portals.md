@@ -1,7 +1,7 @@
 # Stalker portals
 
 Playlist → *Stalker portal* imports the live channels of a Stalker (Ministra)
-account into the built-in server on Linux.
+account into the built-in server on Linux and Windows.
 
 - `core/stalker.py` signs in and reads channels. The protocol follows Kodi's
   `pvr.stalker`; iptvnator's notes supplied where portals differ from it.
@@ -11,6 +11,12 @@ account into the built-in server on Linux.
   Streams on the portal's own host that need the login pass through it.
 - The helper's port is saved as `portal_port`. When another program has it,
   the channels are given the new port after the server starts.
+- On Windows the server is in a WSL container and cannot open connections to
+  the app without a firewall rule. `core/portal_tunnel.py` runs a small Perl
+  relay in the container (perl-base is in the image) that listens on the
+  container's 127.0.0.1:9984, the address channels hold there. The app keeps
+  connections open to the relay through a port published on 127.0.0.1, and the
+  helper answers channels on them. The relay runs only when a portal is saved.
 - One session per account is shared by imports and playback, because a second
   sign-in ends the first. Keep-alive messages never sign in, so a set-top box
   that takes the account over keeps it until a channel is opened here.
@@ -30,5 +36,5 @@ account into the built-in server on Linux.
   others can take another guide. One real portal had programmes for 1,066 of
   its 11,741 channels.
 
-Not supported: other servers (channels would stop when the app is closed), the
-Windows container, films, series, and HLS streams that need the login.
+Not supported: other servers (channels would stop when the app is closed),
+films, series, and HLS streams that need the login.

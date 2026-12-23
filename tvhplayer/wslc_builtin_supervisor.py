@@ -22,6 +22,8 @@ try:
                                      set_padding, pick_port_pair, use_guest_ffmpeg, defaults_verdict, htsp_ready)
     from .core.windows_backend_paths import bind_mount
     from .core.logs import sanitize, SERVER_LOGGER
+    from .core.portal_tunnel import CHANNEL_PORT, PortalTunnel
+    from .core.stalker_helper import PortalHelper
     from .core.hdhomerun import probe_host_device, pick_udp_base, plan_transport
     from .core.windows_wslc import (WslcRuntimeAdapter, WslcError, WslcPrerequisiteError,
                                     image_absent, port_conflict)
@@ -31,6 +33,8 @@ except ImportError:  # PyInstaller/source script imports
                                     set_padding, pick_port_pair, use_guest_ffmpeg, defaults_verdict, htsp_ready)
     from core.windows_backend_paths import bind_mount
     from core.logs import sanitize, SERVER_LOGGER
+    from core.portal_tunnel import CHANNEL_PORT, PortalTunnel
+    from core.stalker_helper import PortalHelper
     from core.hdhomerun import probe_host_device, pick_udp_base, plan_transport
     from core.windows_wslc import (WslcRuntimeAdapter, WslcError, WslcPrerequisiteError,
                                    image_absent, port_conflict)
@@ -241,6 +245,10 @@ class WslcBuiltinSupervisor(QObject):
         self.runtime = runtime or WslcRuntimeAdapter()
         self.http_port, self.htsp_port = http_port, htsp_port
         self.guide_container = None
+        # Gives the channels of Stalker portals lasting addresses while the server runs.
+        self.portals = PortalHelper(channel_port=CHANNEL_PORT)
+        self.portal_port = 0
+        self._tunnel = None
         self.username = self.password = ''
         self.recordings_dir = ''
         self.padding = None
@@ -333,10 +341,30 @@ class WslcBuiltinSupervisor(QObject):
             self.last_error = message
             self.failed.emit(message)
             return
+        if self.portals.has_accounts:
+            try:
+                self.start_portals()
+            except OSError as exc:
+                # Only portal channels need it.
+                logging.getLogger(__name__).warning('Portal channels are not available: %s', exc)
         self._cancel.clear()
         self._set_status('starting')
         self._thread = threading.Thread(target=self._run, name='tvhplayer-wslc', daemon=True)
         self._thread.start()
+
+    def start_portals(self):
+        """The portal helper, and its way in from the container when that runs. Returns at once."""
+        self.portal_port = self.portals.start(self.portal_port)
+        tunnel = self._tunnel
+        if tunnel is not None:
+            tunnel.start()
+        return self.portals
+
+    def _open_tunnel(self, name, port):
+        self._tunnel = PortalTunnel(self.portals, self.runtime.relay_command(name), port)
+        # Without a portal it waits for start_portals().
+        if self.portals.running:
+            self._tunnel.start()
 
     def enable_and_check(self):
         """Explicit user action after changing firmware or choosing to retry setup."""
@@ -417,6 +445,8 @@ class WslcBuiltinSupervisor(QObject):
                         return
                     for attempt in range(3):
                         ports = (self.http_port, self.htsp_port)
+                        # Published every time: a portal may be added while the server runs.
+                        ports += pick_port_pair(avoid=ports)[:1]
                         udp_ports = self._udp_specs(transport)
                         self.runtime.configure_hdhomerun(transport)
                         write_record(record, {'name': name, 'owner': owner})
@@ -459,6 +489,7 @@ class WslcBuiltinSupervisor(QObject):
                         launched = False
                     self._phase.emit('installing')
             launch_returned = time.monotonic()
+            self._open_tunnel(name, ports[2])
             readiness_started = launch_returned
             deadline = readiness_started + 60
             self._progress('Waiting for Tvheadend to finish starting…')
@@ -601,6 +632,9 @@ class WslcBuiltinSupervisor(QObject):
                     pass
         finally:
             self.guide_container = None
+            tunnel, self._tunnel = self._tunnel, None
+            if tunnel is not None:
+                tunnel.stop()
             if launched:
                 try:
                     self.runtime.stop_owned(name, owner)
@@ -749,6 +783,7 @@ class WslcBuiltinSupervisor(QObject):
     def _finish(self, error):
         self.last_error = error
         self._thread = None
+        self.portals.stop()
         if self._lock:
             self._lock.unlock()
         if error:

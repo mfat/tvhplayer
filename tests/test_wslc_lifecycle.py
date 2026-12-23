@@ -60,6 +60,8 @@ class Runtime:
     def monitor_owned(self, name, owner, ports, udp_ports=()):
         self.verify_running(name, owner, ports, udp_ports)
         return self.logs_owned(name, owner)
+    def relay_command(self, name):
+        return ['wslc.exe', 'exec', '-i', name, 'perl', '-']
     def stop_owned(self, name, owner):
         self.stops.append((name, owner))
 
@@ -650,3 +652,59 @@ def test_fast_start_requires_previous_success_and_no_pending_setup(tmp_path, mon
     runtime.check = lambda: checked.append(runtime.established)
     s._run()
     assert checked == [expected]
+
+
+class Tunnel:
+    made = []
+
+    def __init__(self, helper, command, port):
+        self.helper, self.command, self.port, self.calls = helper, command, port, []
+        self.made.append(self)
+
+    def start(self):
+        self.calls.append('start')
+
+    def stop(self):
+        self.calls.append('stop')
+
+
+@pytest.fixture
+def tunnels(monkeypatch):
+    monkeypatch.setattr(Tunnel, 'made', [])
+    monkeypatch.setattr(module, 'PortalTunnel', Tunnel)
+    return Tunnel.made
+
+
+PORTAL = {'source_type': 'stalker', 'state_id': 'a' * 32, 'location': 'http://portal.example/c/'}
+
+
+def test_a_saved_portal_opens_the_tunnel_with_the_server(tmp_path, monkeypatch, tunnels):
+    runtime = Runtime(collisions=1)
+    s = supervisor(tmp_path, monkeypatch, runtime)
+    s.portals.set_accounts([PORTAL])
+    s.start_portals()
+    s._run()
+    # One tunnel, to the container that started, by the port published for it.
+    name, _owner, ports, _udp = runtime.starts[-1]
+    assert len(tunnels) == 1 and len(set(ports)) == 3
+    assert (tunnels[0].command, tunnels[0].port) == (runtime.relay_command(name), ports[2])
+    assert tunnels[0].calls == ['start', 'stop']
+    s._finish('')
+    assert not s.portals.running
+
+
+def test_without_a_portal_the_tunnel_waits_until_one_is_added(tmp_path, monkeypatch, tunnels):
+    s = supervisor(tmp_path, monkeypatch, Runtime())
+    s._run()
+    assert tunnels[0].calls == ['stop']
+    s._open_tunnel('tvhplayer-x', 5000)
+    assert tunnels[1].calls == []
+    s.start_portals()
+    assert tunnels[1].calls == ['start']
+    s.portals.stop()
+
+
+def test_a_failed_launch_opens_no_tunnel(tmp_path, monkeypatch, tunnels):
+    s = supervisor(tmp_path, monkeypatch, Runtime(collisions=3))
+    s._run()
+    assert tunnels == []

@@ -595,3 +595,30 @@ def test_runtime_check_failure_remains_bounded(error):
     def runner(*args, **kwargs): raise error
     with pytest.raises(WslcError):
         WslcRuntimeAdapter('wslc.exe', runner).check()
+
+
+def test_the_portal_relay_is_published_on_loopback_and_verified():
+    from types import SimpleNamespace
+    ports = (24111, 24112, 24113)
+    cli = Cli()
+    runtime = WslcRuntimeAdapter('wslc.exe', cli)
+    runtime.config_storage = SimpleNamespace(volume='tvhplayer-config-' + OWNER)
+    runtime.launch(IMAGE, NAME, OWNER, r'C:\Config', r'D:\TV recordings', ports)
+    assert cli.calls[0].count('--publish') == 3
+    assert '127.0.0.1:24113:9983/tcp' in cli.calls[0]
+
+    data = state()
+    # Not published, then published to the network, then as asked.
+    with pytest.raises(WslcError, match='port publication'):
+        WslcRuntimeAdapter('wslc.exe', Cli(json.dumps(data))).verify_running(NAME, OWNER, ports)
+    relay = {'HostIp': '0.0.0.0', 'HostPort': '24113'}
+    data['NetworkSettings']['Ports']['9983/tcp'] = [relay]
+    with pytest.raises(WslcError, match='loopback'):
+        WslcRuntimeAdapter('wslc.exe', Cli(json.dumps(data))).verify_running(NAME, OWNER, ports)
+    relay['HostIp'] = '127.0.0.1'
+    WslcRuntimeAdapter('wslc.exe', Cli(json.dumps(data))).verify_running(NAME, OWNER, ports)
+
+
+def test_the_relay_is_run_with_its_input_open():
+    assert WslcRuntimeAdapter('wslc.exe', Cli()).relay_command(NAME) == [
+        'wslc.exe', 'exec', '-i', NAME, 'perl', '-']
