@@ -397,6 +397,9 @@ class WslcBuiltinSupervisor(QObject):
             self.runtime.established = ((self.config_dir / '.tvhplayer-runtime.json').is_file()
                                         and not pending_setup(self.config_dir))
             self._startup_step('Windows support', self.runtime.check)
+            self._startup_step('WSL session', self.runtime.name_localhost)
+            if self._cancel.is_set():
+                return
             self._progress('Protecting server settings…')
             self._startup_step('Protect settings', protect_config, self.config_dir)
             # QLockFile ensures no second UI is using this config. A stale record

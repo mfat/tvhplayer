@@ -19,6 +19,13 @@ from .portal_tunnel import RELAY_PORT
 # The server's HTTP and HTSP, and core/portal_tunnel.py's relay.
 GUEST_PORTS = (9981, 9982, RELAY_PORT)
 
+# WSLc's session has an empty hosts file, so Docker sends the name "localhost"
+# to the DNS servers Windows gave the session, each time it starts a container.
+# A VPN's server may be out of the session's reach: every start then waits 20 s.
+# WSL 3.1.0 writes the entry itself (microsoft/WSL#42140); 3.0.5 does not.
+NAME_LOCALHOST = (r"grep -Eq '^127\.0\.0\.1[[:space:]]([^#]*[[:space:]])?localhost([[:space:]]|$)' /etc/hosts "
+                  "|| echo '127.0.0.1 localhost' >> /etc/hosts")
+
 
 class WslcError(RuntimeError):
     pass
@@ -210,6 +217,22 @@ class WslcRuntimeAdapter:
                 'WSL could not start. Open WSL troubleshooting for help checking the Windows '
                 'hypervisor and system policy, or connect to an existing server.\n\n'
                 f'Diagnostic details:\n{exc}', 'diagnose') from exc
+
+    def name_localhost(self):
+        """Answer "localhost" inside WSLc's session, without its DNS servers.
+
+        The entry lives in the session's memory: Windows' hosts file and WSL's
+        settings are not touched, and a new session needs it again. A failure
+        only leaves containers slower to start, so it does not stop the server.
+        """
+        try:
+            self.command('system', 'session', 'run', '/bin/sh', '-c', NAME_LOCALHOST)
+        except WslcPrerequisiteError:
+            raise
+        except WslcError as exc:
+            if self.cancel is not None and self.cancel.is_set():
+                raise
+            logging.getLogger(__name__).warning('Built-in startup: could not name localhost in WSL: %s', exc)
 
     def provision(self, directory, trusted_image=None):
         self.image_state = 'not_checked'

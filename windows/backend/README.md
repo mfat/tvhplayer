@@ -200,6 +200,13 @@ simultaneous RF locks, and the advertised targets. Run it only while the tuner
 is free, and run real WSLc acceptance scripts sequentially. Do not run a second
 scanner against the same physical frontends.
 
+WSL before 3.1.0 leaves the hosts file of its container session empty, so Docker
+asks the session's DNS servers for `localhost` whenever a container starts. With
+some VPNs those servers do not answer, and each start waits 20 seconds. The app
+adds `127.0.0.1 localhost` inside the session before it uses a container. The
+entry is gone when the session ends. Windows' hosts file and WSL's settings are
+not changed.
+
 Runtime operations run in a background thread. A per-config QLockFile rejects
 duplicate windows. A persisted random name and owner label identify an orphan
 after a crash; both must match before stopping or removing it. No global cleanup,

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import logging
+import shutil
 import subprocess
 import threading
 import sys
@@ -12,7 +13,7 @@ import pytest
 
 from tvhplayer.core.builtin_runtime import windows_backend_enabled
 from tvhplayer.core.windows_backend_paths import bind_mount
-from tvhplayer.core.windows_wslc import WslcError, WslcRuntimeAdapter
+from tvhplayer.core.windows_wslc import NAME_LOCALHOST, WslcError, WslcRuntimeAdapter
 from tvhplayer.core.backend_bundle import TVHEADEND_COMMIT
 
 OWNER = 'a' * 32
@@ -512,6 +513,8 @@ def test_cancel_before_provision_completes_never_launches(tmp_path, monkeypatch,
     class Runtime:
         def check(self):
             pass
+        def name_localhost(self):
+            pass
         def provision(self, folder, trusted_image=None):
             reached.set()
             release.wait(5)
@@ -528,6 +531,58 @@ def test_cancel_before_provision_completes_never_launches(tmp_path, monkeypatch,
     app.processEvents()
     assert supervisor.status == 'stopped'
     assert supervisor._thread is None
+
+
+def test_localhost_is_named_inside_the_session_only():
+    cli = Cli()
+    WslcRuntimeAdapter('wslc.exe', cli).name_localhost()
+    WslcRuntimeAdapter('wslc.exe', cli).name_localhost()
+    assert cli.calls == [['wslc.exe', 'system', 'session', 'run', '/bin/sh', '-c', NAME_LOCALHOST]] * 2
+
+
+@pytest.mark.parametrize('before,added', [
+    ('', True),
+    ('127.0.1.1 machine\n', True),
+    ('# 127.0.0.1 localhost\n', True),
+    ('127.0.0.1 machine # localhost\n', True),
+    ('127.0.0.1 localhost.lan\n', True),
+    ('127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n', False),  # WSL 3.1.0
+    ('127.0.0.1 machine localhost\n', False),
+])
+def test_localhost_entry_is_added_once(tmp_path, before, added):
+    shell = shutil.which('sh')
+    if not shell:
+        pytest.skip('needs a POSIX shell')
+    hosts = tmp_path / 'hosts'
+    hosts.write_bytes(before.encode())
+    for _ in range(2):
+        subprocess.run([shell, '-c', NAME_LOCALHOST.replace('/etc/hosts', 'hosts')],
+                       cwd=tmp_path, check=True, timeout=30)
+    assert hosts.read_bytes().decode() == before + ('127.0.0.1 localhost\n' if added else '')
+
+
+def test_a_session_that_refuses_the_localhost_entry_does_not_stop_the_start(caplog):
+    cli = Cli('Unrecognized command')
+    cli.code = 1
+    WslcRuntimeAdapter('wslc.exe', cli).name_localhost()
+    assert 'could not name localhost' in caplog.text
+
+    def timeout(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs['timeout'])
+    WslcRuntimeAdapter('wslc.exe', timeout).name_localhost()
+
+
+def test_localhost_entry_reports_missing_virtualization_and_cancellation():
+    from tvhplayer.core.windows_wslc import WslcPrerequisiteError
+    cli = Cli('HCS_E_HYPERV_NOT_INSTALLED')
+    cli.code = 1
+    with pytest.raises(WslcPrerequisiteError):
+        WslcRuntimeAdapter('wslc.exe', cli).name_localhost()
+    runtime = WslcRuntimeAdapter(sys.executable)
+    runtime.cancel = threading.Event()
+    runtime.cancel.set()
+    with pytest.raises(WslcError, match='cancelled'):
+        runtime.name_localhost()
 
 
 def test_successful_runtime_check_skips_windows_diagnostics(monkeypatch):

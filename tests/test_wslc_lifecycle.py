@@ -31,6 +31,8 @@ class Runtime:
         self.skipped_image_inspect = False
     def check(self):
         pass
+    def name_localhost(self):
+        pass
     def provision(self, folder, trusted_image=None):
         self.provision_calls.append(trusted_image)
         self.skipped_image_inspect = trusted_image == IMAGE
@@ -652,6 +654,33 @@ def test_fast_start_requires_previous_success_and_no_pending_setup(tmp_path, mon
     runtime.check = lambda: checked.append(runtime.established)
     s._run()
     assert checked == [expected]
+
+
+def test_localhost_is_named_before_any_container_starts(tmp_path, monkeypatch):
+    # Also before a leftover container of an earlier run is looked for: that
+    # command would start WSL's session just the same.
+    order = []
+
+    class Ordered(Runtime):
+        def __getattribute__(self, name):
+            if name in ('check', 'name_localhost', 'stop_owned', 'provision', 'prepare_config', 'launch'):
+                order.append(name)
+            return super().__getattribute__(name)
+
+    s = supervisor(tmp_path, monkeypatch, Ordered())
+    s.config_dir.mkdir(parents=True, exist_ok=True)
+    (s.config_dir / 'wslc-owner.json').write_text(json.dumps(
+        {'name': 'tvhplayer-' + 'a' * 32, 'owner': 'a' * 32}))
+    s._run()
+    assert order[:6] == ['check', 'name_localhost', 'stop_owned', 'provision', 'prepare_config', 'launch']
+
+
+def test_stopping_while_localhost_is_named_starts_nothing(tmp_path, monkeypatch):
+    runtime = Runtime()
+    s = supervisor(tmp_path, monkeypatch, runtime)
+    runtime.name_localhost = s._cancel.set
+    s._run()
+    assert not runtime.provision_calls and not runtime.starts
 
 
 class Tunnel:
