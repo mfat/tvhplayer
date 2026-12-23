@@ -178,6 +178,12 @@ def device_name(tuner: Tuner) -> str:
     return tuner.name.partition(' : ')[0] if not hardware or hardware.startswith('/') else hardware
 
 
+def without_numbers(names: List[str]) -> List[str]:
+    """The names, without the server's number at the end where there is only one of that name."""
+    bare = [re.sub(r' #\d+$', '', name) for name in names]
+    return [short if bare.count(short) == 1 else name for name, short in zip(names, bare)]
+
+
 def device_address(tuner: Tuner) -> str:
     """The address of the network device a tuner is in, or ''."""
     if not tuner.device_class.startswith(NETWORK_DEVICES):
@@ -199,6 +205,8 @@ def devices(tuners: Iterable[Tuner]) -> List[Device]:
                 key, device_name(tuner), on_network=tuner.device_class.startswith(NETWORK_DEVICES),
                 address=device_address(tuner))
         device.tuners.append(tuner)
+    for device, name in zip(found.values(), without_numbers([device.name for device in found.values()])):
+        device.name = name
     return list(found.values())
 
 

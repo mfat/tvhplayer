@@ -304,7 +304,7 @@ class TunersCard(SourcePart):
         words.addWidget(self.status)
         inner.addLayout(words)
         self._rows = QVBoxLayout()
-        self._rows.setSpacing(2)
+        self._rows.setSpacing(8)
         inner.addLayout(self._rows)
         self.layout_.addWidget(frame)
         self.read()
@@ -346,10 +346,8 @@ class TunersCard(SourcePart):
         clear_layout(self._rows)
         self.rows = []
         for device in found:
-            detail = device.detail(self._source.signal)
-            if device.uuid in free and device.uuid not in known:
-                detail = f'New. {detail}'
-            row = DeviceRow(getattr(self._host, 'icons_dir', ''), device, self._source.signal, detail, device.uuid in self._wanted)
+            row = DeviceRow(getattr(self._host, 'icons_dir', ''), device, self._source.signal, device.uuid in self._wanted,
+                            new=device.uuid in free and device.uuid not in known)
             row.check.toggled.connect(lambda on, uuid=device.uuid: self._choose([uuid], on))
             self._rows.addWidget(row)
             self.rows.append(row)

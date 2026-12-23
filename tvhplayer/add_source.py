@@ -88,6 +88,7 @@ try:
         places,
         prepare_networks,
         remove_networks,
+        without_numbers,
     )
     from .core.tuners import read_tuners
     from .core.tvh_admin import TvhAdmin
@@ -147,6 +148,7 @@ except ImportError:
         places,
         prepare_networks,
         remove_networks,
+        without_numbers,
     )
     from core.tuners import read_tuners
     from core.tvh_admin import TvhAdmin
@@ -640,36 +642,6 @@ class PlacePicker(QWidget):
         return self.region_combo.choice()
 
 
-class DeviceRow(QWidget):
-    """A tuner device with a check box, at the end what it is, and under it each of its tuners for ``signal``."""
-
-    def __init__(self, folder, device, signal, detail, checked=True):
-        super().__init__()
-        self.device = device
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 4, 0, 4)
-        layout.setSpacing(6)
-        row = QHBoxLayout()
-        self.check = QCheckBox(device.name.replace('&', '&&'))
-        self.check.setChecked(checked)
-        describe(self.check, device.name, detail)
-        self.detail = small(detail)
-        self.detail.setWordWrap(False)
-        row.addWidget(self.check, 1)
-        row.addWidget(self.detail)
-        layout.addLayout(row)
-        self._flow, self.chips = tuner_chips(folder, device.name, device.of(signal))
-        layout.addLayout(self._flow)
-
-    def showEvent(self, event):
-        # The tuners start where the name does.
-        option = QStyleOptionButton()
-        self.check.initStyleOption(option)
-        indent = self.check.style().subElementRect(QStyle.SubElement.SE_CheckBoxContents, option, self.check).x()
-        self._flow.setContentsMargins(max(indent, 0), 0, 0, 0)
-        super().showEvent(event)
-
-
 class FlowLayout(QLayout):
     """Puts its widgets side by side, and on to the next line where there is no more room."""
 
@@ -754,13 +726,12 @@ class _TunerChip(QFrame):
         painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
 
 
-def device_words(tuners):
-    """``(name, where it is)`` of the device these tuners are in."""
-    tuner = tuners[0]
+def device_place(tuner):
+    """Where the device of a tuner is."""
     if not tuner.device_class.startswith(NETWORK_DEVICES):
-        return device_name(tuner), 'Connected to the server'
+        return 'Connected to the server'
     address = device_address(tuner)
-    return device_name(tuner), f'On your network, {address}' if address else 'On your network'
+    return f'On your network, {address}' if address else 'On your network'
 
 
 def tuner_words(tuner, device):
@@ -775,28 +746,20 @@ def tuner_words(tuner, device):
     return name or tuner.kind
 
 
-def tuner_chips(folder, device, tuners):
-    """A layout with a label for each tuner of the device called ``device``, and the labels."""
-    flow = FlowLayout()
-    chips = [_TunerChip(folder, tuner, tuner_words(tuner, device)) for tuner in tuners]
-    for chip in chips:
-        flow.addWidget(chip)
-    return flow, chips
-
-
 class TunerBox(QWidget):
-    """A device the server found, with each of its tuners."""
+    """A device with each of its tuners in it: its name, where it is, and a label for every tuner."""
 
-    def __init__(self, folder, tuners):
+    def __init__(self, folder, name, tuners, among=None):
+        """``among`` are all the tuners of the device, where only some of them are shown."""
         super().__init__()
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         frame, inner = card()
         inner.setContentsMargins(12, 12, 12, 12)
         outer.addWidget(frame)
-        name, where = device_words(tuners)
-        network = where.startswith('On your network')
-        row = QHBoxLayout()
+        where = device_place(tuners[0])
+        network = tuners[0].device_class.startswith(NETWORK_DEVICES)
+        row = self.row = QHBoxLayout()
         row.setSpacing(12)
         row.addWidget(SourceIcon(folder, 'network' if network else 'tuner', where), 0, Qt.AlignmentFlag.AlignTop)
         words = QVBoxLayout()
@@ -808,10 +771,35 @@ class TunerBox(QWidget):
             label.setWordWrap(True)
             words.addWidget(label)
         words.addSpacing(8)
-        flow, self.chips = tuner_chips(folder, name, tuners)
+        flow = FlowLayout()
+        among = among or tuners
+        names = dict(zip((tuner.uuid for tuner in among), without_numbers([tuner_words(tuner, name) for tuner in among])))
+        self.chips = [_TunerChip(folder, tuner, names[tuner.uuid]) for tuner in tuners]
+        for chip in self.chips:
+            flow.addWidget(chip)
         words.addLayout(flow)
         row.addLayout(words, 1)
         inner.addLayout(row)
+
+
+class DeviceRow(TunerBox):
+    """A device to use or not, with its tuners for ``signal``. A click anywhere on it changes the check box."""
+
+    def __init__(self, folder, device, signal, checked=True, new=False):
+        super().__init__(folder, device.name, device.of(signal), device.tuners)
+        self.device = device
+        if new:
+            self.where.setText(f'New. {self.where.text()}')
+        self.check = QCheckBox()
+        self.check.setChecked(checked)
+        describe(self.check, device.name, f"{'New. ' if new else ''}{device.detail(signal)}")
+        self.row.insertWidget(0, self.check, 0, Qt.AlignmentFlag.AlignTop)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.check.isEnabled():
+            self.check.toggle()
+            self.check.setFocus(Qt.FocusReason.MouseFocusReason)
+        super().mousePressEvent(event)
 
 
 def search_button(folder):
@@ -1311,8 +1299,9 @@ class SourcePage(_Page):
         found = {}
         for tuner in tuners:
             found.setdefault(tuner.device or tuner.uuid, []).append(tuner)
-        for same in found.values():
-            self._found.addWidget(TunerBox(self._folder, same))
+        names = without_numbers([device_name(same[0]) for same in found.values()])
+        for name, same in zip(names, found.values()):
+            self._found.addWidget(TunerBox(self._folder, name, same))
         self.found.setVisible(bool(tuners))
 
     def is_tuner(self):
@@ -1480,8 +1469,9 @@ class TunerPage(_Page):
         row.addStretch(1)
         self.layout_.addLayout(row)
         self.layout_.addWidget(_Section('Tuners to use'))
-        frame, self._rows = card()
-        self.layout_.addWidget(frame)
+        self._rows = QVBoxLayout()
+        self._rows.setSpacing(8)
+        self.layout_.addLayout(self._rows)
         self.device_rows = []
 
         self.place_title = _Section('Where do you live?')
@@ -1561,7 +1551,7 @@ class TunerPage(_Page):
         self.device_rows = []
         for device in self.window_.devices:
             if device.of(signal):
-                row = DeviceRow(getattr(self.window_.host, 'icons_dir', ''), device, signal, device.detail(signal))
+                row = DeviceRow(getattr(self.window_.host, 'icons_dir', ''), device, signal)
                 row.check.toggled.connect(lambda _on: self.changed.emit())
                 self._rows.addWidget(row)
                 self.device_rows.append(row)

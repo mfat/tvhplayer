@@ -19,6 +19,7 @@ from tvhplayer.core.tuner_sources import (
     change_source,
     copy_tuners,
     create_networks,
+    device_name,
     devices,
     dish_ports,
     drop_empty_channels,
@@ -635,7 +636,8 @@ def test_every_tuner_found_is_listed_on_the_first_step(tvh):
 ])
 def test_what_a_device_and_its_tuners_are_called(hardware, device_class, name, device, where, tuner):
     found = Tuner('u', name, 'DVB-T', True, hardware, device='d', device_class=device_class)
-    assert add_source.device_words([found]) == (device, where) and add_source.tuner_words(found, device) == tuner
+    assert (device_name(found), add_source.device_place(found)) == (device, where)
+    assert add_source.tuner_words(found, device) == tuner
 
 
 def test_a_late_answer_of_another_server_is_dropped(tvh, monkeypatch):
@@ -789,8 +791,8 @@ def test_the_tuners_of_a_source_are_taken_at_once(tvh):
     host = Host(SERVER)
     panel = _aerial_page(tvh, host)
     rows = panel.tuners.rows
-    assert [(row.device.name, row.check.isChecked(), row.detail.text()) for row in rows] == [
-        ('usb', True, '1 tuner'), ('usb 2', False, 'New. 1 tuner')]
+    assert [(row.name.text(), row.check.isChecked(), row.where.text()) for row in rows] == [
+        ('usb', True, 'Connected to the server'), ('usb 2', False, 'New. Connected to the server')]
     assert panel.notice.title.text() == 'A new tuner can be used with this aerial'
     assert panel.notice.text.text() == 'usb 2 has 1 tuner. With it you can watch and record more channels at once.'
     panel.notice_btn.click()
@@ -1903,11 +1905,12 @@ def test_a_stick_is_called_by_its_name_not_its_path(tvh):
             tvh.add(f'a{number}{kind}', f'linuxdvb_frontend_{kind}', f'Sony CXD2880 #{number} : {words} #0', f'a{number}', networks=[])
     tvh.add('old', 'linuxdvb_adapter', '/dev/dvb/adapter7')
     tvh.add('oldt', 'linuxdvb_frontend_dvbt', 'Old Stick #7 : DVB-T #0', 'old', networks=[])
-    names = ['Sony CXD2880 #0', 'Sony CXD2880 #1', 'Old Stick #7']
+    # Of two alike the number tells them apart; of one it says nothing.
+    names = ['Sony CXD2880 #0', 'Sony CXD2880 #1', 'Old Stick']
     window = _at_tuners(tvh)
     assert [box.name.text() for box in window.source_page.found.findChildren(add_source.TunerBox)] == names
     rows = window.tuner_page.device_rows
-    assert [row.device.name for row in rows] == names and [chip.name.text() for row in rows for chip in row.chips] == ['DVB-T #0'] * 3
+    assert [row.device.name for row in rows] == names and [chip.name.text() for row in rows for chip in row.chips] == ['DVB-T'] * 3
     window.reject()
 
 
@@ -1927,7 +1930,15 @@ def test_each_tuner_of_a_device_is_shown_where_tuners_are_chosen(tvh):
     panel = _aerial_page(tvh)
     # Only those that receive this kind of source.
     assert shown(panel.tuners.rows) == expected
-    assert panel.tuners.rows[1].detail.text() == '2 tuners on your network, 192.168.8.148'
+    row = panel.tuners.rows[1]
+    assert row.where.text() == 'On your network, 192.168.8.148' and row.check.accessibleName() == 'HDHomeRun 1240C1F5'
+    # A click anywhere on the card counts.
+    from PyQt6.QtTest import QTest
+
+    assert row.check.isChecked()
+    QTest.mouseClick(row.chips[0], Qt.MouseButton.LeftButton)
+    assert not row.check.isChecked()
+    _until(lambda: not tvh.nodes['h0']['networks'] and not tvh.nodes['h1']['networks'])
     panel.close_down()
     window = _at_tuners(tvh)
     assert shown(window.tuner_page.device_rows) == expected
