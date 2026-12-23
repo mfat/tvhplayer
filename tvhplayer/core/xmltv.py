@@ -16,6 +16,7 @@ import zlib
 
 import requests
 
+from .dns_errors import dns_problem
 from .errors import PlaylistError
 from .proxy import configure_session, is_loopback_url
 
@@ -49,7 +50,7 @@ def download_guide(url: str, folder=None) -> str:
                     out.write(unpack.flush())
     except (requests.RequestException, zlib.error, OSError) as exc:
         os.unlink(path)
-        raise PlaylistError(GUIDE_FAILED) from exc
+        raise PlaylistError(dns_problem(exc) or GUIDE_FAILED) from exc
     except PlaylistError:
         os.unlink(path)
         raise

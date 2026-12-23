@@ -22,6 +22,7 @@ try:
                                      set_padding, pick_port_pair, use_guest_ffmpeg, defaults_verdict, htsp_ready)
     from .core.windows_backend_paths import bind_mount
     from .core.container_dns import RELAY_ADDRESS, ContainerDns
+    from .core.dns_errors import report_server_line
     from .core.logs import sanitize, SERVER_LOGGER
     from .core.portal_tunnel import CHANNEL_PORT, PortalTunnel
     from .core.stalker_helper import PortalHelper
@@ -34,6 +35,7 @@ except ImportError:  # PyInstaller/source script imports
                                     set_padding, pick_port_pair, use_guest_ffmpeg, defaults_verdict, htsp_ready)
     from core.windows_backend_paths import bind_mount
     from core.container_dns import RELAY_ADDRESS, ContainerDns
+    from core.dns_errors import report_server_line
     from core.logs import sanitize, SERVER_LOGGER
     from core.portal_tunnel import CHANNEL_PORT, PortalTunnel
     from core.stalker_helper import PortalHelper
@@ -307,6 +309,7 @@ class WslcBuiltinSupervisor(QObject):
         for line in text.splitlines():
             if line.strip():
                 logger.info(line)
+                report_server_line(line)
         self.log_output.emit(text)
 
     def _set_status(self, status):
@@ -727,7 +730,9 @@ class WslcBuiltinSupervisor(QObject):
         except DnsDiscoveryError as exc:
             if address:
                 raise WslcError(str(exc)) from exc
-            logging.getLogger(__name__).warning('Built-in startup: name lookups are left to WSL: %s', exc)
+            logging.getLogger(__name__).warning(
+                'DNS error: the DNS servers of Windows could not be read, so the built-in server looks up names '
+                'through WSL. On Windows 10 that can fail with a VPN on. %s', exc)
             return ()
 
     def _answer_names(self, name, dns_servers):

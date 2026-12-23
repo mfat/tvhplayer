@@ -30,6 +30,7 @@ try:
         stop_leftover_servers,
         use_ffmpeg_starter,
     )
+    from .core.dns_errors import report_server_line
     from .core.logs import SERVER_LOGGER
     from .core.proxy import child_env
     from .core.stalker_helper import PortalHelper
@@ -55,6 +56,7 @@ except ImportError:
         stop_leftover_servers,
         use_ffmpeg_starter,
     )
+    from core.dns_errors import report_server_line
     from core.logs import SERVER_LOGGER
     from core.proxy import child_env
     from core.stalker_helper import PortalHelper
@@ -226,6 +228,7 @@ class BuiltinSupervisor(QObject):
         for line in lines:
             if line.strip():
                 server_log.info(line.rstrip())
+                report_server_line(line)
         self._lines.feed(data)
         if self._status == 'starting' and self._lines.watch.bind_failed:
             self._retry_or_fail(self._lines.watch.bind_line or 'bind failed')

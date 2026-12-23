@@ -29,6 +29,7 @@ from .dvr import (
     PREVREC_ACTIONS,
     RERECORD_ACTIONS,
 )
+from .dns_errors import dns_problem
 from .errors import TvhAuthError, TvhConnectionError, TvhError
 from .guide import (
     epg_http_params,
@@ -91,7 +92,7 @@ class HttpBackend(TvhBackend):
         try:
             response = self._session.request(method, url, **kwargs)
         except requests.RequestException as exc:
-            raise TvhConnectionError(str(exc)) from exc
+            raise TvhConnectionError(dns_problem(exc) or str(exc)) from exc
         if response.status_code in (401, 403):
             raise TvhAuthError(f'HTTP {response.status_code} for {path}')
         if response.status_code >= 400:

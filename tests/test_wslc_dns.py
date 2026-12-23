@@ -190,7 +190,7 @@ def test_a_failed_discovery_stops_the_start_only_for_a_custom_server(monkeypatch
         return found
     monkeypatch.setattr('tvhplayer.core.windows_dns.discover_windows_dns', discover)
     assert _dns_servers('') == ()
-    assert 'left to WSL' in caplog.text
+    assert 'DNS error: the DNS servers of Windows could not be read' in caplog.text
     with pytest.raises(WslcError, match='was not applied') as error:
         _dns_servers('1.1.1.1')
     assert '1.1.1.1' not in str(error.value)

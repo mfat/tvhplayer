@@ -834,6 +834,56 @@ def test_the_servers_reason_shows_over_the_player(monkeypatch, tmp_path):
         app.processEvents()
 
 
+_DNS_LINE = ('t [  ERROR] spawn: [tcp @ 0x57] Failed to resolve hostname cdn.example: '
+             'Temporary failure in name resolution')
+_DNS_WORDS = "The TV server reported a DNS error: it could not find the address of 'cdn.example'."
+
+
+@pytest.mark.parametrize('end, message', [
+    ('reason', f'News could not start: No input detected. {_DNS_WORDS}'),
+    ('player', f'News could not start. {_DNS_WORDS}'),
+    ('given up', f'News is not working right now. {_DNS_WORDS}'),
+    ('late', 'News stopped: No input detected'),
+])
+def test_a_channel_that_fails_after_a_dns_error_says_so(monkeypatch, tmp_path, end, message):
+    app, ui, window, _fake_player = _make_player(monkeypatch, tmp_path)
+    try:
+        channel = ui.Channel(uuid='news', name='News')
+        log, watch = object(), types.SimpleNamespace(stop=lambda: None)
+        window._stream_log, window._start_watch = log, watch
+        window._playback_channel, window._awaiting_playback = channel, True
+        window._start_signal = ('', '')
+        window._stream = {'path': '/stream/channel/news', 'name': 'News', 'started': end == 'late',
+                          'scrambled': '', 'dns': [], 'failed_at': None}
+        window._on_stream_log(object(), [_DNS_LINE])  # Another server's log.
+        assert window._stream['dns'] == []
+        window._on_stream_log(log, [_DNS_LINE] * 50)
+        if end in ('reason', 'late'):
+            window._on_stream_log(log, ["t webui: Couldn't start streaming /stream/channel/news, No input detected"])
+        elif end == 'player':
+            window._on_playback_failed()
+        else:
+            window._on_start_given_up(watch)
+        assert window.status_label.text() == message
+    finally:
+        window._stream_log = None
+        window.close()
+        app.processEvents()
+
+
+def test_a_connection_test_says_it_was_dns(monkeypatch, tmp_path):
+    import socket
+
+    _app, ui, window, _fake_player = _make_player(monkeypatch, tmp_path)
+    try:
+        error = ui.TvhConnectionError('x')
+        error.__cause__ = socket.gaierror(socket.EAI_NONAME, 'getaddrinfo failed')
+        assert ui.connection_problem(error).startswith('DNS error: ')
+        assert ui.connection_problem(ui.TvhConnectionError('refused')).startswith('Nothing answers')
+    finally:
+        window.close()
+
+
 class _Cell:
     """One channel list cell, read through the model as the view would."""
 

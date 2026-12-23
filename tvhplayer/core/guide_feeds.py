@@ -31,6 +31,7 @@ from xml.sax.saxutils import escape, quoteattr
 
 import requests
 
+from .dns_errors import dns_problem
 from .guide_match import (
     Assignment, GuideChannel, GuideIndex, ServerChannel, assign, channel_country, id_country,
 )
@@ -382,7 +383,7 @@ def _download(location, out, progress, cancelled, session=None) -> None:
                 out.write(chunk)
                 progress(done, total)
     except requests.RequestException as exc:
-        raise GuideError(DOWNLOAD_FAILED) from exc
+        raise GuideError(dns_problem(exc) or DOWNLOAD_FAILED) from exc
     except OSError as exc:
         raise GuideError(DOWNLOAD_FAILED) from exc
     finally:

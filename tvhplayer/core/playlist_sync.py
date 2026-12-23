@@ -24,6 +24,7 @@ import uuid as uuid_module
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
+from .dns_errors import dns_problem
 from .errors import PlaylistError, TvhAuthError, TvhConnectionError, TvhError
 from .ffmpeg_starter import install_starter
 from .tvh_admin import SAVE_BATCH
@@ -720,6 +721,9 @@ def error_message(exc: Exception, server_name: str, verb: str = 'add') -> str:
             'Sign in with an administrator account under File → Servers.'
         )
     if isinstance(exc, TvhConnectionError):
+        problem = dns_problem(exc)
+        if problem:
+            return f'Could not reach {server_name}. {problem}'
         return f'Could not reach {server_name}. Check that it is running and that its address is right.'
     return f'{server_name} could not {verb} the channels: {exc}'
 

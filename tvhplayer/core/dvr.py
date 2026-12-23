@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 import requests
 
+from .dns_errors import dns_problem
 from .errors import TvhConnectionError, TvhError
 from .models import (
     AutorecEntry,
@@ -693,7 +694,7 @@ class HttpRecordingFile(RecordingFile):
                 timeout=self._timeout,
             )
         except requests.RequestException as exc:
-            raise TvhConnectionError(str(exc)) from exc
+            raise TvhConnectionError(dns_problem(exc) or str(exc)) from exc
         if response.status_code not in (200, 206):
             raise TvhError(f'HTTP {response.status_code} reading {self._url}')
         data = response.content or b''

@@ -21,6 +21,7 @@ from xml.sax.saxutils import escape, quoteattr
 
 import requests
 
+from .dns_errors import dns_problem
 from .errors import PlaylistError
 from .guide_feeds import PORTAL_GUIDE
 from .playlist import NO_CHANNELS, STOPPED, TOO_LARGE, Playlist, PlaylistEntry
@@ -326,7 +327,7 @@ class Portal:
                         if len(body) > MAX_REPLY_BYTES:
                             raise PortalError(TOO_LARGE)
         except requests.RequestException as exc:
-            raise PortalError(PORTAL_FAILED) from exc
+            raise PortalError(dns_problem(exc) or PORTAL_FAILED) from exc
         try:
             if decode is not None and body.lstrip()[:1] == b'{':
                 return decode(body.decode('utf-8', 'replace'))

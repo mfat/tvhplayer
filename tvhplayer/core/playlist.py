@@ -19,6 +19,7 @@ from urllib.request import url2pathname
 
 import requests
 
+from .dns_errors import dns_problem
 from .errors import PlaylistError
 from .ffmpeg_starter import is_hls, probe_options
 from .recorder import track_options
@@ -599,7 +600,7 @@ def _download(url: str, cancelled: Callable[[], bool], headers=None) -> bytes:
                         raise PlaylistError(TOO_LARGE)
                     chunks.append(chunk)
         except requests.RequestException as exc:
-            raise PlaylistError(DOWNLOAD_FAILED) from exc
+            raise PlaylistError(dns_problem(exc) or DOWNLOAD_FAILED) from exc
     return b''.join(chunks)
 
 
@@ -622,7 +623,7 @@ def _xtream_json(session, url, params, cancelled):
             raise PlaylistError(DOWNLOAD_FAILED)
         return response.json()
     except (requests.RequestException, ValueError) as exc:
-        raise PlaylistError(DOWNLOAD_FAILED) from exc
+        raise PlaylistError(dns_problem(exc) or DOWNLOAD_FAILED) from exc
 
 
 def _stream_command(entry, ffmpeg, provider, allow_commands):

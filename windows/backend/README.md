@@ -216,6 +216,12 @@ questions and answers use the pipes of `wslc exec -i`; no port is published. The
 container's list is a Custom DNS server if one is set, then this relay, then the
 servers Windows has, three at most.
 
+A failed lookup is a line in `app.log` that starts with `DNS error:` and names the
+host, on every platform (`core/dns_errors.py`). A host is written again after 10
+minutes, with how often it failed meanwhile, because a scan of a playlist repeats the
+same failure thousands of times. This covers the app's downloads and server connections,
+the lookups Windows does for the container, and those the server's own log reports.
+
 Runtime operations run in a background thread. A per-config QLockFile rejects
 duplicate windows. A persisted random name and owner label identify an orphan
 after a crash; both must match before stopping or removing it. No global cleanup,

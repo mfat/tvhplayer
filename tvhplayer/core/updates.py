@@ -9,6 +9,8 @@ from pathlib import Path
 
 import requests
 
+from .dns_errors import dns_problem
+
 LATEST_RELEASE_API = 'https://api.github.com/repos/mfat/tvhplayer/releases/latest'
 RELEASES_PAGE = 'https://github.com/mfat/tvhplayer/releases/latest'
 # The automatic check runs at most this often; GitHub allows 60 unauthenticated requests an hour.
@@ -67,7 +69,7 @@ def fetch_latest(current_version, get=requests.get):
         response.raise_for_status()
         data = response.json()
     except requests.RequestException as e:
-        raise UpdateCheckError(f'GitHub could not be reached: {e}') from e
+        raise UpdateCheckError(dns_problem(e) or f'GitHub could not be reached: {e}') from e
     except ValueError as e:
         raise UpdateCheckError('GitHub sent an answer that cannot be read') from e
     tag = data.get('tag_name') if isinstance(data, dict) else None

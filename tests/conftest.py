@@ -24,6 +24,14 @@ def qapp():
 
 
 @pytest.fixture(autouse=True)
+def forget_dns_errors():
+    """A host is written to the log once in a while, so one test must not silence the next."""
+    from tvhplayer.core import dns_errors
+
+    dns_errors._reported.clear()
+
+
+@pytest.fixture(autouse=True)
 def no_hidden_errors():
     """Fail a test when Qt called code of ours that raised.
 

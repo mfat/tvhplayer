@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 
 import requests
 
+from .dns_errors import dns_problem
 from .errors import PlaylistError
 from .guide_feeds import DOWNLOAD_FAILED, GuideError
 from .playlist import _quote, ffmpeg_input, tvh_split
@@ -264,7 +265,8 @@ class PortalHelper:
             self._pass_on(handler, portal, location, address, asked[1], stopping)
         except (PortalError, requests.RequestException) as exc:
             # No address in the log: it holds the account.
-            log.warning('A portal channel could not be opened: %s', type(exc).__name__)
+            log.warning('A portal channel could not be opened: %s%s', type(exc).__name__,
+                        ' (DNS error)' if dns_problem(exc) else '')
             try:
                 handler.send_error(502)
             except OSError:

@@ -59,6 +59,7 @@ try:
     from .core.xmltv import is_local_server
     from .core.logs import SERVER_LOG, configure_logging, log_dir
     from .core.dvr import instant_recording_title
+    from .core.dns_errors import dns_problem, report_server_line, server_dns_failure, server_problem
     from .core.errors import TvhAuthError, TvhConnectionError, TvhError
     from .core.server_log import ServerLogFeed
     from .core.models import PROTOCOL_HTTP, PROTOCOL_HTSP, Channel, DvrEntryUpdate, recordings_to_stop
@@ -171,6 +172,7 @@ except ImportError:
     from core.xmltv import is_local_server
     from core.logs import SERVER_LOG, configure_logging, log_dir
     from core.dvr import instant_recording_title
+    from core.dns_errors import dns_problem, report_server_line, server_dns_failure, server_problem
     from core.errors import TvhAuthError, TvhConnectionError, TvhError
     from core.server_log import ServerLogFeed
     from core.models import PROTOCOL_HTTP, PROTOCOL_HTSP, Channel, DvrEntryUpdate, recordings_to_stop
@@ -2345,6 +2347,9 @@ def connection_problem(exc):
     print(f"Debug: Connection test failed: {type(exc).__name__}: {exc}")
     if isinstance(exc, TvhAuthError):
         return "The server did not accept the username and password."
+    problem = dns_problem(exc)
+    if problem:
+        return problem
     if isinstance(exc, (TvhConnectionError, OSError)):
         return "Nothing answers at this address. Check that the server is on, and that the address is right."
     return "The server gave an answer that could not be understood. Check the address and the connection method."
@@ -4048,7 +4053,7 @@ class PiconJob(QObject):
         except InterruptedError:
             error = 'Cancelled.'
         except Exception as exc:
-            error = str(exc) or type(exc).__name__
+            error = dns_problem(exc) or str(exc) or type(exc).__name__
         try:
             self.finished.emit(index, error)
         except RuntimeError:
@@ -4424,6 +4429,8 @@ class ServerLogWatch(QObject):
                     failing = False
                     self.note.emit("")
                 if poll.lines:
+                    for line in poll.lines:
+                        report_server_line(line)
                     self.lines.emit(poll.lines)
         except Exception as exc:
             if not self._stopped.is_set():
@@ -7188,6 +7195,8 @@ class TVHeadendClient(QMainWindow):
         self.stop_playback()
         if stream is not None and stream['scrambled']:
             self._show_playback_problem(f"{name} could not start: {stream['scrambled']}")
+        elif stream is not None and stream['dns']:
+            self._show_playback_problem(f"{name} is not working right now. {server_problem(stream['dns'])}")
         elif level and level != SIGNAL_GOOD:
             self._show_playback_problem(f"{name} is not working right now. {words}.")
         else:
@@ -7262,6 +7271,9 @@ class TVHeadendClient(QMainWindow):
             if stream['scrambled']:
                 self._show_playback_problem(f"{stream['name']} could not start: {stream['scrambled']}")
                 return
+            if stream['dns'] and not stream['started']:
+                self._show_playback_problem(f"{stream['name']} could not start. {server_problem(stream['dns'])}")
+                return
         self._show_playback_problem("Playback failed")
 
     def _show_playback_problem(self, text):
@@ -7300,6 +7312,7 @@ class TVHeadendClient(QMainWindow):
         self._stream_log_key = None
 
     STREAM_REASON_SECONDS = 10
+    MOST_DNS_HOSTS = 8
 
     def _on_stream_log(self, watch, lines):
         stream = getattr(self, '_stream', None)
@@ -7310,6 +7323,11 @@ class TVHeadendClient(QMainWindow):
             if notice:
                 print(f"Debug: Server says: {notice}")
                 stream['scrambled'] = notice
+                continue
+            failure = server_dns_failure(line)
+            if failure and not stream['started'] and failure[0] not in stream['dns']:
+                # The server does not say which channel a lookup was for, so all are kept.
+                stream['dns'] = (stream['dns'] + [failure[0]])[-self.MOST_DNS_HOSTS:]
                 continue
             reason = stream_reason(line, stream['path'])
             if reason is None:
@@ -7322,7 +7340,10 @@ class TVHeadendClient(QMainWindow):
             if failed_at is None:
                 self.stop_playback()
             self._stream = None
-            self._show_playback_problem(f"{stream['name']} {outcome}: {reason}")
+            problem = f"{stream['name']} {outcome}: {reason}"
+            if outcome == 'could not start' and stream['dns']:
+                problem = f"{problem}. {server_problem(stream['dns'])}"
+            self._show_playback_problem(problem)
             return
 
     def _on_playback_stopped(self):
@@ -10982,7 +11003,7 @@ class TVHeadendClient(QMainWindow):
         """Hand the channel's stream address to the player."""
         self._watch_stream_log()
         self._stream = {'path': stream_path(stream_url), 'name': channel.name, 'started': False,
-                        'scrambled': '', 'failed_at': None}
+                        'scrambled': '', 'dns': [], 'failed_at': None}
         self._show_playback_wait()
         self._mark_playing_channel(scroll=scroll)
         self.player.set_languages(*self._languages_for(self.current_server()))

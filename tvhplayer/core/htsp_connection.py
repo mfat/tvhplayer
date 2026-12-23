@@ -17,6 +17,7 @@ import threading
 import time
 from typing import Callable, Optional
 
+from .dns_errors import dns_problem
 from .errors import TvhAuthError, TvhConnectionError, TvhError
 from .htsmsg import Binary, deserialize, read_message, serialize
 
@@ -64,7 +65,8 @@ class HtspConnection:
             self._sock = socket.create_connection((self.host, self.port), self.timeout)
             self._sock.settimeout(self.timeout)
         except OSError as exc:
-            raise TvhConnectionError(f'HTSP connect {self.host}:{self.port} failed: {exc}') from exc
+            raise TvhConnectionError(
+                dns_problem(exc, self.host) or f'HTSP connect {self.host}:{self.port} failed: {exc}') from exc
 
     def close(self):
         self._reader_stop.set()

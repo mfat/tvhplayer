@@ -347,6 +347,118 @@ def test_an_unexpected_failure_costs_one_answer_only(names):
     wait_for(lambda: 99 in relays[0].answers())
 
 
+# Stands for the Perl relay when it is behind: it sends every question before it reads an answer.
+_BUSY_RELAY = """
+import struct, sys
+query = bytes.fromhex(sys.argv[1])
+for tag in range(20000):
+    sys.stdout.buffer.write(struct.pack('>IH', tag, len(query)) + query)
+sys.stdout.buffer.flush()
+sys.stderr.write('sent')
+sys.stderr.close()
+while sys.stdin.buffer.read1(65536):
+    pass
+"""
+
+
+def test_a_relay_that_is_not_reading_does_not_stop_the_app_reading(names, tmp_path):
+    """Each side waited for the other to read, and no name was looked up again."""
+    script = tmp_path / 'relay.py'
+    script.write_text(_BUSY_RELAY, encoding='utf-8')
+    started = []
+
+    def popen(_command, **options):
+        options['stderr'] = subprocess.PIPE
+        started.append(subprocess.Popen([sys.executable, str(script), ask().hex()], **options))
+        return started[-1]
+
+    one, _relays = names(found('10.0.0.1'), popen)
+    one.start()
+    wait_for(lambda: started)
+    sent = []
+    reader = threading.Thread(target=lambda: sent.append(started[0].stderr.read()), daemon=True)
+    reader.start()
+    reader.join(20)
+    one.stop()
+    reader.join(5)
+    started[0].stderr.close()
+    assert sent == [b'sent'], 'the app stopped reading the relay'
+
+
+@pytest.mark.parametrize('kind, lines', [(A, 1), (AAAA, 0)])
+def test_a_name_windows_cannot_find_is_logged_once(kind, lines, caplog):
+    # A name without an IPv6 address is no error.
+    for _ in range(3):
+        assert read(answer(ask(kind=kind), fails(11002)))[1] == 2
+    logged = [record.getMessage() for record in caplog.records]
+    assert len(logged) == lines
+    if lines:
+        assert logged[0].startswith("DNS error: ") and "'tv.example' (no DNS server answered)" in logged[0]
+
+
+def test_questions_that_are_dropped_are_logged_once(names, caplog):
+    release = threading.Event()
+
+    def lookup(*rest):
+        release.wait(10)
+        return found('10.0.0.1')(*rest)
+
+    one, relays = names(lookup)
+    one.start()
+    wait_for(lambda: relays)
+    for number in range(WORKERS + MOST_WAITING + 50):
+        relays[0].ask(number, ask(f'n{number}.example', number=number))
+    wait_for(lambda: 'asks for more names' in caplog.text)
+    release.set()
+    assert caplog.text.count('asks for more names') == 1
+
+
+@needs_perl
+def test_a_slow_name_keeps_its_number_while_many_others_are_answered():
+    """The relay used a number again after 1,024 questions, and a slow name's answer went to another asker."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(('127.0.0.1', 0))
+        port = sock.getsockname()[1]
+    release = threading.Event()
+
+    def lookup(name, *rest):
+        if name.startswith((b'slow', b'later')):
+            release.wait(30)
+        return found('10.0.0.1')(name, *rest)
+
+    one = ContainerDns(['wslc'], script=functools.partial(relay_script, port=port),
+                       popen=lambda _command, **options: subprocess.Popen(['perl', '-'], **options), lookup=lookup)
+    one.start()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as slow, \
+                socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as quick, \
+                socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as later:
+            quick.settimeout(0.5)
+
+            def answered(number):
+                try:
+                    quick.sendto(ask(number=number), ('127.0.0.1', port))
+                    return read(quick.recv(512))[0] == number
+                except OSError:  # Not listening yet.
+                    time.sleep(0.05)
+                    return False
+
+            wait_for(lambda: answered(1))
+            slow.sendto(ask('slow.example', number=1), ('127.0.0.1', port))
+            wait_for(lambda: any(b'slow' in question for question in list(one._askers)))
+            for number in range(1023):
+                assert answered(number)
+            later.sendto(ask('later.example', number=2), ('127.0.0.1', port))
+            wait_for(lambda: any(b'later' in question for question in list(one._askers)))
+            release.set()
+            for sock, number in ((slow, 1), (later, 2)):
+                sock.settimeout(5)
+                assert read(sock.recv(512))[0] == number
+    finally:
+        release.set()
+        one.stop()
+
+
 @needs_perl
 def test_questions_reach_the_app_through_the_real_relay(names):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:

@@ -16,6 +16,7 @@ from typing import List, Optional
 
 import requests
 
+from .dns_errors import dns_problem
 from .errors import TvhAuthError, TvhConnectionError, TvhError
 from .proxy import configure_session
 from .urls import http_auth, http_base_url
@@ -51,7 +52,7 @@ class ServerLogFeed:
                 f'{self._base}/comet/poll', data=data, auth=self._auth, timeout=POLL_TIMEOUT
             )
         except requests.RequestException as exc:
-            raise TvhConnectionError(str(exc)) from exc
+            raise TvhConnectionError(dns_problem(exc) or str(exc)) from exc
         if response.status_code in (401, 403):
             raise TvhAuthError(f'HTTP {response.status_code} for comet/poll')
         if response.status_code >= 400:
