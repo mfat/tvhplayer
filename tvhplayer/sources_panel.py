@@ -20,7 +20,6 @@ from PyQt6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSizePolicy,
-    QStackedWidget,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -48,7 +47,7 @@ try:
     from .guide_dialogs import ChannelGuides, GuideDialog
     from .player_bar import file_icon
     from .playlist_dialogs import BUSY, CHECK_HINT, PlaylistJob, channel_count, waits_for_server
-    from .settings_widgets import SettingRow, SettingsGroup
+    from .settings_widgets import SettingRow, SettingsGroup, SlidingStack
     from .source_pages import (
         BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, OtherSettings, PlaylistParts,
         ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, color_button,
@@ -73,7 +72,7 @@ except ImportError:
     from guide_dialogs import ChannelGuides, GuideDialog
     from player_bar import file_icon
     from playlist_dialogs import BUSY, CHECK_HINT, PlaylistJob, channel_count, waits_for_server
-    from settings_widgets import SettingRow, SettingsGroup
+    from settings_widgets import SettingRow, SettingsGroup, SlidingStack
     from source_pages import (
         BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, OtherSettings, PlaylistParts,
         ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, color_button,
@@ -232,7 +231,7 @@ class SourcesPanel(QWidget):
         self._leave_step = lambda: None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.stack = QStackedWidget()
+        self.stack = SlidingStack()
         layout.addWidget(self.stack)
         self._list_view = self._make_list()
         self._page_view = self._make_page()
@@ -661,7 +660,7 @@ class SourcesPanel(QWidget):
         self._wheel.guard(self.page_scroll)
         self._sync()
         self.page_scroll.verticalScrollBar().setValue(0)
-        self.stack.setCurrentWidget(self._page_view)
+        self.stack.slide_to(self._page_view)
         self.back_btn.setFocus()
 
     def _part(self, part, imported=False):
@@ -718,13 +717,14 @@ class SourcesPanel(QWidget):
     def show_list(self, keep_words=False):
         """Leave the page of a source. Changes under way go on."""
         if self._opened is not None:
+            self.stack.hold()
             if self.tuners is not None and self.tuners.rows:
                 # They were shown, so they are no longer news.
                 self.tuners.seen()
                 self._read.tuners = [
                     TunerSource(**{**vars(source), 'new_devices': []}) if source.uuid == self._opened.uuid else source
                     for source in self._read.tuners]
-            self._close_step()
+            self._close_step(leaving=True)
             for part in self.parts:
                 part.close_down()
             clear_layout(self._body)
@@ -743,7 +743,7 @@ class SourcesPanel(QWidget):
             self._say(words if keep_words else '')
         elif not keep_words:
             self._say('')
-        self.stack.setCurrentWidget(self._list_view)
+        self.stack.slide_to(self._list_view, back=True)
 
     def _current_job(self, source):
         """The job running for a source, started here or elsewhere."""
@@ -855,16 +855,19 @@ class SourcesPanel(QWidget):
         self.step, self._leave_step = step, leave
         self._step_box.addWidget(step)
         self.step_back_btn.set_place(self._opened.name)
-        self.stack.setCurrentWidget(self._step_view)
+        self.stack.slide_to(self._step_view)
         self.step_back_btn.setFocus()
 
-    def _close_step(self):
+    def _close_step(self, leaving=False):
+        """Back to the page of the source, or with ``leaving`` on the way to the list."""
         if self.step is None:
             return
+        self.stack.hold()
         self.step, self._leave_step = None, lambda: None
         clear_layout(self._step_box)
-        self.stack.setCurrentWidget(self._page_view)
-        self.back_btn.setFocus()
+        if not leaving:
+            self.stack.slide_to(self._page_view, back=True)
+            self.back_btn.setFocus()
 
     # The languages and the TV guide -------------------------------------------------------------
 

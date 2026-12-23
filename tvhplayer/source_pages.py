@@ -36,7 +36,7 @@ try:
     from .add_source import ChoiceCard, PlacePicker, ScanView, _Section, card, clear_layout, heading, page_area, run_unwatched, search_button, small, Calls
     from .core.channel_edit import check_number
     from .core.playlist import xtream_account
-    from .core.playlist_sync import UPDATE_LABELS, UPDATE_SETTINGS, account_state, health_counts
+    from .core.playlist_sync import account_state, health_counts
     from .core.source_streams import add_stream, make_channel, read_streams, remove_stream, save_stream
     from .core.stalker import portal_account
     from .core.tuner_setup import discover_satip, scan_regions
@@ -47,14 +47,14 @@ try:
     from .core.tuners import read_tuners
     from .playlist_dialogs import ChannelChooser, SourceEditor, channel_count, found_text, group_count, health_details, health_text
     from .settings_widgets import SettingRow, SettingsGroup, ToggleSwitch
-    from .source_form import PORTAL, XTREAM, update_label
+    from .source_form import PORTAL, XTREAM, fill_updates
     from .two_line_list import status_dot
 except ImportError:
     from a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast
     from add_source import ChoiceCard, PlacePicker, ScanView, _Section, card, clear_layout, heading, page_area, run_unwatched, search_button, small, Calls
     from core.channel_edit import check_number
     from core.playlist import xtream_account
-    from core.playlist_sync import UPDATE_LABELS, UPDATE_SETTINGS, account_state, health_counts
+    from core.playlist_sync import account_state, health_counts
     from core.source_streams import add_stream, make_channel, read_streams, remove_stream, save_stream
     from core.stalker import portal_account
     from core.tuner_setup import discover_satip, scan_regions
@@ -65,7 +65,7 @@ except ImportError:
     from core.tuners import read_tuners
     from playlist_dialogs import ChannelChooser, SourceEditor, channel_count, found_text, group_count, health_details, health_text
     from settings_widgets import SettingRow, SettingsGroup, ToggleSwitch
-    from source_form import PORTAL, XTREAM, update_label
+    from source_form import PORTAL, XTREAM, fill_updates
     from two_line_list import status_dot
 
 OK_COLOR, BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, BAD_COLOR = '#2e8b57', '#2563eb', '#9ca3af', '#c77700', '#dc2626'
@@ -735,10 +735,7 @@ class PlaylistParts(SourcePart):
 
         self.account_group = SettingsGroup()
         self.update_combo = QComboBox()
-        words = update_label(host.playlist_updates())
-        self.update_combo.addItem(f'As in Settings ({words[:1].lower()}{words[1:]})', UPDATE_SETTINGS)
-        for value, label, _words in UPDATE_LABELS:
-            self.update_combo.addItem(label, value)
+        fill_updates(self.update_combo, host.playlist_updates())
         describe(self.update_combo, 'Update automatically', 'Adds new channels and removes those that are gone')
         self.update_combo.currentIndexChanged.connect(lambda _index: self.update_chosen.emit(self.update_combo.currentData()))
         self.account_group.add_row(SettingRow(

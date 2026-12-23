@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QRect, QRectF, QSize, Qt, pyqtProperty
+from PyQt6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation, pyqtProperty
 from PyQt6.QtGui import QColor, QFont, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QApplication,
@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
     QListWidgetItem,
     QProgressBar,
     QScrollArea,
+    QStackedWidget,
     QStyle,
     QStyledItemDelegate,
     QVBoxLayout,
@@ -138,6 +139,110 @@ class ToggleSwitch(QCheckBox):
             focus_pen.setWidthF(2)
             p.setPen(focus_pen)
             p.drawEllipse(knob.adjusted(-1, -1, 1, 1))
+
+
+class _Slide(QWidget):
+    """Pictures of the page that goes and the one that comes. It takes the clicks meant for the first."""
+
+    def __init__(self, parent, old, back):
+        super().__init__(parent)
+        self.old, self.new, self.back = old, None, back
+        self.at = 0.0
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.setGeometry(parent.rect())
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        width = self.width()
+        if self.new is None:
+            painter.drawPixmap(0, 0, self.old)
+            return
+        # The page on top crosses the whole width, the one below a part of it.
+        below, above, away = (self.new, self.old, self.at) if self.back else (self.old, self.new, 1 - self.at)
+        painter.drawPixmap(round(-width * (1 - away) / 4), 0, below)
+        painter.drawPixmap(round(width * away), 0, above)
+
+    def mousePressEvent(self, event):
+        event.accept()
+
+
+class SlidingStack(QStackedWidget):
+    """Pages that slide in from the right, and out again on the way back.
+
+    The page is there at once; only its picture moves. Where the desktop has
+    animations turned off, nothing does.
+    """
+
+    MILLISECONDS = 200
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._held = None
+        self._slide = None
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(self.MILLISECONDS)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(1.0)
+        self._anim.valueChanged.connect(self._move)
+        self._anim.finished.connect(self.finish)
+
+    def _picture(self):
+        # From the window, whose background shows through the pages.
+        return self.window().grab(QRect(self.mapTo(self.window(), QPoint(0, 0)), self.size()))
+
+    def _animated(self):
+        return self.isVisible() and self.style().styleHint(QStyle.StyleHint.SH_Widget_Animation_Duration, None, self) > 0
+
+    def hold(self):
+        """Take the picture of the page now, before it is emptied on the way out."""
+        if self._held is None and self._animated():
+            self.finish()
+            self._held = self._picture()
+
+    def slide_to(self, widget, back=False):
+        if widget is self.currentWidget():
+            self._held = None
+            return
+        self.hold()
+        old, self._held = self._held, None
+        self.setCurrentWidget(widget)
+        if old is None:
+            return
+        self._slide = _Slide(self, old, back)
+        self._slide.show()
+        self._slide.raise_()
+        # Once what led here is done with the new page.
+        QTimer.singleShot(0, self._begin)
+
+    def _begin(self):
+        slide = self._slide
+        if slide is None or slide.new is not None:
+            return
+        slide.hide()
+        slide.new = self._picture()
+        slide.show()
+        self._anim.start()
+
+    def _move(self, value):
+        if self._slide is not None:
+            self._slide.at = value
+            self._slide.update()
+
+    def finish(self):
+        slide, self._slide = self._slide, None
+        if slide is not None:
+            self._anim.stop()
+            slide.hide()
+            slide.deleteLater()
+
+    def is_sliding(self):
+        return self._slide is not None
+
+    def resizeEvent(self, event):
+        self.finish()
+        super().resizeEvent(event)
 
 
 class SettingRow(QWidget):

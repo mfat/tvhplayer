@@ -73,6 +73,14 @@ def update_label(every):
     return next((label for value, label, _words in UPDATE_LABELS if value == every), 'Never')
 
 
+def fill_updates(combo, usual):
+    """Offer when to read a playlist again. ``usual`` is the choice in Settings, for those without their own."""
+    combo.addItem(f'{update_label(usual)} (default)', UPDATE_SETTINGS)
+    for value, label, _words in UPDATE_LABELS:
+        combo.addItem(label, value)
+    combo.setToolTip('The default is set in Settings, under Channels')
+
+
 def _field(label, *widgets):
     """A label with its field under it."""
     box = QWidget()
@@ -162,10 +170,7 @@ class SourceForm(QWidget):
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText('Taken from the playlist')
         self.update_combo = QComboBox()
-        words = update_label(host.playlist_updates())
-        self.update_combo.addItem(f'As in Settings ({words[:1].lower()}{words[1:]})', UPDATE_SETTINGS)
-        for value, label, _words in UPDATE_LABELS:
-            self.update_combo.addItem(label, value)
+        fill_updates(self.update_combo, host.playlist_updates())
         describe(self.update_combo, description='When the playlist is read again to add new channels and remove old ones.')
         name_box = _field(buddy_label('Na&me:', self.name_input), self.name_input)
         update_box = _field(buddy_label('&Update automatically:', self.update_combo), self.update_combo)

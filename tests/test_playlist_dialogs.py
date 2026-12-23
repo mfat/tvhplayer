@@ -1643,7 +1643,7 @@ def test_an_edit_is_saved_at_once_whatever_the_server_does(app, monkeypatch):
 
     # The schedule is only this app's.
     dialog = edit()
-    assert dialog.update_combo.currentText() == 'As in Settings (never)'
+    assert dialog.update_combo.currentText() == 'Never (default)'
     dialog.update_combo.setCurrentText('Every week')
     dialog.import_btn.click()
     assert dialog.status_label.text() == 'Saved.' and host.sent is None
@@ -1697,7 +1697,7 @@ def test_when_a_playlist_updates_is_chosen_on_its_page(app):
     host.store_playlist_source(source.to_dict())
     window = open_page(panel(host))
     combo = window.playlist.update_combo
-    assert combo.currentText() == 'As in Settings (never)' and window.state_label.text() == '1 channel'
+    assert combo.currentText() == 'Never (default)' and window.state_label.text() == '1 channel'
     window.playlist.edit()
     combo.setCurrentText('Every week')
     assert host.stored[-1]['update_every'] == 'weekly' and host.stored[-1]['applied'] is None and host.sent is None

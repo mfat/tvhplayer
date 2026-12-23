@@ -1807,3 +1807,58 @@ print('fine')
 '''
     done = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=60)
     assert (done.returncode, done.stdout.strip()) == (0, 'fine'), done.stderr[-2000:]
+
+
+def _sliding(tvh):
+    _aerial(tvh)
+    dialog = sources_panel.SourcesDialog(Manager(SERVER))
+    dialog.show()
+    _until(lambda: dialog.panel.source_list.count())
+    return dialog, dialog.panel, dialog.panel.stack
+
+
+def test_the_page_of_a_source_slides_in_and_out(tvh):
+    from PyQt6.QtTest import QTest
+
+    dialog, panel, stack = _sliding(tvh)
+    _open(panel)
+    # The page is there at once; a second click does not reach what came under the pointer.
+    assert stack.is_sliding() and stack.currentWidget() is panel._page_view and not stack._slide.back
+    where = panel.remove_btn.mapTo(stack, panel.remove_btn.rect().center())
+    assert stack.childAt(where) is stack._slide
+    QTest.mouseClick(stack._slide, Qt.MouseButton.LeftButton, pos=where)
+    assert panel.confirm.isHidden()
+    _until(lambda: not stack.is_sliding())
+    panel.back_btn.click()
+    assert stack.is_sliding() and stack._slide.back and stack.currentWidget() is panel._list_view
+    # In again before it is out, and back before that has begun.
+    _open(panel)
+    panel.back()
+    assert len(stack.findChildren(type(stack._slide), options=Qt.FindChildOption.FindDirectChildrenOnly)) >= 1
+    _until(lambda: not stack.is_sliding())
+    assert stack.currentWidget() is panel._list_view and panel.source_list.isVisible()
+    # Closed on the way.
+    _open(panel)
+    dialog.reject()
+    for _ in range(20):
+        QApplication.processEvents()
+        time.sleep(0.005)
+
+
+def test_nothing_slides_where_animations_are_off(tvh, monkeypatch):
+    dialog, panel, stack = _sliding(tvh)
+    monkeypatch.setattr(stack, 'style', lambda: SimpleNamespace(styleHint=lambda *_args: 0))
+    _open(panel)
+    assert not stack.is_sliding() and stack.currentWidget() is panel._page_view
+    panel.back()
+    assert not stack.is_sliding() and stack.currentWidget() is panel._list_view
+    monkeypatch.undo()
+    dialog.reject()
+
+
+def test_resizing_the_window_ends_a_slide(tvh):
+    dialog, panel, stack = _sliding(tvh)
+    _open(panel)
+    dialog.resize(dialog.width() + 60, dialog.height())
+    _until(lambda: not stack.is_sliding(), timeout=0.15)
+    dialog.reject()
