@@ -4926,13 +4926,13 @@ class TVHeadendClient(QMainWindow):
         self.reload_channels_action.triggered.connect(lambda: self.fetch_channels(keep_place=True))
         view_menu.addAction(self.reload_channels_action)
 
-        self.add_source_action = QAction("&Add Source…", self)
+        self.add_source_action = QAction("&Add TV Source…", self)
         self.add_source_action.setShortcut("Ctrl+I")
         self.add_source_action.setStatusTip("Add channels from an aerial, cable, satellite or IPTV")
         self.add_source_action.triggered.connect(lambda: self.show_add_source())
         file_menu.addAction(self.add_source_action)
 
-        self.sources_action = QAction("&Manage Sources…", self)
+        self.sources_action = QAction("&Manage TV Sources…", self)
         self.sources_action.setStatusTip("Your playlists, aerials, cables and satellites")
         self.sources_action.triggered.connect(lambda: self.manage_sources())
         file_menu.addAction(self.sources_action)
@@ -5002,7 +5002,7 @@ class TVHeadendClient(QMainWindow):
         server_layout.addWidget(self.server_combo)
         describe(
             self.manage_sources_btn,
-            "Manage sources",
+            "Manage TV sources",
             "Your playlists, aerials, cables and satellites",
         )
         self.manage_sources_btn.setToolTip("Your playlists, aerials, cables and satellites")
@@ -5315,8 +5315,8 @@ class TVHeadendClient(QMainWindow):
         for button, name in ((self.playlist_activity, "Playlist activity"), (self.playlist_warning, "Subscription")):
             button.setAutoRaise(True)
             button.setVisible(False)
-            button.setToolTip("Open Manage Sources")
-            describe(button, name, "Open Manage Sources.")
+            button.setToolTip("Open Manage TV Sources")
+            describe(button, name, "Open Manage TV Sources.")
         self.playlist_activity.clicked.connect(lambda: self.show_source(self._active_source()))
         self.playlist_warning.clicked.connect(lambda: self.show_source(self._warned_source))
         self._warned_source = None
@@ -6592,7 +6592,7 @@ class TVHeadendClient(QMainWindow):
             self._show_channel_list()
         elif is_builtin_server(fetch.server):
             self._show_channel_state(
-                "The built-in server has no channels yet. Add some with File > Add Source…"
+                "The built-in server has no channels yet. Add some with File > Add TV Source…"
             )
             if self.config.get('setup_completed'):
                 self.config['setup_completed'] = False
@@ -8312,7 +8312,7 @@ class TVHeadendClient(QMainWindow):
         dialog.deleteLater()
 
     def manage_sources(self, server=None, source=None):
-        """Open Manage Sources at ``server``, or the one in use, and at ``source`` when given."""
+        """Open Manage TV Sources at ``server``, or the one in use, and at ``source`` when given."""
         dialog = SourcesDialog(self, self, server=server, source=source)
         dialog.exec()
         dialog.deleteLater()
@@ -8357,7 +8357,7 @@ class TVHeadendClient(QMainWindow):
             self.fetch_channels()
 
     def show_source(self, raw):
-        """Open Manage Sources at a playlist, or at the server in use without one."""
+        """Open Manage TV Sources at a playlist, or at the server in use without one."""
         if raw is None:
             self.manage_sources()
             return

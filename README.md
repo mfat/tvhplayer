@@ -153,7 +153,7 @@ that WSL Containers can start on your Windows version.
 After the built-in server starts with no channels, Add Source offers a tuner
 or IPTV. Closing it lets it appear again next launch; select
 **Don’t open setup automatically** to stop automatic offers. It remains available
-from File > Add Source. Setup is complete when the server actually has channels.
+from File > Add TV Source. Setup is complete when the server actually has channels.
 
 Startup shows separate stages for checking Windows support, verifying/importing
 the server image, preparing settings and storage, and testing the server connection.

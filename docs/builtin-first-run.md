@@ -68,7 +68,7 @@ clicking Finish, opening the IPTV importer, or starting a tuner scan.
 When a ready built-in server has no channels, setup is offered at most once per
 application session. Cancellation permits another offer on the next launch.
 The explicit Don't open setup automatically checkbox suppresses automatic offers;
-File > Add Source remains available.
+File > Add TV Source remains available.
 Switching to a remote server before the scheduled offer does not open local setup.
 
 ## Validation boundary
