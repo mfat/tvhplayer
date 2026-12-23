@@ -246,6 +246,29 @@ def test_hdhomerun_udp_range_is_published_and_configured(tmp_path, monkeypatch):
     assert 'udp://192.168.8.211:30000-30001' in s.log_text()
 
 
+def test_first_start_publishes_on_tuner_route_with_vpn(tmp_path, monkeypatch):
+    from tvhplayer.core import hdhomerun as hd
+    runtime = Runtime()
+    s = supervisor(tmp_path, monkeypatch, runtime)
+    lan, vpn = '192.168.8.211', '172.19.0.1'
+    tuner = hd.HostTuner('192.168.8.148', lan, 2)
+    interfaces = [(vpn, '172.19.0.255'), (lan, '192.168.8.255')]
+    monkeypatch.setattr(hd, 'default_lan_address', lambda: vpn)
+    monkeypatch.setattr(hd, 'host_interfaces', lambda: interfaces)
+    monkeypatch.setattr(hd, 'local_address_for', lambda ip: lan if ip == tuner.ip else vpn)
+    def discover(timeout, cancel, interfaces):
+        assert 0 < timeout <= .5 and cancel is s._cancel and len(interfaces) == 2
+        return [tuner]
+    monkeypatch.setattr(hd, 'discover_host_devices', discover)
+    monkeypatch.setattr(module, 'plan_transport', lambda devices, **kw:
+                        hd.plan_transport(devices, port_picker=lambda *a, **k: 30000, **kw))
+    s._run()
+    assert runtime.starts[0][3] == tuple((lan, 30000 + i) for i in range(hd.DEFAULT_TUNER_COUNT))
+    assert not s.hdhomerun_transport.device_ip
+    monkeypatch.setattr(hd, 'configured_local_ip', lambda admin: s.hdhomerun_transport.local_ip)
+    hd.validate_stream_route(None, tuner.ip)
+
+
 def test_transport_planning_uses_configured_device_without_broadcast(tmp_path, monkeypatch):
     from tvhplayer.core.hdhomerun import HostTuner, HdHomeRunTransport
     runtime = Runtime()

@@ -173,8 +173,11 @@ These are configuration/API properties in the pinned Tvheadend, not command-line
 flags. The preserved Windows migration tree is never used as the live settings
 source. Unknown configuration fields are retained when preparing the new route.
 Only the configured device is selected; multiple discovered devices are never
-resolved by choosing the first reply. With no selected device, up to eight UDP
-ports on the default LAN interface are reserved for later setup. Setup checks
+resolved by choosing the first reply. With no selected device, startup reserves
+eight UDP ports for later setup. If a broadcast interface differs from the
+default route, Windows listens for discovery replies for up to 350 ms. When
+the responding tuners share a route, startup publishes on that interface.
+Otherwise it keeps the default route. This does not save a device. Setup checks
 the route even when the server already lists a tuner. If the device is on another
 interface, its address is saved and setup requests a server restart so the next
 launch can publish on that interface. Reconnect/restart after DHCP or route changes.

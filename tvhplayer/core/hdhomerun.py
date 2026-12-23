@@ -400,6 +400,32 @@ def default_lan_address() -> str:
     return ''
 
 
+def startup_lan_address(cancel=None) -> str:
+    """Choose a return path before WSLc publishes ports, without selecting a tuner."""
+    fallback = default_lan_address()
+    try:
+        interfaces = host_interfaces()
+        # A VPN may own the default route even when it has no broadcast interface.
+        if not any(local != fallback for local, _ in interfaces):
+            return fallback
+        devices = discover_host_devices(timeout=.35, cancel=cancel, interfaces=interfaces)
+    except (OSError, ValueError):
+        return fallback
+    # Setup validates the route to the device, which can differ from the
+    # interface that received the broadcast reply. Never pick by reply order.
+    if not devices or len(devices) > 32:
+        return fallback
+    route = ''
+    for device in devices:
+        if cancel is not None and cancel.is_set():
+            return ''
+        address = local_address_for(device.ip)
+        if not address or (route and route != address):
+            return fallback
+        route = address
+    return route
+
+
 def _udp_ports_free(base_port: int, count: int, local_ip: str) -> bool:
     sockets = []
     try:
@@ -437,6 +463,7 @@ def plan_transport(devices: Optional[Iterable[HostTuner]] = None, *,
                    timeout: float = 2.0, cancel=None,
                    default_tuner_count: int = DEFAULT_TUNER_COUNT,
                    rng=None, avoid: Iterable[int] = (), port_picker=pick_udp_base, device_ip='',
+                   discover_route=False,
                    ) -> Optional[HdHomeRunTransport]:
     """Choose the Windows address and UDP range to advertise to HDHomeRun.
 
@@ -458,7 +485,9 @@ def plan_transport(devices: Optional[Iterable[HostTuner]] = None, *,
         count = device.tuner_count or int(default_tuner_count)
     else:
         device = None
-        local_ip = default_lan_address()
+        local_ip = startup_lan_address(cancel) if discover_route else default_lan_address()
+        if cancel is not None and cancel.is_set():
+            return None
         count = int(default_tuner_count)
     if not _usable_ipv4(local_ip):
         return None

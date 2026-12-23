@@ -748,8 +748,8 @@ class WslcBuiltinSupervisor(QObject):
         """Pick the LAN address and UDP range HDHomeRun will stream to.
 
         Use the configured device's current route and a short unicast probe.
-        Broadcast discovery belongs to setup, not every server start. Absence
-        of a tuner must not prevent IPTV, recordings or guide access.
+        Without a saved device, check ambiguous routes before publishing.
+        Absence of a tuner must not prevent IPTV, recordings or guide access.
         """
         # The address lives in the Linux volume, so reading it starts a
         # container. That is not the network check.
@@ -760,7 +760,8 @@ class WslcBuiltinSupervisor(QObject):
             device = probe_host_device(address, cancel=self._cancel) if address else None
             if self._cancel.is_set():
                 return None
-            transport = plan_transport([device] if device else [], device_ip=address, cancel=self._cancel)
+            transport = plan_transport([device] if device else [], device_ip=address,
+                                       cancel=self._cancel, discover_route=not address)
         except Exception as exc:
             self._emit_log(f'HDHomeRun streaming could not be configured: {exc}\n')
             transport = None

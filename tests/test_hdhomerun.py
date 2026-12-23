@@ -150,6 +150,54 @@ def test_existing_hdhomerun_frontends_still_validate_route(monkeypatch, local_ip
         assert hdhomerun.read_windows_builtin_tuners(None, discover=discover) == [tuner]
 
 
+@pytest.mark.parametrize('routes, expected', [
+    ([], '172.19.0.1'),
+    ([''], '172.19.0.1'),
+    (['192.168.8.211', '192.168.8.211'], '192.168.8.211'),
+    (['192.168.8.211', '192.168.1.2'], '172.19.0.1'),
+    (['192.168.1.2', '192.168.8.211'], '172.19.0.1'),
+])
+def test_startup_checks_routes_without_selecting_a_device(monkeypatch, routes, expected):
+    monkeypatch.setattr(hdhomerun, 'default_lan_address', lambda: '172.19.0.1')
+    monkeypatch.setattr(hdhomerun, 'host_interfaces', lambda: [('192.168.8.211', '192.168.8.255')])
+    devices = [hdhomerun.HostTuner(f'192.168.8.{i}', '172.19.0.1') for i in range(len(routes))]
+    answers = dict(zip((d.ip for d in devices), routes))
+    monkeypatch.setattr(hdhomerun, 'discover_host_devices', lambda **kw: devices)
+    monkeypatch.setattr(hdhomerun, 'local_address_for', answers.get)
+    assert hdhomerun.startup_lan_address() == expected
+
+
+def test_startup_rechecks_routes_and_tolerates_discovery_failure(monkeypatch):
+    lan = '192.168.8.211'
+    monkeypatch.setattr(hdhomerun, 'host_interfaces', lambda: [(lan, '192.168.8.255')])
+    monkeypatch.setattr(hdhomerun, 'default_lan_address', lambda: lan)
+    calls = []
+
+    def unavailable(**kwargs):
+        calls.append(kwargs)
+        raise OSError('interface disappeared')
+
+    monkeypatch.setattr(hdhomerun, 'discover_host_devices', unavailable)
+    assert hdhomerun.startup_lan_address() == lan
+    assert not calls
+    monkeypatch.setattr(hdhomerun, 'default_lan_address', lambda: '172.19.0.1')
+    assert hdhomerun.startup_lan_address() == '172.19.0.1'
+    assert len(calls) == 1
+
+
+def test_cancelled_startup_ignores_partial_discovery(monkeypatch):
+    def cancelled(cancel, **kwargs):
+        cancel.set()
+        return [hdhomerun.HostTuner('192.168.8.148', '192.168.8.211')]
+
+    monkeypatch.setattr(hdhomerun, 'host_interfaces', lambda: [('192.168.8.211', '192.168.8.255')])
+    monkeypatch.setattr(hdhomerun, 'default_lan_address', lambda: '172.19.0.1')
+    monkeypatch.setattr(hdhomerun, 'discover_host_devices', cancelled)
+    monkeypatch.setattr(hdhomerun, 'local_address_for', lambda ip: pytest.fail('late route'))
+    assert hdhomerun.plan_transport([], cancel=threading.Event(), discover_route=True,
+                                   port_picker=lambda *a, **kw: pytest.fail('late port')) is None
+
+
 def test_transport_without_a_device_uses_the_default_lan_and_port_count(monkeypatch):
     monkeypatch.setattr(hdhomerun, 'default_lan_address', lambda: '192.168.8.211')
     transport = hdhomerun.plan_transport([], port_picker=fixed_picker())
