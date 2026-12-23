@@ -5032,18 +5032,18 @@ class TVHeadendClient(QMainWindow):
         self.server_combo.currentIndexChanged.connect(self.on_server_changed)
         describe(self.server_combo, description="TVHeadend server used for the channel list")
         
-        self.manage_servers_btn = IconToolButton(self.icons_dir / 'settings.svg', 18)
-        self.manage_servers_btn.clicked.connect(lambda: self.manage_servers())
+        self.manage_sources_btn = IconToolButton(self.icons_dir / 'playlist_play.svg', 18)
+        self.manage_sources_btn.clicked.connect(lambda: self.manage_sources())
         
         server_layout.addWidget(buddy_label("&Server:", self.server_combo))
         server_layout.addWidget(self.server_combo)
         describe(
-            self.manage_servers_btn,
-            "Servers",
-            "Servers, and where their channels come from",
+            self.manage_sources_btn,
+            "Manage sources",
+            "Your playlists, aerials, cables and satellites",
         )
-        self.manage_servers_btn.setToolTip("Servers")
-        server_layout.addWidget(self.manage_servers_btn)
+        self.manage_sources_btn.setToolTip("Manage sources")
+        server_layout.addWidget(self.manage_sources_btn)
         self.reload_channels_btn = IconToolButton(self.icons_dir / 'refresh.svg', 18)
         self.reload_channels_btn.clicked.connect(lambda: self.fetch_channels(keep_place=True))
         describe(
@@ -5438,7 +5438,7 @@ class TVHeadendClient(QMainWindow):
         """Follow the visual order: server, channels, search, picture, then controls."""
         order = [
             self.server_combo,
-            self.manage_servers_btn,
+            self.manage_sources_btn,
             self.guide_btn,
             self.channel_list,
             self.channel_state.retry_btn,
@@ -6473,7 +6473,7 @@ class TVHeadendClient(QMainWindow):
         server = self.current_server()
         if not server:
             self._clear_channels()
-            self._show_channel_state("No servers yet. Add one with the ⚙️ button above.")
+            self._show_channel_state("No servers yet. Add one under File → Servers.")
             self.statusbar.showMessage("No servers configured")
             return
         if is_builtin_server(server) and not self._server_requests_ready():

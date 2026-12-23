@@ -12,11 +12,11 @@ Install TVHplayer from [Flathub](https://flathub.org/apps/io.github.mfat.tvhplay
 
 On Linux, TVHplayer runs its own Tvheadend. It starts when TVHplayer starts and stops when TVHplayer quits, and it is kept apart from any Tvheadend already installed on the computer. Its channels, recordings and settings stay between sessions. It is listed as **Built-in server** in the server picker above the channel list.
 
-Click the gear button (**Servers**) beside the server picker to see its status and to start or stop it. **⋯** has its web interface (**Open Web Interface**) and its log (**Server Log**).
+Choose **File → Servers…** to see its status and to start or stop it. **⋯** has its web interface (**Open Web Interface**) and its log (**Server Log**).
 
 ### Connecting to your own Tvheadend server
 
-1. Choose **File → Servers…**, or click the gear button above the channel list.
+1. Choose **File → Servers…**.
 2. Click **Add Server…**.
 3. Enter a name and the server address, for example `192.168.1.10`. Omitted schemes default to `http://`, and HTTP defaults to port 9981. Include `https://` for HTTPS or an explicit port for a reverse proxy, for example `http://myserver:80`.
 4. Choose the **Connection method**. **HTSP (recommended)** (port 9982) is the default and provides live channel and recording updates. Use **HTTP / HTTPS** when HTSP is unavailable.
@@ -32,7 +32,7 @@ Channels come from sources: an aerial, cable or satellite dish, or IPTV. Choose 
 - **Aerial, cable or satellite** uses the TV tuners of that server: USB and PCIe tuners as well as SAT>IP and HDHomeRun tuners on your network. Every tuner found is listed. **Look Again** searches again; an HDHomeRun that was just turned on can take 15 seconds to show up. Choose the signal, the tuners to use, and your country and transmitter, then **Scan**. For a dish, say how it is connected: to one satellite, or through a switch for two or four, and choose the satellite at each position. The server tries each frequency used there and adds the channels it finds; the TV guide fills in from the broadcast within minutes. Encrypted channels are left out unless you ask for them. If you cancel, nothing is added.
 - **IPTV** is described under [Adding IPTV channels](#adding-iptv-channels).
 
-**File → Manage Sources…** lists the sources of the server you are using. With more than one server, choose another at the top. Select an aerial, cable or dish to:
+**File → Manage Sources…**, or the playlist button beside the server picker, lists the sources of the server you are using. With more than one server, choose another at the top. Select an aerial, cable or dish to:
 
 - **Scan…** it: **Rescan** looks for new channels, or switch to another transmitter, region or satellite, for example after a move. The old channels stay until the scan has found new ones.
 - choose which **Tuners…** receive it. A tuner you connected later is pointed out here. With more tuners you can watch and record more channels at once.

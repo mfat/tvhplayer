@@ -1409,7 +1409,7 @@ def test_accessibility_names_keyboard_and_contrast(monkeypatch, tmp_path):
         assert window.record_more_btn.accessibleName() == "Start another recording"
         assert window.mute_btn.accessibleName() == "Mute"
         assert window.fullscreen_btn.accessibleName() == "Fullscreen"
-        assert window.manage_servers_btn.accessibleName() == "Servers"
+        assert window.manage_sources_btn.accessibleName() == "Manage sources"
         assert window.volume_slider.accessibleName() == "Volume"
         assert window.video_frame.accessibleName() == "Video player"
         assert window.channel_list.accessibleName() == "Channels"
@@ -7400,7 +7400,8 @@ def test_manage_sources_opens_at_the_server_in_use(monkeypatch, tmp_path):
         window.servers = [{'name': name, 'url': f'http://{name}:9981'} for name in ('one', 'two')]
         window.current_server = lambda: window.servers[1]
         window.sources_action.trigger()
-        assert opened == ['Sources on two']
+        window.manage_sources_btn.click()
+        assert opened == ['Sources on two'] * 2 and not window.manage_sources_btn.icon().isNull()
     finally:
         window.close()
         app.processEvents()

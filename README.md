@@ -141,7 +141,7 @@ import into an existing remote server does not require local WSL setup.
 If hardware virtualization is disabled or unavailable, TVHplayer disables the
 built-in server and its automatic setup checks, including after relaunch.
 Remote servers remain usable. After enabling virtualization in BIOS/UEFI, use
-the gear button, select Built-in Server, and choose **Enable and check…** to retry.
+**File → Servers**, select Built-in Server, and choose **Check Again…** to retry.
 
 The installer and ZIP use the same in-app setup. Extract the entire ZIP before
 opening TVHplayer. The app requests administrator permission only when you choose
