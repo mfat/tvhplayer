@@ -68,7 +68,6 @@ try:
     from .core import frozen_libs
     from .core.engine import mpv_missing
     from .core.mpv_player import MpvPlayer
-    from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from .core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from .core.playlist import read_account
     from .core.playlist_sync import (
@@ -103,10 +102,9 @@ try:
         file_icon,
         svg_icon,
     )
-    from .add_source import AddSourceDialog, card as source_card, page_area
+    from .add_source import AddSourceDialog, _Section as section_title, card as source_card, page_area
     from .playlist_dialogs import PlaylistJob
     from .sources_panel import SourcesDialog
-    from .switch_row import SwitchRow
     from .guide_dialogs import ChooseGuideDialog, GuideJob
     from .about_dialog import AboutDialog
     from .media_info import MediaInfoDialog
@@ -181,7 +179,6 @@ except ImportError:
     from core import frozen_libs
     from core.engine import mpv_missing
     from core.mpv_player import MpvPlayer
-    from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from core.playlist import read_account
     from core.playlist_sync import (
@@ -216,10 +213,9 @@ except ImportError:
         file_icon,
         svg_icon,
     )
-    from add_source import AddSourceDialog, card as source_card, page_area
+    from add_source import AddSourceDialog, _Section as section_title, card as source_card, page_area
     from playlist_dialogs import PlaylistJob
     from sources_panel import SourcesDialog
-    from switch_row import SwitchRow
     from guide_dialogs import ChooseGuideDialog, GuideJob
     from about_dialog import AboutDialog
     from media_info import MediaInfoDialog
@@ -2403,13 +2399,11 @@ class ConnectionTest(QObject):
 
 
 class ServerDialog(QDialog):
-    """Servers: the servers on the left, the selected one's connection and languages on the right.
+    """Servers: the servers on the left, the selected one's connection on the right.
 
     The fields of the connection are a draft, which Save keeps and gives to the
-    main window with ``applied``. Everything else here takes effect at once.
+    main window with ``applied``.
     """
-
-    CONNECTION, LANGUAGES = 'connection', 'languages'
 
     applied = pyqtSignal(list)
 
@@ -2432,7 +2426,7 @@ class ServerDialog(QDialog):
         self._supervisor = getattr(parent, 'builtin', None)
         self.setup_ui()
         self.setMinimumSize(720, 440)
-        self.resize(860, 520)
+        self.resize(860, 566)
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
@@ -2489,21 +2483,11 @@ class ServerDialog(QDialog):
             action.setToolTip(words)
         self.more_btn.setMenu(menu)
         # The list on the left says which server this is, and how it is.
-        self.switch = SwitchRow(((self.CONNECTION, 'Conne&ction'), (self.LANGUAGES, 'Lan&guages')), 'Page')
-        self.switch.chosen.connect(self.show_page)
-        for key, words in ((self.CONNECTION, "Its address and login"),
-                           (self.LANGUAGES, "The languages you want to hear and read")):
-            explain(self.switch.buttons[key], words)
         self.header = QWidget()
         header = QHBoxLayout(self.header)
         header.setContentsMargins(0, 0, 0, 0)
-        # As wide as the menu at the other end, so the switch is in the middle.
-        balance = QWidget()
-        balance.setFixedWidth(self.more_btn.sizeHint().width())
-        header.addWidget(balance)
-        header.addStretch(1)
-        header.addWidget(self.switch)
-        header.addStretch(1)
+        title = section_title("Connection")
+        header.addWidget(title, 1)
         header.addWidget(self.more_btn)
         side.addWidget(self.header)
         self.connection, detail = source_card()
@@ -2547,40 +2531,8 @@ class ServerDialog(QDialog):
         footer.addWidget(self.save_btn)
         editor.addLayout(footer)
         detail.addWidget(self.editor)
-        # Taken at once, without Save.
-        self.language_card, language_layout = source_card()
-        language_layout.setContentsMargins(18, 16, 18, 16)
-        languages = QFormLayout()
-        languages.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        languages.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        self.audio_language_combo = QComboBox()
-        self.subtitle_language_combo = QComboBox()
-        for combo, key, label, extra in (
-            (self.audio_language_combo, 'audio_language', 'Audio la&nguage:', []),
-            (self.subtitle_language_combo, 'subtitle_language', 'Su&btitles:', [("Off", SUBTITLES_OFF)]),
-        ):
-            for name, value in [("As in Settings", None), ("Automatic", LANGUAGE_AUTO), *extra]:
-                combo.addItem(name, value)
-            for code, name in language_choices():
-                combo.addItem(name, code)
-            describe(combo, description="For this server's channels, from the next one you start.")
-            languages.addRow(buddy_label(label, combo), combo)
-            combo.currentIndexChanged.connect(
-                lambda _index, combo=combo, key=key: self._set_language(key, combo.currentData()))
-        language_layout.addLayout(languages)
-        self.connection_page = QWidget()
-        page = QVBoxLayout(self.connection_page)
-        page.setContentsMargins(0, 0, 0, 0)
-        page.setSpacing(16)
-        page.addWidget(self.connection)
-        page.addStretch(1)
-        side.addWidget(self.connection_page, 1)
-        self.languages_page = QWidget()
-        page = QVBoxLayout(self.languages_page)
-        page.setContentsMargins(0, 0, 0, 0)
-        page.addWidget(self.language_card)
-        page.addStretch(1)
-        side.addWidget(self.languages_page, 1)
+        side.addWidget(self.connection)
+        side.addStretch(1)
         # Scrolls rather than squeezing the fields, with a large font or in a small window.
         columns.addWidget(page_area(right), 1)
 
@@ -2604,7 +2556,6 @@ class ServerDialog(QDialog):
         delete.activated.connect(self.remove_server)
         if self._supervisor is not None:
             self._supervisor.status_changed.connect(self._on_builtin_status)
-        self.show_page(self.CONNECTION)
         self._refresh_selected()
 
     def _fields(self):
@@ -2699,7 +2650,6 @@ class ServerDialog(QDialog):
             return
         # Leaving a new server takes its row away.
         self._row = self.server_list.currentRow()
-        self._go_where_needed()
         self._refresh_selected()
 
     def _selected_server(self):
@@ -2774,19 +2724,6 @@ class ServerDialog(QDialog):
 
     # The right side ---------------------------------------------------------------
 
-    # The two pages ------------------------------------------------------------------
-
-    def show_page(self, key):
-        self.switch.set_current(key)
-        self.connection_page.setVisible(key == self.CONNECTION)
-        self.languages_page.setVisible(key == self.LANGUAGES)
-
-    def _go_where_needed(self):
-        """A server that is new or cannot be reached needs its connection put right first."""
-        server = self._selected_server()
-        if server is not None and (self._new or self._unreachable(server)):
-            self.show_page(self.CONNECTION)
-
     def _unreachable(self, server):
         result = self.test_results.get(id(server))
         return not server.get('builtin') and bool(
@@ -2802,8 +2739,6 @@ class ServerDialog(QDialog):
             self._begin_edit(server)
         for part in (self.header, self.connection):
             part.setVisible(server is not None)
-        # A server that is not in the list yet has nowhere to keep its languages.
-        self.switch.buttons[self.LANGUAGES].setEnabled(not self._new)
         if server is None:
             return
         self._sync_item(self.server_list.currentRow())
@@ -2813,7 +2748,6 @@ class ServerDialog(QDialog):
             result = self.test_results.get(id(server))
             if result is not None:
                 self.test_results[id(shown)] = result
-        self._show_languages(server)
         self.run_btn.setVisible(builtin)
         for field in (self.name_input, self.url_input, self._protocol_row, self.username_input, self.password_input):
             self._form.setRowVisible(field, not builtin)
@@ -2939,7 +2873,6 @@ class ServerDialog(QDialog):
         server = self._selected_server()
         if server is None:
             return
-        self.show_page(self.CONNECTION)
         (self.autostart if server.get('builtin') else self.name_input).setFocus()
 
     def _edited_something(self):
@@ -2957,28 +2890,6 @@ class ServerDialog(QDialog):
         if changed and key != 'name':
             self.test_results.pop(id(self.draft), None)
         self._refresh_selected()
-
-    def _show_languages(self, server):
-        for combo, key in ((self.audio_language_combo, 'audio_language'),
-                           (self.subtitle_language_combo, 'subtitle_language')):
-            combo.blockSignals(True)
-            combo.setCurrentIndex(max(combo.findData(server.get(key)), 0) if server.get(key) is not None else 0)
-            combo.blockSignals(False)
-
-    def _set_language(self, key, value):
-        """Taken at once, also while the server's other fields are being edited."""
-        server = self._selected_server()
-        if server is None:
-            return
-        server[key] = value
-        if self.draft is not None:
-            self.draft[key] = value
-        self._emit()
-
-    def show_languages(self):
-        """Go to the languages of the selected server."""
-        self.show_page(self.LANGUAGES)
-        self.audio_language_combo.setFocus()
 
     def _normalize_address(self):
         if self.draft is None or self.draft.get('builtin'):
@@ -3089,7 +3000,6 @@ class ServerDialog(QDialog):
         self._row = row
         self._begin_edit(server)
         self._new = True
-        self._go_where_needed()
         self._refresh_selected()
         self.name_input.setFocus()
         self.name_input.selectAll()
@@ -5112,7 +5022,7 @@ class TVHeadendClient(QMainWindow):
             "Manage sources",
             "Your playlists, aerials, cables and satellites",
         )
-        self.manage_sources_btn.setToolTip("Manage sources")
+        self.manage_sources_btn.setToolTip("Your playlists, aerials, cables and satellites")
         server_layout.addWidget(self.manage_sources_btn)
         self.reload_channels_btn = IconToolButton(self.icons_dir / 'refresh.svg', 18)
         self.reload_channels_btn.clicked.connect(lambda: self.fetch_channels(keep_place=True))
@@ -8271,7 +8181,7 @@ class TVHeadendClient(QMainWindow):
         if server is not None:
             name = (server.get('name') or UNTITLED_SERVER).replace('&', '&&')
             languages = menu.addAction(f"Lan&guages for {name}…")
-            languages.triggered.connect(lambda: self.manage_servers(server, languages=True))
+            languages.triggered.connect(lambda: self.manage_sources(server, languages=True))
 
         deinterlace = menu.addMenu("&Deinterlace")
         group = QActionGroup(deinterlace)
@@ -8407,25 +8317,29 @@ class TVHeadendClient(QMainWindow):
         # and can interrupt the OpenGL video surface.
         menu.popup(self.video_frame.mapToGlobal(position))
 
-    def manage_servers(self, server=None, languages=False):
-        """Open Servers, at ``server`` and its ``languages`` when given."""
+    def manage_servers(self, server=None):
+        """Open Servers, at ``server`` when given."""
         dialog = ServerDialog(self)
         dialog.load_servers(self.servers)
         dialog.applied.connect(self._apply_servers)
         dialog.server_list.setCurrentRow(self.server_combo.currentIndex())
         if server is not None:
             dialog.select_server(server)
-        if languages:
-            # Once the window is up: opening it gives the focus to its first field.
-            QTimer.singleShot(0, dialog.show_languages)
         dialog.exec()
         dialog.deleteLater()
 
-    def manage_sources(self, server=None, source=None):
-        """Open Manage Sources at ``server``, or the one in use, with ``source`` selected when given."""
-        dialog = SourcesDialog(self, self, server=server, source=source)
+    def manage_sources(self, server=None, source=None, languages=False):
+        """Open Manage Sources at ``server``, or the one in use, and at ``source`` or its ``languages`` when given."""
+        dialog = SourcesDialog(self, self, server=server, source=source, languages=languages)
         dialog.exec()
         dialog.deleteLater()
+
+    def set_server_language(self, server, key, value):
+        """Keep the language of sound or subtitles for a server's channels. None follows Settings."""
+        index = find_server(self.servers, server)
+        if index is not None and self.servers[index].get(key) != value:
+            self.servers[index][key] = value
+            self.save_config()
 
     def _apply_servers(self, servers):
         """Take the edited list of servers. The channels are loaded again only for another connection."""

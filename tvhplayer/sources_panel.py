@@ -1,38 +1,27 @@
-"""The sources of one server, as shown in the Servers window, and the small windows opened from there."""
+"""Manage Sources: the sources of a server, and the page of each."""
 
 from __future__ import annotations
 
-import html
-import re
-import sys
 import time
 
-from PyQt6.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPalette
+from PyQt6.QtCore import QItemSelectionModel, QPointF, QRect, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
-    QButtonGroup,
-    QCheckBox,
     QComboBox,
     QDialog,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
-    QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QMessageBox,
     QProgressBar,
     QPushButton,
-    QRadioButton,
-    QSpinBox,
+    QSizePolicy,
+    QStackedWidget,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
-    QTableWidget,
-    QTableWidgetItem,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -41,62 +30,59 @@ from PyQt6.QtWidgets import (
 try:
     from .a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast, set_item_access
     from .add_source import (
-        ADD_WAIT_SECONDS, SOURCE_ICONS, AddSourceDialog, Calls, ChoiceCard, DeviceRow, PlacePicker, ScanView, _firewall_advice, _Section, card, clear_layout,
-        heading, page_area, run_unwatched, small,
+        ADD_WAIT_SECONDS, SOURCE_ICONS, AddSourceDialog, Calls, SourceIcon, _firewall_advice, _Section, _Title, card, clear_layout,
+        page_area, run_unwatched,
     )
+    from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from .core.playlist import ChannelPlan
     from .core.playlist_sync import (
-        UPDATE_LABELS, PlaylistSource, account_state, find_server, find_source, health_counts, same_source, server_key,
+        UPDATE_LABELS, PlaylistSource, account_state, choose_channels, find_server, find_source, same_source, server_key,
     )
-    from .core.channel_edit import check_number
-    from .core.source_streams import add_stream, make_channel, read_streams, remove_stream, save_stream
-    from .core.tuner_setup import discover_satip, follow_new_channels, map_services, scan_regions
+    from .core.tuner_setup import follow_new_channels, map_services
     from .core.tuner_sources import (
-        KIND_OF_CLASS, SATELLITE, OtherSource, Prepared, ServerSources, TunerSource, change_source, copy_tuners, devices,
-        drop_empty_channels, places, read_sources, remove_networks, scan_results, set_devices, source_settings, tuner_networks, unused_streams,
+        OtherSource, ServerSources, TunerSource, drop_empty_channels, read_sources, remove_networks, unused_streams,
     )
-    from .core.tuners import read_tuners
     from .core.xmltv import is_local_server
     from .guide_dialogs import ChannelGuides, GuideDialog
     from .player_bar import file_icon
-    from .playlist_dialogs import (
-        BUSY, CHECK_HINT, CheckResultsDialog, ChooseChannelsDialog, EditSourceDialog, PlaylistJob, ask_to_choose, channel_count, health_text,
-        waits_for_server,
+    from .playlist_dialogs import BUSY, CHECK_HINT, PlaylistJob, channel_count, waits_for_server
+    from .settings_widgets import SettingRow, SettingsGroup
+    from .source_pages import (
+        BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, OtherSettings, PlaylistParts,
+        ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, color_button,
     )
-    from .two_line_list import STATUS_ROLE, TwoLineDelegate, smaller_font, status_dot
+    from .two_line_list import STATUS_ROLE, smaller_font, status_dot
 except ImportError:
     from a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast, set_item_access
     from add_source import (
-        ADD_WAIT_SECONDS, SOURCE_ICONS, AddSourceDialog, Calls, ChoiceCard, DeviceRow, PlacePicker, ScanView, _firewall_advice, _Section, card, clear_layout,
-        heading, page_area, run_unwatched, small,
+        ADD_WAIT_SECONDS, SOURCE_ICONS, AddSourceDialog, Calls, SourceIcon, _firewall_advice, _Section, _Title, card, clear_layout,
+        page_area, run_unwatched,
     )
+    from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from core.playlist import ChannelPlan
     from core.playlist_sync import (
-        UPDATE_LABELS, PlaylistSource, account_state, find_server, find_source, health_counts, same_source, server_key,
+        UPDATE_LABELS, PlaylistSource, account_state, choose_channels, find_server, find_source, same_source, server_key,
     )
-    from core.channel_edit import check_number
-    from core.source_streams import add_stream, make_channel, read_streams, remove_stream, save_stream
-    from core.tuner_setup import discover_satip, follow_new_channels, map_services, scan_regions
+    from core.tuner_setup import follow_new_channels, map_services
     from core.tuner_sources import (
-        KIND_OF_CLASS, SATELLITE, OtherSource, Prepared, ServerSources, TunerSource, change_source, copy_tuners, devices,
-        drop_empty_channels, places, read_sources, remove_networks, scan_results, set_devices, source_settings, tuner_networks, unused_streams,
+        OtherSource, ServerSources, TunerSource, drop_empty_channels, read_sources, remove_networks, unused_streams,
     )
-    from core.tuners import read_tuners
     from core.xmltv import is_local_server
     from guide_dialogs import ChannelGuides, GuideDialog
     from player_bar import file_icon
-    from playlist_dialogs import (
-        BUSY, CHECK_HINT, CheckResultsDialog, ChooseChannelsDialog, EditSourceDialog, PlaylistJob, ask_to_choose, channel_count, health_text,
-        waits_for_server,
+    from playlist_dialogs import BUSY, CHECK_HINT, PlaylistJob, channel_count, waits_for_server
+    from settings_widgets import SettingRow, SettingsGroup
+    from source_pages import (
+        BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, OtherSettings, PlaylistParts,
+        ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, color_button,
     )
-    from two_line_list import STATUS_ROLE, TwoLineDelegate, smaller_font, status_dot
+    from two_line_list import STATUS_ROLE, smaller_font, status_dot
 
 DOT_ROLE = STATUS_ROLE + 1
 KIND_ROLE = STATUS_ROLE + 2
 TYPE_ROLE = STATUS_ROLE + 3
 IPTV_TYPES = {'m3u': 'Playlist', 'xc': 'Xtream Codes', 'stalker': 'Stalker portal'}
 KIND_WORDS = {'aerial': 'Aerial', 'cable': 'Cable', 'satellite': 'Satellite', 'iptv': 'IPTV'}
-OK_COLOR, BUSY_COLOR, IDLE_COLOR, NEWS_COLOR = '#2e8b57', '#2563eb', '#9ca3af', '#c77700'
 ACCOUNT_COLORS = {'ended': '#dc2626', 'blocked': '#dc2626', 'soon': NEWS_COLOR}
 BUSY_POLL_MS = 1000
 # How often a server that is scanning is asked how many channels it has now.
@@ -104,8 +90,8 @@ SCAN_POLL_SECONDS = 5
 # How often to look whether the server has made the channels asked for.
 ADD_POLL_SECONDS = 1
 REMOVED_SERVERS = 'Removed servers'
-# Looking for network tuners takes the server a few seconds.
-DISCOVERY_WAIT_SECONDS = 4
+# What a server call says when there is no answer.
+UNREACHABLE = 'The server cannot be reached.'
 
 
 def _sentence(words):
@@ -113,9 +99,9 @@ def _sentence(words):
 
 
 class SourceDelegate(QStyledItemDelegate):
-    """A source: its icon, its name over a smaller line, and at the end its type and a dot for its state."""
+    """A source: its icon, its name over a smaller line, and at the end its type, a dot for its state and an arrow."""
 
-    ICON, DOT = 22, 10
+    ICON, DOT, ARROW = 22, 10, 6
 
     def __init__(self, folder, parent=None):
         super().__init__(parent)
@@ -149,6 +135,11 @@ class SourceDelegate(QStyledItemDelegate):
         middle = rect.center().y()
         self._icon(index.data(KIND_ROLE) or 'iptv', ink).paint(
             painter, QRect(rect.left(), middle - self.ICON // 2, self.ICON, self.ICON))
+        painter.setPen(QPen(ink, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        tip = rect.right()
+        painter.drawPolyline([QPointF(tip - self.ARROW, middle - self.ARROW), QPointF(tip, middle),
+                              QPointF(tip - self.ARROW, middle + self.ARROW)])
+        rect.adjust(0, 0, -self.ARROW - 12, 0)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(index.data(DOT_ROLE) or IDLE_COLOR))
         painter.drawEllipse(rect.right() - self.DOT, middle - self.DOT // 2, self.DOT, self.DOT)
@@ -172,8 +163,44 @@ class SourceDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class _PageTitle(_Title):
+    """The name of a source, cut short when there is no room for it."""
+
+    def minimumSizeHint(self):
+        return QSize(60, super().minimumSizeHint().height())
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setPen(self.palette().color(QPalette.ColorRole.WindowText))
+        painter.setFont(self.font())
+        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width())
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+
+
+class _BackButton(QToolButton):
+    """Goes back to what its words name."""
+
+    def __init__(self, slot):
+        super().__init__()
+        self.setAutoRaise(True)
+        self.setArrowType(Qt.ArrowType.LeftArrow)
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        font = QFont(self.font())
+        font.setWeight(QFont.Weight.DemiBold)
+        self.setFont(font)
+        self.clicked.connect(lambda: slot())
+
+    def set_place(self, name):
+        self.setText(name.replace('&', '&&'))
+        explain(self, f'Back to {name}' if len(name) < 60 else 'Go back', name)
+
+
 class SourcesPanel(QWidget):
-    """``host`` is the main window. ``show_server`` says whose sources to list."""
+    """The sources of a server, and in their place the page of the one that was opened.
+
+    ``host`` is the main window. ``show_server`` says whose sources to list.
+    """
 
     # A job that changes the server started or ended.
     busy_changed = pyqtSignal()
@@ -195,17 +222,43 @@ class SourcesPanel(QWidget):
         self._reading = False
         self._read_error = ''
         self._calls = Calls(self)
+        # The source whose page is shown, its parts, and the step opened from it.
+        self._opened = None
+        self.parts = []
+        self.tuners = self.last_scan = self.streams = self.settings = self.playlist = None
+        self.step = None
+        self._leave_step = lambda: None
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.stack = QStackedWidget()
+        layout.addWidget(self.stack)
+        self._list_view = self._make_list()
+        self._page_view = self._make_page()
+        self._step_view = self._make_step()
+        for view in (self._list_view, self._page_view, self._step_view):
+            self.stack.addWidget(view)
+        self._guides = ChannelGuides(self, host, self._guides_read, lambda _message: self._guides_read((), None))
+
+        self.source_list.itemClicked.connect(lambda _item: self.open_source())
+        self.source_list.itemActivated.connect(lambda _item: self.open_source())
+        # Updates started elsewhere (at startup, from Settings, or by an Add
+        # Source window that was closed) end on their own; follow them.
+        self._busy_timer = QTimer(self)
+        self._busy_timer.timeout.connect(self._follow_busy)
+        self._busy_timer.start(BUSY_POLL_MS)
+        self.show_server(None)
+
+    def _make_list(self):
+        view = QWidget()
+        layout = QVBoxLayout(view)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
         row = self.top_row = QHBoxLayout()
-        self.add_btn = QPushButton('+ Add S&ource…')
+        self.add_btn = button_for('+ Add S&ource…', 'Add channels from an aerial, cable, satellite or IPTV', self._add, 'Add source')
         self.add_btn.setProperty('primary', True)
         font = QFont(self.add_btn.font())
         font.setWeight(QFont.Weight.DemiBold)
         self.add_btn.setFont(font)
-        explain(self.add_btn, 'Add channels from an aerial, cable, satellite or IPTV', 'Add source')
-        self.add_btn.clicked.connect(self._add)
         row.addStretch(1)
         row.addWidget(self.add_btn)
         layout.addLayout(row)
@@ -217,107 +270,154 @@ class SourcesPanel(QWidget):
         self.note_title = _Section('')
         self.note_title.setTextFormat(Qt.TextFormat.PlainText)
         self.note_text = QLabel('')
+        self.note_text.setTextFormat(Qt.TextFormat.PlainText)
         self.note_text.setWordWrap(True)
         note.addWidget(self.note_title)
         note.addWidget(self.note_text)
         self.note_btn = QPushButton('')
+        self.note_btn.setAutoDefault(False)
         self.note_btn.clicked.connect(lambda: self._note_action())
         self._note_action = lambda: None
         note.addSpacing(8)
         note.addWidget(self.note_btn, 0, Qt.AlignmentFlag.AlignLeft)
-        note_page = QWidget()
-        page = QVBoxLayout(note_page)
+        self._note_page = QWidget()
+        page = QVBoxLayout(self._note_page)
         page.setContentsMargins(0, 0, 0, 0)
         page.addWidget(self.note)
         page.addStretch(1)
-        layout.addWidget(note_page, 1)
-        self._note_page = note_page
+        layout.addWidget(self._note_page, 1)
 
-        list_page = QWidget()
-        page = QVBoxLayout(list_page)
-        page.setContentsMargins(0, 0, 0, 0)
-        page.setSpacing(8)
         self.source_list = QListWidget()
-        self.source_list.setItemDelegate(SourceDelegate(getattr(host, 'icons_dir', ''), self.source_list))
+        self.source_list.setItemDelegate(SourceDelegate(getattr(self._host, 'icons_dir', ''), self.source_list))
         self.source_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.source_list.setMinimumHeight(120)
-        describe(self.source_list, 'Sources', 'Where the channels of this server come from.')
-        page.addWidget(self.source_list, 1)
-        self.detail, detail = card()
-        detail.setContentsMargins(16, 12, 16, 12)
-        self.detail_title = _Section('')
-        self.detail_title.setTextFormat(Qt.TextFormat.PlainText)
-        self.detail_text = QLabel('')
-        self.detail_text.setWordWrap(True)
-        # The number of channels that do not work leads to the list of them.
-        self.detail_text.setTextInteractionFlags(
-            Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
-        self.detail_text.linkActivated.connect(lambda _link: self._show_health())
-        detail.addWidget(self.detail_title)
-        detail.addWidget(self.detail_text)
-        self.status_label = QLabel('')
-        self.status_label.setWordWrap(True)
-        self.status_label.hide()
-        detail.addWidget(self.status_label)
+        describe(self.source_list, 'Sources', 'Where the channels of this server come from. Press Enter to open one.')
+        layout.addWidget(self.source_list, 1)
+        self.list_status = QLabel('')
+        self.list_status.setWordWrap(True)
+        self.list_status.hide()
+        layout.addWidget(self.list_status)
+
+        self.bottom = QWidget()
+        row = QHBoxLayout(self.bottom)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.audio_combo, self.subtitles_combo = QComboBox(), QComboBox()
+        # Taken at once.
+        for combo, key, label, extra in (
+            (self.audio_combo, 'audio_language', 'Audio la&nguage:', []),
+            (self.subtitles_combo, 'subtitle_language', 'Su&btitles:', [('Off', SUBTITLES_OFF)]),
+        ):
+            for name, value in [('As in Settings', None), ('Automatic', LANGUAGE_AUTO), *extra]:
+                combo.addItem(name, value)
+            for code, name in language_choices():
+                combo.addItem(name, code)
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(10)
+            describe(combo, description="For this server's channels, from the next one you start.")
+            combo.currentIndexChanged.connect(
+                lambda _index, combo=combo, key=key: self._set_language(key, combo.currentData()))
+            row.addWidget(buddy_label(label, combo))
+            row.addWidget(combo)
+            row.addSpacing(10)
+        row.addStretch(1)
+        self.guide_btn = button_for('T&V Guide Settings…', 'See which channels have no TV guide, and choose one for them',
+                                    self._guide_settings, 'TV guide settings')
+        row.addWidget(self.guide_btn)
+        layout.addWidget(self.bottom)
+        return view
+
+    def _make_page(self):
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 0, 4, 0)
+        layout.setSpacing(14)
+        self.back_btn = _BackButton(self.back)
+        self.back_btn.set_place('All sources')
+        layout.addWidget(self.back_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        head = QHBoxLayout()
+        head.setSpacing(14)
+        tile, self._icon_box = card()
+        tile.setFixedSize(46, 46)
+        self._icon_box.setContentsMargins(0, 0, 0, 0)
+        head.addWidget(tile)
+        words = QVBoxLayout()
+        words.setSpacing(0)
+        line = QHBoxLayout()
+        line.setSpacing(10)
+        self.page_title = _PageTitle('')
+        self.page_title.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        self.type_label = QLabel('')
+        self.type_label.setObjectName('rowDesc')
+        line.addWidget(self.page_title)
+        line.addWidget(self.type_label)
+        line.addStretch(1)
+        words.addLayout(line)
+        line = QHBoxLayout()
+        line.setSpacing(8)
+        self.dot_label = QLabel()
+        self.state_label = QLabel('')
+        self.state_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.state_label.setMinimumWidth(1)
+        line.addWidget(self.dot_label)
+        line.addWidget(self.state_label, 1)
+        words.addLayout(line)
+        head.addLayout(words, 1)
+        self.refresh_btn = button_for('&Refresh', 'Get the latest channels from your provider', self._refresh)
+        self.stop_btn = button_for('S&top', 'Stop the update', self._stop)
+        self.scan_btn = button_for('Sc&an…', 'Find new channels, or switch to another transmitter or region', self._scan)
+        for button in (self.refresh_btn, self.stop_btn, self.scan_btn):
+            head.addWidget(button)
+        layout.addLayout(head)
         self.progress_bar = QProgressBar()
         self.progress_bar.setTextVisible(False)
         describe(self.progress_bar, 'Progress')
         self.progress_bar.hide()
-        detail.addWidget(self.progress_bar)
+        layout.addWidget(self.progress_bar)
         self.hint_label = QLabel(CHECK_HINT)
         self.hint_label.setWordWrap(True)
         self.hint_label.hide()
-        detail.addWidget(self.hint_label)
-        buttons = QHBoxLayout()
-        self.refresh_btn = self._button('&Refresh', 'Get the latest channels from your provider', self._refresh)
-        self.choose_btn = self._button('&Select Channels…', 'Pick which channels you want in your list',
-                                       lambda: self._run(choose=True))
-        self.edit_btn = self._button('&Edit…', 'Change its name, address, login or how often it updates', self._edit)
-        self.scan_btn = self._button('Sc&an…', 'Find new channels, or switch to another transmitter or region', self._scan)
-        self.tuners_btn = self._button('T&uners…', 'Choose which tuners are used for this source', self._tuners)
-        self.details_btn = self._button('Detai&ls…', 'See how many channels were found on each frequency', self._details)
-        self.remove_btn = self._button('Re&move', 'Remove this source and all its channels', self._confirm_remove)
-        self.streams_btn = self._button('Add C&hannels…', 'Add more of its channels to your list',
-                                        self._show_streams)
-        self._iptv_buttons = (self.refresh_btn, self.choose_btn, self.edit_btn)
-        self._tuner_buttons = (self.scan_btn, self.tuners_btn, self.details_btn)
-        for button in (self.streams_btn, *self._iptv_buttons, *self._tuner_buttons):
-            buttons.addWidget(button)
-        buttons.addStretch(1)
-        buttons.addWidget(self.remove_btn)
-        detail.addLayout(buttons)
-        page.addWidget(self.detail)
-        layout.addWidget(list_page, 1)
-        self._list_page = list_page
+        layout.addWidget(self.hint_label)
+        self.page_status = QLabel('')
+        self.page_status.setWordWrap(True)
+        self.page_status.hide()
+        layout.addWidget(self.page_status)
+        # What needs attention, with what can be done about it.
+        self.notice = TintedBar(NEWS_COLOR)
+        self.notice_btn = QPushButton('')
+        self.notice_btn.setAutoDefault(False)
+        self.notice_btn.clicked.connect(lambda: self._notice_action())
+        self._notice_action = lambda: None
+        self.notice.row.addWidget(self.notice_btn)
+        self.notice.hide()
+        layout.addWidget(self.notice)
+        self.origin_label = QLabel('This source was not added with TVHplayer. You can change it here all the same.')
+        self.origin_label.setObjectName('rowDesc')
+        self.origin_label.setWordWrap(True)
+        layout.addWidget(self.origin_label)
+        self._body = QVBoxLayout()
+        self._body.setSpacing(14)
+        layout.addLayout(self._body)
+        layout.addStretch(1)
+        self.remove_btn = button_for('Re&move Source', 'Remove this source and all its channels', self._ask_remove)
+        color_button(self.remove_btn)
+        layout.addWidget(self.remove_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        self.confirm = ConfirmBar(self.remove_btn)
+        self.confirm.confirmed.connect(self._remove)
+        layout.addWidget(self.confirm)
+        self._wheel = WheelGuard(self)
+        self.page_scroll = page_area(body)
+        return self.page_scroll
 
-        self.guide_row = QWidget()
-        row = QHBoxLayout(self.guide_row)
-        row.setContentsMargins(0, 0, 0, 0)
-        self.guide_label = QLabel('')
-        self.guide_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.guide_btn = QPushButton('T&V Guide Settings…')
-        explain(self.guide_btn, 'See which channels have no TV guide, and choose one for them', 'TV guide settings')
-        self.guide_btn.clicked.connect(self._guide_settings)
-        row.addWidget(self.guide_label, 1)
-        row.addWidget(self.guide_btn)
-        layout.addWidget(self.guide_row)
-        self._guides = ChannelGuides(self, host, self._guides_read, lambda _message: self.guide_label.setText('TV guide'))
-
-        self.source_list.currentRowChanged.connect(lambda _row: self._selection_changed())
-        self.source_list.itemDoubleClicked.connect(lambda _item: self._default_action())
-        # Updates started elsewhere (at startup, from Settings, or by an Add
-        # Source window that was closed) end on their own; follow them.
-        self._busy_timer = QTimer(self)
-        self._busy_timer.timeout.connect(self._follow_busy)
-        self._busy_timer.start(BUSY_POLL_MS)
-        self.show_server(None)
-
-    def _button(self, text, words, slot):
-        button = QPushButton(text)
-        explain(button, words, text.replace('&', '').rstrip('…'))
-        button.clicked.connect(lambda: slot())
-        button.setMinimumWidth(button.sizeHint().width())
-        return button
+    def _make_step(self):
+        view = QWidget()
+        layout = QVBoxLayout(view)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(14)
+        self.step_back_btn = _BackButton(lambda: self._leave_step())
+        layout.addWidget(self.step_back_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        self._step_box = QVBoxLayout()
+        layout.addLayout(self._step_box, 1)
+        return view
 
     # What is shown ----------------------------------------------------------
 
@@ -328,23 +428,23 @@ class SourcesPanel(QWidget):
 
         ``orphans`` lists the sources whose server is no longer there.
         """
+        self._show_languages(server)
         # The login too: another one may see and do other things on the same server.
         shown = (server and server_key(server), *((server or {}).get(name) for name in (
             'url', 'username', 'password', 'protocol')), orphans, message, action and action[0])
         if shown == self._shown:
             return
         self._shown = shown
+        self.show_list()
         self._server, self._orphans, self._message, self._action = server, orphans, message, action
         self._calls.drop()
         self._read, self._reading, self._read_error = ServerSources(), False, ''
-        self._say('')
         self.source_list.clear()
         if server is not None and not message:
             self.read_server()
-        local = server is not None and not message and is_local_server(server)
-        self._local = local
-        if local:
-            self.guide_label.setText('TV guide')
+        self._local = server is not None and not message and is_local_server(server)
+        if self._local:
+            self._guides_read((), None)
             self._guides.start(server)
         self.reload()
 
@@ -359,7 +459,7 @@ class SourcesPanel(QWidget):
 
     def _try_again(self):
         self.read_server()
-        self._show_page()
+        self._show_note()
 
     def _server_read(self, found, error):
         self._reading = False
@@ -397,11 +497,11 @@ class SourcesPanel(QWidget):
         return source.source_type, source.location
 
     def reload(self, select=None):
-        """List the sources again, keeping the selected one."""
+        """List the sources again, keeping the selected one and the page that is open."""
         if self._message:
-            self._show_page()
+            self._show_note()
             return
-        chosen = self._identity(select if select is not None else self.selected())
+        chosen = self._identity(select if select is not None else self._opened or self.selected())
         row_before = self.source_list.currentRow()
         found = [*self._read.tuners, *self._sources(), *self._read.others]
         self.source_list.blockSignals(True)
@@ -415,41 +515,51 @@ class SourcesPanel(QWidget):
             self.source_list.addItem(item)
             if self._identity(source) == chosen:
                 current = row
-        if current < 0 and found:
+        there = current >= 0
+        if not there and found:
             current = min(max(row_before, 0), len(found) - 1)
-        self.source_list.setCurrentRow(current)
+        # Where the arrow keys start; it is not marked, as clicking a row opens it.
+        self.source_list.setCurrentRow(current, QItemSelectionModel.SelectionFlag.NoUpdate)
         self.source_list.blockSignals(False)
-        self._show_page()
+        self._show_note()
+        if self._opened is not None:
+            if there:
+                self._opened = self.selected()
+                for part in self.parts:
+                    part.show_source(self._opened)
+            elif self.step is None:
+                # A step still has something to say about a source that was replaced.
+                self.show_list(keep_words=True)
         self._sync()
 
-    def _show_page(self):
-        items = [self.source_list.item(row) for row in range(self.source_list.count())]
-        text = title = ''
-        action = self._action if self._message else None
-        if self._message:
-            text = self._message
-        elif not items:
-            title = '' if self._reading else 'No sources yet'
-            text = 'Reading the sources…' if self._reading else self._read_error or 'Add one to get channels.'
+    def _show_note(self):
+        listed = bool(self.source_list.count()) and not self._message
+        title, text, action = '', self._message, self._action if self._message else None
+        if not self._message and not listed:
             if self._orphans:
                 title = 'No sources'
-                text = ''
-            elif self._read_error and not self._reading:
-                title = ''
+            elif self._reading:
+                text = 'Reading the sources…'
+            elif self._read_error:
+                text = self._read_error
+                if text == UNREACHABLE:
+                    title = f"{self._server.get('name') or 'The server'} does not answer."
+                    text = 'Check that it is on, and that its address is right.'
                 action = ('&Try Again', 'Ask the server for its sources again', self._try_again)
-        self.note_title.setText(title)
-        self.note_title.setVisible(bool(title))
-        self.note_text.setText(text)
-        self.note_text.setVisible(bool(text))
+            else:
+                title, text = 'No sources yet', 'Add one to get channels.'
+        for label, words in ((self.note_title, title), (self.note_text, text)):
+            label.setText(words)
+            label.setVisible(bool(words))
         self.note_btn.setVisible(action is not None)
         if action is not None:
             self.note_btn.setText(action[0])
             explain(self.note_btn, action[1], action[0].replace('&', ''))
             self._note_action = action[2]
-        listed = not title and not text
         self._note_page.setVisible(not listed)
-        self._list_page.setVisible(listed)
-        self.guide_row.setVisible(self._local)
+        self.source_list.setVisible(listed)
+        self.bottom.setVisible(self._server is not None)
+        self.guide_btn.setVisible(self._local)
         self.add_btn.setVisible(self._server is not None and not self._message)
 
     def _state(self, source):
@@ -479,6 +589,10 @@ class SourcesPanel(QWidget):
         updates = next((words for value, _label, words in UPDATE_LABELS if value == every), '')
         return OK_COLOR, f'{channel_count(count)}, {updates}' if updates else channel_count(count)
 
+    @staticmethod
+    def _type(source):
+        return source.kind if isinstance(source, (TunerSource, OtherSource)) else IPTV_TYPES.get(source.source_type, 'IPTV')
+
     def _show_state(self, item, source):
         color, words = self._state(source)
         if item.data(STATUS_ROLE) == words and item.text() == source.name and item.data(DOT_ROLE) == color:
@@ -488,8 +602,7 @@ class SourcesPanel(QWidget):
         item.setData(STATUS_ROLE, words)
         item.setData(DOT_ROLE, color)
         item.setData(KIND_ROLE, kind)
-        type_words = source.kind if isinstance(source, (TunerSource, OtherSource)) else \
-            IPTV_TYPES.get(source.source_type, 'IPTV')
+        type_words = self._type(source)
         item.setData(TYPE_ROLE, type_words)
         item.setToolTip(KIND_WORDS[kind])
         spoken = ', '.join(dict.fromkeys(part for part in (source.name, KIND_WORDS[kind], type_words, words) if part))
@@ -508,110 +621,278 @@ class SourcesPanel(QWidget):
         item = self.source_list.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
 
-    def _selection_changed(self):
-        self._say('')
-        self._sync()
-
     def is_running(self):
-        return (self._job is not None and self._job.is_running()) or self._stopping is not None
+        return (self._job is not None and self._job.is_running()) or self._stopping is not None or (
+            self.playlist is not None and self.playlist.is_running())
+
+    @property
+    def status_label(self):
+        return self.list_status if self._opened is None else self.page_status
+
+    def _say(self, text):
+        for label in (self.list_status, self.page_status):
+            label.setVisible(bool(text))
+            if label is self.status_label:
+                announce_label(label, text)
+            else:
+                label.setText(text)
+
+    # The page of a source ---------------------------------------------------------
+
+    def open_source(self):
+        """Show the page of the selected source."""
+        source = self.selected()
+        # With some desktops one click arrives as two signals.
+        if source is None or self._opened is not None:
+            return
+        self._opened = source
+        self._say('')
+        tuner, other = isinstance(source, TunerSource), isinstance(source, OtherSource)
+        kind = source.signal if tuner else 'iptv'
+        clear_layout(self._icon_box)
+        self._icon_box.addWidget(SourceIcon(getattr(self._host, 'icons_dir', ''), kind, KIND_WORDS[kind]), 0,
+                                 Qt.AlignmentFlag.AlignCenter)
+        self.origin_label.setVisible(other)
+        if tuner:
+            self.tuners = self._part(TunersCard(self._host, self._server, source))
+            self.last_scan = self._part(LastScanCard(self._server, source))
+        elif other:
+            self._open_other(source)
+        else:
+            self.playlist = self._part(PlaylistParts(self._host, self._server_of(source), source))
+            self.playlist.choose.connect(lambda: self._run(choose=True))
+            self.playlist.update_chosen.connect(self._set_updates)
+            self.playlist.edited.connect(self._edited)
+            self.playlist.editing_changed.connect(self._editing_changed)
+        self._wheel.guard(self.page_scroll)
+        self._sync()
+        self.page_scroll.verticalScrollBar().setValue(0)
+        self.stack.setCurrentWidget(self._page_view)
+        self.back_btn.setFocus()
+
+    def _part(self, part, imported=False):
+        """Add a part to the page. ``imported`` is for one that changes the channels of the server."""
+        server = self._server
+
+        def changed(message=''):
+            if imported:
+                self._host.playlist_imported(server)
+            if not self._closed and self._server is server:
+                self._changed(message)
+
+        part.changed.connect(changed)
+        part.said.connect(self._say)
+        part.left = changed
+        self.parts.append(part)
+        self._body.addWidget(part)
+        return part
+
+    def _open_other(self, source):
+        if source.iptv and source.address:
+            # The server keeps the streams of a playlist as the playlist has them; others are the user's own.
+            group = SettingsGroup()
+            self.streams_btn = button_for('Add C&hannels…', 'Add more of its channels to your list', self._read_streams)
+            self.streams_row = group.add_row(SettingRow('Channels', ' ', self.streams_btn))
+            self._body.addWidget(group)
+        elif source.iptv:
+            self.streams = self._part(StreamsCard(self._server, source), imported=True)
+        self.settings = self._part(OtherSettings(self._server, source))
+        server = self._server
+
+        def moved(before):
+            run_unwatched(server, lambda admin: drop_empty_channels(admin, before),
+                          lambda _error: self._host.playlist_imported(server))
+
+        self.settings.moved = moved
+        if self.streams is not None:
+            self.streams.form_shown.connect(self._stream_form_shown)
+
+    def _stream_form_shown(self, on):
+        """The form of a channel has the page to itself, so its Save is not taken for that of the source."""
+        self.settings.setVisible(not on)
+        self.confirm.dismiss()
+        self.remove_btn.setVisible(not on)
+
+    def back(self):
+        """Back to the list, unless something has to stop first."""
+        if self.playlist is not None and self.playlist.is_running():
+            self.playlist.editor.cancel()
+            return
+        self.show_list()
+        self.source_list.setFocus()
+
+    def show_list(self, keep_words=False):
+        """Leave the page of a source. Changes under way go on."""
+        if self._opened is not None:
+            if self.tuners is not None and self.tuners.rows:
+                # They were shown, so they are no longer news.
+                self.tuners.seen()
+                self._read.tuners = [
+                    TunerSource(**{**vars(source), 'new_devices': []}) if source.uuid == self._opened.uuid else source
+                    for source in self._read.tuners]
+            self._close_step()
+            for part in self.parts:
+                part.close_down()
+            clear_layout(self._body)
+            self.parts = []
+            self.tuners = self.last_scan = self.streams = self.settings = self.playlist = None
+            self.confirm.dismiss()
+            words = self.page_status.text()
+            self._opened = None
+            for row in range(self.source_list.count()):
+                item = self.source_list.item(row)
+                source = next((source for source in self._read.tuners
+                               if source.uuid == self._identity(item.data(Qt.ItemDataRole.UserRole))), None)
+                if source is not None:
+                    item.setData(Qt.ItemDataRole.UserRole, source)
+                    self._show_state(item, source)
+            self._say(words if keep_words else '')
+        elif not keep_words:
+            self._say('')
+        self.stack.setCurrentWidget(self._list_view)
+
+    def _current_job(self, source):
+        """The job running for a source, started here or elsewhere."""
+        if self._job is not None and self._job.is_running() and same_source(self._job.source, source):
+            return self._job
+        job = self._host.playlist_job(source)
+        return job if job is not None and job.is_running() else None
 
     def _sync(self):
-        """The strip under the list, for the selected source."""
-        source, running = self.selected(), self.is_running()
-        self.detail.setVisible(source is not None)
-        self.source_list.setEnabled(not running)
+        """What can be done now, and the page of the source that is open."""
+        source, running = self._opened, self.is_running()
         self.add_btn.setEnabled(not running)
         if source is None:
             return
         tuner, other = isinstance(source, TunerSource), isinstance(source, OtherSource)
-        for button in self._iptv_buttons:
-            button.setVisible(not tuner and not other)
-        for button in self._tuner_buttons:
-            button.setVisible(tuner)
-        self.streams_btn.setVisible(other and source.iptv)
-        self.edit_btn.setVisible(not tuner)
-        self.detail_title.setText(source.name)
-        # A removal is not a check: the health of channels on their way out would read as one.
-        removing = self._stopping is not None or (
-            running and self._job is not None and self._job.action == PlaylistJob.REMOVE)
-        self._show_detail('' if removing else self._detail_words(source))
-        self.detail_text.setVisible(bool(self.detail_text.text()))
+        self.page_title.setText(source.name)
+        self.page_title.setAccessibleName(source.name)
+        self.page_title.setToolTip(source.name)
+        self.type_label.setText(self._type(source))
+        self._show_progress()
         self.remove_btn.setEnabled(not running)
+        self.scan_btn.setVisible(tuner)
+        self._show_notice(source)
+        if tuner or other:
+            self.refresh_btn.hide()
+            self.stop_btn.hide()
         if tuner:
             self.scan_btn.setEnabled(not running and bool(source.tuners))
             place = {'aerial': 'transmitter or region', 'cable': 'region or provider', 'satellite': 'satellite'}[source.signal]
             explain(self.scan_btn, f'Find new channels, or switch to another {place}' if source.tuners
                     else 'Choose a tuner for this source first')
-            return
-        if other:
-            # The server keeps the streams of a playlist as the playlist has them; others are the user's own.
-            own = not source.address
-            self.streams_btn.setText('C&hannels…' if own else 'Add C&hannels…')
-            self.streams_btn.setMinimumWidth(self.streams_btn.sizeHint().width())
-            explain(self.streams_btn, 'Change, add or remove its channels' if own
-                    else 'Add more of its channels to your list', 'Channels' if own else 'Add channels')
-            self.streams_btn.setEnabled(not running and (own or source.streams > source.channels))
-            self.edit_btn.setEnabled(not running)
-            explain(self.edit_btn, 'Change its name and settings')
-            return
-        busy = self._host.is_playlist_busy(source)
-        has_server = self._server_of(source) is not None
-        explain(self.edit_btn, 'Change its name, address, login or how often it updates')
-        self.refresh_btn.setEnabled(not running and not busy and has_server)
-        explain(self.refresh_btn, 'This source is being updated now' if busy else 'Get the latest channels from your provider')
-        self.choose_btn.setEnabled(not running and not busy and has_server)
-        self.edit_btn.setEnabled(not running and has_server)
+        elif other:
+            if source.iptv and source.address:
+                self.streams_btn.setEnabled(not running and not self._adding and source.streams > source.channels)
+                self.streams_row.description.setText(
+                    f'{source.channels:,} of {source.streams:,} streams are channels' if source.streams else 'No channels yet')
+        else:
+            busy = self._host.is_playlist_busy(source)
+            job = self._current_job(source)
+            stoppable = job is not None and job.action in (PlaylistJob.SYNC, PlaylistJob.CHECK, PlaylistJob.SHOW)
+            self.stop_btn.setVisible(stoppable)
+            self.refresh_btn.setVisible(not stoppable)
+            has_server = self._server_of(source) is not None
+            self.refresh_btn.setEnabled(not running and not busy and has_server and self.playlist.editor is None)
+            explain(self.refresh_btn, 'This source is being updated now' if busy else 'Get the latest channels from your provider')
+            self.playlist.set_enabled(not running)
+            self.playlist.choose_btn.setEnabled(self.playlist.choose_btn.isEnabled() and not busy and self.playlist.editor is None)
 
-    def _show_detail(self, words):
-        """The text under the source's name, with "9 not working" as a link."""
-        count = re.search(r'[\d,]+ not working', words)
-        if count:
-            before, after = html.escape(words[:count.start()]), html.escape(words[count.end():])
-            words = f'{before}<a href="failed">{count[0]}</a>{after}'.replace('\n', '<br>')
-        self.detail_text.setTextFormat(Qt.TextFormat.RichText if count else Qt.TextFormat.PlainText)
-        # Written again only when it changed, or the link would lose the keyboard focus every second.
-        if self.detail_text.text() != words:
-            self.detail_text.setText(words)
-        self.detail_text.setToolTip('See which channels do not work' if count else '')
+    def _show_progress(self):
+        """How the source that is open is, and how far its job has got."""
+        source = self._opened
+        color, words = self._state(source)
+        self.dot_label.setPixmap(status_dot(color))
+        if self.state_label.text() != words:
+            self.state_label.setText(words)
+        job = None if isinstance(source, (TunerSource, OtherSource)) else self._current_job(source)
+        self.progress_bar.setVisible(job is not None)
+        if job is not None:
+            self.progress_bar.setRange(0, max(job.total, 0))
+            self.progress_bar.setValue(job.done)
 
-    def _detail_words(self, source):
+    def _show_notice(self, source):
+        title = text = button = tip = ''
+        action, primary = None, False
         if isinstance(source, TunerSource):
+            kind = RECEIVER[source.signal]
             if not source.tuners:
-                return 'No tuner assigned to this source. Choose one with Tuners.'
-            channels = channel_count(source.channels) if source.channels else 'No channels yet'
-            if source.new_devices:
-                kind = {'aerial': 'aerial', 'cable': 'cable', 'satellite': 'dish'}[source.signal]
-                return f'{channels}. A new tuner can be used with this {kind}.'
-            return channels
-        if isinstance(source, OtherSource):
-            text = 'This source was not added with TVHplayer.'
-            if source.iptv and source.streams > source.channels:
-                text += ' Some of its streams are not channels yet.'
-            return text
-        words = account_state(vars(source), time.time())[1]
-        counts = health_counts(source)
-        # Before any check there is nothing to say: "170 not checked yet" sounded like something to put right.
-        checked = counts['working'] or counts['failed'] or counts['checking']
-        lines = [f'Channel check: {health_text(source)}'] if checked else []
-        if words:
-            lines.append(f'Subscription: {words}')
-        return '\n'.join(lines)
+                title, text = 'No tuner assigned to this source', 'Its channels do not play until you choose one below.'
+            elif source.new_devices:
+                device = source.new_devices[0]
+                count = len(device.of(source.signal))
+                many = len(source.new_devices) > 1
+                title = f'New tuners can be used with this {kind}' if many else f'A new tuner can be used with this {kind}'
+                text = ('With them' if many else f"{device.name} has {'1 tuner' if count == 1 else f'{count} tuners'}. With it") \
+                    + ' you can watch and record more channels at once.'
+                button, tip, primary = '&Use Them' if many else '&Use It', 'Use it with this source', True
+                found = source.new_devices
+                action = lambda: self.tuners.use(found)  # noqa: E731
+        elif not isinstance(source, OtherSource) and self.playlist.editor is None:
+            state, words = account_state(vars(source), time.time())
+            if state in ACCOUNT_COLORS:
+                button, tip, action = '&Enter New Account', 'Change the address or login of this source', self.playlist.edit
+                primary = state != 'soon'
+            if state == 'soon':
+                title = f"The subscription {words.replace('expires', 'ends')}"
+                text = 'Renew it with your provider. If you get a new account, enter it here.'
+            elif state == 'ended':
+                title = f"The subscription {words.replace('expired', 'ended') if ' ' in words else 'has ended'}"
+                text = 'Its channels stay in your list but do not play. Renew it, then refresh, or enter a new account.'
+            elif state == 'blocked':
+                title = 'The provider has blocked this account'
+                text = 'Its channels stay in your list but do not play. Ask your provider, or enter a new account.'
+        self.notice.say(title, text)
+        self.notice.setVisible(bool(title))
+        self.notice_btn.setVisible(action is not None)
+        if action is not None:
+            self._notice_action = action
+            self.notice_btn.setText(button)
+            explain(self.notice_btn, tip, button.replace('&', ''))
+            if bool(self.notice_btn.property('primary')) != primary:
+                self.notice_btn.setProperty('primary', primary)
+                self.notice_btn.update()
+            self.notice_btn.setEnabled(not self.is_running() and (
+                isinstance(source, TunerSource) or self._server_of(source) is not None))
 
-    def _say(self, text):
-        self.status_label.setVisible(bool(text))
-        announce_label(self.status_label, text)
+    # A step opened from the page -----------------------------------------------------
 
-    # The TV guide -------------------------------------------------------------
+    def _show_step(self, step, leave):
+        self.step, self._leave_step = step, leave
+        self._step_box.addWidget(step)
+        self.step_back_btn.set_place(self._opened.name)
+        self.stack.setCurrentWidget(self._step_view)
+        self.step_back_btn.setFocus()
+
+    def _close_step(self):
+        if self.step is None:
+            return
+        self.step, self._leave_step = None, lambda: None
+        clear_layout(self._step_box)
+        self.stack.setCurrentWidget(self._page_view)
+        self.back_btn.setFocus()
+
+    # The languages and the TV guide -------------------------------------------------------------
+
+    def _show_languages(self, server):
+        for combo, key in ((self.audio_combo, 'audio_language'), (self.subtitles_combo, 'subtitle_language')):
+            value = (server or {}).get(key)
+            combo.blockSignals(True)
+            combo.setCurrentIndex(max(combo.findData(value), 0) if value is not None else 0)
+            combo.blockSignals(False)
+
+    def _set_language(self, key, value):
+        if self._server is not None:
+            self._host.set_server_language(self._server, key, value)
 
     def _guides_read(self, channels, guides):
-        total, have = len(channels), len(guides)
-        if not total:
-            text = 'TV guide: no channels yet'
-        elif total == have:
-            text = 'TV guide: all channels have one'
-        else:
-            text = f'TV guide: {have:,} of {total:,} channels have one'
-        self.guide_label.setText(text)
+        """How many channels have a guide, when pointing at the button. ``guides`` is None when that is not known."""
+        total = len(channels)
+        text = 'See which channels have no TV guide, and choose one for them' if guides is None else \
+            'TV guide: no channels yet' if not total else \
+            'TV guide: all channels have one' if total == len(guides) else \
+            f'TV guide: {len(guides):,} of {total:,} channels have one'
+        explain(self.guide_btn, text, 'TV guide settings')
 
     def _guide_settings(self):
         GuideDialog(self._host, self.window(), server=self._server).exec()
@@ -629,47 +910,42 @@ class SourcesPanel(QWidget):
         """Something was added, changed or removed: list the server's sources again."""
         self.reload()
         self._calls.drop()
-        self._reading = False
+        self._reading = self._adding = False
         self.read_server()
         if message:
             self._say(message)
-        if self.guide_row.isVisibleTo(self) and self._server is not None:
+        if self._local and self._server is not None:
             self._guides.start(self._server)
 
-    def _default_action(self):
-        source = self.selected()
-        button = self.tuners_btn if isinstance(source, TunerSource) else self.edit_btn
-        if button.isVisibleTo(self) and button.isEnabled():
-            button.click()
+    def _set_updates(self, every):
+        """When a playlist is read again. Only kept here, so it is taken at once."""
+        server = self._server_of(self._opened)
+        existing = next((item for item in self._sources() if same_source(item, self._opened)), None)
+        if server is None or existing is None:
+            return
+        source = PlaylistSource.from_dict(existing.to_dict())
+        source.edit(update_every=every)
+        self._host.save_playlist_settings(existing, source, server)
+        self.reload()
 
-    def _show_health(self):
-        source = self.selected()
-        if source is not None and (source.health or source.health_totals):
-            CheckResultsDialog(source, self.window()).exec()
-
-    def _edit(self):
-        source = self.selected()
-        if isinstance(source, OtherSource):
-            self._edit_other(source)
-            return
-        server = self._server_of(source) if source is not None else None
-        if server is None:
-            return
-        editor = EditSourceDialog(self._host, source, self.window(), server=server)
-        editor.exec()
-        self.reload(self._saved_copy(editor.form.source, source))
-        if not editor.saved_message:
-            return
+    def _edited(self):
+        """The editor kept a change, perhaps with another address."""
+        editor, source = self.playlist.editor, self._opened
+        saved = editor.saved_source
+        self._opened = next((item for item in self._sources() if same_source(item, saved)
+                             or (item.network_uuid and item.network_uuid == source.network_uuid)), source)
+        self.reload()
         self._say(editor.saved_message)
-        self._edited_server = server.get('name', 'the server')
+        server = self._server_of(self._opened)
+        self._edited_server = (server or {}).get('name', 'the server')
         job = editor.saved_job
         if job is not None and job.is_running():
             job.finished.connect(self._edit_sent)
             job.failed.connect(self._edit_waits)
 
-    def _saved_copy(self, _edited, source):
-        return next((item for item in self._sources() if item.network_uuid and item.network_uuid == source.network_uuid),
-                    source)
+    def _editing_changed(self):
+        self._sync()
+        self.busy_changed.emit()
 
     def _edit_sent(self, message, _skipped):
         self._say(message)
@@ -680,35 +956,51 @@ class SourcesPanel(QWidget):
     def _refresh(self):
         self._run()
 
-    def _ask(self, title, text, informative=''):
-        box = QMessageBox(QMessageBox.Icon.Question, title, text,
-                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self.window())
-        box.setInformativeText(informative)
-        box.setDefaultButton(QMessageBox.StandardButton.No)
-        return box.exec() == QMessageBox.StandardButton.Yes
-
-    def _confirm_remove(self):
-        source = self.selected()
-        if source is None:
+    def _stop(self):
+        job = self._current_job(self._opened)
+        if job is None:
             return
+        self._say('Stopping…')
+        if job is self._job:
+            job.cancel()
+        else:
+            self._host.stop_playlist_job(self._opened)
+
+    def _ask_remove(self):
+        source = self._opened
         if isinstance(source, (TunerSource, OtherSource)):
-            if self._ask('Remove Source', f'Remove {source.name} and its {channel_count(source.channels)}?'
-                         if source.channels else f'Remove {source.name}?'):
-                self._remove_network(source)
+            count = source.channels
+        elif self._server_of(source) is None:
+            # Nothing is removed but its place in this list.
+            self._remove()
+            return
+        elif self._host.is_playlist_busy(source):
+            self.confirm.ask(f'{source.name} is being updated. Stop the update and remove its channels?')
+            return
+        else:
+            count = len(source.muxes)
+        where = f" from {self._server.get('name') or 'the server'}" if self._server is not None else ''
+        self.confirm.ask(f'Remove {source.name} and its {channel_count(count)}{where}?' if count
+                         else f'Remove {source.name}{where}?')
+
+    def _remove(self):
+        """Remove the source that is open, and go back to the list."""
+        source = self._opened
+        if self.is_running():
+            return
+        self.show_list()
+        self.source_list.setFocus()
+        if isinstance(source, (TunerSource, OtherSource)):
+            self._remove_network(source)
             return
         if self._server_of(source) is None:
             self._host.forget_playlist_source(source.to_dict())
             self.reload()
             self.busy_changed.emit()
             return
-        busy = self._host.is_playlist_busy(source)
-        if not self._ask('Remove Source', (
-                f'{source.name} is being updated. Stop the update and remove its channels?' if busy
-                else f'Remove the channels from {source.name}?')):
-            return
         self.hint_label.hide()
-        if not busy:
-            self._run(remove=True)
+        if not self._host.is_playlist_busy(source):
+            self._run(remove=True, source=source)
             return
         job = self._host.stop_playlist_job(source)
         if job is None:
@@ -735,42 +1027,51 @@ class SourcesPanel(QWidget):
             self._run(remove=True, source=current)
 
     def _run(self, remove=False, source=None, choose=False):
-        source = source or self.selected()
+        source = source or self._opened
         server = self._server_of(source) if source is not None else None
-        if server is None:
+        if server is None or self.is_running():
             return
-        ask = (lambda plans, chosen: ask_to_choose(self.window(), plans, chosen, '&Save')) if choose else None
-        job = self._job = PlaylistJob(self._host, source, server, choose=ask,
+        self._say('')
+        job = self._job = PlaylistJob(self._host, source, server, choose=self._choose if choose else None,
                                       action=PlaylistJob.REMOVE if remove else PlaylistJob.SYNC, parent=self)
         job.status.connect(self._say)
-        job.progress.connect(self._progress)
+        job.progress.connect(lambda _done, _total: self._show_progress() if self._opened is not None else None)
         job.checking.connect(self.hint_label.show)
         job.finished.connect(lambda message, _skipped: self._finished(message))
         job.failed.connect(self._failed)
-        self.progress_bar.setRange(0, 0)
-        self.progress_bar.show()
         job.start()
-        self._sync()
+        self._follow_busy()
         self.busy_changed.emit()
 
-    def _progress(self, done, total):
-        self.progress_bar.setRange(0, max(total, 1))
-        self.progress_bar.setValue(done)
+    def _choose(self, plans, source):
+        """The job has read the playlist: let the user select its channels, if they still wait for that."""
+        if self._closed or self._opened is None or self.step is not None or not same_source(self._opened, source):
+            return False
+        job = self._job
+        step = ChooseStep(plans, source)
 
-    def _over(self):
-        self.progress_bar.hide()
-        self.hint_label.hide()
+        def answered(save):
+            if save:
+                choose_channels(source, plans, step.chooser.chosen_keys())
+            self._close_step()
+            job.answer_choice(save)
+
+        step.answered.connect(answered)
+        self._say('')
+        self._show_step(step, lambda: answered(False))
+        return PlaylistJob.LATER
 
     def _finished(self, message):
-        self._over()
+        self.hint_label.hide()
         self._host.playlist_imported(self._job.server)
         self._changed(message)
         self.busy_changed.emit()
 
     def _failed(self, message):
-        self._over()
+        self.hint_label.hide()
+        self._close_step()
+        self._follow_busy()
         self._say(message)
-        self._sync()
         self.busy_changed.emit()
 
     # Aerials, cables and dishes -----------------------------------------------
@@ -782,132 +1083,124 @@ class SourcesPanel(QWidget):
         self.reload()
         self._say('Removing channels…')
 
-        def removed(_result, error):
+        def removed(error):
+            # Seen through also when the window was closed meanwhile.
             if not error:
                 self._host.playlist_imported(server)
-            self._changed(f'Could not remove {source.name}: {error}' if error else f'Removed {source.name}.')
+            if not self._closed and self._server is server:
+                self._changed(f'Could not remove {source.name}: {error}' if error else f'Removed {source.name}.')
 
         # A read under way would bring it back.
         self._calls.drop()
         self._reading = True
-        self._calls.start(server, lambda admin: remove_networks(admin, [source.uuid]), removed)
+        run_unwatched(server, lambda admin: remove_networks(admin, [source.uuid]), removed)
+
+    def _scan(self):
+        source, server = self._opened, self._server
+        tuners = [tuner for device in source.devices for tuner in device.tuners]
+        step = ScanStep(server, source, _firewall_advice(server, tuners))
+
+        def replaced():
+            self._host.playlist_imported(server)
+            if not self._closed and self._server is server:
+                self._changed()
+
+        def leave():
+            words, added = step.words(), step.added
+            step.close_down()
+            self._close_step()
+            if added:
+                self._host.playlist_imported(server)
+            if self.last_scan is not None:
+                self.last_scan.read()
+            self._changed(words)
+
+        step.replaced = replaced
+        step.ended.connect(leave)
+        self._show_step(step, leave)
 
     # IPTV the server has by itself -------------------------------------------
 
-    def _edit_other(self, source):
-        dialog = EditOtherDialog(self._server, source, self.window())
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            self._changed(dialog.message)
-            if dialog.channels:
-                server, before = self._server, dialog.channels
-                run_unwatched(server, lambda admin: drop_empty_channels(admin, before),
-                              lambda _error: self._host.playlist_imported(server))
-        dialog.deleteLater()
+    # The streams of such a source are being read or made channels.
+    _adding = False
 
-    def _show_streams(self):
-        source = self.selected()
-        if source.address:
-            self._read_streams(source)
-            return
-        dialog = StreamsDialog(self._server, source, self.window())
-        dialog.exec()
-        if dialog.changed:
-            self._host.playlist_imported(self._server)
-            self._changed()
-        dialog.deleteLater()
-
-    def _read_streams(self, source):
+    def _read_streams(self):
+        source, server = self._opened, self._server
         self._say('Reading the streams…')
-        self.streams_btn.setEnabled(False)
-        self._calls.start(self._server, lambda admin: unused_streams(admin, source.uuid),
+        self._adding = True
+        self._sync()
+        self._calls.start(server, lambda admin: unused_streams(admin, source.uuid),
                           lambda streams, error: self._choose_streams(source, streams, error))
 
     def _choose_streams(self, source, streams, error):
+        self._adding = False
+        self._sync()
+        if self._opened is None or self._opened.uuid != source.uuid:
+            return
         self._say(f'Could not read the streams: {error}' if error else
                   '' if streams else 'None of the streams that are left worked when the server last tried them.')
-        self._sync()
         if not streams:
             return
         plans = [ChannelPlan(stream.uuid, stream.name, '', groups=[stream.group] if stream.group else [])
                  for stream in streams]
         count = len(plans)
-        dialog = ChooseChannelsDialog(
-            plans, PlaylistSource(source.name, '', ''), self.window(), intro_text=(
-                '1 stream works and is not a channel yet.' if count == 1
-                else f'{count:,} streams work and are not channels yet.'))
-        chosen = dialog.chosen_keys() if dialog.exec() == QDialog.DialogCode.Accepted else []
-        dialog.deleteLater()
-        if chosen:
-            self._add_streams(source, chosen)
+        step = ChooseStep(plans, PlaylistSource(source.name, '', ''), (
+            '1 stream works and is not a channel yet.' if count == 1
+            else f'{count:,} streams work and are not channels yet.'))
+
+        def answered(save):
+            chosen = step.chooser.chosen_keys() if save else []
+            self._close_step()
+            if chosen:
+                self._add_streams(source, chosen)
+
+        step.answered.connect(answered)
+        self._show_step(step, lambda: answered(False))
 
     def _add_streams(self, source, chosen):
-        server = self._server
+        server, made = self._server, []
 
         def add(admin):
             map_services(admin, chosen)
             # The server makes them a few seconds later.
             deadline = time.monotonic() + ADD_WAIT_SECONDS
             while True:
-                made, waiting = follow_new_channels(admin, source.uuid, chosen, set())
+                count, waiting = follow_new_channels(admin, source.uuid, chosen, set())
                 if not waiting or time.monotonic() > deadline:
-                    return made
+                    made.append(count)
+                    return
                 time.sleep(ADD_POLL_SECONDS)
 
-        def added(made, error):
+        def added(error):
             if not error:
                 self._host.playlist_imported(server)
-            self._changed(f'Could not add the channels: {error}' if error else
-                          f'Added {channel_count(made)} from {source.name}.')
+            if not self._closed and self._server is server:
+                self._changed(f'Could not add the channels: {error}' if error else
+                              f'Added {channel_count(made[0])} from {source.name}.')
 
         self._say(f'Adding {channel_count(len(chosen))}…')
-        self.streams_btn.setEnabled(False)
-        self._calls.start(server, add, added)
-
-    def _scanned(self, dialog):
-        dialog.exec()
-        if dialog.view is not None and dialog.view.added:
-            self._host.playlist_imported(self._server)
-        self._changed(dialog.view.status.text() if dialog.view is not None and dialog.view.finished else '')
-        dialog.deleteLater()
-
-    def _scan(self):
-        source = self.selected()
-        tuners = [tuner for device in source.devices for tuner in device.tuners]
-        dialog = ScanDialog(self._server, source, _firewall_advice(self._server, tuners), self.window())
-        server = self._server
-
-        def replaced():
-            self._host.playlist_imported(server)
-            if self._server is server and not self._closed:
-                self._changed()
-
-        dialog.replaced = replaced
-        self._scanned(dialog)
-
-    def _tuners(self):
-        dialog = TunersDialog(self._host, self._server, self.selected(), self.window())
-        dialog.exec()
-        self._changed()
-        dialog.deleteLater()
-
-    def _details(self):
-        dialog = DetailsDialog(self._server, self.selected(), self.window())
-        dialog.exec()
-        dialog.deleteLater()
+        self._adding = True
+        self._sync()
+        run_unwatched(server, add, added)
 
     # Closing --------------------------------------------------------------------
 
     def can_close(self):
         """Whether the window may close now. A job that changes the server is told to stop first."""
+        if self.playlist is not None and self.playlist.is_running():
+            self.playlist.editor.cancel()
+            return False
         job = self._job
         if job is not None and job.is_checking():
             job.detach()
             self._host.keep_playlist_job(job)
             self._job = None
         elif job is not None and job.is_running():
+            # One that waits for the user to select channels ends right here.
             job.cancel()
-            self._say('Stopping…')
-            return False
+            if job.is_running():
+                self._say('Stopping…')
+                return False
         return True
 
     _closed = False
@@ -917,38 +1210,31 @@ class SourcesPanel(QWidget):
         self._busy_timer.stop()
         self._calls.drop()
         self._guides.close()
-
-
-def _footer(dialog, *, extra=None, primary=None, close='Cancel'):
-    """The buttons of a small window: ``extra`` at the start, then the one that closes it, then the main one."""
-    row = QHBoxLayout()
-    if extra is not None:
-        row.addWidget(extra)
-    row.addStretch(1)
-    button = QPushButton(close)
-    button.clicked.connect(dialog.reject)
-    row.addWidget(button)
-    if primary is not None:
-        primary.setProperty('primary', True)
-        primary.setDefault(True)
-        row.addWidget(primary)
-    return row, button
+        if self.step is not None and hasattr(self.step, 'close_down'):
+            self.step.close_down()
+            if self.step.added:
+                self._host.playlist_imported(self._server)
+        if self.tuners is not None:
+            self.tuners.seen()
+        for part in self.parts:
+            part.close_down()
 
 
 class SourcesDialog(QDialog):
     """Manage Sources: where the channels of a server come from.
 
     It opens on ``server``, or the one in use. Only who has several servers
-    is offered another. ``source`` is the one to select.
+    is offered another. ``source`` is the one to open, and ``languages`` starts
+    at the languages of the server.
     """
 
-    def __init__(self, host, parent=None, server=None, source=None):
+    def __init__(self, host, parent=None, server=None, source=None, languages=False):
         super().__init__(parent)
         self._host = host
         self._closed = False
         self.setModal(True)
-        self.setMinimumSize(600, 460)
-        self.resize(760, 660)
+        self.setMinimumSize(640, 460)
+        self.resize(760, 700)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -968,7 +1254,8 @@ class SourcesDialog(QDialog):
         # Beside the button at the top of the list, so the two take one row.
         self.panel.top_row.insertWidget(0, self.server_row)
         inner.addWidget(self.panel, 1)
-        layout.addWidget(page_area(body), 1)
+        self._area = page_area(body)
+        layout.addWidget(self._area, 1)
         footer = QFrame()
         footer.setObjectName('dialogFooter')
         row = QHBoxLayout(footer)
@@ -979,6 +1266,7 @@ class SourcesDialog(QDialog):
         row.addWidget(self.close_btn)
         layout.addWidget(footer)
         for button in self.findChildren(QPushButton):
+            # Enter opens the source, and presses no button.
             button.setAutoDefault(False)
 
         self.servers = []
@@ -986,11 +1274,24 @@ class SourcesDialog(QDialog):
                    orphans=source is not None and host.server_for_playlist(source) is None)
         if source is not None:
             self.panel.reload(source)
+            self.panel.open_source()
         self.server_combo.currentIndexChanged.connect(lambda _index: self._show())
         self.panel.busy_changed.connect(self._busy_changed)
+        if languages:
+            # Once the window is up: opening it gives the focus to its first field.
+            QTimer.singleShot(0, self.panel.audio_combo.setFocus)
         self._supervisor = getattr(host, 'builtin', None)
         if self._supervisor is not None:
             self._supervisor.status_changed.connect(self._builtin_changed)
+
+    def _fit_width(self):
+        """Never so narrow that the buttons at the end are cut off, whatever the font. The page scrolls only down."""
+        needed = self._area.widget().minimumSizeHint().width() + self._area.verticalScrollBar().sizeHint().width()
+        self.setMinimumWidth(max(640, needed))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._fit_width()
 
     def _has_orphans(self):
         return any(self._host.server_for_playlist(source) is None for source in self._host.playlist_sources())
@@ -1022,6 +1323,10 @@ class SourcesDialog(QDialog):
         return chosen
 
     def _show(self):
+        self._show_server()
+        self._fit_width()
+
+    def _show_server(self):
         server = self.server()
         name = (server.get('name') or 'Server') if server is not None else REMOVED_SERVERS
         title = f'Sources on {name}' if server is not None else 'Sources of Removed Servers' if self.servers else 'Sources'
@@ -1078,734 +1383,4 @@ class SourcesDialog(QDialog):
                 self._supervisor.status_changed.disconnect(self._builtin_changed)
             except TypeError:
                 pass
-        super().done(result)
-
-
-class _SourceWindow(QDialog):
-    """A small window about one tuner source."""
-
-    def __init__(self, server, source, title, parent=None):
-        super().__init__(parent)
-        self._server, self._source = server, source
-        self._calls = Calls(self)
-        self.setWindowTitle(title)
-        self.setAccessibleName(title)
-        self.setModal(True)
-        self.setMinimumSize(460, 360)
-        self.resize(560, 520)
-        self.layout_ = QVBoxLayout(self)
-        self.layout_.setContentsMargins(24, 20, 24, 16)
-        self.layout_.setSpacing(14)
-
-    def call(self, fn, slot):
-        self._calls.start(self._server, fn, slot)
-
-    def done(self, result):
-        self._calls.drop()
-        super().done(result)
-
-
-REREAD_CHOICES = ((60, 'Every hour'), (360, 'Every 6 hours'), (720, 'Every 12 hours'), (1440, 'Every day'),
-                  (10080, 'Every week'))
-
-
-# The rest of the server's settings for a source: (its name for it, the words, the kind of field).
-# Numbers have the words for 0. A server that does not have one of them does not get the field.
-MORE_SETTINGS = (
-    ('Channels', (
-        ('channel_number', 'Number new channels from', 'number', 'Not set'),
-        ('ignore_chnum', "Ignore the provider's channel numbers", 'check', ''),
-        ('sid_chnum', 'Number channels by their programme number in the stream', 'check', ''),
-        ('epgauto_default', 'Look for a TV guide for new channels', 'check', ''),
-        ('bouquet', 'Make a bouquet of all its streams', 'check', ''),
-        ('icon_url', 'Web address of channel logos', 'text', ''),
-    )),
-    ('Playing', (
-        ('priority', 'Preference over other sources with the same channel', 'rank', ''),
-        ('spriority', 'The same, for watching on other devices', 'rank', ''),
-        ('max_bandwidth', 'Data limit, in kilobits per second', 'number', 'No limit'),
-        ('use_libav', 'Convert streams the server cannot read as they are', 'check', ''),
-        ('remove_scrambled', 'Play streams that are wrongly marked as encrypted', 'check', ''),
-        ('service_sid', 'Programme number in the stream', 'number', 'Any'),
-        ('tsid_zero', 'Accept streams without an ID', 'check', ''),
-    )),
-    ('Scanning', (
-        ('scan_create', 'Try new streams when they are added', 'check', ''),
-        ('skipinitscan', 'Do not try all streams when the server starts', 'check', ''),
-        ('idlescan', 'Keep trying streams while nothing plays', 'check', ''),
-        ('nid', 'Only take the network with this number', 'number', 'Any'),
-        ('satip_source', 'Number for sharing it with other TV devices', 'number', 'None'),
-    )),
-    ('Playlist', (
-        ('ssl_peer_verify', 'Only read it from an address with a valid certificate', 'check', ''),
-        ('ctx_charset', 'Text encoding of the playlist', 'choice', ''),
-        ('remove_args', 'Parts to leave out of stream addresses', 'text', ''),
-        ('ignore_args', 'Parts to ignore when looking for the same stream', 'text', ''),
-        ('ignore_path', 'Steps to ignore at the end of an address when looking for the same stream', 'number', 'None'),
-    )),
-    ('Names and times in the streams', (
-        ('pnetworkname', "Provider's name", 'text', ''),
-        ('charset', 'Text encoding of names', 'choice', ''),
-        ('localtime', 'Time zone of the TV guide in the streams', 'choice', ''),
-    )),
-)
-
-
-class _WheelGuard(QObject):
-    """Scrolls the form when the wheel turns over a field that is not in use, rather than changing it."""
-
-    def eventFilter(self, watched, event):
-        if event.type() == QEvent.Type.Wheel and not watched.hasFocus():
-            event.ignore()
-            return True
-        return super().eventFilter(watched, event)
-
-    def guard(self, form):
-        for field in [*form.findChildren(QSpinBox), *form.findChildren(QComboBox)]:
-            # Without this the wheel itself gives the field the focus.
-            field.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-            field.installEventFilter(self)
-
-
-def _whole(value):
-    try:
-        return int(float(value or 0))
-    except (TypeError, ValueError):
-        return 0
-
-
-class _Setting:
-    """One setting with its field. ``value()`` is what it says now, in the server's form."""
-
-    def __init__(self, layout, words, kind, zero, value, choices):
-        self.kind = kind
-        if kind == 'check':
-            self.field = QCheckBox(words)
-            self.field.setChecked(bool(value))
-            layout.addWidget(self.field)
-            return
-        if kind in ('number', 'rank'):
-            self.field = QSpinBox()
-            self.field.setRange(-9999 if kind == 'rank' else 0, 2147483647 if kind == 'number' else 9999)
-            if zero:
-                self.field.setSpecialValueText(zero)
-            self.field.setValue(_whole(value))
-        elif kind == 'choice':
-            self.field = QComboBox()
-            self.field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            self.field.setMinimumContentsLength(12)
-            value = '' if value is None else value
-            if value not in [key for key, _text in choices]:
-                self.field.addItem('Automatic' if value == '' else str(value), value)
-            for key, text in choices:
-                self.field.addItem(text, key)
-            self.field.setCurrentIndex(self.field.findData(value))
-        else:
-            self.field = QLineEdit(str(value or ''))
-        layout.addWidget(buddy_label(f'{words}:', self.field))
-        layout.addWidget(self.field)
-
-    def value(self):
-        if self.kind == 'check':
-            return self.field.isChecked()
-        if self.kind == 'choice':
-            return self.field.currentData()
-        return self.field.text().strip() if self.kind == 'text' else self.field.value()
-
-
-class EditOtherDialog(_SourceWindow):
-    """The settings of a source the server has by itself."""
-
-    def __init__(self, server, source, parent=None):
-        super().__init__(server, source, f'Edit {source.name}', parent)
-        self.resize(560, 620 if source.address else 460)
-        self.message = ''
-        # Those it had, when its playlist is another one now.
-        self.channels = []
-        self._before = None
-        self.settings = {}
-        self._wheel = _WheelGuard(self)
-        self.fields = QWidget()
-        form = self._form = QVBoxLayout(self.fields)
-        form.setContentsMargins(0, 0, 8, 0)
-        form.setSpacing(8)
-        self.name_input = QLineEdit(source.name)
-        self.address_input = QLineEdit(source.address)
-        self.address_input.setCursorPosition(0)
-        self.reread_combo = QComboBox()
-        self.streams_spin = QSpinBox()
-        self.streams_spin.setRange(0, 999)
-        self.streams_spin.setSpecialValueText('No limit')
-        self.wait_spin = QSpinBox()
-        self.wait_spin.setRange(0, 600)
-        self.wait_spin.setSpecialValueText('As the server is set')
-        self.wait_spin.setSuffix(' seconds')
-        self.enabled_check = QCheckBox('&Use this source')
-        form.addWidget(buddy_label('&Name:', self.name_input))
-        form.addWidget(self.name_input)
-        if source.address:
-            form.addWidget(buddy_label('Web &address:', self.address_input))
-            form.addWidget(self.address_input)
-            form.addWidget(small('Channels that are not at a new address are removed.'))
-            form.addWidget(buddy_label('&Read the playlist again:', self.reread_combo))
-            form.addWidget(self.reread_combo)
-        if source.iptv:
-            form.addWidget(buddy_label('Streams at the same &time:', self.streams_spin))
-            form.addWidget(self.streams_spin)
-            form.addWidget(small('As many as your provider allows.'))
-            form.addWidget(buddy_label('&Wait for a stream to start:', self.wait_spin))
-            form.addWidget(self.wait_spin)
-            form.addSpacing(4)
-        form.addWidget(self.enabled_check)
-        form.addWidget(small('When off, its channels stay in the list but do not play.'))
-        self.more_btn = QToolButton()
-        self.more_btn.setText('&More Options')
-        self.more_btn.setCheckable(True)
-        self.more_btn.setAutoRaise(True)
-        self.more_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.more_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.more_btn.setArrowType(Qt.ArrowType.RightArrow)
-        explain(self.more_btn, 'Settings you will rarely need', 'More options')
-        form.addWidget(self.more_btn, 0, Qt.AlignmentFlag.AlignLeft)
-        self.more = QWidget()
-        self._more = QVBoxLayout(self.more)
-        self._more.setContentsMargins(0, 0, 0, 0)
-        self._more.setSpacing(8)
-        self.more.hide()
-        form.addWidget(self.more)
-        form.addStretch(1)
-        self.more_btn.toggled.connect(self._show_more)
-        self.area = page_area(self.fields)
-        self.layout_.addWidget(self.area, 1)
-        self.status = QLabel('')
-        self.status.setWordWrap(True)
-        self.layout_.addWidget(self.status)
-        self.save_btn = QPushButton('&Save')
-        self.save_btn.clicked.connect(self._save)
-        self.layout_.addLayout(_footer(self, primary=self.save_btn)[0])
-        self._set_busy('Reading the settings…')
-        self.call(lambda admin: source_settings(admin, source.uuid), self._read)
-
-    def _set_busy(self, text):
-        self.fields.setEnabled(False)
-        self.save_btn.setEnabled(False)
-        announce_label(self.status, text)
-
-    def _show_more(self, on):
-        self.more_btn.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
-        self.more.setVisible(on)
-
-    def _read(self, settings, error):
-        if error:
-            announce_label(self.status, f'Could not read the settings: {error}')
-            return
-        values = settings.values
-        self.streams_spin.setValue(_whole(values.get('max_streams')))
-        self.wait_spin.setValue(_whole(values.get('max_timeout')))
-        self.enabled_check.setChecked(bool(values.get('enabled', True)))
-        self.reread_combo.clear()
-        minutes = _whole(values.get('refetch_period'))
-        choices = dict(REREAD_CHOICES)
-        if minutes not in choices:
-            choices[minutes] = 'Every minute' if minutes < 2 else f'Every {minutes:,} minutes'
-        for value in sorted(choices):
-            self.reread_combo.addItem(choices[value], value)
-        self.reread_combo.setCurrentIndex(self.reread_combo.findData(minutes))
-        for title, group in MORE_SETTINGS:
-            group = [setting for setting in group if setting[0] in values
-                     and (setting[2] != 'choice' or settings.choices.get(setting[0]))]
-            if group:
-                self._more.addSpacing(6)
-                self._more.addWidget(_Section(title))
-            for key, words, kind, zero in group:
-                self.settings[key] = _Setting(self._more, words, kind, zero, values[key], settings.choices.get(key))
-        self.more_btn.setVisible(bool(self.settings))
-        self._wheel.guard(self.fields)
-        self._before = self._values()
-        self.fields.setEnabled(True)
-        self.save_btn.setEnabled(True)
-        announce_label(self.status, '')
-        self.name_input.setFocus()
-
-    def _values(self):
-        """The fields by the server's names for them."""
-        values = {'networkname': ' '.join(self.name_input.text().split()), 'enabled': self.enabled_check.isChecked()}
-        if self._source.iptv:
-            values.update(max_streams=self.streams_spin.value(), max_timeout=self.wait_spin.value())
-        if self._source.address:
-            values.update(url=self.address_input.text().strip(), refetch_period=self.reread_combo.currentData())
-        values.update({key: setting.value() for key, setting in self.settings.items()})
-        return values
-
-    def _save(self):
-        values = self._values()
-        for field, key, problem in ((self.name_input, 'networkname', 'Give this source a name.'),
-                                    (self.address_input, 'url', 'Enter the web address.')):
-            if values.get(key) == '':
-                announce_label(self.status, problem)
-                field.setFocus()
-                return
-        # Only what was changed here: the rest may have been changed on the server meanwhile.
-        changes = {key: value for key, value in values.items() if value != self._before[key]}
-        if not changes:
-            self.reject()
-            return
-        self._set_busy('Saving…')
-        uuid = self._source.uuid
-        self.message = 'Saved.' if 'url' not in changes else \
-            'Saved. The server reads the new address by itself, which can take a while.'
-        self.call(lambda admin: change_source(admin, uuid, changes), self._saved)
-
-    def _saved(self, channels, error):
-        if not error:
-            self.channels = channels or []
-            self.accept()
-            return
-        self.fields.setEnabled(True)
-        self.save_btn.setEnabled(True)
-        announce_label(self.status, f'Could not save: {error}')
-
-
-class StreamDialog(QDialog):
-    """The name, number and address of one stream."""
-
-    def __init__(self, stream=None, parent=None):
-        super().__init__(parent)
-        title = 'Edit Channel' if stream is not None else 'Add Channel'
-        self.setWindowTitle(title)
-        self.setAccessibleName(title)
-        self.setModal(True)
-        self.setMinimumWidth(480)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 16)
-        self.name_input = QLineEdit(stream.name if stream is not None else '')
-        self.number_input = QLineEdit(stream.number if stream is not None else '')
-        self.number_input.setPlaceholderText('Optional')
-        self.number_input.setMaximumWidth(140)
-        self.address_input = QLineEdit(stream.address if stream is not None else '')
-        self.address_input.setPlaceholderText('https://example.com/stream.m3u8')
-        self.address_input.setCursorPosition(0)
-        for text, field in (('&Name:', self.name_input), ('N&umber:', self.number_input),
-                            ('Stream &address:', self.address_input)):
-            label = buddy_label(text, field)
-            layout.addWidget(label)
-            layout.addWidget(field)
-            if field is self.number_input and stream is not None and not stream.channel:
-                # Only a channel has a number.
-                label.hide()
-                field.hide()
-        self.status = QLabel('')
-        self.status.setWordWrap(True)
-        layout.addWidget(self.status)
-        layout.addStretch(1)
-        self.save_btn = QPushButton('&Save' if stream is not None else '&Add')
-        self.save_btn.clicked.connect(self._check)
-        layout.addLayout(_footer(self, primary=self.save_btn)[0])
-
-    def values(self):
-        return (' '.join(self.name_input.text().split()), self.number_input.text().strip(),
-                self.address_input.text().strip())
-
-    def _check(self):
-        name, number, address = self.values()
-        field = problem = None
-        if not name:
-            field, problem = self.name_input, 'Give this channel a name.'
-        elif '://' not in address:
-            field, problem = self.address_input, 'Enter the whole address, such as https://example.com/stream.m3u8.'
-        elif number:
-            try:
-                self.number_input.setText(check_number(number))
-            except ValueError as exc:
-                field, problem = self.number_input, f'{exc}.'
-        if field is not None:
-            announce_label(self.status, problem)
-            field.setFocus()
-            return
-        self.accept()
-
-
-class StreamsDialog(_SourceWindow):
-    """The channels of an IPTV source entered by hand on the server: change, add and remove them."""
-
-    def __init__(self, server, source, parent=None):
-        super().__init__(server, source, f'Channels of {source.name}', parent)
-        # Whether the server's channels are other ones now.
-        self.changed = False
-        self.streams = []
-        self._busy = False
-        self.list = QListWidget()
-        self.list.setItemDelegate(TwoLineDelegate(self.list))
-        self.list.setIconSize(QSize(10, 10))
-        describe(self.list, 'Channels', 'Press Enter to edit the selected channel.')
-        self.layout_.addWidget(self.list, 1)
-        self.status = QLabel('')
-        self.status.setWordWrap(True)
-        self.layout_.addWidget(self.status)
-        row = QHBoxLayout()
-        self.add_btn = QPushButton('&Add…')
-        self.edit_btn = QPushButton('&Edit…')
-        self.make_btn = QPushButton('&Make Channel')
-        self.remove_btn = QPushButton('&Remove')
-        explain(self.add_btn, 'Add a channel by its web address')
-        explain(self.edit_btn, 'Change its name, number or web address')
-        explain(self.make_btn, 'Put it in your channel list', 'Make channel')
-        explain(self.remove_btn, 'Remove this channel from the server')
-        for button, slot in ((self.add_btn, self._add), (self.edit_btn, self._edit), (self.make_btn, self._make),
-                             (self.remove_btn, self._remove)):
-            button.setAutoDefault(False)
-            button.clicked.connect(lambda _checked, slot=slot: slot())
-            row.addWidget(button)
-        row.addStretch(1)
-        self.layout_.addLayout(row)
-        self.layout_.addLayout(_footer(self, close='Close')[0])
-        self.list.currentRowChanged.connect(lambda _row: self._sync())
-        self.list.itemActivated.connect(lambda _item: self._edit())
-        self._read()
-
-    def _selected(self):
-        row = self.list.currentRow()
-        return self.streams[row] if 0 <= row < len(self.streams) else None
-
-    def _sync(self):
-        stream = self._selected()
-        self.list.setEnabled(not self._busy)
-        self.add_btn.setEnabled(not self._busy)
-        self.edit_btn.setEnabled(not self._busy and stream is not None)
-        self.remove_btn.setEnabled(not self._busy and stream is not None)
-        self.make_btn.setVisible(stream is not None and not stream.channel)
-        self.make_btn.setEnabled(not self._busy and stream is not None and stream.works is not False)
-
-    @staticmethod
-    def _words(stream):
-        words = (f'Channel {stream.number}' if stream.number else 'Channel without a number') if stream.channel \
-            else 'Not a channel yet'
-        return f'{words}. Did not work when last tried' if stream.works is False else words
-
-    def _read(self, message=''):
-        uuid = self._source.uuid
-        self._start(message or 'Reading the channels…', lambda admin: read_streams(admin, uuid),
-                    lambda streams: self._show(streams, message))
-
-    def _show(self, streams, message):
-        chosen = self._selected()
-        self.streams = streams
-        self.list.clear()
-        for stream in streams:
-            color = '#da4453' if stream.works is False else OK_COLOR if stream.channel else IDLE_COLOR
-            item = QListWidgetItem(QIcon(status_dot(color)), stream.name)
-            item.setData(STATUS_ROLE, self._words(stream))
-            set_item_access(item, f'{stream.name}, {self._words(stream)}')
-            self.list.addItem(item)
-        rows = [stream.uuid for stream in streams]
-        if rows:
-            self.list.setCurrentRow(rows.index(chosen.uuid) if chosen is not None and chosen.uuid in rows else 0)
-        announce_label(self.status, message or ('' if streams else 'This source has no channels yet.'))
-
-    def _start(self, text, fn, then, failed=None):
-        """One thing at a time: ``fn(admin)`` off the UI thread, then ``then(result)``, or ``failed(words)``."""
-        self._busy = True
-        self._sync()
-        announce_label(self.status, text)
-
-        def done(result, error):
-            self._busy = False
-            words = f'That did not work: {error}' if error else ''
-            if not error:
-                then(result)
-            elif failed is not None:
-                failed(words)
-            else:
-                announce_label(self.status, words)
-            self._sync()
-
-        self.call(fn, done)
-
-    def _change(self, text, fn, message):
-        """A change on the server. ``message(result)`` says what came of it."""
-        self.changed = True
-        # Half of it may be done, so the list is read again after a failure too.
-        self._start(text, fn, lambda result: self._read(message(result)), self._read)
-
-    @staticmethod
-    def _played(name, done):
-        return lambda played: f'{done} {name}.' if played else (
-            f'{done} {name}, but the server is still trying the address.' if played is None
-            else f'{done} {name}, but the server could not play that address. Check it with Edit.')
-
-    def _add(self):
-        dialog = StreamDialog(parent=self)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            uuid, (name, number, address) = self._source.uuid, dialog.values()
-            self._change('Adding the channel, and trying whether it plays…',
-                         lambda admin: add_stream(admin, uuid, name, number, address), self._played(name, 'Added'))
-        dialog.deleteLater()
-
-    def _edit(self):
-        stream = self._selected()
-        if stream is None or self._busy:
-            return
-        dialog = StreamDialog(stream, self)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            uuid, values = self._source.uuid, dialog.values()
-            if values != (stream.name, stream.number, stream.address):
-                self._change('Saving…' if values[2] == stream.address else 'Saving, and trying whether it plays…',
-                             lambda admin: save_stream(admin, uuid, stream, *values), self._played(values[0], 'Saved'))
-        dialog.deleteLater()
-
-    def _make(self):
-        stream, uuid = self._selected(), self._source.uuid
-        self._change('Making the channel…', lambda admin: make_channel(admin, uuid, stream),
-                     lambda made: f'{stream.name} is a channel now.' if made
-                     else f'The server could not make a channel of {stream.name}.')
-
-    def _remove(self):
-        stream = self._selected()
-        if self._ask(f'Remove {stream.name} from the server?'):
-            self._change('Removing…', lambda admin: remove_stream(admin, stream), lambda _result: f'Removed {stream.name}.')
-
-    def _ask(self, text):
-        return QMessageBox.question(
-            self, 'Remove Channel', text, QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
-
-
-class TunersDialog(_SourceWindow):
-    """Which tuners receive a source. Its channels stay as they are."""
-
-    def __init__(self, host, server, source, parent=None):
-        super().__init__(server, source, 'Tuners', parent)
-        self._host = host
-        self._used = set()
-        self.layout_.addWidget(heading(source.name))
-        intro = QLabel('Choose tuners to use with this source.')
-        intro.setWordWrap(True)
-        self.layout_.addWidget(intro)
-        frame, self._rows = card()
-        self.rows = []
-        body = QWidget()
-        inner = QVBoxLayout(body)
-        inner.setContentsMargins(0, 0, 0, 0)
-        inner.addWidget(frame)
-        inner.addStretch(1)
-        self._frame = frame
-        self.layout_.addWidget(page_area(body), 1)
-        self.status = QLabel('')
-        self.status.setWordWrap(True)
-        self.layout_.addWidget(self.status)
-        self.look_btn = QPushButton('&Look Again')
-        self.look_btn.setAutoDefault(False)
-        self.save_btn = QPushButton('&Save')
-        explain(self.look_btn, 'Search again, for example after you plugged in a tuner', 'Look again')
-        self.look_btn.clicked.connect(lambda: self.read(look=True))
-        self.save_btn.clicked.connect(self._save)
-        row, self.cancel_btn = _footer(self, extra=self.look_btn, primary=self.save_btn)
-        self.layout_.addLayout(row)
-        self.read()
-
-    def read(self, look=False):
-        uuid, signal = self._source.uuid, self._source.signal
-        self._set_busy('Looking for tuners…')
-
-        def read(admin):
-            if look:
-                try:
-                    discover_satip(admin)
-                    time.sleep(DISCOVERY_WAIT_SECONDS)
-                except Exception:
-                    pass  # A build without SAT>IP still lists its own tuners.
-            kind = KIND_OF_CLASS.get(admin.node_classes([uuid]).get(uuid) or '')
-            found = [device for device in devices(read_tuners(admin))
-                     if any(tuner.kind == kind for tuner in device.tuners)]
-            nets = {tuner.uuid: tuner_networks(admin, tuner) for device in found for tuner in device.tuners}
-            used = {device.uuid for device in found if any(uuid in nets[tuner.uuid] for tuner in device.of(signal))}
-            free = {device.uuid for device in found if not any(nets[tuner.uuid] for tuner in device.tuners)}
-            return found, used, free
-
-        self.call(read, self._found)
-
-    def _set_busy(self, text):
-        for button in (self.look_btn, self.save_btn):
-            button.setEnabled(False)
-        self._frame.setEnabled(False)
-        announce_label(self.status, text)
-
-    def _found(self, result, error):
-        self.look_btn.setEnabled(True)
-        self._frame.setEnabled(True)
-        if error:
-            announce_label(self.status, f'Could not look for tuners: {error}')
-            return
-        ticked = {row.device.uuid: row.check.isChecked() for row in self.rows}
-        found, self._used, free = result
-        known = set(self._host.known_tuner_devices(self._server))
-        clear_layout(self._rows)
-        self.rows = []
-        for device in found:
-            detail = device.detail(self._source.signal)
-            if device.uuid in free and device.uuid not in known:
-                detail = f'New. {detail}'
-            row = DeviceRow(device, detail, ticked.get(device.uuid, device.uuid in self._used))
-            self._rows.addWidget(row)
-            self.rows.append(row)
-        self.save_btn.setEnabled(bool(self.rows))
-        announce_label(self.status, '' if self.rows else 'The server has no tuner for this.')
-
-    def _save(self):
-        on = [row.device for row in self.rows if row.check.isChecked() and row.device.uuid not in self._used]
-        off = [row.device for row in self.rows if not row.check.isChecked() and row.device.uuid in self._used]
-        self._host.remember_tuner_devices(self._server, [row.device.uuid for row in self.rows])
-        if not on and not off:
-            self.accept()
-            return
-        self._set_busy('Saving…')
-        uuid, signal = self._source.uuid, self._source.signal
-        self.call(lambda admin: set_devices(admin, uuid, signal, on, off), self._saved)
-
-    def _saved(self, _result, error):
-        if not error:
-            self.accept()
-            return
-        self.look_btn.setEnabled(True)
-        self.save_btn.setEnabled(True)
-        self._frame.setEnabled(True)
-        announce_label(self.status, f'Could not save the tuners: {error}')
-
-
-class DetailsDialog(_SourceWindow):
-    """What was received on each frequency."""
-
-    def __init__(self, server, source, parent=None):
-        super().__init__(server, source, 'Details', parent)
-        self.layout_.addWidget(heading(source.name))
-        self.intro = QLabel('What was received on each frequency in the last scan.')
-        self.intro.setWordWrap(True)
-        self.layout_.addWidget(self.intro)
-        self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(['Frequency', 'Received'])
-        self.table.verticalHeader().hide()
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setTabKeyNavigation(False)
-        describe(self.table, 'Frequencies')
-        self.layout_.addWidget(self.table, 1)
-        self.status = QLabel('')
-        self.status.setWordWrap(True)
-        self.layout_.addWidget(self.status)
-        self.layout_.addLayout(_footer(self, close='Close')[0])
-        announce_label(self.status, 'Reading…')
-        self.call(lambda admin: scan_results(admin, source.uuid), self._show)
-
-    def _show(self, results, error):
-        announce_label(self.status, f'Could not read the frequencies: {error}' if error else
-                       '' if results else 'Nothing has been scanned yet.')
-        self.table.setRowCount(len(results or []))
-        for row, texts in enumerate(results or []):
-            for column, text in enumerate(texts):
-                self.table.setItem(row, column, QTableWidgetItem(text))
-
-
-class ScanDialog(_SourceWindow):
-    """Scan an aerial, cable or dish: again for new channels, or for another place it is to receive instead."""
-
-    OTHER = {
-        'aerial': 'Switch to another transmitter or re&gion',
-        'cable': 'Switch to another re&gion or provider',
-        'satellite': 'Switch to another &satellite',
-    }
-
-    def __init__(self, server, source, advice='', parent=None):
-        super().__init__(server, source, f'Scan {source.name}', parent)
-        self.resize(600, 600)
-        self.view = None
-        self._advice = advice
-        # What the server calls the place it receives now.
-        self._current = ''
-        # Called once the old channels are gone, also after this window has closed.
-        self.replaced = None
-        dish = source.signal == SATELLITE
-        self.page = QWidget()
-        page = QVBoxLayout(self.page)
-        page.setContentsMargins(0, 0, 0, 0)
-        page.setSpacing(14)
-        self.same_radio = QRadioButton('&Rescan')
-        self.other_radio = QRadioButton(self.OTHER[source.signal])
-        self.group = QButtonGroup(self)
-        for radio in (self.same_radio, self.other_radio):
-            self.group.addButton(radio)
-        page.addWidget(ChoiceCard(self.same_radio, 'Looks for new channels. Existing channels stay.'))
-        other = ChoiceCard(self.other_radio, (
-            f'Replaces the {channel_count(source.channels)} from {source.name}. They stay until the scan has found '
-            'new ones. Recordings scheduled on them may need to be set again.') if source.channels
-            else f'Replaces {source.name}.')
-        page.addWidget(other)
-        self.choice = QWidget()
-        choice = QVBoxLayout(self.choice)
-        choice.setContentsMargins(0, 0, 0, 0)
-        self.picker = PlacePicker(satellite=dish)
-        choice.addWidget(self.picker)
-        self.status = QLabel('')
-        self.status.setWordWrap(True)
-        choice.addWidget(self.status)
-        self.choice.hide()
-        other.body.addWidget(self.choice)
-        page.addStretch(1)
-        self.area = page_area(self.page)
-        self.layout_.addWidget(self.area, 1)
-        self.scan_btn = QPushButton('&Scan')
-        explain(self.scan_btn, 'This takes a few minutes, and you can keep watching meanwhile')
-        row, self.close_btn = _footer(self, primary=self.scan_btn)
-        self.layout_.addLayout(row)
-        self.same_radio.setChecked(True)
-        self.same_radio.toggled.connect(lambda _on: self._sync())
-        self.picker.changed.connect(self._sync)
-        self.scan_btn.clicked.connect(self._scan)
-        announce_label(self.status, 'Reading the list of satellites…' if dish else 'Reading the list of places…')
-        uuid = source.uuid
-        canonical = sys.platform == 'win32' and bool(server.get('builtin'))
-
-        def read(admin):
-            kind = KIND_OF_CLASS[admin.node_classes([uuid])[uuid]]
-            name = next((row.get('networkname') for row in admin.list_networks() if row.get('uuid') == uuid), '')
-            return places(kind, scan_regions(admin, kind, canonical=canonical)), name
-
-        self.call(read, self._places_read)
-
-    def _places_read(self, result, error):
-        found, self._current = result or ([], '')
-        announce_label(self.status, f'Could not read the list: {error}' if error else '')
-        self.picker.set_places(found)
-        self._sync()
-
-    def _sync(self):
-        other = self.other_radio.isChecked()
-        self.choice.setVisible(other)
-        self.scan_btn.setEnabled(not other or self.picker.place() is not None)
-
-    def _scan(self):
-        place = self.picker.place() if self.other_radio.isChecked() else None
-        if self.other_radio.isChecked() and place is None:
-            return
-        uuid = self._source.uuid
-        self.area.hide()
-        self.scan_btn.hide()
-        self.view = ScanView(self._server)
-        self.view.ended.connect(lambda _added: self.close_btn.setText('Close'))
-        self.layout_.insertWidget(0, self.view, 1)
-        if place is None or place.network == self._current:
-            # The place it has already is only looked through again.
-            self.view.start(network=uuid, advice=self._advice)
-            return
-
-        def make(admin):
-            made = [copy_tuners(admin, uuid, place)]
-            return Prepared(made, made)
-
-        self.view.replaced = self.replaced
-        self.view.start(make, advice=self._advice, replaces=uuid)
-
-    def done(self, result):
-        if self.view is not None:
-            self.view.stop()
         super().done(result)

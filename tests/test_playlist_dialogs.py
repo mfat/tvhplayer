@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 import tvhplayer.add_source as add_source  # noqa: E402
 import tvhplayer.playlist_dialogs as dialogs  # noqa: E402
+import tvhplayer.source_pages as source_pages  # noqa: E402
 import tvhplayer.sources_panel as sources_panel  # noqa: E402
 from tvhplayer.source_form import USER_AGENT_PRESETS  # noqa: E402
 from tvhplayer.two_line_list import STATUS_ROLE  # noqa: E402
@@ -266,7 +267,9 @@ class AddIptv:
 
 
 def edit_source(host, source):
-    dialog = dialogs.EditSourceDialog(host, source)
+    dialog = dialogs.SourceEditor(host, source)
+    dialog.is_closed = False
+    dialog.closed.connect(lambda: setattr(dialog, 'is_closed', True))
     dialog.import_btn = dialog.save_btn
     for name in ('location_input', 'username_input', 'password_input', 'name_input', 'user_agent_input',
                  'user_agent_combo', 'update_combo', 'mac_input', 'serial_input', 'device_input', 'device2_input'):
@@ -278,6 +281,21 @@ def panel(host, server=None, **kwargs):
     made = sources_panel.SourcesPanel(host)
     made.show_server(server if server is not None or kwargs else host.targets[0], **kwargs)
     return made
+
+
+def open_page(made, name=None):
+    """The page of a source, as a click on its row opens it."""
+    if name is not None:
+        made.show_list()
+        rows = [made.source_list.item(row).text() for row in range(made.source_list.count())]
+        made.source_list.setCurrentRow(rows.index(name))
+    made.source_list.itemClicked.emit(made.source_list.currentItem())
+    return made
+
+
+def remove(made):
+    made.remove_btn.click()
+    made.confirm.remove_btn.click()
 
 
 def _run(app, dialog, timeout=10):
@@ -411,14 +429,14 @@ def test_xtream_settings_rotate_password_without_duplicating_source(app, monkeyp
     host = FakeHost([BUILTIN], current=BUILTIN)
     host.stored = [original.to_dict()]
     dialog = edit_source(host, original)
-    assert dialog.windowTitle() == 'Edit Provider'
-    assert not any(radio.isEnabled() for radio in dialog.form.kind_radios.values())
+    # Another kind means other channels: a new source.
+    assert dialog.form.kinds_row.isHidden() and dialog.form.kind() == 'xc'
     assert dialog.username_input.isEnabled() and dialog.location_input.isEnabled()
     dialog.password_input.setText('new')
     dialog.user_agent_input.setText('New App')
     _run(app, dialog)
     # Never imported, it has no channels to change, and saving does not import it.
-    assert loaded == [] and dialog.result() == dialog.DialogCode.Accepted
+    assert loaded == [] and dialog.is_closed
     assert len(host.stored) == 1
     saved = PlaylistSource.from_dict(host.stored[0])
     assert saved.location.endswith('username=user&password=new')
@@ -490,7 +508,7 @@ def _wait_job(app, dialog, timeout=10):
 
 
 @pytest.mark.parametrize('state', ['ready', 'busy', 'removed_server'])
-def test_playlist_double_click_opens_editor_when_edit_is_available(app, monkeypatch, state):
+def test_a_click_opens_the_page_of_a_playlist(app, state):
     from PyQt6.QtCore import Qt
     from PyQt6.QtTest import QTest
 
@@ -500,21 +518,20 @@ def test_playlist_double_click_opens_editor_when_edit_is_available(app, monkeypa
     host.stored = [source.to_dict() for source in sources]
     if state == 'busy':
         host.busy.add(source_key(sources[1]))
-    opened = []
-    monkeypatch.setattr(
-        dialogs.EditSourceDialog, 'exec', lambda editor: opened.append(editor.form.source.location),
-    )
     dialog = panel(host) if state != 'removed_server' else panel(host, orphans=True)
     dialog.show()
     app.processEvents()
     try:
-        item = dialog.source_list.item(1)
-        position = dialog.source_list.visualItemRect(item).center()
+        position = dialog.source_list.visualItemRect(dialog.source_list.item(1)).center()
         QTest.mouseClick(dialog.source_list.viewport(), Qt.MouseButton.LeftButton, pos=position)
-        QTest.mouseDClick(dialog.source_list.viewport(), Qt.MouseButton.LeftButton, pos=position)
-        assert opened == ([sources[1].location] if state != 'removed_server' else [])
+        assert dialog.page_title.text() == 'two' and dialog._page_view.isVisible()
+        assert dialog.refresh_btn.isEnabled() is (state == 'ready')
+        # An edit can be made during an update; it waits for that one.
+        assert dialog.playlist.edit_btn.isEnabled() is (state != 'removed_server')
+        dialog.back_btn.click()
+        assert dialog._list_view.isVisible() and dialog.source_list.hasFocus()
     finally:
-        dialog.close()
+        dialog.close_down()
 
 
 def test_playlists_dialog_refreshes_and_removes(app, tmp_path, monkeypatch):
@@ -528,8 +545,9 @@ def test_playlists_dialog_refreshes_and_removes(app, tmp_path, monkeypatch):
     dialog = panel(host)
     assert dialog.source_list.count() == 1
     assert dialog.source_list.item(0).text() == 'news'
+    open_page(dialog)
     # Not checked yet is nothing to point out.
-    assert dialog.detail_text.text() == '' and dialog.detail_text.isHidden()
+    assert dialog.playlist.check_row.isHidden()
     dialog.refresh_btn.click()
     _wait_job(app, dialog)
     assert dialog.status_label.text() == (
@@ -537,8 +555,7 @@ def test_playlists_dialog_refreshes_and_removes(app, tmp_path, monkeypatch):
         'To test the channels, choose Settings → Channels → Check channels now.'
     )
 
-    monkeypatch.setattr(sources_panel.SourcesPanel, '_ask', lambda *_args: True)
-    dialog.remove_btn.click()
+    remove(dialog)
     _wait_job(app, dialog)
     assert removed == ['news']
     assert host.stored == []
@@ -1077,7 +1094,8 @@ def test_a_playlist_being_updated_cannot_be_refreshed(app, tmp_path):
     host.busy.add(source_key(PlaylistSource('news', location, 'builtin')))
     dialog = panel(host)
     assert dialog.source_list.item(0).data(STATUS_ROLE) == 'Updating…'
-    assert not dialog.refresh_btn.isEnabled()
+    open_page(dialog)
+    assert not dialog.refresh_btn.isEnabled() and not dialog.playlist.choose_btn.isEnabled()
     assert dialog.remove_btn.isEnabled()
 
     host.busy.clear()
@@ -1097,9 +1115,6 @@ def test_removing_a_playlist_being_updated_stops_the_update_first(app, tmp_path,
     monkeypatch.setattr(dialogs, 'TvhAdmin', SlowScan)
     removed = []
     monkeypatch.setattr(dialogs, 'remove_playlist', lambda _admin, source: removed.append(source.network_uuid))
-    questions = []
-
-    monkeypatch.setattr(sources_panel.SourcesPanel, '_ask', lambda _panel, _title, text: questions.append(text) or True)
     host = FakeHost([BUILTIN], current=BUILTIN)
     source = PlaylistSource('news', _playlist(tmp_path, TWO), 'builtin')
     _finish(app, dialogs.PlaylistJob(host, source, BUILTIN, first_import=True))
@@ -1111,13 +1126,14 @@ def test_removing_a_playlist_being_updated_stops_the_update_first(app, tmp_path,
         app.processEvents()
         time.sleep(0.02)
 
-    dialog = panel(host)
+    dialog = open_page(panel(host))
     assert dialog.remove_btn.isEnabled()
-    assert not dialog.refresh_btn.isEnabled()
+    assert dialog.refresh_btn.isHidden() and not dialog.stop_btn.isHidden()
     dialog.remove_btn.click()
-    assert questions == ['news is being updated. Stop the update and remove its channels?']
+    assert dialog.confirm.title.text() == 'news is being updated. Stop the update and remove its channels?'
+    dialog.confirm.remove_btn.click()
     assert dialog.status_label.text() == 'Stopping the update…'
-    assert not dialog.remove_btn.isEnabled()
+    assert dialog.is_running() and not dialog.add_btn.isEnabled()
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline and not removed:
         app.processEvents()
@@ -1133,24 +1149,28 @@ def test_removing_a_playlist_shows_no_check_text(app, tmp_path, monkeypatch):
     import threading
     release = threading.Event()
     monkeypatch.setattr(dialogs, 'remove_playlist', lambda _admin, _source: release.wait(10))
-    monkeypatch.setattr(sources_panel.SourcesPanel, '_ask', lambda *_args: True)
     host = FakeHost([BUILTIN], current=BUILTIN)
     source = PlaylistSource('news', _playlist(tmp_path, TWO), 'builtin')
     source.health_totals = {'working': 10, 'checking': 500}
     host.stored = [source.to_dict()]
     dialog = panel(host)
     dialog.show()
-    assert 'being checked' in dialog.detail_text.text()
+    open_page(dialog)
+    assert 'being checked' in dialog.playlist.check_label.text()
     dialog.hint_label.show()
     try:
-        dialog.remove_btn.click()
+        remove(dialog)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline and dialog.status_label.text() != 'Removing channels…':
             app.processEvents()
             time.sleep(0.02)
         assert dialog.status_label.text() == 'Removing channels…'
-        visible = [label.text() for label in (dialog.detail_text, dialog.hint_label) if label.isVisible()]
-        assert not [text for text in visible if 'check' in text.lower()]
+        dialog._follow_busy()
+        assert dialog.source_list.item(0).data(sources_panel.STATUS_ROLE) == 'Removing…'
+        # Also on its page, opened again meanwhile.
+        open_page(dialog)
+        assert dialog.state_label.text() == 'Removing…' and not dialog.hint_label.isVisible()
+        assert dialog.stop_btn.isHidden() and not dialog.refresh_btn.isEnabled() and not dialog.remove_btn.isEnabled()
     finally:
         release.set()
         _wait_job(app, dialog)
@@ -1170,7 +1190,9 @@ def test_a_server_lists_its_own_sources_and_removed_servers_the_rest(app, tmp_pa
 
     dialog.show_server(None, orphans=True)
     assert [dialog.source_list.item(row).text() for row in range(dialog.source_list.count())] == ['old']
+    open_page(dialog)
     assert not dialog.refresh_btn.isEnabled() and dialog.add_btn.isHidden()
+    # Only its place in this list goes, so nothing is asked.
     dialog.remove_btn.click()
     assert dialog.source_list.count() == 0 and len(host.stored) == 2
 
@@ -1196,33 +1218,33 @@ def _grouped_plans():
 def test_choose_window_selects_groups_and_searches(app):
     plans = _grouped_plans()
     source = PlaylistSource('news', '/tmp/news.m3u', 'builtin', left_out=['name:B'])
-    dialog = dialogs.ChooseChannelsDialog(plans, source)
+    dialog = source_pages.ChooseStep(plans, source)
     model = dialog.chooser.model
     groups = [model.index(row, 0) for row in range(model.rowCount())]
     assert [index.data() for index in groups] == ['News (2)', 'Sport (1)']
     assert groups[0].data(dialogs.Qt.ItemDataRole.CheckStateRole) == dialogs.Qt.CheckState.PartiallyChecked
-    assert dialog.chosen_keys() == ['name:A', 'name:C']
+    assert dialog.chooser.chosen_keys() == ['name:A', 'name:C']
     assert dialog.chooser.count_label.text() == '2 channels in 2 groups'
 
     dialog.chooser.search_input.setText('sport')
     app.processEvents()
     assert [model.index(row, 0).data() for row in range(model.rowCount())] == ['Sport (1)']
     dialog.chooser.none_btn.click()
-    assert dialog.chosen_keys() == ['name:A']
+    assert dialog.chooser.chosen_keys() == ['name:A']
     dialog.chooser.search_input.setText('')
     dialog.chooser.none_btn.click()
-    assert dialog.chosen_keys() == []
-    assert not dialog.ok_btn.isEnabled()
+    assert dialog.chooser.chosen_keys() == []
+    assert not dialog.save_btn.isEnabled()
     dialog.chooser.all_btn.click()
-    assert dialog.chosen_keys() == ['name:A', 'name:B', 'name:C']
+    assert dialog.chooser.chosen_keys() == ['name:A', 'name:B', 'name:C']
     sport = model.index(1, 0)
     assert model.setData(sport, dialogs.Qt.CheckState.Unchecked.value, dialogs.Qt.ItemDataRole.CheckStateRole)
-    assert dialog.chosen_keys() == ['name:A', 'name:B']
+    assert dialog.chooser.chosen_keys() == ['name:A', 'name:B']
     assert dialog.chooser.count_label.text() == '2 channels in 1 group'
     news_b = model.index(1, 0, model.index(0, 0))
     assert news_b.data() == 'B'
     model.setData(news_b, dialogs.Qt.CheckState.Unchecked.value, dialogs.Qt.ItemDataRole.CheckStateRole)
-    assert dialog.chosen_keys() == ['name:A']
+    assert dialog.chooser.chosen_keys() == ['name:A']
     assert model.index(0, 0).data(dialogs.Qt.ItemDataRole.CheckStateRole) == dialogs.Qt.CheckState.PartiallyChecked
 
 
@@ -1233,7 +1255,7 @@ def test_choose_window_stays_quick_with_a_huge_playlist(app):
     plans = [ChannelPlan(f'id:{i}', f'Channel {i}', 'x', groups=[f'Group {i % 300}']) for i in range(50000)]
     source = PlaylistSource('big', '/tmp/big.m3u', 'builtin')
     started = time.perf_counter()
-    dialog = dialogs.ChooseChannelsDialog(plans, source)
+    dialog = source_pages.ChooseStep(plans, source)
     dialog.show()
     app.processEvents()
     assert time.perf_counter() - started < 1.0
@@ -1258,8 +1280,10 @@ def test_job_adds_only_the_chosen_channels(app, tmp_path):
     host.hide_dead = False
     source = PlaylistSource('news', _playlist(tmp_path, GROUPS), 'builtin')
 
+    from tvhplayer.core.playlist_sync import choose_channels
+
     def keep_news(plans, chosen):
-        dialogs.choose_channels(chosen, plans, ['name:A', 'name:B'])
+        choose_channels(chosen, plans, ['name:A', 'name:B'])
         return True
 
     events = _finish(app, dialogs.PlaylistJob(host, source, BUILTIN, first_import=True, choose=keep_news))
@@ -1335,7 +1359,7 @@ def test_edit_saves_new_agent_and_password_into_channels_without_reading_the_pla
     _run(app, dialog)
     assert len(loaded) == 1
     # Saved, the window closes; the server follows on its own.
-    assert dialog.result() == dialog.DialogCode.Accepted
+    assert dialog.is_closed
     assert host.sent_message.startswith('Saved. 1 channel from')
     [mux] = FakeAdmin.servers[BUILTIN['url']]['muxes'].values()
     assert ffmpeg_input(mux['iptv_url'][7:]) == (
@@ -1393,7 +1417,7 @@ def test_edit_moves_a_playlist_to_the_providers_new_address(app, monkeypatch):
     assert ffmpeg_input(mux['iptv_url'][7:])[0] == 'http://new.example/live/renewed/pass/1.ts'
     assert not host.busy
     # The address works, so the window is done.
-    assert dialog.result() == dialog.DialogCode.Accepted and dialog.saved_message
+    assert dialog.is_closed and dialog.saved_message
 
 
 def test_edit_playlist_url_updates_existing_streams_without_checks(app, tmp_path, monkeypatch):
@@ -1474,7 +1498,7 @@ def test_edit_to_an_address_that_does_not_work_changes_nothing(app, monkeypatch)
     _run(app, dialog)
     assert 'Could not download the playlist.' in dialog.status_label.text()
     # Still open, to correct the address.
-    assert dialog.result() != dialog.DialogCode.Accepted and not dialog.saved_message
+    assert not dialog.is_closed and not dialog.saved_message
     assert [PlaylistSource.from_dict(item).location for item in host.stored] == [source.location]
     assert not host.busy
 
@@ -1552,10 +1576,10 @@ def test_refreshing_an_ended_subscription_says_so_and_keeps_the_channels(app, mo
         raise dialogs.PlaylistError('Could not download the playlist.')
 
     monkeypatch.setattr(dialogs, 'load_xtream', refused)
-    window = panel(host)
+    window = open_page(panel(host))
     window.refresh_btn.click()
     _wait_job(app, window)
-    assert 'Could not download' in window.status_label.text() and 'Subscription' not in window.detail_text.text()
+    assert 'Could not download' in window.status_label.text() and 'Subscription' not in window.playlist.account_row.description.text()
 
     monkeypatch.setattr(dialogs, 'read_account', lambda *_args: AccountInfo(1, 1700000000, 'expired'))
     window.refresh_btn.click()
@@ -1565,7 +1589,8 @@ def test_refreshing_an_ended_subscription_says_so_and_keeps_the_channels(app, mo
     assert saved.account_status == 'expired' and saved.muxes == source.muxes
     window.reload()
     assert 'Expired on 2023-11-1' in window.source_list.item(0).data(STATUS_ROLE)
-    assert 'Subscription: expired on 2023-11-1' in window.detail_text.text()
+    assert 'Subscription: expired on 2023-11-1' in window.playlist.account_row.description.text()
+    assert window.notice.title.text().startswith('The subscription ended on 2023-11-1')
 
 
 def test_a_playlist_gets_the_name_the_user_types(app, tmp_path):
@@ -1644,21 +1669,18 @@ def test_an_edit_is_saved_at_once_whatever_the_server_does(app, monkeypatch):
     assert saved.applied == {'name': 'Sport', 'location': source.location, 'request_headers': {}}
 
 
-def test_an_edit_the_server_refuses_is_kept(app, monkeypatch):
+def test_an_edit_the_server_refuses_is_kept(app):
     host = FakeHost([BUILTIN], current=BUILTIN)
     source = PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin', network_uuid='gone')
     host.store_playlist_source(source.to_dict())
-    window = panel(host)
-
-    def save(editor):
-        editor.form.name_input.setText('Football')
-        editor.save_btn.click()
-        assert editor.result() == editor.DialogCode.Accepted
-
-    monkeypatch.setattr(dialogs.EditSourceDialog, 'exec', save)
-    window.edit_btn.click()
+    window = open_page(panel(host))
+    window.playlist.edit_btn.click()
+    editor = window.playlist.editor
+    editor.form.name_input.setText('Football')
+    editor.save_btn.click()
+    assert window.playlist.editor is None and not window.playlist.account_row.isHidden()
     assert window.status_label.text() == 'Saved. Updating the channels on Built-in Server…'
-    assert window.source_list.item(0).text().startswith('Football')
+    assert window.page_title.text() == 'Football' == window.source_list.item(0).text()
     deadline = time.monotonic() + 10
     while host.sent.is_running() and time.monotonic() < deadline:
         app.processEvents()
@@ -1666,6 +1688,139 @@ def test_an_edit_the_server_refuses_is_kept(app, monkeypatch):
     app.processEvents()
     assert window.status_label.text() == dialogs.waits_for_server('Built-in Server')
     assert host.stored[-1]['name'] == 'Football' and host.stored[-1]['applied']['name'] == 'Sport'
+    window.close_down()
+
+
+def test_when_a_playlist_updates_is_chosen_on_its_page(app):
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    source = PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin', network_uuid='net', muxes={'a': 'm'})
+    host.store_playlist_source(source.to_dict())
+    window = open_page(panel(host))
+    combo = window.playlist.update_combo
+    assert combo.currentText() == 'As in Settings (never)' and window.state_label.text() == '1 channel'
+    window.playlist.edit()
+    combo.setCurrentText('Every week')
+    assert host.stored[-1]['update_every'] == 'weekly' and host.stored[-1]['applied'] is None and host.sent is None
+    assert window.state_label.text() == '1 channel, updated every week' and host.stored[-1]['muxes'] == {'a': 'm'}
+    # An editor that was open does not undo it.
+    window.playlist.editor.form.name_input.setText('Football')
+    window.playlist.editor.save_btn.click()
+    assert host.stored[-1]['name'] == 'Football' and host.stored[-1]['update_every'] == 'weekly'
+    window.close_down()
+
+
+def test_a_new_address_is_read_on_the_page(app, tmp_path):
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    source = PlaylistSource('news', _playlist(tmp_path, TWO), 'builtin')
+    _finish(app, dialogs.PlaylistJob(host, source, BUILTIN, first_import=True))
+    window = open_page(panel(host))
+    window.playlist.edit()
+    editor = window.playlist.editor
+    editor.form.location_input.setText(str(tmp_path / 'gone.m3u'))
+    editor.save_btn.click()
+    assert window.is_running() and not window.remove_btn.isEnabled()
+    _until(app, lambda: not window.is_running())
+    # It does not work, so nothing has changed and the fields are still there.
+    assert window.playlist.editor is editor and editor.status_label.text() and window.remove_btn.isEnabled()
+    other = tmp_path / 'other.m3u'
+    other.write_text(TWO, encoding='utf-8')
+    editor.form.location_input.setText(str(other))
+    editor.save_btn.click()
+    _until(app, lambda: window.playlist.editor is None)
+    assert [item['location'] for item in host.stored] == [str(other)]
+    # The page is that of the same source, with its new address.
+    assert window.stack.currentWidget() is window._page_view
+    assert window.playlist.account_row.description.text().endswith('other.m3u')
+    assert (window.playlist.account_row.description.toolTip() or window.playlist.account_row.description.text()) == str(other)
+    window.close_down()
+
+
+def _until(app, condition, timeout=10):
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    assert condition()
+
+
+def test_channels_are_selected_on_the_page(app, tmp_path):
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    source = PlaylistSource('news', _playlist(tmp_path, TWO), 'builtin')
+    _finish(app, dialogs.PlaylistJob(host, source, BUILTIN, first_import=True))
+    window = open_page(panel(host))
+    from PyQt6.QtCore import Qt
+
+    # Cancelled, nothing changes.
+    window.playlist.choose_btn.click()
+    _until(app, lambda: window.step is not None)
+    window.step.cancel_btn.click()
+    assert window.step is None and not window.is_running() and len(host.stored[-1]['muxes']) == 2
+    window.playlist.choose_btn.click()
+    _until(app, lambda: window.step is not None)
+    model = window.step.chooser.model
+    model.setData(model.index(1, 0), Qt.CheckState.Unchecked.value, Qt.ItemDataRole.CheckStateRole)
+    window.step.save_btn.click()
+    _until(app, lambda: not window.is_running())
+    assert list(host.stored[-1]['muxes']) == ['name:A'] and not host.busy
+    # Read for a page that was left meanwhile, they are not asked for.
+    window.playlist.choose_btn.click()
+    window.back()
+    _until(app, lambda: not window.is_running())
+    assert window.step is None and window.stack.currentWidget() is window._list_view
+    # Closing the window while they are being selected ends it, and lets go of the playlist.
+    open_page(window)
+    window.playlist.choose_btn.click()
+    _until(app, lambda: window.step is not None)
+    assert window.can_close() and not host.busy
+    window.close_down()
+
+
+def test_an_update_can_be_stopped_from_the_page(app, tmp_path, monkeypatch):
+    import threading
+    release, real = threading.Event(), dialogs.load_playlist
+    monkeypatch.setattr(dialogs, 'load_playlist', lambda *args, **kwargs: release.wait(10) and real(*args, **kwargs))
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    host.stored = [PlaylistSource('news', _playlist(tmp_path, TWO), 'builtin', muxes={'a': 'm'}).to_dict()]
+    window = open_page(panel(host))
+    window.refresh_btn.click()
+    assert window.refresh_btn.isHidden() and not window.stop_btn.isHidden() and not window.progress_bar.isHidden()
+    assert window.state_label.text() == 'Updating…' and not window.playlist.choose_btn.isEnabled()
+    window.stop_btn.click()
+    release.set()
+    _until(app, lambda: not window.is_running())
+    assert window.stop_btn.isHidden() and window.progress_bar.isHidden() and window.status_label.text() == 'Import stopped.'
+    assert host.stored[-1]['muxes'] == {'a': 'm'}
+    window.close_down()
+
+
+@pytest.mark.parametrize('days, status, title, primary', [
+    (5.5, 'active', 'The subscription ends in 5 days', False),
+    (-3, 'expired', 'The subscription ended on ', True),
+    (90, 'banned', 'The provider has blocked this account', True),
+    (90, 'active', '', False),
+])
+def test_an_account_that_ends_is_pointed_out(app, days, status, title, primary):
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    source = PlaylistSource('TV', dialogs_url('me', 'secret'), 'builtin', source_type='xc', account_status=status)
+    source.expires, source.account_checked = time.time() + 86400 * days, time.time()
+    host.stored = [source.to_dict()]
+    window = open_page(panel(host))
+    assert window.notice.title.text().startswith(title) and window.notice.isHidden() is (not title)
+    account = window.playlist.account_row.description.text()
+    assert account.startswith('http://provider.example:8080, user me\nSubscription: ') and 'secret' not in account
+    if title:
+        assert bool(window.notice_btn.property('primary')) is primary
+        window.notice_btn.click()
+        assert window.playlist.editor is not None and window.notice.isHidden()
+        window.playlist.editor.close_btn.click()
+        assert window.playlist.editor is None and not window.notice.isHidden()
+    window.close_down()
+
+
+def dialogs_url(user, password):
+    from tvhplayer.core.playlist import xtream_playlist_url
+
+    return xtream_playlist_url('http://provider.example:8080', user, password)
 
 
 def test_a_playlist_never_imported_is_renamed_without_importing_it(app, monkeypatch):
@@ -1698,36 +1853,34 @@ def test_an_update_does_not_undo_an_edit_made_meanwhile(app):
 
 def test_check_results_group_the_channels_that_need_attention(app):
     source = PlaylistSource('Sport', 'http://example.com/a.m3u', 'http://tv')
-    empty = dialogs.CheckResultsDialog(source)
-    assert empty.summary.text() == dialogs.NOT_CHECKED and empty.details.isHidden()
+    assert dialogs.health_text(source) == dialogs.NOT_CHECKED and dialogs.health_details(source) == ''
     source.health = {
         'a': {'name': 'Zulu', 'status': 'failed', 'checked': 1700000000}, 'b': {'name': 'alpha', 'status': 'failed'},
         'c': {'status': 'untested'}, 'd': {'name': 'Odd', 'status': 'failed', 'checked': 'x'},
     }
     source.health_totals = {'working': 5, 'failed': 3, 'untested': 1, 'checking': 0}
     source.muxes = {str(number): str(number) for number in range(9)}
-    dialog = dialogs.CheckResultsDialog(source)
-    lines = dialog.details.toPlainText().splitlines()
+    lines = dialogs.health_details(source).splitlines()
     assert lines[:3] == ['Not working (3)', '    alpha', '    Odd'] and lines[3].startswith('    Zulu — checked 2023-11-1')
     assert lines[-2:] == ['Not checked yet (1)', '    (no name)']
-    assert '3 not working' in dialog.summary.text()
+    assert '3 not working' in dialogs.health_text(source)
 
 
-def test_the_number_that_do_not_work_leads_to_the_list_of_them(app, monkeypatch):
+def test_the_number_that_do_not_work_opens_the_list_of_them(app):
     host = FakeHost([BUILTIN], current=BUILTIN)
     source = PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin')
     source.health = {'a': {'name': 'One', 'status': 'failed'}, 'b': {'name': 'Two', 'status': 'failed'}}
     source.health_totals = {'working': 5, 'failed': 2}
     source.muxes = {str(number): str(number) for number in range(7)}
-    source.expires, source.account_checked = time.time() + 86400 * 2.5, time.time()
     host.stored = [source.to_dict()]
-    shown = []
-    monkeypatch.setattr(dialogs.CheckResultsDialog, 'exec', lambda window: shown.append(window.details.toPlainText()))
-    window = panel(host)
-    text = window.detail_text
-    assert '<a href="failed">2 not working</a>' in text.text() and '<br>Subscription: ' in text.text()
+    window = open_page(panel(host))
+    text, shown = window.playlist.check_label, window.playlist.failed_list
+    assert '<a href="failed">2 not working</a>' in text.text() and shown.isHidden()
     text.linkActivated.emit('failed')
-    assert shown and 'One' in shown[0] and 'Two' in shown[0]
+    assert not shown.isHidden() and 'One' in shown.toPlainText() and 'Two' in shown.toPlainText()
+    text.linkActivated.emit('failed')
+    assert shown.isHidden()
+    text.linkActivated.emit('failed')
     # Part of them checked, the rest is said.
     source.health, source.health_totals = {}, {'working': 5, 'untested': 2}
     host.stored = [source.to_dict()]
@@ -1738,24 +1891,24 @@ def test_the_number_that_do_not_work_leads_to_the_list_of_them(app, monkeypatch)
     host.stored = [source.to_dict()]
     window.reload()
     assert '<a' not in text.text() and '7 working' in text.text() and text.textFormat() == dialogs.Qt.TextFormat.PlainText
+    assert shown.isHidden()
     window.close_down()
 
 
 def test_source_buttons_show_their_whole_text(app):
     host = FakeHost([BUILTIN], current=BUILTIN)
-    host.store_playlist_source(PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin').to_dict())
-    dialog = panel(host)
+    host.store_playlist_source(PlaylistSource('Sport with a very long name ' * 6, 'http://example.com/' + 'a' * 200, 'builtin').to_dict())
+    dialog = open_page(panel(host))
     dialog.show()
-    dialog.resize(dialog.minimumSizeHint())
+    dialog.resize(600, 420)
     app.processEvents()
     try:
-        buttons = [dialog.refresh_btn, dialog.choose_btn, dialog.edit_btn, dialog.remove_btn]
-        for button, following in zip(buttons, [*buttons[1:], None]):
+        for button in (dialog.refresh_btn, dialog.playlist.choose_btn, dialog.playlist.edit_btn, dialog.remove_btn):
             assert button.width() >= button.sizeHint().width(), button.text()
-            limit = following.geometry().left() if following is not None else dialog.detail.width()
-            assert button.geometry().right() < limit, button.text()
+            left = button.mapTo(dialog, button.rect().topLeft()).x()
+            assert left >= 0 and left + button.width() <= dialog.width(), button.text()
     finally:
-        dialog.close()
+        dialog.close_down()
 
 
 # Stalker portals
@@ -1842,16 +1995,16 @@ def test_a_portal_is_only_for_the_built_in_server(portal_host):
     dialog = AddIptv(portal_host, server=BUILTIN)
     page, portal = dialog.source_page, dialog.kind_radios['stalker']
     assert 'Stalker' in page.iptv_radio.accessibleDescription()
-    assert portal.isEnabled() and dialog.elsewhere_note.isHidden()
+    assert not portal.isHidden()
     dialog.set_kind('stalker')
     # Another server cannot take one, so the choice made before does not stay.
     dialog.add_to(1)
     assert 'Stalker' not in page.iptv_radio.accessibleDescription()
-    assert not portal.isEnabled() and dialog.kind() == 'm3u' and not dialog.elsewhere_note.isHidden()
+    assert portal.isHidden() and dialog.kind() == 'm3u'
     assert dialog.iptv_page.destination.text() == 'Channels are added to Living room.'
     assert dialog.form.server() == OTHER
     dialog.add_to(0)
-    assert portal.isEnabled() and dialog.elsewhere_note.isHidden() and dialog.form.server() == BUILTIN
+    assert not portal.isHidden() and dialog.form.server() == BUILTIN
     dialog.window.reject()
 
 

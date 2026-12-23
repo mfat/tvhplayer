@@ -1,4 +1,4 @@
-"""The fields of an IPTV source, shared by Add Source and Edit Source, and reading them into a source to save."""
+"""The fields of an IPTV source, shared by Add Source and the page of a source, and reading them into a source to save."""
 
 from __future__ import annotations
 
@@ -52,7 +52,6 @@ USER_AGENT_PRESETS = (
     'Chrome/131.0.0.0 Safari/537.36',
 )
 PORTAL_NOTE = 'The channels play and record while TVHplayer is open.'
-PORTAL_ELSEWHERE = 'Stalker portals work only on the built-in server.'
 DEVICE_NOTE = (
     'Fill these in only if this account already uses them in another app. '
     'Some providers keep the first ones they get for good.'
@@ -130,11 +129,10 @@ class SourceForm(QWidget):
             self.kind_group.addButton(radio)
             kinds.addWidget(radio)
         kinds.addStretch(1)
-        layout.addLayout(kinds)
-        self.elsewhere_note = QLabel(PORTAL_ELSEWHERE)
-        self.elsewhere_note.setWordWrap(True)
-        self.elsewhere_note.setObjectName('rowDesc')
-        layout.addWidget(self.elsewhere_note)
+        self.kinds_row = QWidget()
+        self.kinds_row.setLayout(kinds)
+        kinds.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.kinds_row)
 
         self.location_input = QLineEdit()
         self.browse_btn = QPushButton('&Browse…')
@@ -169,9 +167,16 @@ class SourceForm(QWidget):
         for value, label, _words in UPDATE_LABELS:
             self.update_combo.addItem(label, value)
         describe(self.update_combo, description='When the playlist is read again to add new channels and remove old ones.')
-        layout.addWidget(_pair(
-            _field(buddy_label('Na&me:', self.name_input), self.name_input),
-            _field(buddy_label('&Update automatically:', self.update_combo), self.update_combo)))
+        name_box = _field(buddy_label('Na&me:', self.name_input), self.name_input)
+        update_box = _field(buddy_label('&Update automatically:', self.update_combo), self.update_combo)
+        if source is None:
+            layout.addWidget(_pair(name_box, update_box))
+        else:
+            # The page of the source has its kind, and sets its updates itself.
+            self.kinds_row.hide()
+            update_box.setParent(self)
+            update_box.hide()
+            layout.insertWidget(0, name_box)
 
         self.more_btn = QToolButton()
         self.more_btn.setText('More &Options')
@@ -223,9 +228,6 @@ class SourceForm(QWidget):
         self.kind_radios[self.source.source_type if self.source is not None else PLAYLIST].setChecked(True)
         if self.source is not None:
             self._fill(self.source)
-            for radio in self.kind_radios.values():
-                # Another kind means other channels: a new source.
-                radio.setEnabled(False)
         self.kind_group.buttonToggled.connect(lambda _button, on: self._sync() if on else None)
         self.more_btn.toggled.connect(lambda _on: self._sync())
         self.set_server(server)
@@ -244,8 +246,11 @@ class SourceForm(QWidget):
             here = bool(server) and bool(server.get('builtin'))
             if not here and portal.isChecked():
                 self.set_kind(PLAYLIST)
-            portal.setEnabled(here)
+            portal.setVisible(here)
         self._sync()
+
+    def set_updates(self, every):
+        self.update_combo.setCurrentIndex(max(self.update_combo.findData(every), 0))
 
     def server(self):
         """The server that gets the channels, or None without any."""
@@ -268,8 +273,6 @@ class SourceForm(QWidget):
         self.login_box.setVisible(kind != PLAYLIST)
         for field in (self.username_input, self.password_input):
             field.setPlaceholderText('Optional' if portal else '')
-        offered = self.kind_radios.get(PORTAL)
-        self.elsewhere_note.setVisible(self.source is None and offered is not None and not offered.isEnabled())
         self.portal_note.setVisible(portal and self.source is None)
         self.more_btn.setArrowType(Qt.ArrowType.DownArrow if more else Qt.ArrowType.RightArrow)
         self.web_box.setVisible(more and not portal)
@@ -278,7 +281,7 @@ class SourceForm(QWidget):
 
     def _fill(self, source):
         self.name_input.setText(source.name)
-        self.update_combo.setCurrentIndex(max(self.update_combo.findData(source.update_every), 0))
+        self.set_updates(source.update_every)
         if source.source_type == XTREAM:
             base, username, password = xtream_account(source.location)
             self.location_input.setText(base)

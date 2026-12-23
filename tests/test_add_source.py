@@ -10,7 +10,7 @@ from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtGui import QWheelEvent
 from PyQt6.QtWidgets import QApplication, QWidget
 
-from tvhplayer import add_source, sources_panel
+from tvhplayer import add_source, source_pages, sources_panel
 from tvhplayer.core import source_streams
 from tvhplayer.core.errors import TvhError
 from tvhplayer.core.tuner_sources import (
@@ -674,7 +674,7 @@ def _aerial(tvh, services=2):
 @pytest.mark.parametrize('finds', [True, False])
 def test_another_region_replaces_the_channels_only_when_it_has_some(tvh, finds):
     net, source = _aerial(tvh)
-    dialog = sources_panel.ScanDialog(SERVER, source)
+    dialog = source_pages.ScanStep(SERVER, source)
     dialog.other_radio.click()
     dialog.show()
     _until(lambda: dialog.picker.country_combo.count())
@@ -691,33 +691,33 @@ def test_another_region_replaces_the_channels_only_when_it_has_some(tvh, finds):
     assert tvh.list_networks()[0]['uuid'] == (new if finds else net)
     assert len(tvh.channels) == (3 if finds else 2)
     assert ('The channels you had were kept.' in dialog.view.status.text()) is not finds
-    dialog.reject()
+    dialog.close_down()
 
 
 def test_scanning_again_adds_only_what_is_new(tvh):
     net, source = _aerial(tvh)
-    dialog = sources_panel.ScanDialog(SERVER, source)
+    dialog = source_pages.ScanStep(SERVER, source)
     assert dialog.same_radio.isChecked() and dialog.choice.isHidden()
     dialog.scan_btn.click()
     _until(lambda: dialog.view.finished)
     assert dialog.view.status.text() == 'No new channels were found.'
     tvh.services.append({'uuid': 'extra', 'multiplex_uuid': f'{net}-m', 'svcname': 'New'})
-    dialog = sources_panel.ScanDialog(SERVER, source)
+    dialog = source_pages.ScanStep(SERVER, source)
     assert dialog.same_radio.isChecked() and dialog.choice.isHidden()
     dialog.scan_btn.click()
     _until(lambda: dialog.view.finished)
     assert dialog.view.added == 1 and len(tvh.channels) == 3
     # Stopped, the source and its channels stay.
-    dialog = sources_panel.ScanDialog(SERVER, source)
+    dialog = source_pages.ScanStep(SERVER, source)
     assert dialog.same_radio.isChecked() and dialog.choice.isHidden()
     dialog.scan_btn.click()
-    dialog.reject()
+    dialog.close_down()
     assert len(tvh.list_networks()) == 1 and len(tvh.channels) == 3
 
 
 def test_choosing_the_place_it_has_already_replaces_nothing(tvh):
     net, source = _aerial(tvh)
-    dialog = sources_panel.ScanDialog(SERVER, source)
+    dialog = source_pages.ScanStep(SERVER, source)
     dialog.other_radio.click()
     assert not dialog.choice.isHidden() and not dialog.scan_btn.isEnabled()
     _until(lambda: dialog.picker.country_combo.count())
@@ -725,43 +725,142 @@ def test_choosing_the_place_it_has_already_replaces_nothing(tvh):
     dialog.scan_btn.click()
     _until(lambda: dialog.view.finished)
     assert tvh.scanned == [net] and [row['uuid'] for row in tvh.list_networks()] == [net] and len(tvh.channels) == 2
-    dialog.reject()
+    dialog.close_down()
 
 
 @pytest.mark.parametrize('signal, words', [('aerial', 'transmitter'), ('cable', 'provider'), ('satellite', 'satellite')])
 def test_what_can_be_switched_to(tvh, monkeypatch, signal, words):
-    monkeypatch.setattr(sources_panel.ScanDialog, 'call', lambda *_args: None)
-    dialog = sources_panel.ScanDialog(SERVER, TunerSource('n', 'Mine', signal, 0, tuners=1))
+    monkeypatch.setattr(source_pages.ScanStep, 'call', lambda *_args: None)
+    dialog = source_pages.ScanStep(SERVER, TunerSource('n', 'Mine', signal, 0, tuners=1))
     assert words in dialog.other_radio.text() and dialog.same_radio.text() == '&Rescan'
     # The list of places need not be there to look for new channels.
     assert dialog.scan_btn.isEnabled()
-    dialog.reject()
+    dialog.close_down()
 
 
-def test_choosing_the_tuners_of_a_source(tvh):
+def _open(panel, name=None):
+    """The page of a source, as a click on its row opens it."""
+    if name is not None:
+        rows = [panel.source_list.item(row).text() for row in range(panel.source_list.count())]
+        panel.source_list.setCurrentRow(rows.index(name))
+    panel.source_list.itemClicked.emit(panel.source_list.currentItem())
+    return panel
+
+
+def _aerial_page(tvh, host=None):
+    panel = sources_panel.SourcesPanel(host or Host(SERVER))
+    panel.show_server(SERVER)
+    _until(lambda: panel.source_list.count())
+    _open(panel)
+    _until(lambda: panel.tuners.rows)
+    return panel
+
+
+def test_the_tuners_of_a_source_are_taken_at_once(tvh):
     net, _source = _aerial(tvh)
     tvh.stick('usb 2', 'dvbt')
     host = Host(SERVER)
-    [source] = read_sources(tvh).tuners
-    dialog = sources_panel.TunersDialog(host, SERVER, source)
-    _until(lambda: dialog.rows)
-    assert [(row.device.name, row.check.isChecked(), row.detail.text()) for row in dialog.rows] == [
+    panel = _aerial_page(tvh, host)
+    rows = panel.tuners.rows
+    assert [(row.device.name, row.check.isChecked(), row.detail.text()) for row in rows] == [
         ('usb', True, '1 tuner'), ('usb 2', False, 'New. 1 tuner')]
-    dialog.rows[1].check.setChecked(True)
-    dialog.save_btn.click()
-    _until(lambda: dialog.result() == dialog.DialogCode.Accepted)
-    assert tvh.nodes['usb 2-dvbt']['networks'] == [net] and host.seen == ['usb', 'usb 2']
+    assert panel.notice.title.text() == 'A new tuner can be used with this aerial'
+    assert panel.notice.text.text() == 'usb 2 has 1 tuner. With it you can watch and record more channels at once.'
+    panel.notice_btn.click()
+    assert rows[1].check.isChecked()
+    _until(lambda: tvh.nodes['usb 2-dvbt']['networks'] == [net] and panel.notice.isHidden())
+    assert host.seen == ['usb', 'usb 2']
+    _until(lambda: panel.state_label.text() == '2 channels, 2 tuners')
+    # Without any, its channels cannot play.
+    for row in panel.tuners.rows:
+        row.check.click()
+    _until(lambda: panel.notice.title.text() == 'No tuner assigned to this source')
+    assert not tvh.nodes['usb 2-dvbt']['networks'] and not tvh.nodes['usb-dvbt']['networks']
+    assert panel.notice_btn.isHidden() and not panel.scan_btn.isEnabled()
+    panel.close_down()
 
 
-def test_details_list_each_frequency(tvh):
-    _net, source = _aerial(tvh)
-    dialog = sources_panel.DetailsDialog(SERVER, source)
-    _until(lambda: dialog.table.rowCount())
-    assert [dialog.table.item(0, column).text() for column in (0, 1)] == ['490 MHz', '2 channels']
-    dialog.reject()
+def test_tuners_chosen_while_others_are_saved_go_after_them(tvh, monkeypatch):
+    _aerial(tvh)
+    tvh.stick('usb 2', 'dvbt')
+    tvh.stick('usb 3', 'dvbt')
+    release, sent, real = threading.Event(), [], source_pages.set_devices
+
+    def slow(admin, network, signal, on, off):
+        sent.append(([device.uuid for device in on], [device.uuid for device in off]))
+        release.wait(10)
+        real(admin, network, signal, on, off)
+
+    monkeypatch.setattr(source_pages, 'set_devices', slow)
+    panel = _aerial_page(tvh)
+    first, second, third = [row.check for row in panel.tuners.rows]
+    second.click()
+    _until(lambda: sent)
+    third.click()
+    first.click()
+    first.click()
+    assert len(sent) == 1
+    # Also when the page is left meanwhile.
+    panel.back()
+    release.set()
+    _until(lambda: tvh.nodes['usb 3-dvbt']['networks'])
+    assert sent == [(['usb 2'], []), (['usb 3'], [])]
+    _until(lambda: '3 tuners' in panel.source_list.item(0).data(sources_panel.STATUS_ROLE))
+    panel.close_down()
 
 
-def test_the_panel_lists_and_removes_an_aerial(tvh, monkeypatch):
+def test_a_tuner_the_server_refuses_is_not_shown_as_used(tvh, monkeypatch):
+    _aerial(tvh)
+    tvh.stick('usb 2', 'dvbt')
+    monkeypatch.setattr(source_pages, 'set_devices', lambda *_args: (_ for _ in ()).throw(TvhError('refused')))
+    panel = _aerial_page(tvh)
+    panel.tuners.rows[1].check.click()
+    _until(lambda: panel.status_label.text() == 'Could not save the tuners: refused')
+    _until(lambda: not panel.tuners.rows[1].check.isChecked() and panel.tuners.look_btn.isEnabled())
+    panel.close_down()
+
+
+def test_looking_again_for_the_tuners_of_a_source(tvh, monkeypatch):
+    _aerial(tvh)
+    monkeypatch.setattr(source_pages, 'DISCOVERY_WAIT_SECONDS', 0)
+    panel = _aerial_page(tvh)
+    tuners = panel.tuners
+    assert tuners.status.text() == tuners.INTRO
+    tuners.look_btn.click()
+    assert tuners.status.text() == 'Looking for tuners…' and not tuners.look_btn.isEnabled()
+    _until(lambda: tuners.look_btn.isEnabled())
+    assert tuners.status.text() == 'No other tuners found.'
+    tvh.stick('usb 2', 'dvbt')
+    tuners.look_btn.click()
+    _until(lambda: len(tuners.rows) == 2)
+    assert tuners.status.text() == tuners.INTRO
+    # An answer after the page was left is dropped.
+    tuners.look_btn.click()
+    panel.back()
+    for _ in range(20):
+        QApplication.processEvents()
+        time.sleep(0.005)
+    assert panel.tuners is None and panel.stack.currentWidget() is panel._list_view
+    panel.close_down()
+
+
+def test_the_last_scan_lists_each_frequency(tvh):
+    _aerial(tvh)
+    panel = _aerial_page(tvh)
+    scan = panel.last_scan
+    _until(lambda: scan.table.rowCount())
+    assert scan.row.description.text() == '2 channels on 1 frequency' and scan.table.isHidden()
+    scan.show_btn.click()
+    assert not scan.table.isHidden() and scan.show_btn.text() == '&Hide'
+    assert [scan.table.item(0, column).text() for column in (0, 1)] == ['490 MHz', '2 channels']
+    panel.close_down()
+    words = source_pages.scan_words
+    assert words([]) == 'Nothing has been scanned yet.' and words([('490 MHz', 'No signal')]) == 'No channels, no signal on 1'
+    assert words([('a', '1,200 channels'.replace(',', '')), ('b', '1 channel'), ('c', 'No signal')]) == (
+        '1,201 channels on 2 frequencies, no signal on 1')
+
+
+def test_the_panel_lists_and_removes_an_aerial(tvh):
     _aerial(tvh)
     host = Host(SERVER)
     panel = sources_panel.SourcesPanel(host)
@@ -769,13 +868,65 @@ def test_the_panel_lists_and_removes_an_aerial(tvh, monkeypatch):
     assert panel.note_text.text() == 'Reading the sources…'
     _until(lambda: panel.source_list.count())
     assert panel.source_list.item(0).text() == 'Aerial, Crystal Palace'
+    _open(panel)
+    assert panel.stack.currentWidget() is panel._page_view and panel.page_title.text() == 'Aerial, Crystal Palace'
     assert panel.refresh_btn.isHidden() and not panel.scan_btn.isHidden()
-    monkeypatch.setattr(sources_panel.SourcesPanel, '_ask', lambda _panel, _title, text: 'its 2 channels' in text)
     panel.remove_btn.click()
-    assert panel.source_list.count() == 0
+    assert panel.confirm.title.text() == 'Remove Aerial, Crystal Palace and its 2 channels from Living Room?'
+    panel.confirm.keep_btn.click()
+    assert panel.confirm.isHidden() and not panel.remove_btn.isHidden() and len(tvh.list_networks()) == 1
+    panel.remove_btn.click()
+    panel.confirm.remove_btn.click()
+    assert panel.source_list.count() == 0 and panel.stack.currentWidget() is panel._list_view
     _until(lambda: not tvh.list_networks() and host.imported)
     assert tvh.channels == []
     panel.close_down()
+
+
+def test_switching_region_from_the_page(tvh):
+    net, _source = _aerial(tvh)
+    host = Host(SERVER)
+    panel = _aerial_page(tvh, host)
+    panel.scan_btn.click()
+    step = panel.step
+    assert panel.stack.currentWidget() is panel._step_view and panel.step_back_btn.text() == 'Aerial, Crystal Palace'
+    step.other_radio.click()
+    _until(lambda: step.picker.country_combo.count())
+    _choose(step.picker, 'Winter Hill')
+    step.scan_btn.click()
+    _until(lambda: tvh.scanned)
+    assert not step.stop_btn.isHidden() and step.done_btn.isHidden()
+    tvh.found(tvh.scanned[0], 3)
+    _until(lambda: step.view.finished and [row['uuid'] for row in tvh.list_networks()] == [tvh.scanned[0]])
+    _until(lambda: not panel._reading)
+    # The old source is gone, and what came of it is still there to read.
+    assert panel.step is step and step.again_btn.isHidden()
+    step.done_btn.click()
+    _until(lambda: panel.stack.currentWidget() is panel._list_view)
+    assert _rows(panel) == ['Aerial, Winter Hill'] and 'channels' in panel.status_label.text() and host.imported
+    panel.close_down()
+
+
+def test_stopping_a_scan_from_the_page_keeps_the_channels(tvh):
+    net, _source = _aerial(tvh)
+    tvh.muxes[0]['scan_state'] = 1
+    panel = _aerial_page(tvh)
+    panel.scan_btn.click()
+    step = panel.step
+    step.scan_btn.click()
+    _until(lambda: tvh.scanned)
+    step.stop_btn.click()
+    assert step.view.status.text() == 'Scan stopped. Your channels were kept.'
+    step.again_btn.click()
+    assert step.view is None and not step.scan_btn.isHidden()
+    panel.step_back_btn.click()
+    assert panel.step is None and panel.stack.currentWidget() is panel._page_view
+    assert [row['uuid'] for row in tvh.list_networks()] == [net] and len(tvh.channels) == 2
+    panel.close_down()
+
+
+def _rows(panel):
+    return [panel.source_list.item(row).text() for row in range(panel.source_list.count())]
 
 
 def test_a_login_that_may_not_change_the_server_says_so(tvh, monkeypatch):
@@ -799,70 +950,109 @@ def _by_hand(tvh, address=''):
     panel = sources_panel.SourcesPanel(Host(SERVER))
     panel.show_server(SERVER)
     _until(lambda: panel.source_list.count())
-    return panel
+    return _open(panel)
 
 
-def test_streams_the_server_has_by_itself_become_channels(tvh, monkeypatch):
+def test_streams_the_server_has_by_itself_become_channels(tvh):
     panel = _by_hand(tvh, 'http://list.example/a.m3u')
-    assert panel.source_list.item(0).data(sources_panel.STATUS_ROLE) == '1 channel'
-    assert panel.detail_text.text() == (
-        'This source was not added with TVHplayer. Some of its streams are not channels yet.')
-    assert panel.refresh_btn.isHidden() and not panel.edit_btn.isHidden() and panel.streams_btn.isEnabled()
+    assert panel.state_label.text() == '1 channel' and not panel.origin_label.isHidden()
+    assert panel.streams_row.description.text() == '1 of 4 streams are channels'
+    assert panel.refresh_btn.isHidden() and panel.streams_btn.isEnabled()
     assert [stream.name for stream in unused_streams(tvh, 'web')] == ['Radio 1', 'Radio 2']
-    offered = []
-
-    def choose(dialog):
-        offered.append(dialog.chosen_keys())
-        model = dialog.chooser.model
-        model.setData(model.index(0, 0), Qt.CheckState.Unchecked.value, Qt.ItemDataRole.CheckStateRole)
-        return dialog.DialogCode.Accepted
-
-    monkeypatch.setattr(sources_panel.ChooseChannelsDialog, 'exec', choose)
-    panel.streams_btn.click()
-    _until(lambda: panel.status_label.text() == 'Added 1 channel from German.')
-    assert offered == [['web-s1', 'web-s2']] and len(tvh.channels) == 2
-    assert panel._host.imported == ['Living Room']
     # Cancelled, nothing is added.
-    monkeypatch.setattr(sources_panel.ChooseChannelsDialog, 'exec', lambda dialog: dialog.DialogCode.Rejected)
-    _until(lambda: panel.streams_btn.isEnabled() and not panel._reading)
     panel.streams_btn.click()
-    _until(lambda: panel.streams_btn.isEnabled())
-    assert len(tvh.channels) == 2
+    assert not panel.streams_btn.isEnabled()
+    _until(lambda: panel.step is not None)
+    assert panel.step.chooser.chosen_keys() == ['web-s1', 'web-s2']
+    panel.step_back_btn.click()
+    assert panel.step is None and panel.streams_btn.isEnabled() and len(tvh.channels) == 1
+    panel.streams_btn.click()
+    _until(lambda: panel.step is not None)
+    model = panel.step.chooser.model
+    model.setData(model.index(0, 0), Qt.CheckState.Unchecked.value, Qt.ItemDataRole.CheckStateRole)
+    panel.step.save_btn.click()
+    _until(lambda: panel.status_label.text() == 'Added 1 channel from German.')
+    assert len(tvh.channels) == 2 and panel._host.imported == ['Living Room']
+    _until(lambda: panel.streams_row.description.text() == '2 of 4 streams are channels')
+    # Read for a page that was left, they are not offered on another one.
+    panel.streams_btn.click()
+    panel.back()
+    for _ in range(20):
+        QApplication.processEvents()
+        time.sleep(0.005)
+    assert panel.step is None and panel.stack.currentWidget() is panel._list_view
     panel.close_down()
 
 
-def test_a_source_the_server_has_by_itself_is_edited_and_removed(tvh, monkeypatch):
+def test_a_source_the_server_has_by_itself_is_edited_and_removed(tvh):
     panel = _by_hand(tvh, 'http://old.example/a.m3u')
-    source = panel.selected()
+    panel.back()
     tvh.nodes['web'].update(max_streams=0, max_timeout=15, enabled=True, refetch_period=45)
-    dialog = sources_panel.EditOtherDialog(SERVER, source)
-    assert not dialog.fields.isEnabled() and not dialog.save_btn.isEnabled()
-    _until(lambda: dialog.fields.isEnabled())
-    assert dialog.streams_spin.text() == 'No limit' and dialog.wait_spin.value() == 15
-    # A time set on the server that is not among the choices is kept.
-    assert dialog.reread_combo.currentText() == 'Every 45 minutes' and dialog.enabled_check.isChecked()
-    assert (dialog.name_input.text(), dialog.address_input.text()) == ('German', 'http://old.example/a.m3u')
-    dialog.address_input.clear()
-    dialog.save_btn.click()
-    assert dialog.status.text() == 'Enter the web address.'
-    dialog.name_input.setText(' Radio ')
-    dialog.address_input.setText('http://new.example/a.m3u')
-    dialog.streams_spin.setValue(2)
-    dialog.reread_combo.setCurrentText('Every day')
-    dialog.enabled_check.setChecked(False)
+    _open(panel)
+    settings = panel.settings
+    assert not settings.limit_combo.isEnabled() and not settings.edit_btn.isEnabled()
+    _until(lambda: settings.edit_btn.isEnabled())
+    # What is set on the server and is not among the choices is kept.
+    assert settings.limit_combo.currentText() == 'No limit' and settings.wait_combo.currentText() == '15 seconds'
+    assert settings.enabled_check.isChecked() and settings.fields.isHidden()
+    settings.edit_btn.click()
+    assert not settings.fields.isHidden() and settings.reread_combo.currentText() == 'Every 45 minutes'
+    assert (settings.name_input.text(), settings.address_input.text()) == ('German', 'http://old.example/a.m3u')
+    settings.address_input.clear()
+    settings.save_btn.click()
+    assert settings.status.text() == 'Enter the web address.'
+    # Cancel forgets what was typed.
+    settings.cancel_btn.click()
+    settings.edit_btn.click()
+    assert settings.address_input.text() == 'http://old.example/a.m3u'
+    settings.name_input.setText(' Radio ')
+    settings.address_input.setText('http://new.example/a.m3u')
+    settings.reread_combo.setCurrentText('Every day')
     # Changed on the server meanwhile, and not here.
     tvh.nodes['web']['max_timeout'] = 40
-    dialog.save_btn.click()
-    _until(lambda: dialog.result() == dialog.DialogCode.Accepted)
-    assert tvh.nodes['web']['networkname'] == 'Radio' and tvh.nodes['web']['url'] == 'http://new.example/a.m3u'
-    assert [tvh.nodes['web'][key] for key in ('max_streams', 'max_timeout', 'enabled', 'refetch_period')] == [
-        2, 40, False, 1440]
-    panel._changed()
-    _until(lambda: 'Turned off' in panel.source_list.item(0).data(sources_panel.STATUS_ROLE))
-
-    monkeypatch.setattr(sources_panel.SourcesPanel, '_ask', lambda *_args: True)
+    settings.save_btn.click()
+    _until(lambda: panel.status_label.text().startswith('Saved. The server reads the new address'))
+    assert settings.fields.isHidden()
+    assert [tvh.nodes['web'][key] for key in ('networkname', 'url', 'max_timeout', 'refetch_period')] == [
+        'Radio', 'http://new.example/a.m3u', 40, 1440]
+    _until(lambda: panel.page_title.text() == 'Radio')
     panel.remove_btn.click()
+    panel.confirm.remove_btn.click()
     _until(lambda: not tvh.list_networks() and not tvh.channels)
+    panel.close_down()
+
+
+def test_the_first_settings_of_a_source_are_taken_at_once(tvh, monkeypatch):
+    panel = _by_hand(tvh, 'http://old.example/a.m3u')
+    settings, sent, release, real = panel.settings, [], threading.Event(), source_pages.change_source
+    _until(lambda: settings.edit_btn.isEnabled())
+
+    def slow(admin, uuid, changes):
+        sent.append(dict(changes))
+        release.wait(10)
+        if changes.get('max_timeout') == 60:
+            raise TvhError('refused')
+        return real(admin, uuid, changes)
+
+    monkeypatch.setattr(source_pages, 'change_source', slow)
+    settings.limit_combo.setCurrentText('2')
+    _until(lambda: sent)
+    # Those chosen meanwhile go together, after it.
+    settings.limit_combo.setCurrentText('3')
+    settings.enabled_check.click()
+    assert sent == [{'max_streams': 2}]
+    release.set()
+    _until(lambda: tvh.nodes['web'].get('enabled') is False)
+    assert sent[1:] == [{'max_streams': 3, 'enabled': False}] and tvh.nodes['web']['max_streams'] == 3
+    _until(lambda: panel.state_label.text() == '1 channel. Turned off')
+    # Refused, the field goes back to what the server has.
+    settings.wait_combo.setCurrentText('60 seconds')
+    _until(lambda: panel.status_label.text() == 'Could not save: refused')
+    assert settings.wait_combo.currentText() == 'As the server is set' and settings.limit_combo.currentText() == '3'
+    # Left at once, a change is made all the same.
+    settings.limit_combo.setCurrentText('4')
+    panel.back()
+    _until(lambda: tvh.nodes['web']['max_streams'] == 4)
     panel.close_down()
 
 
@@ -918,68 +1108,87 @@ def test_removing_a_stream_keeps_a_channel_with_another_one(tvh, monkeypatch):
     assert [channel['uuid'] for channel in tvh.channels] == ['ch-both'] and tvh.muxes == []
 
 
-def test_the_channels_window_of_a_source_entered_by_hand(tvh, monkeypatch):
+def test_the_channels_of_a_source_entered_by_hand(tvh, monkeypatch):
     _own_streams(tvh, monkeypatch)
     host = Host(SERVER)
     panel = sources_panel.SourcesPanel(host)
     panel.show_server(SERVER)
     _until(lambda: panel.source_list.count())
-    # Also when every stream is a channel already.
-    assert panel.streams_btn.isEnabled() and panel.streams_btn.accessibleName() == 'Channels'
-    answers = []
+    _open(panel)
+    card = panel.streams
 
-    def answer(dialog):
-        name, number, address = answers.pop(0)
-        for field, text in ((dialog.name_input, name), (dialog.number_input, number), (dialog.address_input, address)):
+    def words():
+        return [(row.name.text(), row.words.text()) for row in card.rows]
+
+    def fill(name, number, address):
+        form = card.form
+        for field, text in ((form.name_input, name), (form.number_input, number), (form.address_input, address)):
             field.setText(text)
-        dialog.save_btn.click()
-        return dialog.result()
+        form.save_btn.click()
 
-    monkeypatch.setattr(sources_panel.StreamDialog, 'exec', answer)
-    monkeypatch.setattr(sources_panel.StreamsDialog, '_ask', lambda *_args: True)
+    def settled(text):
+        _until(lambda: text in card.status.text() and not card._busy)
 
-    def use(window):
-        _until(lambda: window.streams and not window._busy)
-        assert window.list.item(0).data(sources_panel.STATUS_ROLE) == 'Channel 3' and window.make_btn.isHidden()
-        assert not window.changed
-        answers.append(('Three', '4', GOOD))
-        window.edit_btn.click()
-        assert window._busy and not window.list.isEnabled() and not window.add_btn.isEnabled()
-        _until(lambda: window.status.text() == 'Saved Three.' and not window._busy)
-        answers.append(('Broken', '', BAD))
-        window.add_btn.click()
-        _until(lambda: 'could not play that address' in window.status.text() and not window._busy)
-        assert [window.list.item(row).text() for row in range(2)] == ['Broken', 'Three']
-        assert window.list.item(0).data(sources_panel.STATUS_ROLE) == 'Not a channel yet. Did not work when last tried'
-        window.list.setCurrentRow(0)
-        assert not window.make_btn.isHidden() and not window.make_btn.isEnabled()
-        window.remove_btn.click()
-        _until(lambda: len(window.streams) == 1 and not window._busy)
-        # Nothing changed, nothing is asked of the server.
-        window.changed = False
-        answers.append(('Three', '4', GOOD))
-        window.edit_btn.click()
-        assert not window._busy and not window.changed
-        window.changed = True
-        window.reject()
-
-    monkeypatch.setattr(sources_panel.StreamsDialog, 'exec', use)
-    panel.streams_btn.click()
-    assert host.imported == ['Living Room'] and tvh.channels[0]['name'] == 'Three'
+    _until(lambda: card.rows)
+    assert words() == [('TV3', 'Channel 3')] and card.rows[0].make_btn.isHidden() and not host.imported
+    card.rows[0].edit_btn.click()
+    # The form has the page to itself.
+    assert card.list_box.isHidden() and panel.settings.isHidden() and panel.remove_btn.isHidden()
+    fill('Three', '4', GOOD)
+    assert card._busy and card.form is None and not card.list_box.isEnabled() and not panel.settings.isHidden()
+    settled('Saved Three.')
+    assert host.imported == ['Living Room']
+    card.add_btn.click()
+    assert card.form.remove_btn.isHidden()
+    fill('Broken', '', BAD)
+    settled('could not play that address')
+    assert words() == [('Broken', 'Not a channel yet. Did not work when last tried'), ('Three', 'Channel 4')]
+    assert not card.rows[0].make_btn.isHidden() and not card.rows[0].make_btn.isEnabled()
+    card.rows[0].edit_btn.click()
+    card.form.remove_btn.click()
+    assert card.form.confirm.title.text() == 'Remove Broken from the server?'
+    card.form.confirm.remove_btn.click()
+    settled('Removed Broken.')
+    assert words() == [('Three', 'Channel 4')]
+    # Nothing changed, nothing is asked of the server.
+    count = len(host.imported)
+    card.rows[0].edit_btn.click()
+    card.form.save_btn.click()
+    assert not card._busy and card.form is None and len(host.imported) == count
+    # Left while it saves, the channel list of the app follows all the same.
+    card.rows[0].edit_btn.click()
+    fill('Drei', '4', GOOD)
+    panel.back()
+    _until(lambda: len(host.imported) > count)
+    assert tvh.channels[0]['name'] == 'Drei'
     panel.close_down()
 
 
+def test_a_source_with_many_streams_shows_them_in_parts(tvh, monkeypatch):
+    streams = [source_streams.StreamInfo(f'm{number}') if hasattr(source_streams, 'StreamInfo') else SimpleNamespace(
+        uuid=f'm{number}', name=f'Radio {number}', number='', address=GOOD, channel='c', works=True, services=[])
+        for number in range(1200)]
+    monkeypatch.setattr(source_pages, 'read_streams', lambda *_args: streams)
+    card = source_pages.StreamsCard(SERVER, SimpleNamespace(uuid='x', name='Radio'))
+    _until(lambda: card.rows)
+    assert len(card.rows) == source_pages.STREAM_ROWS and not card.more_btn.isHidden()
+    card.more_btn.click()
+    assert len(card.rows) == 2 * source_pages.STREAM_ROWS
+    card.close_down()
+
+
 def test_what_a_channel_needs(qapp):
-    dialog = sources_panel.StreamDialog()
+    form, saved = source_pages.StreamForm(), []
+    form.save.connect(lambda: saved.append(form.values()))
     for name, number, address, problem in (('', '', GOOD, 'a name'), ('TV', '', 'x/good.ts', 'whole address'),
                                            ('TV', 'abc', GOOD, 'a number such as')):
-        for field, text in ((dialog.name_input, name), (dialog.number_input, number), (dialog.address_input, address)):
+        for field, text in ((form.name_input, name), (form.number_input, number), (form.address_input, address)):
             field.setText(text)
-        dialog.save_btn.click()
-        assert problem in dialog.status.text() and dialog.result() != dialog.DialogCode.Accepted
-    dialog.number_input.setText('012')
-    dialog.save_btn.click()
-    assert dialog.result() == dialog.DialogCode.Accepted and dialog.values() == ('TV', '12', GOOD)
+        form.save_btn.click()
+        assert problem in form.status.text() and not saved
+    form.number_input.setText('012')
+    form.save_btn.click()
+    assert saved == [('TV', '12', GOOD)]
 
 
 def test_only_channels_that_lost_their_stream_go_after_a_new_address(tvh):
@@ -998,30 +1207,36 @@ def test_only_channels_that_lost_their_stream_go_after_a_new_address(tvh):
     assert change_source(tvh, 'web', {'networkname': 'Radio'}) == []
 
 
+def _settings(tvh):
+    [source] = read_sources(tvh).others
+    settings = source_pages.OtherSettings(SERVER, source)
+    settings.told = []
+    settings.changed.connect(settings.told.append)
+    return settings
+
+
 def test_a_source_without_a_playlist_has_its_settings_too(tvh, monkeypatch):
     _own_streams(tvh, monkeypatch)
-    [source] = read_sources(tvh).others
-    dialog = sources_panel.EditOtherDialog(SERVER, source)
-    _until(lambda: dialog.fields.isEnabled())
-    dialog.save_btn.click()
+    settings = _settings(tvh)
+    _until(lambda: settings.edit_btn.isEnabled())
+    settings.edit()
+    settings.save_btn.click()
     # Nothing was changed.
-    assert dialog.result() == dialog.DialogCode.Rejected and not dialog.message
-    dialog = sources_panel.EditOtherDialog(SERVER, source)
-    _until(lambda: dialog.fields.isEnabled())
-    dialog.streams_spin.setValue(4)
-    dialog.save_btn.click()
-    _until(lambda: dialog.result() == dialog.DialogCode.Accepted)
+    assert settings.fields.isHidden() and not settings.told
+    settings.limit_combo.setCurrentText('4')
+    _until(lambda: settings.told == [''])
     assert tvh.nodes['irib']['max_streams'] == 4 and 'url' not in tvh.nodes['irib']
+    settings.close_down()
 
 
 def test_settings_that_cannot_be_read_are_not_saved_over(tvh, monkeypatch):
     _own_streams(tvh, monkeypatch)
     [source] = read_sources(tvh).others
     del tvh.nodes['irib']
-    dialog = sources_panel.EditOtherDialog(SERVER, source)
-    _until(lambda: dialog.status.text().startswith('Could not read'))
-    assert not dialog.save_btn.isEnabled() and not dialog.fields.isEnabled()
-    dialog.reject()
+    settings = source_pages.OtherSettings(SERVER, source)
+    _until(lambda: settings.edit_row.description.text().startswith('Could not read'))
+    assert not settings.edit_btn.isEnabled() and not settings.limit_combo.isEnabled()
+    settings.close_down()
 
 
 def test_a_source_that_is_not_iptv_has_only_the_settings_it_has(tvh):
@@ -1029,11 +1244,11 @@ def test_a_source_that_is_not_iptv_has_only_the_settings_it_has(tvh):
     panel = sources_panel.SourcesPanel(Host(SERVER))
     panel.show_server(SERVER)
     _until(lambda: panel.source_list.count())
-    assert panel.streams_btn.isHidden() and not panel.edit_btn.isHidden()
-    dialog = sources_panel.EditOtherDialog(SERVER, panel.selected())
-    _until(lambda: dialog.fields.isEnabled())
-    assert list(dialog.settings) == ['nid'] and 'max_streams' not in dialog._values()
-    dialog.reject()
+    _open(panel)
+    settings = panel.settings
+    assert panel.streams is None and settings.limit_combo.isHidden()
+    _until(lambda: settings.edit_btn.isEnabled())
+    assert list(settings.settings) == ['nid'] and 'max_streams' not in settings._values()
     panel.close_down()
 
 
@@ -1043,10 +1258,10 @@ def test_more_options_have_the_servers_other_settings(tvh, monkeypatch):
         channel_number='12', ignore_chnum=False, priority=-2, icon_url=None, charset=None, localtime=60,
         max_bandwidth=0, unknown_setting='kept')
     tvh.enums = {'charset': {'type': 'api', 'uri': 'intlconv/charsets'}, 'localtime': [{'key': 0, 'val': 'UTC'}, {'key': 60, 'val': 'UTC+1'}]}
-    [source] = read_sources(tvh).others
-    dialog = sources_panel.EditOtherDialog(SERVER, source)
+    dialog = _settings(tvh)
     dialog.show()
-    _until(lambda: dialog.fields.isEnabled())
+    _until(lambda: dialog.edit_btn.isEnabled())
+    dialog.edit()
     settings = dialog.settings
     assert set(settings) == {'channel_number', 'ignore_chnum', 'priority', 'icon_url', 'charset', 'localtime', 'max_bandwidth'}
     assert dialog.more.isHidden()
@@ -1066,9 +1281,10 @@ def test_more_options_have_the_servers_other_settings(tvh, monkeypatch):
     settings['charset'].field.setCurrentIndex(settings['charset'].field.findText('UTF-8'))
     settings['ignore_chnum'].field.setChecked(True)
     dialog.save_btn.click()
-    _until(lambda: dialog.result() == dialog.DialogCode.Accepted)
+    _until(lambda: dialog.told == ['Saved.'])
     # Only those two.
     assert tvh.nodes['irib'] == dict(before, charset='UTF-8', ignore_chnum=True)
+    dialog.close_down()
 
 
 def test_an_aerial_the_server_has_is_scanned_again_not_added_twice(tvh):
@@ -1139,7 +1355,7 @@ def test_closing_while_the_old_region_is_removed_keeps_the_new_one(tvh, monkeypa
         real(admin, networks)
 
     monkeypatch.setattr(add_source, 'remove_networks', slow)
-    dialog = sources_panel.ScanDialog(SERVER, source)
+    dialog = source_pages.ScanStep(SERVER, source)
     dialog.other_radio.click()
     over = []
     dialog.replaced = lambda: over.append(True)
@@ -1151,7 +1367,7 @@ def test_closing_while_the_old_region_is_removed_keeps_the_new_one(tvh, monkeypa
     new = tvh.scanned[0]
     tvh.found(new, 3)
     _until(entered.is_set)
-    dialog.reject()
+    dialog.close_down()
     release.set()
     _until(lambda: over)
     left = {row['uuid'] for row in tvh.list_networks()}
@@ -1213,15 +1429,14 @@ def test_a_playlist_is_refreshed_and_edited_with_the_chosen_login(monkeypatch, t
     # The app itself takes the first with that address.
     host.server_for_playlist = lambda _source: FIRST
     monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
-    started, edited = [], []
+    started = []
     monkeypatch.setattr(sources_panel.PlaylistJob, 'start', lambda job: started.append(job.server['username']))
-    monkeypatch.setattr(sources_panel.EditSourceDialog, 'exec',
-                        lambda dialog: edited.append(dialog.form.server()['username']))
     panel = sources_panel.SourcesPanel(host)
     panel.show_server(SECOND)
-    panel.edit_btn.click()
+    _open(panel)
     panel.refresh_btn.click()
-    assert edited == ['guest'] and started == ['guest']
+    panel.playlist.edit_btn.click()
+    assert panel.playlist.editor.form.server()['username'] == 'guest' and started == ['guest']
     panel.close_down()
 
 
@@ -1365,6 +1580,8 @@ def test_sources_of_removed_servers_are_offered_until_they_are_gone(tvh):
     dialog.reject()
     dialog = sources_panel.SourcesDialog(host, source=left)
     assert dialog.windowTitle() == 'Sources of Removed Servers' and _names(dialog) == ['Old']
+    # It was opened for that one.
+    assert dialog.panel.page_title.text() == 'Old' and not dialog.panel.playlist.edit_btn.isEnabled()
     dialog.panel.remove_btn.click()
     assert host.saved == [] and dialog.server_combo.count() == 1 and dialog.server_row.isHidden()
     assert dialog.windowTitle() == 'Sources on Living Room'
@@ -1386,7 +1603,8 @@ def test_a_server_that_cannot_be_reached_can_be_tried_again(tvh, monkeypatch):
     host = Manager(SERVER)
     dialog = sources_panel.SourcesDialog(host)
     panel = dialog.panel
-    _until(lambda: panel.note_text.text() == 'The server cannot be reached.')
+    _until(lambda: panel.note_title.text() == 'Living Room does not answer.')
+    assert panel.note_text.text() == 'Check that it is on, and that its address is right.'
     assert panel.note_btn.text() == '&Try Again' and not panel.note_btn.isHidden()
     down[0] = False
     tvh.nodes['web'] = {'class': 'iptv_network', 'networkname': 'Cameras'}
@@ -1465,7 +1683,104 @@ def test_every_source_shows_its_type(tvh):
     panel.close_down()
 
 
-def test_a_new_tuner_is_pointed_out():
-    source = TunerSource('n', 'Aerial, Berlin', 'aerial', 3, tuners=1, new_devices=[Device('d', 'usb')])
-    words = sources_panel.SourcesPanel._detail_words(None, source)
-    assert words == '3 channels. A new tuner can be used with this aerial.'
+def test_the_languages_of_a_server_are_set_where_its_sources_are(tvh):
+    host = Manager(dict(SERVER, audio_language='fr'), OTHER)
+    host.changes = []
+    host.set_server_language = lambda server, key, value: host.changes.append((server['name'], key, value))
+    dialog = sources_panel.SourcesDialog(host)
+    panel = dialog.panel
+    assert panel.audio_combo.currentText() == 'French' and panel.subtitles_combo.currentText() == 'As in Settings'
+    panel.subtitles_combo.setCurrentText('Off')
+    dialog.server_combo.setCurrentIndex(1)
+    assert panel.audio_combo.currentText() == 'As in Settings' and len(host.changes) == 1
+    panel.audio_combo.setCurrentText('German')
+    assert host.changes == [('Living Room', 'subtitle_language', 'off'), ('Office', 'audio_language', 'de')]
+    dialog.reject()
+
+
+def test_escape_answers_the_question_and_leaves_the_window_open(tvh):
+    from PyQt6.QtTest import QTest
+
+    _aerial(tvh)
+    dialog = sources_panel.SourcesDialog(Manager(SERVER))
+    dialog.show()
+    panel = dialog.panel
+    _until(lambda: panel.source_list.count())
+    QTest.keyClick(panel.source_list, Qt.Key.Key_Return)
+    assert panel.page_title.text() == 'Aerial, Crystal Palace'
+    panel.remove_btn.click()
+    QTest.keyClick(panel.confirm.keep_btn, Qt.Key.Key_Escape)
+    assert panel.confirm.isHidden() and dialog.isVisible() and len(tvh.list_networks()) == 1
+    dialog.reject()
+
+
+@pytest.mark.parametrize('location, kind, title, words', [
+    ('http://x.tv/get.php?username=me&password=secret', 'm3u', 'Address', 'http://x.tv/get.php?…'),
+    ('https://me:secret@x.tv/a.m3u', 'm3u', 'Address', 'https://x.tv/a.m3u'),
+    ('/home/me/a.m3u', 'm3u', 'File', '/home/me/a.m3u'),
+    ('C:\\TV\\a.m3u', 'm3u', 'File', 'C:\\TV\\a.m3u'),
+])
+def test_the_page_does_not_show_a_password(location, kind, title, words):
+    from tvhplayer.core.playlist_sync import PlaylistSource
+
+    assert source_pages.address_words(PlaylistSource('a', location, 'x', source_type=kind)) == (title, words)
+
+
+def test_the_buttons_of_the_window_are_whole_at_its_smallest(tvh, monkeypatch):
+    monkeypatch.setattr(sources_panel.ChannelGuides, 'start', lambda *_args: None)
+    here = {'name': 'Here', 'url': 'http://127.0.0.1:9981'}
+    tvh.nodes['web'] = {'class': 'iptv_network', 'networkname': 'Cameras'}
+    dialog = sources_panel.SourcesDialog(Manager(here, OTHER))
+    font = dialog.font()
+    font.setPointSizeF(font.pointSizeF() * 1.4)
+    dialog.setFont(font)
+    dialog.show()
+    panel = dialog.panel
+    _until(lambda: panel.source_list.count())
+    dialog._fit_width()
+    dialog.resize(dialog.minimumSize())
+    for button in (panel.add_btn, panel.guide_btn):
+        _until(lambda: button.isVisible() and button.mapTo(dialog, button.rect().topRight()).x() < dialog.width() - 5)
+        assert button.width() >= button.sizeHint().width()
+    dialog.reject()
+
+
+def test_an_answer_for_a_window_that_is_gone_does_not_crash():
+    """Python cleared the window's code on the worker's thread, and Qt still delivered the answer to it."""
+    import subprocess
+    import sys
+
+    script = '''
+import gc, threading, time
+from PyQt6.QtCore import QCoreApplication
+from tvhplayer import add_source
+
+class Admin:
+    def __init__(self, _server): pass
+    def __enter__(self): return self
+    def __exit__(self, *_exc): pass
+
+app = QCoreApplication([])
+add_source.TvhAdmin = Admin
+gc.disable()
+
+class Window:
+    def __init__(self):
+        self.calls = add_source.Calls(self)
+        self.answers = []
+
+for _ in range(20):
+    window, sent = Window(), threading.Event()
+    window.calls.start({}, lambda _admin: 'answer', lambda *answer, window=window: window.answers.append(answer))
+    while any(thread.name == 'setup-call' for thread in threading.enumerate()):
+        time.sleep(0.001)
+    # The answer waits for the event loop. The window is closed, and cleared by another thread.
+    del window
+    cleaner = threading.Thread(target=gc.collect)
+    cleaner.start()
+    cleaner.join()
+    app.processEvents()
+print('fine')
+'''
+    done = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=60)
+    assert (done.returncode, done.stdout.strip()) == (0, 'fine'), done.stderr[-2000:]

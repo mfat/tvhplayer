@@ -1,6 +1,6 @@
-"""The work and the windows of IPTV sources: importing, choosing channels, editing, and check results.
+"""The work of IPTV sources, and its parts of the windows: importing, choosing channels, editing, and check results.
 
-Add Source and the Servers window start it. Every technical choice is made by
+Add Source and Manage Sources start it. Every technical choice is made by
 ``core.playlist`` and ``core.playlist_sync``; this module runs them off the
 UI thread and reports the outcome in plain words.
 """
@@ -9,15 +9,12 @@ from __future__ import annotations
 
 import time
 
-from PyQt6.QtCore import QAbstractItemModel, QEvent, QModelIndex, QObject, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QAbstractItemModel, QModelIndex, QObject, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
-    QDialog,
-    QDialogButtonBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QTreeView,
@@ -38,7 +35,6 @@ try:
         PlaylistSource,
         SyncResult,
         check_message,
-        choose_channels,
         chosen_plans,
         error_message,
         ffmpeg_for_server,
@@ -69,7 +65,6 @@ except ImportError:
         PlaylistSource,
         SyncResult,
         check_message,
-        choose_channels,
         chosen_plans,
         error_message,
         ffmpeg_for_server,
@@ -166,33 +161,6 @@ def _checked_time(seconds):
 
 def waits_for_server(name):
     return f'Saved. The channels take the changes once {name} can be reached.'
-
-
-class CheckResultsDialog(QDialog):
-    """What the last stream check of a playlist found."""
-
-    def __init__(self, source, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(f'Channel Status: {source.name}')
-        layout = QVBoxLayout(self)
-        self.summary = QLabel(health_text(source))
-        self.summary.setWordWrap(True)
-        layout.addWidget(self.summary)
-        details = health_details(source)
-        self.details = QPlainTextEdit(details)
-        self.details.setReadOnly(True)
-        self.details.setTabChangesFocus(True)
-        self.details.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        describe(self.details, 'Channels that need attention')
-        self.details.setVisible(bool(details))
-        layout.addWidget(self.details, 1)
-        if details:
-            self.resize(520, 420)
-        elif not health_counts(source)['failed']:
-            layout.addWidget(QLabel('No channel needs attention.'))
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
 
 
 class PlaylistJob(QObject):
@@ -660,15 +628,6 @@ def ask_to_run_commands(parent, count, server_name):
     return box.clickedButton() is allow
 
 
-def ask_to_choose(parent, plans, source, accept_text='A&dd Channels'):
-    """Let the user select the channels of ``source`` to add. False when cancelled."""
-    dialog = ChooseChannelsDialog(plans, source, parent, accept_text)
-    if dialog.exec() != QDialog.DialogCode.Accepted:
-        return False
-    choose_channels(source, plans, dialog.chosen_keys())
-    return True
-
-
 class ChannelChoiceModel(QAbstractItemModel):
     """The playlist's channels under their groups, each with a check box.
 
@@ -951,38 +910,6 @@ def found_text(name, plans):
     return f'{text} in {group_count(groups)}.' if groups > 1 else f'{text}.'
 
 
-class ChooseChannelsDialog(QDialog):
-    """Choose which of a playlist's channels are on the server."""
-
-    def __init__(self, plans, source, parent=None, accept_text='A&dd Channels', intro_text=''):
-        super().__init__(parent)
-        self.setWindowTitle('Select Channels')
-        self.setModal(True)
-        self.resize(600, 600)
-        self.setAccessibleName('Select Channels')
-        layout = QVBoxLayout(self)
-        intro = QLabel(intro_text or found_text(source.name, plans))
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-        self.chooser = ChannelChooser(plans, source, self)
-        layout.addWidget(self.chooser, 1)
-        self.buttons = QDialogButtonBox()
-        self.ok_btn = self.buttons.addButton(accept_text, QDialogButtonBox.ButtonRole.AcceptRole)
-        self.buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
-        self.ok_btn.setDefault(True)
-        self.buttons.accepted.connect(self.accept)
-        self.buttons.rejected.connect(self.reject)
-        layout.addWidget(self.buttons)
-        self.chooser.changed.connect(self._sync)
-        self._sync()
-
-    def _sync(self):
-        self.ok_btn.setEnabled(self.chooser.any_chosen())
-
-    def chosen_keys(self):
-        return self.chooser.chosen_keys()
-
-
 def show_skipped(parent, skipped):
     lines = '\n'.join(f'{entry.name or "(no name)"}: {entry.reason}' for entry in skipped)
     box = QMessageBox(parent)
@@ -995,28 +922,33 @@ def show_skipped(parent, skipped):
 CHECK_HINT = 'Channels were imported successfully. You can close this window now; checking goes on in background.'
 
 
-class EditSourceDialog(QDialog):
-    """Change a saved IPTV source.
+class SourceEditor(QWidget):
+    """Change a saved IPTV source, on its page in Manage Sources.
 
-    A change of name, account or schedule is saved at once and given to the
-    server afterwards. A new address is read first, and replaces the old one
-    only when it works.
+    A change of name or account is saved at once and given to the server
+    afterwards. A new address is read first, and replaces the old one only
+    when it works.
     """
 
-    def __init__(self, host, source, parent=None, server=None):
+    # The edit was kept: see ``saved_message``, ``saved_job`` and ``saved_source``.
+    saved = pyqtSignal()
+    # Nothing more to do here.
+    closed = pyqtSignal()
+    running_changed = pyqtSignal()
+
+    def __init__(self, host, source, server=None, parent=None):
         super().__init__(parent)
         self._host = host
         self._job = None
         self._skipped = []
         self._step_text = ''
-        # After Save: what to tell, and the job still giving the server the edit, if any.
+        # After Save: what to tell, the source as it is now, and the job still giving the server the edit, if any.
         self.saved_message = ''
+        self.saved_source = None
         self.saved_job = None
-        self.setWindowTitle(f'Edit {source.name}')
-        self.setModal(True)
-        self.setMinimumWidth(560)
-        self.setAccessibleName('Edit Source')
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
         self.form = SourceForm(host, source, server=server, parent=self)
         layout.addWidget(self.form)
         self.status_label = self.form.status_label
@@ -1025,39 +957,28 @@ class EditSourceDialog(QDialog):
         self.progress_bar.hide()
         describe(self.progress_bar, 'Progress')
         layout.addWidget(self.progress_bar)
-        layout.addStretch(1)
-        self.buttons = QDialogButtonBox()
-        self.save_btn = self.buttons.addButton('&Save', QDialogButtonBox.ButtonRole.AcceptRole)
-        self.details_btn = self.buttons.addButton('D&etails', QDialogButtonBox.ButtonRole.HelpRole)
+        self.details_btn = QPushButton('D&etails')
         explain(self.details_btn, 'See which channels were not added, and why')
-        self.close_btn = self.buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
         self.details_btn.hide()
-        self.save_btn.setDefault(True)
+        self.close_btn = QPushButton('Cancel')
+        self.save_btn = QPushButton('&Save')
+        self.save_btn.setProperty('primary', True)
+        row = QHBoxLayout()
+        row.addWidget(self.details_btn)
+        row.addStretch(1)
+        row.addWidget(self.close_btn)
+        row.addWidget(self.save_btn)
+        layout.addLayout(row)
+        for button in (self.details_btn, self.close_btn, self.save_btn):
+            button.setAutoDefault(False)
         self.save_btn.clicked.connect(self._start)
-        self.details_btn.clicked.connect(lambda: show_skipped(self, self._skipped))
-        self.close_btn.clicked.connect(self.reject)
-        layout.addWidget(self.buttons)
+        self.details_btn.clicked.connect(lambda: show_skipped(self.window(), self._skipped))
+        self.close_btn.clicked.connect(self.cancel)
+        for field in self.form.findChildren(QLineEdit):
+            field.returnPressed.connect(self.save_btn.click)
 
-    def event(self, event):
-        # Qt sizes a window without asking wrapped text how tall it gets at the
-        # window's width, so lines were squeezed and cut off. Grow to fit them.
-        if event.type() == QEvent.Type.LayoutRequest:
-            QTimer.singleShot(0, self._fit_text)
-        return super().event(event)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if event.size().width() != event.oldSize().width():
-            QTimer.singleShot(0, self._fit_text)
-
-    def _fit_text(self):
-        layout = self.layout()
-        needed = layout.totalHeightForWidth(self.width()) if layout.hasHeightForWidth() else -1
-        if needed <= 0:
-            return
-        self.setMinimumHeight(needed)
-        if self.height() < needed:
-            self.resize(self.width(), needed)
+    def is_running(self):
+        return self._job is not None and self._job.is_running()
 
     def _set_running(self, running):
         self.form.setEnabled(not running)
@@ -1076,13 +997,14 @@ class EditSourceDialog(QDialog):
         self._set_running(True)
         self._job = PlaylistJob(
             self._host, request.source, request.server, replaces=request.existing,
-            ask_commands=lambda count, name: ask_to_run_commands(self, count, name), parent=self,
+            ask_commands=lambda count, name: ask_to_run_commands(self.window(), count, name), parent=self,
         )
         self._job.status.connect(self._step)
         self._job.progress.connect(self._progress)
         self._job.finished.connect(self._finished)
         self._job.failed.connect(self._failed)
         self._job.start()
+        self.running_changed.emit()
 
     def _save_edit(self, request):
         """Keep the edit now, whatever the server or an update is doing; its channels follow."""
@@ -1097,13 +1019,14 @@ class EditSourceDialog(QDialog):
         else:
             message = 'Saved. The channels take the changes when the current update ends.'
         self.saved_job = job
-        self._close_saved(message)
+        self._close_saved(message, source)
 
-    def _close_saved(self, message):
-        """Done: the window that opened this one says what comes of it."""
+    def _close_saved(self, message, source):
+        """Done: the page says what comes of it."""
         self.form.say(message)
-        self.saved_message = message
-        self.accept()
+        self.saved_message, self.saved_source = message, source
+        self.saved.emit()
+        self.closed.emit()
 
     def _step(self, message):
         self._step_text = message
@@ -1121,17 +1044,25 @@ class EditSourceDialog(QDialog):
         self._skipped = list(skipped)
         self.details_btn.setVisible(bool(self._skipped))
         self._host.playlist_imported(self._job.server)
+        self.running_changed.emit()
         if not self._skipped and not self._job.result.cancelled:
             # A new address was read and works.
-            self._close_saved(message)
+            self._close_saved(message, self._job.source)
+            return
+        # It is the source now all the same; the form stays for what there is to see.
+        self.close_btn.setText('Close')
+        self.saved_message, self.saved_source = message, self._job.source
+        self.saved.emit()
 
     def _failed(self, message):
         self._set_running(False)
         self.form.say(message)
+        self.running_changed.emit()
 
-    def reject(self):
-        if self._job is not None and self._job.is_running():
+    def cancel(self):
+        """Close the editor. One that reads a new address is told to stop first."""
+        if self.is_running():
             self._job.cancel()
             self.form.say('Stopping…')
             return
-        super().reject()
+        self.closed.emit()

@@ -6656,42 +6656,22 @@ def test_a_servers_own_languages_win_over_those_in_settings(monkeypatch, tmp_pat
         app.processEvents()
 
 
-def test_server_languages_are_edited_for_every_server(monkeypatch, tmp_path):
+def test_a_servers_languages_are_kept_without_loading_its_channels_again(monkeypatch, tmp_path):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     try:
-        dialog = ui.ServerDialog(window)
-        dialog.load_servers([
-            {'name': 'Built-in Server', 'builtin': True, 'url': '', 'subtitle_language': ''},
-            {'name': 'tv', 'url': 'http://tv:9981', 'protocol': 'http', 'audio_language': 'fr'},
-        ])
-        saved = []
-        dialog.applied.connect(saved.append)
-        dialog.server_list.setCurrentRow(0)
-        # Saved at once.
-        dialog.show_page(dialog.LANGUAGES)
-        assert not dialog.languages_page.isHidden() and dialog.connection_page.isHidden()
-        assert dialog.audio_language_combo.currentText() == 'As in Settings'
-        assert dialog.subtitle_language_combo.currentText() == 'Automatic' and not saved
-        dialog.audio_language_combo.setCurrentText('German')
-        assert dialog.servers[0]['audio_language'] == 'de' and saved[-1][0]['audio_language'] == 'de'
-        dialog.server_list.setCurrentRow(1)
-        assert dialog.audio_language_combo.currentText() == 'French' and len(saved) == 1
-        # Also while the other fields are edited, which stay a draft.
-        dialog.edit_server()
-        dialog.name_input.setText('Changed')
-        dialog.subtitle_language_combo.setCurrentText('Off')
-        assert saved[-1][1]['subtitle_language'] == 'off' and saved[-1][1]['name'] == 'tv'
-        dialog.audio_language_combo.setCurrentText('As in Settings')
-        dialog.cancel_btn.click()
-        assert dialog.servers[1]['subtitle_language'] == 'off' and dialog.servers[1]['audio_language'] is None
-        assert dialog.servers[1]['name'] == 'tv' and dialog.servers[0]['audio_language'] == 'de'
-        # A new server has them once it is saved.
-        dialog.add_server()
-        languages = dialog.switch.buttons['languages']
-        assert dialog.switch.current() == 'connection' and not languages.isEnabled() and len(saved) == 3
-        dialog.cancel_btn.click()
-        assert languages.isEnabled()
-        dialog.reject()
+        login = {'url': 'http://tv:9981', 'protocol': 'http'}
+        window.servers = [dict(login, name='one', username='a'), dict(login, name='two', username='b')]
+        loaded, saves = [], []
+        monkeypatch.setattr(window, 'fetch_channels', lambda *_args, **_kwargs: loaded.append(True))
+        monkeypatch.setattr(window, 'save_config', lambda: saves.append(True))
+        # Two logins on one server: the one meant gets it.
+        window.set_server_language(dict(window.servers[1]), 'audio_language', 'de')
+        assert [server.get('audio_language') for server in window.servers] == [None, 'de'] and len(saves) == 1
+        window.set_server_language(window.servers[1], 'audio_language', 'de')
+        window.set_server_language({'name': 'gone', 'url': 'http://gone:9981'}, 'audio_language', 'fr')
+        assert len(saves) == 1 and not loaded
+        window.set_server_language(window.servers[1], 'audio_language', None)
+        assert window.servers[1]['audio_language'] is None and len(saves) == 2
     finally:
         window.close()
         app.processEvents()
@@ -6898,7 +6878,7 @@ def test_server_management_leaves_every_field_its_whole_height(monkeypatch, tmp_
         for _ in range(4):
             app.processEvents()
         fields = [dialog.name_input, dialog.url_input, dialog.username_input, dialog.password_input,
-                  dialog.protocol_combo, dialog.test_btn, dialog.audio_language_combo, dialog.subtitle_language_combo]
+                  dialog.protocol_combo, dialog.test_btn]
         for field in fields:
             assert field.height() >= field.minimumSizeHint().height(), field.accessibleName()
         assert dialog.url_hint.height() >= dialog.url_hint.heightForWidth(dialog.url_hint.width())
@@ -7183,22 +7163,22 @@ def test_tuners_seen_are_remembered_by_server(monkeypatch, tmp_path):
 
 
 def test_the_playback_menu_leads_to_the_servers_languages(monkeypatch, tmp_path):
+    from tvhplayer import sources_panel
+
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     shown = []
 
-    class Dialog(ui.ServerDialog):
-        def _test_server(self, *_args, **_kwargs):
-            pass
-
+    class Dialog(ui.SourcesDialog):
         def exec(self):
             self.show()
             for _ in range(4):
                 app.processEvents()
-            shown.append((self.name_input.text(), self.focusWidget() is self.audio_language_combo))
+            shown.append((self.windowTitle(), self.focusWidget() is self.panel.audio_combo))
             self.reject()
 
     try:
-        monkeypatch.setattr(ui, 'ServerDialog', Dialog)
+        monkeypatch.setattr(ui, 'SourcesDialog', Dialog)
+        monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
         first, second = ({'name': name, 'url': f'http://{name}:9981'} for name in ('one', 'R&D'))
         window.servers = [first, second]
         window.current_server = lambda: second
@@ -7207,7 +7187,7 @@ def test_the_playback_menu_leads_to_the_servers_languages(monkeypatch, tmp_path)
         item = next(action for action in menu.actions() if 'guages' in action.text())
         assert item.text() == 'Lan&guages for R&&D…'
         item.trigger()
-        assert shown == [('R&D', True)]
+        assert shown == [('Sources on R&D', True)]
     finally:
         window.close()
         app.processEvents()
@@ -7222,38 +7202,22 @@ def _servers_window(ui, window, monkeypatch, *servers):
     return dialog, tests
 
 
-def test_connection_and_languages_are_pages(monkeypatch, tmp_path):
+def test_the_servers_window_has_only_the_connection(monkeypatch, tmp_path):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
-    first, second = ({'name': name, 'url': f'http://{name}:9981', 'protocol': 'http'} for name in ('one', 'two'))
+    first, second = ({'name': name, 'url': f'http://{name}:9981', 'protocol': 'http', 'audio_language': 'fr'}
+                     for name in ('one', 'two'))
     try:
         dialog, tests = _servers_window(ui, window, monkeypatch, first, second)
-
-        def page():
-            pages = {'connection': dialog.connection_page, 'languages': dialog.languages_page}
-            assert [key for key, widget in pages.items() if widget.isVisible()] == [dialog.switch.current()]
-            return dialog.switch.current()
-
-        assert page() == 'connection' and list(dialog.switch.buttons) == ['connection', 'languages']
-        # A changed field stays a draft while the other page is looked at.
-        dialog.name_input.setText('Changed')
-        dialog.switch.buttons['languages'].click()
-        assert page() == 'languages'
-        dialog.switch.buttons['connection'].click()
-        assert dialog.name_input.text() == 'Changed'
-        dialog.cancel_edit()
-        dialog.switch.buttons['languages'].click()
+        saved = []
+        dialog.applied.connect(saved.append)
+        assert dialog.connection.isVisible()
         by_name = {test._server['name']: test for test in tests}
-        by_name['two'].done.emit(by_name['two']._token, True, 5, '')
         by_name['one'].done.emit(by_name['one']._token, False, 5, 'Nothing answers.')
-        assert page() == 'languages'
-        # The page stays from one server to the next, unless that one needs its connection put right.
-        dialog.server_list.setCurrentRow(1)
-        assert page() == 'languages'
-        dialog.server_list.setCurrentRow(0)
-        assert page() == 'connection' and dialog.problem_label.text() == 'Nothing answers.'
-        dialog.add_server()
-        assert page() == 'connection'
-        dialog.cancel_edit()
+        assert dialog.problem_label.text() == 'Nothing answers.' and dialog.connection.isVisible()
+        # The languages, set in Manage Sources, stay with the server.
+        dialog.name_input.setText('Changed')
+        dialog.save_edit()
+        assert saved[-1][0]['name'] == 'Changed' and saved[-1][0]['audio_language'] == 'fr'
         dialog.reject()
     finally:
         window.close()
@@ -7275,45 +7239,6 @@ def test_saving_on_the_way_to_another_server_shows_that_server(monkeypatch, tmp_
     finally:
         window.close()
         app.processEvents()
-
-
-@pytest.mark.parametrize('theme', ['Organic', 'TVHplayer', 'Fusion'])
-def test_the_switch_shows_one_page_as_on_and_works_from_the_keyboard(qapp, theme):
-    from PyQt6.QtCore import Qt
-    from PyQt6.QtTest import QTest
-
-    import tvhplayer.ui_theme as ui_theme
-    from tvhplayer.switch_row import SwitchRow
-
-    ui_theme.apply(qapp, theme)
-    row = SwitchRow((('a', '&First'), ('b', '&Second')), 'Page')
-    chosen = []
-    row.chosen.connect(chosen.append)
-    try:
-        row.set_current('a')
-        row.show()
-        qapp.processEvents()
-        assert row.current() == 'a' and not chosen
-        widths = [button.width() for button in row.buttons.values()]
-
-        def middle(key):
-            button = row.buttons[key]
-            return row.grab().toImage().pixelColor(button.x() + 14, button.y() + button.height() // 2)
-
-        assert middle('a') != middle('b')
-        row.buttons['a'].setFocus()
-        QTest.keyClick(row.buttons['a'], Qt.Key.Key_Right)
-        assert row.current() == 'b' and chosen == ['b']
-        QTest.mouseClick(row.buttons['a'], Qt.MouseButton.LeftButton)
-        assert row.current() == 'a' and chosen == ['b', 'a']
-        # Nothing moves when another page is on.
-        assert [button.width() for button in row.buttons.values()] == widths
-        # Clicked again, it stays on.
-        QTest.mouseClick(row.buttons['a'], Qt.MouseButton.LeftButton)
-        assert row.current() == 'a'
-    finally:
-        row.close()
-        ui_theme.apply(qapp, 'Fusion')
 
 
 # Buttons whose label says it all, or whose explanation stands beside them.
@@ -7339,16 +7264,18 @@ def _buttons(window):
 
 
 def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
-    from tvhplayer import guide_dialogs, playlist_dialogs, sources_panel
+    from tvhplayer import guide_dialogs, playlist_dialogs, source_pages, sources_panel
     from tvhplayer.core.playlist import ChannelPlan
     from tvhplayer.core.playlist_sync import PlaylistSource, server_key
+    from tvhplayer.core.source_streams import SourceStream
     from tvhplayer.core.tuner_sources import OtherSource, TunerSource
 
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     server = {'name': 'tv', 'url': 'http://127.0.0.1:9981', 'protocol': 'http'}
     source = PlaylistSource('News', 'http://example.com/a', server_key(server))
+    stream = SourceStream('s', 'One', 'http://example.com/s')
     aerial, other = TunerSource('a', 'Aerial', 'aerial', 9, tuners=1), OtherSource('o', 'Mine', 1, 2)
-    monkeypatch.setattr(sources_panel._SourceWindow, 'call', lambda *_args: None)
+    monkeypatch.setattr(source_pages.SourcePart, 'call', lambda *_args: None)
     monkeypatch.setattr(ui.AddSourceDialog, 'call', lambda *_args: None)
     monkeypatch.setattr(guide_dialogs._Loader, 'start', lambda *_args: None)
     monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
@@ -7357,12 +7284,12 @@ def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
         window.store_playlist_source(source.to_dict())
         servers, _tests = _servers_window(ui, window, monkeypatch, server)
         opened = [
-            window, servers, ui.SourcesDialog(window, server=server), ui.AddSourceDialog(window, None, server=server), sources_panel.TunersDialog(window, server, aerial),
-            sources_panel.ScanDialog(server, aerial), sources_panel.StreamsDialog(server, other),
-            sources_panel.StreamDialog(), sources_panel.EditOtherDialog(server, other),
-            sources_panel.DetailsDialog(server, aerial),
-            playlist_dialogs.ChooseChannelsDialog([ChannelPlan('a', 'A', '')], source),
-            playlist_dialogs.EditSourceDialog(window, source),
+            window, servers, ui.SourcesDialog(window, server=server), ui.AddSourceDialog(window, None, server=server),
+            source_pages.TunersCard(window, server, aerial), source_pages.LastScanCard(server, aerial),
+            source_pages.ScanStep(server, aerial), source_pages.StreamsCard(server, other), source_pages.StreamForm(),
+            source_pages._StreamLine(stream, None, None), source_pages.OtherSettings(server, other),
+            source_pages.PlaylistParts(window, server, source),
+            source_pages.ChooseStep([ChannelPlan('a', 'A', '')], source), playlist_dialogs.SourceEditor(window, source),
             guide_dialogs.GuideDialog(window, server=server), guide_dialogs.MyGuidesDialog(window, server),
             guide_dialogs.AddGuideDialog(),
         ]
