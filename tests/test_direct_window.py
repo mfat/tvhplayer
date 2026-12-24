@@ -507,7 +507,7 @@ def test_the_list_says_what_type_each_source_is(tv, manager):
     rows = [dialog.server_list.item(row) for row in range(4)]
     assert [(row.text(), row.data(TYPE_ROLE), row.data(KIND_ROLE)) for row in rows] == [
         ('Remote', 'TVHeadend', 'server'), ('Home', 'Playlist', 'playlist'),
-        ('Account', 'Xtream Codes', 'iptv'), ('Portal', 'Stalker portal', 'iptv')]
+        ('Account', 'Xtream Codes', 'playlist'), ('Portal', 'Stalker portal', 'playlist')]
     # It is written in the row, not only there for who points at it.
     line, _end = dialog.server_list.itemDelegate()._parts(dialog.server_list.model().index(2, 0))
     assert line.startswith('Xtream Codes · ')
@@ -527,6 +527,7 @@ def test_the_source_menu_says_what_type_each_source_is(tv):
     said = [combo.itemData(row, Qt.ItemDataRole.AccessibleTextRole) for row in range(4)]
     assert said == ['Remote, TVHeadend', 'Home, Playlist', 'Account, Xtream Codes', 'Portal, Stalker portal']
     assert not any(combo.itemIcon(row).isNull() for row in range(4))
+    assert [combo.itemData(row, combo.ICON_NAME) for row in range(4)] == ['server'] + ['playlist'] * 3
     # The icons follow the colors of the window.
     before = combo.itemIcon(1).pixmap(16, 16).toImage()
     palette = combo.palette()

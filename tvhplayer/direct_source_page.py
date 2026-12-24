@@ -18,7 +18,7 @@ try:
         BUSY_COLOR, IDLE_COLOR, OK_COLOR, ConfirmBar, address_words, button_for, color_button,
     )
     from .sources_panel import (
-        ACCOUNT_COLORS, IPTV_ICONS, IPTV_TYPES, KIND_WORDS, _PageTitle,
+        ACCOUNT_COLORS, IPTV_TYPES, KIND_WORDS, _PageTitle,
     )
     from .two_line_list import status_dot
 except ImportError:
@@ -31,7 +31,7 @@ except ImportError:
         BUSY_COLOR, IDLE_COLOR, OK_COLOR, ConfirmBar, address_words, button_for, color_button,
     )
     from sources_panel import (
-        ACCOUNT_COLORS, IPTV_ICONS, IPTV_TYPES, KIND_WORDS, _PageTitle,
+        ACCOUNT_COLORS, IPTV_TYPES, KIND_WORDS, _PageTitle,
     )
     from two_line_list import status_dot
 
@@ -203,7 +203,7 @@ class DirectSourcePage(QWidget):
         if source is None:
             return
         self._icon_box.addWidget(SourceIcon(
-            getattr(self._host, 'icons_dir', ''), IPTV_ICONS.get(source.source_type, 'iptv'), KIND_WORDS['iptv']), 0,
+            getattr(self._host, 'icons_dir', ''), 'playlist', KIND_WORDS['playlist']), 0,
                                  Qt.AlignmentFlag.AlignCenter)
         self._fill_page()
         self._sync()

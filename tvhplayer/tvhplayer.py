@@ -116,7 +116,7 @@ try:
     from .playlist_dialogs import PlaylistJob
     from .direct_source_page import DirectSourcePage
     from .sources_panel import (
-        DOT_ROLE, IPTV_ICONS, IPTV_TYPES, KIND_ROLE, REMOVED_SERVERS, TYPE_ROLE, LanguagesDialog, NetworksView, TvSourceDelegate,
+        DOT_ROLE, IPTV_TYPES, KIND_ROLE, REMOVED_SERVERS, TYPE_ROLE, LanguagesDialog, NetworksView, TvSourceDelegate,
     )
     from .guide_dialogs import ChooseGuideDialog, GuideJob
     from .about_dialog import AboutDialog
@@ -240,7 +240,7 @@ except ImportError:
     from playlist_dialogs import PlaylistJob
     from direct_source_page import DirectSourcePage
     from sources_panel import (
-        DOT_ROLE, IPTV_ICONS, IPTV_TYPES, KIND_ROLE, REMOVED_SERVERS, TYPE_ROLE, LanguagesDialog, NetworksView, TvSourceDelegate,
+        DOT_ROLE, IPTV_TYPES, KIND_ROLE, REMOVED_SERVERS, TYPE_ROLE, LanguagesDialog, NetworksView, TvSourceDelegate,
     )
     from guide_dialogs import ChooseGuideDialog, GuideJob
     from about_dialog import AboutDialog
@@ -2743,7 +2743,7 @@ class TvSourcesDialog(QDialog):
                 color, words = STATUS_STOPPED, "Still have networks here"
             else:
                 name, kind = source.name, IPTV_TYPES.get(source.source_type, 'IPTV')
-                icon = IPTV_ICONS.get(source.source_type, 'iptv')
+                icon = 'playlist'
                 color, words = self.direct_page.state(source)
             if (item.text(), item.data(SERVER_STATUS_ROLE)) == (name, words):
                 continue
@@ -5812,8 +5812,7 @@ class TVHeadendClient(QMainWindow):
         for source in self._direct_sources:
             if source.state_id == direct_id:
                 selected = combo.count()
-            combo.add_source(source.name, IPTV_ICONS.get(source.source_type, 'iptv'),
-                             IPTV_TYPES.get(source.source_type, 'IPTV'))
+            combo.add_source(source.name, 'playlist', IPTV_TYPES.get(source.source_type, 'IPTV'))
         combo.setCurrentIndex(selected)
         combo.blockSignals(blocked)
 
