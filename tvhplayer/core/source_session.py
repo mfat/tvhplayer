@@ -78,8 +78,8 @@ class CatalogSnapshot:
 
     Channel uuids start with ``source_id`` and a dash. ``tags`` are numbered
     from 1 in order; ``counts`` and ``group_ids`` use those numbers. ``open``
-    returns a context manager around a reader with the ``page`` and ``select``
-    of ``iptv_catalog.Catalog``. A reader stays on the thread that opened it.
+    returns a context manager around a reader with the ``page``, ``select``
+    and ``find`` of ``iptv_catalog.Catalog``. A reader stays on the thread that opened it.
     """
 
     source_id: str

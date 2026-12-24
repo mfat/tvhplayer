@@ -182,6 +182,8 @@ class ChannelTableModel(QAbstractTableModel):
 
     catalog_error = pyqtSignal(str)
     page_loaded = pyqtSignal()
+    # The answer to locate: the request, the row, and what went wrong.
+    located = pyqtSignal(object, object, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -296,6 +298,7 @@ class ChannelTableModel(QAbstractTableModel):
         self.pages = CatalogPages(catalog)
         self.pages.ready.connect(self._page_ready)
         self.pages.failed.connect(self._page_failed)
+        self.pages.located.connect(self.located)
         self._search, self._members = '', None
         self.filter_catalog(text, group)
 
@@ -571,14 +574,18 @@ class ChannelTableModel(QAbstractTableModel):
         return self._logo_refs[self._rows[row]] if 0 <= row < len(self._rows) else ''
 
     def find_row(self, matches):
-        """First shown row whose channel ``matches``, or -1."""
+        """First shown row whose channel ``matches``, or -1. A paged list has only its loaded rows to look at."""
         channels = self._channels
         if self.pages:
             return next((row for row, channel in channels.items() if matches(channel)), -1)
         return next((row for row, position in enumerate(self._rows) if matches(channels[position])), -1)
 
+    def locate(self, uuid):
+        """Look in a whole paged list for a channel's row; ``located`` answers the returned request."""
+        return self.pages.locate(uuid)
+
     def is_listed(self, matches):
-        """Whether any channel matches, shown or left out by the filter."""
+        """Whether any channel matches, shown or left out by the filter. Of a paged list, any loaded one."""
         channels = self._channels.values() if self.pages else self._channels
         return any(matches(channel) for channel in channels if channel is not None)
 

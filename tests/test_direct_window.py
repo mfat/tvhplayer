@@ -710,3 +710,91 @@ def test_an_account_that_ended_is_named(tv, manager):
     panel = manager().direct_page
     panel._found[tv.source.state_id] = {'channels': 5, 'expires': time.time() - 90000}
     assert 'xpired' in panel.state(tv.window.direct_sources()[0])[1]
+
+
+DEEP = 315
+
+
+@pytest.fixture
+def long_list(tv):
+    """More channels than the list loads at once, with one far down playing from the guide."""
+    names = [f'Chan{n}' for n in range(1, 401)]
+    tv.write_long = lambda names: tv.file.write_text('#EXTM3U\n' + ''.join(
+        f'#EXTINF:-1 tvg-id="{name}" group-title="{"Odd" if int(name[4:]) % 2 else "Even"}",{name}\nhttps://t.invalid/{name}\n'
+        for name in names))
+    tv.write_long(names)
+    tv.xml.write_text('<tv>' + ''.join(
+        f'<channel id="{name}"><display-name>{name}</display-name></channel>' + ''.join(
+            tv.programme(name, hour, 'Hot Bench' if (name, hour) == (f'Chan{DEEP}', 0) else f'{name} {hour}')
+            for hour in range(-1, 6)) for name in ('Chan1', f'Chan{DEEP}')) + '</tv>')
+    played = []
+    tv.player.play = lambda url, headers=None: played.append(url)
+    tv.add()
+    window = tv.window
+    window.show_guide(tv.channel(0))
+    tv.until(lambda: getattr(window, '_guide', None) is not None
+             and window._guide.grid.current_event() is not None, 'guide')
+    guide = window._guide
+    guide.find_box.setText('Hot Bench')
+    tv.until(lambda: len(guide.results.results) == 1, 'search')
+    guide.grid.activated.emit(*guide.results.results[0][:2])
+    tv.until(lambda: bool(played), 'playback')
+    assert window._playing_channel().name == f'Chan{DEEP}'
+    assert window.channel_model.find_row(lambda channel: channel.name == f'Chan{DEEP}') < 0
+    return tv
+
+
+def jumped(tv):
+    channel = tv.window.channel_from_row(tv.window.channel_list.currentRow())
+    return tv.window._jump is None and channel is not None and channel.name == f'Chan{DEEP}'
+
+
+def test_jump_to_a_channel_played_from_the_guide(long_list):
+    tv = long_list
+    for _ in range(3):
+        tv.window.go_to_playing_action.trigger()
+    tv.until(lambda: jumped(tv), 'jump')
+    assert tv.window.channel_list.currentRow() == DEEP - 1
+    assert tv.shown[-1] == f'Showing Chan{DEEP} in the channel list'
+    assert not any('is not in the channel list' in text for text in tv.shown)
+
+
+@pytest.mark.parametrize('column, descending', [('COL_NAME', False), ('COL_NAME', True), ('COL_NUMBER', True)])
+def test_jump_in_a_sorted_list(long_list, column, descending):
+    from PyQt6.QtCore import Qt
+    order = Qt.SortOrder.DescendingOrder if descending else Qt.SortOrder.AscendingOrder
+    long_list.window.channel_model.sort(getattr(long_list.ui, column), order)
+    long_list.window.go_to_playing_action.trigger()
+    long_list.until(lambda: jumped(long_list), 'jump')
+
+
+def test_jump_clears_only_what_hides_the_channel(long_list):
+    tv, window = long_list, long_list.window
+    odd, even = (next(row for row in range(window.tag_combo.count()) if window.tag_combo.itemText(row).startswith(name))
+                 for name in ('Odd', 'Even'))
+    # It is in this group and answers this search.
+    window.tag_combo.setCurrentIndex(odd)
+    window.search_box.setText('chan3')
+    window.go_to_playing_action.trigger()
+    tv.until(lambda: jumped(tv), 'jump with both')
+    assert (window.search_box.text(), window.tag_combo.currentIndex()) == ('chan3', odd)
+    window.search_box.setText('chan1')
+    window.go_to_playing_action.trigger()
+    tv.until(lambda: jumped(tv), 'jump without the search')
+    assert (window.search_box.text(), window.tag_combo.currentIndex()) == ('', odd)
+    window.search_box.setText('chan1')
+    window.tag_combo.setCurrentIndex(even)
+    window.go_to_playing_action.trigger()
+    tv.until(lambda: jumped(tv), 'jump without both')
+    assert (window.search_box.text(), window.tag_combo.currentIndex()) == ('', 0)
+
+
+def test_jump_to_a_channel_the_playlist_lost(long_list):
+    tv = long_list
+    tv.write_long([f'Chan{n}' for n in range(1, 401) if n != DEEP])
+    tv.window.fetch_channels(keep_place=True)
+    tv.settle()
+    assert tv.window.channel_model.rowCount() == 399
+    tv.window.go_to_playing_action.trigger()
+    tv.until(lambda: tv.shown[-1] == f'Chan{DEEP} is not in the channel list', 'answer')
+    assert tv.window._jump is None

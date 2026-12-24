@@ -3,7 +3,7 @@
 import threading
 from collections import OrderedDict
 
-from PyQt6.QtCore import QAbstractListModel, QModelIndex, QObject, Qt, pyqtSignal
+from PyQt6.QtCore import QAbstractListModel, QModelIndex, QObject, Qt, QTimer, pyqtSignal
 
 try:
     from .core.iptv_catalog import PAGE_SIZE
@@ -57,6 +57,8 @@ class CatalogGroups(QAbstractListModel):
 class CatalogPages(QObject):
     ready = pyqtSignal(object, int, object, object)
     failed = pyqtSignal(object, str)
+    # The request, the row as Catalog.find gives it, and what went wrong.
+    located = pyqtSignal(object, object, str)
     capacity = 12
 
     def __init__(self, catalog):
@@ -68,6 +70,9 @@ class CatalogPages(QObject):
         self.condition = threading.Condition()
         self.cancel = threading.Event()
         self.closed = False
+        # The one channel to look for, and why the reader ended, if it did.
+        self.wanted = None
+        self.error = ''
         threading.Thread(target=self._run, name='playlist-pages', daemon=True).start()
 
     def close(self):
@@ -83,6 +88,7 @@ class CatalogPages(QObject):
             self.cancel.set()
             self.cancel = threading.Event()
             self.query = query
+            self.wanted = None
             self.pending.clear()
             self.pending[0] = None
             self.condition.notify()
@@ -99,6 +105,30 @@ class CatalogPages(QObject):
                 self.pending[start] = None
                 self.condition.notify()
 
+    def locate(self, uuid):
+        """Look for a channel's row in the current query, in place of the last one looked for.
+
+        Returns the request ``located`` answers. Its first part is set once the
+        query changed or the list closed, and then no answer counts.
+        """
+        with self.condition:
+            request = self.cancel, uuid
+            if self.error:
+                # Later, as any other answer: the caller does not have the request yet.
+                error = self.error
+                QTimer.singleShot(0, lambda: self.located.emit(request, None, error))
+            else:
+                self.wanted = request
+                self.condition.notify()
+        return request
+
+    def _ended(self, error):
+        with self.condition:
+            self.error = error
+            wanted, self.wanted = self.wanted, None
+        if wanted is not None and not self.closed:
+            self.located.emit(wanted, None, error)
+
     def _run(self):
         try:
             with self.catalog.open() as db:
@@ -106,16 +136,22 @@ class CatalogPages(QObject):
         except Exception as error:
             if not self.closed:
                 self.failed.emit(self.cancel, str(error))
+                self._ended(str(error))
 
     def _read(self, db):
         revision = self.catalog.revision
         active = None
         while True:
             with self.condition:
-                self.condition.wait_for(lambda: self.closed or self.pending)
+                self.condition.wait_for(lambda: self.closed or self.pending or self.wanted)
                 if self.closed:
                     return
-                start, _ = self.pending.popitem(last=False)
+                # Pages first: the list knows its length before a row in it is named.
+                start = wanted = None
+                if self.pending:
+                    start, _ = self.pending.popitem(last=False)
+                else:
+                    wanted, self.wanted = self.wanted, None
                 token = self.cancel
                 text, group, order, descending = self.query
             try:
@@ -124,7 +160,7 @@ class CatalogPages(QObject):
                 selected = bool(text or order or chosen)
                 count = None
                 if active is not token:
-                    if text and not order and not chosen:
+                    if wanted is None and text and not order and not chosen:
                         # Return matches before counting a common search term.
                         first = db.page(revision, group=group, text=text, cancelled=token.is_set)
                         self.ready.emit(token, 0, len(first), [channel for _, channel in first])
@@ -135,10 +171,20 @@ class CatalogPages(QObject):
                     else:
                         count = self.catalog.counts[group] if group else self.catalog.size
                     active = token
+                if wanted is not None:
+                    row = db.find(revision, wanted[1], group=group, selected=selected, cancelled=token.is_set)
+                    if not token.is_set():
+                        self.located.emit(wanted, row, '')
+                    continue
                 rows = db.page(revision, start, group=group, selected=selected, cancelled=token.is_set)
                 if not token.is_set():
                     self.ready.emit(token, start, count, [channel for _, channel in rows])
             except Exception as error:
-                if not token.is_set():
-                    self.failed.emit(token, str(error))
-                    return
+                if token.is_set():
+                    continue
+                if wanted is not None:
+                    self.located.emit(wanted, None, str(error))
+                    continue
+                self.failed.emit(token, str(error))
+                self._ended(str(error))
+                return

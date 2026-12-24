@@ -50,6 +50,30 @@ def test_deep_pages_and_literal_search(tmp_path, source):
             db.stream(rev, channel)
 
 
+def test_finding_the_row_of_a_channel(tmp_path, source):
+    never = lambda: False
+    with closing(Catalog(tmp_path, source)) as db:
+        rev = db.replace(rows(10501))
+        uuid = db.page(rev, text='tv 10500')[0][1].uuid
+        assert db.find(rev, uuid) == 10500
+        assert db.find(rev, uuid, group=2) == 5250
+        assert db.find(rev, uuid, group=3) == -1
+        for text, group, order, descending in (('tv 105', None, None, False), ('', None, 'name', True),
+                                               ('', 2, 'number', True), ('500', 2, 'name', False)):
+            db.select(rev, text, group, order, descending, never)
+            row = db.find(rev, uuid, group=group, selected=True)
+            assert db.page(rev, row, selected=True)[0][1].uuid == uuid
+        db.select(rev, 'tv 7', None, None, False, never)
+        assert db.find(rev, uuid, selected=True) == -1
+        assert db.find(rev, uuid[:-2] + ('00' if uuid[-2:] != '00' else '11')) is None
+        assert db.find(rev, 'another-source') is None
+        with pytest.raises(PlaylistError):
+            db.find(rev, uuid, cancelled=lambda: True)
+        db.replace(rows(3))
+        with pytest.raises(StaleCatalog):
+            db.find(rev, uuid)
+
+
 def test_duplicate_ids_survive_reordering(tmp_path, source):
     feeds = list(rows(3))
     for entry in feeds:

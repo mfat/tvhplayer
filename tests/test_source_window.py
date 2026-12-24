@@ -25,7 +25,10 @@ class FakeSession(SourceSession):
         self.gate, self.address = threading.Event(), threading.Event()
         self.gate.set()
         self.address.set()
-        self.error = None
+        self.error = self.find_error = None
+        self.find_gate = threading.Event()
+        self.find_gate.set()
+        self.finds = []
         self.pages = []
         self.asked = []
         self.closes = 0
@@ -46,7 +49,22 @@ class FakeSession(SourceSession):
 
     def page(self, _revision, after=0, **_query):
         self.pages.append(after)
+        if _query.get('text'):
+            return [(int(_query['text']) + 1, self._rows(int(_query['text']))[0])]
         return list(enumerate(self._rows(after), after + 1))
+
+    def select(self, *_query):
+        """Every search finds one channel."""
+        return 1
+
+    def find(self, _revision, uuid, selected=False, **_query):
+        self.finds.append(uuid)
+        assert self.find_gate.wait(5)
+        if self.find_error:
+            raise self.find_error
+        if not uuid.startswith(self.id):
+            return None
+        return 0 if selected else int(uuid.rpartition('-')[2])
 
     def resolve(self, channel, profile=None):
         self.asked.append(channel.name)
@@ -119,6 +137,7 @@ def fake(monkeypatch, tmp_path):
         for session in item.sessions:
             session.gate.set()
             session.address.set()
+            session.find_gate.set()
         item.window.close()
         item.app.processEvents()
 
@@ -320,3 +339,116 @@ def test_a_recording_on_this_computer_survives_a_change_of_source(fake):
         assert stopped == [job]
     finally:
         window.local_jobs.remove(job)
+
+
+DEEP = 900_050
+
+
+def play_deep(t, name='Huge'):
+    """Play a channel far down a list that then goes back to its start."""
+    session = t.add(name)
+    t.loaded()
+    window, model = t.window, t.window.channel_model
+    t.said = []
+    window.statusbar.showMessage = lambda text, *_args: t.said.append(text)
+    window.play_channel_by_data(Channel(uuid=f'{session.id}-{DEEP}', name=f'{name} {DEEP}'))
+    _wait_until(t.app, lambda: bool(t.played), 'playback')
+    t.idle()
+    assert model.find_row(lambda channel: channel.name == f'{name} {DEEP}') < 0
+    return session
+
+
+def spin(t, times=30):
+    for _ in range(times):
+        t.app.processEvents()
+
+
+def test_jump_in_a_huge_list_does_not_hold_up_the_window(fake):
+    t = fake()
+    session = play_deep(t)
+    session.find_gate.clear()
+    t.window.go_to_playing_action.trigger()
+    _wait_until(t.app, lambda: bool(session.finds), 'lookup')
+    # Still looking, and the window answers.
+    assert t.said[-1] == f'Finding Huge {DEEP}…' and t.window.channel_list.currentRow() != DEEP
+    session.find_gate.set()
+    _wait_until(t.app, lambda: t.window.channel_list.currentRow() == DEEP, 'jump')
+    assert t.said[-1] == f'Showing Huge {DEEP} in the channel list'
+    assert len(session.pages) < 20
+
+
+def test_jump_from_another_source_with_a_search(fake):
+    t = fake()
+    t.add('Other')
+    t.loaded()
+    play_deep(t)
+    t.select(0)
+    t.loaded()
+    t.window.search_box.setText(str(DEEP))
+    _wait_until(t.app, lambda: t.window.channel_model.rowCount() == 1, 'search')
+    t.window.go_to_playing_action.trigger()
+    _wait_until(t.app, lambda: t.window.channel_list.currentRow() >= 0
+                and t.said[-1] == f'Showing Huge {DEEP} in the channel list', 'jump')
+    assert not any('is not in the channel list' in text for text in t.said)
+
+
+@pytest.mark.parametrize('change', ['search', 'source', 'play', 'stop'])
+def test_a_late_answer_does_not_move_the_list(fake, change):
+    t = fake()
+    t.add('Other')
+    t.loaded()
+    session = play_deep(t)
+    session.find_gate.clear()
+    t.window.go_to_playing_action.trigger()
+    _wait_until(t.app, lambda: bool(session.finds), 'lookup')
+    if change == 'search':
+        t.window.search_box.setText('5')
+    elif change == 'source':
+        t.select(0)
+    elif change == 'play':
+        t.play(3)
+    else:
+        t.window.stop_playback()
+    session.find_gate.set()
+    if change == 'source':
+        t.loaded()
+    t.idle()
+    _wait_until(t.app, lambda: t.window.channel_model.rowCount() > 0, 'rows')
+    spin(t)
+    assert t.window.channel_list.currentRow() != DEEP
+    assert not any(text.startswith('Showing') or 'is not in' in text for text in t.said)
+    # The list still answers.
+    t.window.show_channel_in_list(Channel(uuid=f'{t.window._catalog.source_id}-700', name='Later'))
+    if change != 'search':
+        _wait_until(t.app, lambda: t.window.channel_list.currentRow() == 700, 'next jump')
+
+
+def test_a_failed_lookup_says_so_and_can_be_repeated(fake):
+    t = fake()
+    session = play_deep(t)
+    session.find_error = TimeoutError('The playlist is busy.')
+    t.window.go_to_playing_action.trigger()
+    _wait_until(t.app, lambda: 'could not be looked up' in t.said[-1], 'failure')
+    assert t.window._jump is None
+    session.find_error = None
+    t.window.go_to_playing_action.trigger()
+    _wait_until(t.app, lambda: t.window.channel_list.currentRow() == DEEP, 'jump')
+
+
+def test_jump_says_when_the_list_can_no_longer_be_read(fake):
+    t = fake()
+    play_deep(t)
+    t.window.channel_model.pages._ended('The playlist is gone.')
+    t.window.go_to_playing_action.trigger()
+    _wait_until(t.app, lambda: t.said[-1].endswith('The playlist is gone.'), 'failure')
+
+
+def test_jump_while_the_list_is_read_again(fake):
+    t = fake()
+    session = play_deep(t)
+    session.find_gate.clear()
+    t.window.go_to_playing_action.trigger()
+    _wait_until(t.app, lambda: bool(session.finds), 'lookup')
+    t.window._fill_channel_rows()
+    session.find_gate.set()
+    _wait_until(t.app, lambda: t.window.channel_list.currentRow() == DEEP, 'jump')

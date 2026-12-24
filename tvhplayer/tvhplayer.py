@@ -4811,6 +4811,8 @@ class TVHeadendClient(QMainWindow):
         # a channel no longer wanted is dropped.
         self._play_generation = 0
         self._pending_play_row = None
+        # The channel to jump to in a paged list, the request for its row, and the row once known.
+        self._jump = None
         # Play generation whose stream address has not arrived yet.
         self._resolving = None
         self._stopping_recording = False
@@ -5245,6 +5247,7 @@ class TVHeadendClient(QMainWindow):
         self.channel_model.describe = self._channel_description
         self.channel_model.catalog_error.connect(lambda message: self.statusbar.showMessage(message))
         self.channel_model.page_loaded.connect(self._catalog_page_loaded)
+        self.channel_model.located.connect(self._channel_located)
         self.channel_list = ChannelTableView()
         self.channel_list.setModel(self.channel_model)
         describe(
@@ -6154,11 +6157,19 @@ class TVHeadendClient(QMainWindow):
 
         matches tells whether a listed channel is the one wanted; without it the
         channel's UUID or HTSP id decides. A search or group that hides the row
-        is cleared first.
+        is cleared first. A paged list is asked for the row, which is selected
+        when the answer is in.
         """
+        self._jump = None
+        if self._catalog and matches is None:
+            row = self.channel_model.find_row(lambda listed: self._channels_match(listed, channel))
+            if row >= 0:
+                return self._select_listed_row(row)
+            self._jump = channel, self.channel_model.locate(channel.uuid), None
+            self.statusbar.showMessage(f"Finding {channel.name}…", 5000)
+            return True
         if matches is None:
             matches = lambda listed: self._channels_match(listed, channel)
-        table = self.channel_list
         model = self.channel_model
         if not model.is_listed(matches):
             name = getattr(channel, 'name', None) or 'That channel'
@@ -6173,8 +6184,46 @@ class TVHeadendClient(QMainWindow):
             if row < 0 and self.tag_combo.currentIndex() != 0:
                 self.tag_combo.setCurrentIndex(0)
                 row = model.find_row(matches)
-        if row < 0:
-            return False
+        return row >= 0 and self._select_listed_row(row)
+
+    def _channel_located(self, request, row, error):
+        """A paged list says where the channel to jump to is."""
+        if self._jump is None or self._jump[1] is not request:
+            return
+        channel, self._jump = self._jump[0], None
+        if request[0].is_set():
+            # Another search, group, order or source was chosen meanwhile.
+            return
+        if error:
+            self.statusbar.showMessage(f"{channel.name} could not be looked up. {error}")
+        elif row is None:
+            self.statusbar.showMessage(f"{channel.name} is not in the channel list")
+        elif row >= 0:
+            self._jump = channel, request, row
+            self._finish_jump()
+        elif self.search_box.text() or self.tag_combo.currentIndex() != 0:
+            # A search or group leaves it out.
+            if self.search_box.text():
+                self.search_box.clear()
+            else:
+                self.tag_combo.setCurrentIndex(0)
+            self._jump = channel, self.channel_model.locate(channel.uuid), None
+
+    def _finish_jump(self):
+        """Select the row to jump to once its page is loaded."""
+        if self._jump is None or self._jump[2] is None:
+            return
+        _channel, request, row = self._jump
+        if request[0].is_set():
+            self._jump = None
+        elif self.channel_model.channel_at(row) is not None:
+            # Asking for the row above also loads its page.
+            self._jump = None
+            self._select_listed_row(row)
+
+    def _select_listed_row(self, row):
+        """Select a row of the channel list, in view, and move focus there."""
+        table, model = self.channel_list, self.channel_model
         if self.is_fullscreen:
             self.toggle_fullscreen()
         index = model.index(row, COL_NAME)
@@ -6262,6 +6311,11 @@ class TVHeadendClient(QMainWindow):
             model.set_kinds({})
             model.set_programmes(self._now_next, options['now_progress'], self._now_next_loaded)
             model.set_catalog(self._catalog, self.search_box.text(), self._selected_group())
+            if self._jump is not None:
+                # The list was read again meanwhile: look in the new one.
+                channel, self._jump = self._jump[0], None
+                if self._catalog.owns(channel):
+                    self._jump = channel, model.locate(channel.uuid), None
             self._visible_logo_timer.start()
             return
         shown = self._channels
@@ -7582,6 +7636,7 @@ class TVHeadendClient(QMainWindow):
         print("Debug: Stopping playback")
         self._play_generation += 1
         self._pending_play_row = None
+        self._jump = None
         self._stream = None
         self._stop_start_watch()
         self._awaiting_playback = False
@@ -9717,6 +9772,7 @@ class TVHeadendClient(QMainWindow):
         # URL or playback-start callback must not revive it during shutdown.
         self._play_generation += 1
         self._pending_play_row = None
+        self._jump = None
         self._play_on_start = False
         self._playback_active = self._awaiting_playback = False
         for name in ('_playlist_update_timer', 'hw_check_timer', 'hw_check_late_timer', '_now_next_timer', '_conversion_timer'):
@@ -11554,6 +11610,7 @@ class TVHeadendClient(QMainWindow):
     def _catalog_page_loaded(self):
         self._visible_logo_timer.start()
         self.direct.rows_changed()
+        self._finish_jump()
         if self._pending_play_row:
             token, row = self._pending_play_row
             if token.is_set():
@@ -11570,6 +11627,7 @@ class TVHeadendClient(QMainWindow):
     def play_channel_by_data(self, channel_data):
         """Play channel using channel data"""
         self._pending_play_row = None
+        self._jump = None
         try:
             if channel_data is None:
                 self.statusbar.showMessage("Please select a channel to play")

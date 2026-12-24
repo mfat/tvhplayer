@@ -559,6 +559,23 @@ class Catalog:
             row = self.db.execute('SELECT id FROM channel WHERE identity=?', (identity,)).fetchone()
             return row[0] - 1 if row else None
 
+    def find(self, revision, uuid, group=None, selected=False, cancelled=lambda: False):
+        """The row of a channel in the list that ``page`` reads with the same arguments.
+
+        None when the playlist does not have it, -1 when only the filter leaves it out.
+        """
+        with self._transaction(cancelled):
+            self._revision(revision)
+            row = self.db.execute('SELECT id FROM channel WHERE identity=?', (self._key(uuid) or b'',)).fetchone()
+            if row is None:
+                return None
+            if selected:
+                row = self.db.execute('SELECT rank FROM temp.selection WHERE channel=?', row).fetchone()
+            elif group is not None:
+                row = self.db.execute('SELECT rank FROM member WHERE category=? AND channel=?',
+                                      (group, *row)).fetchone()
+            return row[0] - 1 if row else -1
+
     def stream(self, revision, channel):
         with self._transaction(lambda: False):
             self._revision(revision)
