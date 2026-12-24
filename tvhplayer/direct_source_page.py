@@ -13,24 +13,24 @@ try:
     from .add_source import clear_layout, page_area
     from .core.playlist_sync import UPDATE_LABELS, account_state
     from .playlist_dialogs import channel_count
-    from .settings_widgets import SettingRow, SettingsGroup
+    from .settings_widgets import SettingRow, SettingsGroup, SlidingStack
     from .source_pages import (
-        BUSY_COLOR, IDLE_COLOR, OK_COLOR, ConfirmBar, address_words, button_for, color_button,
+        BUSY_COLOR, IDLE_COLOR, OK_COLOR, ChooseStep, ConfirmBar, address_words, button_for, color_button,
     )
     from .sources_panel import (
-        ACCOUNT_COLORS, IPTV_TYPES, KIND_WORDS, SourceHeader,
+        ACCOUNT_COLORS, IPTV_TYPES, KIND_WORDS, SourceHeader, _BackButton,
     )
 except ImportError:
     from a11y import announce_label, describe
     from add_source import clear_layout, page_area
     from core.playlist_sync import UPDATE_LABELS, account_state
     from playlist_dialogs import channel_count
-    from settings_widgets import SettingRow, SettingsGroup
+    from settings_widgets import SettingRow, SettingsGroup, SlidingStack
     from source_pages import (
-        BUSY_COLOR, IDLE_COLOR, OK_COLOR, ConfirmBar, address_words, button_for, color_button,
+        BUSY_COLOR, IDLE_COLOR, OK_COLOR, ChooseStep, ConfirmBar, address_words, button_for, color_button,
     )
     from sources_panel import (
-        ACCOUNT_COLORS, IPTV_TYPES, KIND_WORDS, SourceHeader,
+        ACCOUNT_COLORS, IPTV_TYPES, KIND_WORDS, SourceHeader, _BackButton,
     )
 
 POLL_MS = 500
@@ -61,7 +61,23 @@ class DirectSourcePage(QWidget):
         self._opened = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self._make_page())
+        # The page, and in its place the choice of channels.
+        self.stack = SlidingStack()
+        layout.addWidget(self.stack)
+        self._page = self._make_page()
+        self.stack.addWidget(self._page)
+        self._step_view = QWidget()
+        view = QVBoxLayout(self._step_view)
+        view.setContentsMargins(0, 0, 4, 0)
+        view.setSpacing(14)
+        self.back_btn = _BackButton(self._close_step)
+        view.addWidget(self.back_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        self._step_box = QVBoxLayout()
+        view.addLayout(self._step_box, 1)
+        self.stack.addWidget(self._step_view)
+        self.step = None
+        # The list being read to choose from, or the choice being saved.
+        self._choosing = None
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._follow)
 
@@ -98,7 +114,11 @@ class DirectSourcePage(QWidget):
         self._timer.start(POLL_MS)
         self.read_all()
 
+    _closed = False
+
     def stop(self):
+        self._closed = True
+        self._choosing = None
         self._timer.stop()
 
     def read_all(self):
@@ -145,6 +165,11 @@ class DirectSourcePage(QWidget):
         self.header.show_state(source.name, IPTV_TYPES.get(source.source_type, 'IPTV'), color, words)
         self.refresh_btn.setVisible(not busy)
         self.stop_btn.setVisible(busy)
+        found = self._found.get(source.state_id) or {}
+        shown, every = found.get('channels', 0), found.get('all', 0)
+        self.choose_btn.setEnabled(bool(every) and not busy and self._choosing is None)
+        self.channels_row.description.setText(
+            'No channels yet' if not every else f'All {every:,}' if shown == every else f'{shown:,} of {every:,} selected')
 
     def _follow(self):
         """An update ended, started or got further; the main window can start one too."""
@@ -163,6 +188,9 @@ class DirectSourcePage(QWidget):
         if source is self._opened:
             return
         self._opened = source
+        self._choosing = None
+        self._drop_step()
+        self.stack.setCurrentWidget(self._page)
         self._say('')
         self.confirm.dismiss()
         clear_layout(self._body)
@@ -182,6 +210,8 @@ class DirectSourcePage(QWidget):
         describe(edit, f'Edit {source.name}', 'Change its name, address, account, updates or TV guide.')
         edit.clicked.connect(self._edit)
         group.add_row(SettingRow(title, words, edit))
+        self.choose_btn = button_for('Se&lect Channels…', 'Pick which channels you want in your list', self._choose)
+        self.channels_row = group.add_row(SettingRow('Channels', ' ', self.choose_btn))
         every = source.update_every or self._host.playlist_updates()
         label = next((label for value, label, _words in UPDATE_LABELS if value == every), 'Never')
         group.add_row(SettingRow('Updated automatically', label, None))
@@ -219,6 +249,63 @@ class DirectSourcePage(QWidget):
             self._fill_page()
             self._follow()
             self.edited.emit()
+
+    # Which channels are listed ----------------------------------------------
+
+    def _choose(self):
+        source, asked = self._opened, object()
+        self._choosing = asked
+        self._say('Reading the channels…')
+        self._sync()
+
+        def read(listed, problem):
+            if self._choosing is not asked:
+                # Another source was selected, or the window is closed.
+                return
+            self._choosing = None
+            self._say(problem)
+            if listed and not problem:
+                self._show_step(source, listed)
+            self._sync()
+
+        self._features.list_channels(source, read)
+
+    def _show_step(self, source, listed):
+        step = self.step = ChooseStep(listed, source, chosen={channel.key for channel in listed if not channel.hidden})
+        step.answered.connect(lambda save: self._answered(source, listed, step, save))
+        self._step_box.addWidget(step)
+        self.back_btn.set_place(source.name)
+        self.stack.slide_to(self._step_view)
+        step.chooser.search_input.setFocus()
+
+    def _answered(self, source, listed, step, save):
+        if step is not self.step:
+            return
+        kept = step.chooser.chosen_keys() if save else None
+        self._close_step()
+        if kept is None:
+            return
+        asked = self._choosing = object()
+
+        def saved(problem):
+            if self._closed:
+                return
+            if self._choosing is asked:
+                self._choosing = None
+                self._say(problem)
+            self._read(source)
+
+        self._sync()
+        self._features.choose_channels(source, listed, kept, saved)
+
+    def _close_step(self):
+        self.stack.slide_to(self._page, back=True)
+        self._drop_step()
+        self.choose_btn.setFocus()
+
+    def _drop_step(self):
+        self.step = None
+        clear_layout(self._step_box)
 
     def take_focus(self):
         (self.stop_btn if self.refresh_btn.isHidden() else self.refresh_btn).setFocus()

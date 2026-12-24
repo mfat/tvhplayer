@@ -642,7 +642,7 @@ class ChooseStep(QWidget):
 
     answered = pyqtSignal(bool)
 
-    def __init__(self, plans, source, intro='', parent=None):
+    def __init__(self, plans, source, intro='', parent=None, chosen=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -652,7 +652,7 @@ class ChooseStep(QWidget):
         self.intro.setTextFormat(Qt.TextFormat.PlainText)
         self.intro.setWordWrap(True)
         layout.addWidget(self.intro)
-        self.chooser = ChannelChooser(plans, source, self)
+        self.chooser = ChannelChooser(plans, source, self, chosen)
         layout.addWidget(self.chooser, 1)
         self.cancel_btn = button_for('Cancel', 'Go back without changing anything', lambda: self.answered.emit(False))
         self.save_btn = button_for('&Save', 'Put the selected channels in your list', lambda: self.answered.emit(True))

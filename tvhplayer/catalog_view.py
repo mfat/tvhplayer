@@ -31,15 +31,16 @@ class CatalogGroups(QAbstractListModel):
         if not index.isValid():
             return None
         row = index.row()
-        group = row - self.first_group + 1
+        # A group whose channels were all left out is not among them, so its number is not its place.
+        tag = self.catalog.tags[row - self.first_group] if row >= self.first_group else None
         if role == Qt.ItemDataRole.UserRole:
-            return str(group) if group > 0 else FAVORITES if row else ''
+            return tag.uuid if tag is not None else FAVORITES if row else ''
         if role == Qt.ItemDataRole.DisplayRole:
             if not row:
                 return 'All channels'
-            if group < 1:
+            if tag is None:
                 return f'Favorites ({self._favorites})'
-            return f'{self.catalog.tags[group-1].name} ({self.catalog.counts[group]})'
+            return f'{tag.name} ({self.catalog.counts[int(tag.uuid)]})'
         return None
 
     def set_favorites(self, count):
@@ -50,8 +51,9 @@ class CatalogGroups(QAbstractListModel):
         """The row of a saved choice: a group's name, FAVORITES or nothing."""
         if name == FAVORITES:
             return 1
-        group = self.catalog.group_ids.get(name, 0)
-        return group + self.first_group - 1 if group else 0
+        if name not in self.catalog.group_ids:
+            return 0
+        return next((row for row, tag in enumerate(self.catalog.tags, self.first_group) if tag.name == name), 0)
 
 
 class CatalogPages(QObject):
@@ -157,7 +159,7 @@ class CatalogPages(QObject):
             try:
                 # The keys of the favorites, or a group's number.
                 chosen = isinstance(group, tuple)
-                selected = bool(text or order or chosen)
+                selected = bool(text or order or chosen or getattr(self.catalog, 'filtered', False))
                 count = None
                 if active is not token:
                     if wanted is None and text and not order and not chosen:

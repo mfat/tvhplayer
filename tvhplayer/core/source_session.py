@@ -93,6 +93,8 @@ class CatalogSnapshot:
     last_channel: Optional[Channel] = field(default=None, repr=False)
     # What the provider said beside the channels; the guide address can hold a login.
     details: Dict[str, str] = field(default_factory=dict, repr=False)
+    # Whether the user left channels out, so that rows are not the playlist's own.
+    filtered: bool = False
 
     def __post_init__(self):
         if len(self.first) > PAGE_SIZE:
@@ -238,7 +240,7 @@ class DirectSession(SourceSession):
             source_id=playlist.source.state_id, revision=playlist.revision, size=playlist.size,
             first=first, open=playlist.open, tags=playlist.tags, counts=playlist.counts,
             group_ids=playlist.group_ids, last_channel=playlist.last_channel,
-            details=playlist.details,
+            details=playlist.details, filtered=playlist.filtered,
         )
 
     def resolve(self, channel, profile=None):

@@ -486,9 +486,39 @@ class DirectFeatures(QObject):
         def read():
             with DirectPlaylist(directory, source, False).open() as db:
                 info = db.info()
-                return {'channels': info[1] if info else 0, 'expires': float(db.details().get('expires') or 0)}
+                shown = db.shown_size(info[0]) if info else 0
+                return {'channels': shown, 'all': info[1] if info else 0, 'expires': float(db.details().get('expires') or 0)}
 
         self.workers.apart(read, lambda found, error: done(found if error is None else {'channels': 0}))
+
+    def list_channels(self, source, done):
+        """``done(channels, problem)`` with all in the saved list, also those left out."""
+        directory = self.directory
+
+        def read():
+            with DirectPlaylist(directory, source, False).open() as db:
+                info = db.info()
+                return db.listing(info[0]) if info else []
+
+        self.workers.apart(read, lambda found, error: done(found or [], str(error) if error is not None else ''))
+
+    def choose_channels(self, source, listed, kept, done):
+        """Show only the channels with the keys ``kept`` of ``listed``. ``done`` gets what went wrong, or ''."""
+        directory, library, source_id = self.directory, self.library, source.state_id
+
+        def choose():
+            choice = library.choose(source_id, listed, kept)
+            with DirectPlaylist(directory, source, False).open() as db:
+                info = db.info()
+                if info:
+                    db.hide(info[0], choice)
+
+        def chosen(_result, error):
+            if error is None and self.host._direct_source() is source:
+                self.host.fetch_channels(keep_place=True, refresh=False)
+            done(str(error) if error is not None else '')
+
+        self.workers.in_turn(choose, chosen)
 
     def guide_words(self, source):
         chosen = (self.host.config.get('direct_guides') or {}).get(source.state_id)

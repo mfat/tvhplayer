@@ -35,6 +35,7 @@ Keep your local TVHplayer profile private. It contains provider settings, and th
 Without a server, playlists, accounts and portals also have:
 
 - **Favorites.** Right-click a channel and choose **Add to Favorites**, then choose **Favorites** in the **Group** menu.
+- **Only the channels you want.** **Select Channels…** on the playlist's page in **File → TV Sources…** leaves out the others, also after updates.
 - **Your own names and numbers.** Right-click a channel and choose **Rename…** or **Change Number…**.
 - **A TV guide**, from the playlist or your provider, and from free guides online for channels without one. **Edit…** on the playlist's page in **File → TV Sources…** takes another address. **Choose Guide…** on a channel gives it another channel of that guide, or moves its times.
 - **Recordings** on this computer, now, from the guide, or at a time you set under **View → Recordings**. Programmes from the guide start a little early and end late, as set under **Settings → Recordings**. TVHplayer has to be open for a planned recording.

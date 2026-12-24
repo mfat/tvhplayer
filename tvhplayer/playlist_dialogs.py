@@ -829,10 +829,12 @@ class ChannelChooser(QWidget):
 
     changed = pyqtSignal()
 
-    def __init__(self, plans, source, parent=None):
+    def __init__(self, plans, source, parent=None, chosen=None):
+        """``chosen`` are the keys selected now, when ``source`` does not say."""
         super().__init__(parent)
         self.plans = plans
-        chosen = {plan.key for plan in chosen_plans(source, plans)}
+        if chosen is None:
+            chosen = {plan.key for plan in chosen_plans(source, plans)}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()

@@ -877,6 +877,122 @@ def test_a_playlist_that_is_not_shown_is_updated_and_removed(tv, manager, monkey
     assert tv.window.channel_model.rowCount() == 0
 
 
+def choose(tv, page, *unticked):
+    """Open Select Channels, leave out those named and save."""
+    tv.until(lambda: page.choose_btn.isEnabled(), 'the summary')
+    page.choose_btn.click()
+    tv.until(lambda: page.step is not None, 'the channels')
+    chooser = page.step.chooser
+    keys = {channel.name: channel.key for channel in chooser.plans}
+    left = {keys[name] for name in unticked}
+    model = chooser.model
+    for group, rows in enumerate(model._members):
+        for value in (0, 1):
+            model._set_rows(group, [row for row in rows if (model._plans[row].key not in left) == bool(value)], value)
+    page.step.save_btn.click()
+    tv.settle()
+    tv.until(lambda: page._choosing is None, 'the choice')
+    tv.settle()
+
+
+def test_channels_of_a_playlist_are_selected(tv, manager):
+    tv.add(guide=False)
+    tv.features.toggle_favorite(tv.channel(0))
+    tv.settle()
+    dialog = manager()
+    page = dialog.direct_page
+    tv.until(lambda: page.channels_row.description.text() == 'All 5', 'the count')
+    # A, C and E are Even; B and D are Odd.
+    choose(tv, page, 'TV A', 'TV B', 'TV D')
+    assert tv.names() == ['TV C', 'TV E'] and page.step is None and page.stack.currentWidget() is page._page
+    tv.until(lambda: page.channels_row.description.text() == '2 of 5 selected', 'the new count')
+    tv.until(lambda: lines(dialog)[0][1].startswith('2 channels'), 'the line in the list')
+    combo = tv.window.tag_combo
+    # A group without any is not offered. A favorite is one the user chose by itself, so it stays there.
+    assert [combo.itemText(n) for n in range(combo.count())] == ['All channels', 'Favorites (1)', 'Even (2)']
+    combo.setCurrentIndex(2)
+    tv.until(lambda: tv.names() == ['TV C', 'TV E'], 'the group')
+    combo.setCurrentIndex(1)
+    tv.until(lambda: tv.names() == ['TV A'], 'the favorite')
+    combo.setCurrentIndex(0)
+    tv.until(lambda: len(tv.names()) == 2, 'all')
+    # A new channel of a kept group and a new group appear; one of a group left out does not.
+    tv.file.write_text(tv.file.read_text() + ''.join(
+        f'#EXTINF:-1 tvg-id="{name}" group-title="{group}",TV {name}\nhttps://t.invalid/{name}\n'
+        for name, group in (('F', 'Even'), ('G', 'Odd'), ('H', 'New'))))
+    page.refresh_btn.click()
+    tv.settle()
+    tv.until(lambda: tv.names() == ['TV C', 'TV E', 'TV F', 'TV H'], 'the refresh')
+    dialog.done(0)
+    tv.close()
+    tv.open()
+    tv.settle()
+    tv.until(lambda: tv.names() == ['TV C', 'TV E', 'TV F', 'TV H'], 'the choice after a restart')
+
+
+def test_all_channels_can_be_selected_again(tv, manager):
+    tv.add(guide=False)
+    page = manager().direct_page
+    choose(tv, page, 'TV A', 'TV B', 'TV D')
+    assert len(tv.names()) == 2
+    choose(tv, page)
+    tv.until(lambda: page.channels_row.description.text() == 'All 5', 'the count')
+    assert tv.names() == ['TV A', 'TV B', 'TV C', 'TV D', 'TV E']
+
+
+def test_leaving_the_choice_of_channels_changes_nothing(tv, manager):
+    tv.add(guide=False)
+    second(tv)
+    dialog = manager()
+    page = dialog.direct_page
+    for leave in ('back', 'cancel', 'another', 'late', 'close'):
+        dialog.server_list.setCurrentRow(1)
+        tv.until(lambda: page.choose_btn.isEnabled(), 'the summary')
+        page.choose_btn.click()
+        assert not page.choose_btn.isEnabled()
+        if leave == 'late':
+            # The list comes when another source is shown.
+            dialog.server_list.setCurrentRow(0)
+            tv.settle()
+            assert page.step is None and page.page_title.text() == 'Home'
+            continue
+        if leave == 'close':
+            dialog.done(0)
+            tv.settle()
+            assert page.step is None
+            break
+        tv.until(lambda: page.step is not None, 'the channels')
+        page.step.chooser.none_btn.click()
+        assert not page.step.save_btn.isEnabled()
+        page.step.chooser.model.set_all(tv.ui.Qt.CheckState.Checked)
+        {'back': page.back_btn.click, 'cancel': page.step.cancel_btn.click,
+         'another': lambda: dialog.server_list.setCurrentRow(0)}[leave]()
+        tv.settle()
+        assert page.step is None and page.stack.currentWidget() is page._page
+    assert tv.names() == ['X', 'Y'] and not tv.features.library.choice(tv.window.direct_sources()[1].state_id).channels
+
+
+def test_channels_are_selected_for_a_playlist_that_is_not_watched(tv, manager):
+    tv.add(guide=False)
+    source = second(tv)
+    tv.window.server_combo.setCurrentIndex(0)
+    tv.settle()
+    dialog = manager()
+    dialog.server_list.setCurrentRow(1)
+    choose(tv, dialog.direct_page, 'X')
+    tv.until(lambda: lines(dialog)[1][1].startswith('1 channel,'), 'the count')
+    assert len(tv.names()) == 5
+    dialog.done(0)
+    tv.window.server_combo.setCurrentIndex(1)
+    tv.settle()
+    assert tv.names() == ['Y']
+    # What was chosen goes with the playlist.
+    tv.window.remove_direct_source(source)
+    tv.settle()
+    choice = tv.features.library.choice(source.state_id)
+    assert not choice.groups and not choice.channels
+
+
 def test_stopping_an_update(tv, manager, monkeypatch):
     import threading
     tv.add(guide=False)

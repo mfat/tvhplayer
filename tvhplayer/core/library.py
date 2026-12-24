@@ -17,9 +17,9 @@ from pathlib import Path
 from typing import Optional
 
 from .errors import PlaylistError
-from .iptv_catalog import fold
+from .iptv_catalog import Choice, fold
 
-SCHEMA = 5
+SCHEMA = 6
 # Times that channels are matched again because someone changed them meanwhile.
 MATCH_TRIES = 5
 OK, CHANGED, MISSING = '', 'changed', 'missing'
@@ -51,6 +51,10 @@ _ADDED = {
     4: ('ALTER TABLE channel ADD COLUMN guide_shift INTEGER',),
     # The provider's account the channel is from: ``Catalog.provider``.
     5: ("ALTER TABLE channel ADD COLUMN account TEXT NOT NULL DEFAULT ''",),
+    # What the user left out of a source's list: ``Choice``.
+    6: ('CREATE TABLE IF NOT EXISTS left_group(source TEXT, name TEXT, PRIMARY KEY(source,name)) WITHOUT ROWID',
+        '''CREATE TABLE IF NOT EXISTS left_out(source TEXT, key TEXT, name TEXT, guide_id TEXT, category TEXT, alone INTEGER,
+                                 PRIMARY KEY(source,key)) WITHOUT ROWID'''),
 }
 
 
@@ -282,7 +286,28 @@ class Library:
     def forget(self, source):
         with self._open() as db:
             db.execute('DELETE FROM recording WHERE source=?', (source,))
-            db.execute('DELETE FROM channel WHERE source=?', (source,))
+            for table in ('channel', 'left_group', 'left_out'):
+                db.execute(f'DELETE FROM {table} WHERE source=?', (source,))
+
+    # Which channels are listed
+
+    def choice(self, source):
+        """What the user left out of the source's list."""
+        with self._open() as db:
+            return Choice(
+                tuple(row[0] for row in db.execute('SELECT name FROM left_group WHERE source=? ORDER BY name', (source,))),
+                tuple((*row[:4], bool(row[4])) for row in db.execute(
+                    'SELECT key,name,guide_id,category,alone FROM left_out WHERE source=? ORDER BY key', (source,))))
+
+    def choose(self, source, listed, kept):
+        """Keep only the keys ``kept`` of ``listed``, a ``Catalog.listing``. Returns the choice."""
+        choice = Choice.of(listed, kept, self.choice(source))
+        with self._open() as db:
+            for table in ('left_group', 'left_out'):
+                db.execute(f'DELETE FROM {table} WHERE source=?', (source,))
+            db.executemany('INSERT INTO left_group VALUES(?,?)', [(source, name) for name in choice.groups])
+            db.executemany('INSERT INTO left_out VALUES(?,?,?,?,?,?)', [(source, *item) for item in choice.channels])
+        return choice
 
     def reconcile(self, source, catalog, revision, cancelled=lambda: False):
         """Find the saved channels in a list that was just read, and give it the user's names."""
@@ -295,6 +320,7 @@ class Library:
         catalog.customize(revision, {
             item.key: (item.own_name, item.own_number) for item in (self.channels(source) if saved else ())
             if not item.state and (item.own_name or item.own_number)})
+        catalog.hide(revision, self.choice(source), cancelled)
 
     def _settle(self, source, saved, catalog, revision, found):
         """Write what was found. Returns the channels that are not what they were when they were looked for."""

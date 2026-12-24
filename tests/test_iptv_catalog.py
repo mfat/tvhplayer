@@ -414,3 +414,90 @@ def test_xc_password_retry_cannot_reuse_previous_account_on_timeout(tmp_path, mo
     assert original.stream(channel)[0].endswith('/before/12.ts')
     updated, _ = import_xc(monkeypatch, tmp_path, replacement, streams, channel.uuid)
     assert updated.stream(updated.last_channel)[0].endswith('/changed/12.ts')
+
+
+def _hidden_list(tmp_path, entries, listed=None):
+    from tvhplayer.core.iptv_catalog import Choice
+    source = PlaylistSource('Hidden', 'x', 'direct', state_id='c' * 32)
+    db = Catalog(tmp_path, source)
+    return db, db.replace(entries), Choice
+
+
+def _entry(name, url, group='', guide=''):
+    return PlaylistEntry(name, f'https://h.invalid/{url}', {}, [group] if group else [], {'tvg-id': guide} if guide else {})
+
+
+def test_left_out_channels_are_in_no_list_and_search(tmp_path):
+    entries = [_entry(f'TV {n}', n, ('One', 'Two', '')[n % 3]) for n in range(400)]
+    db, revision, Choice = _hidden_list(tmp_path, entries)
+    with closing(db):
+        listed = db.listing(revision)
+        assert [channel.name for channel in listed[:2]] == ['TV 0', 'TV 1'] and not any(ch.hidden for ch in listed)
+        # The whole of Two, and the first channel of the others.
+        kept = [channel.key for n, channel in enumerate(listed) if n % 3 != 1 and n > 2]
+        choice = Choice.of(listed, kept)
+        assert choice.groups == ('Two',) and len(choice.channels) == 2
+        db.hide(revision, choice)
+        assert db.shown_size(revision) == len(kept) == sum(not channel.hidden for channel in db.listing(revision))
+        assert db.groups(revision) == [(1, 'One', 133)]
+        for text, group, order in (('', None, None), ('tv 1', None, None), ('1', None, None), ('tv 3', 1, None),
+                                   ('', 1, 'name'), ('', None, 'number'), ('tv 1', None, 'name')):
+            size = db.select(revision, text, group, order, False, lambda: False)
+            found = []
+            while len(found) < size:
+                found += [channel for _, channel in db.page(revision, len(found), selected=True)]
+            names = {channel.name for channel in found}
+            wanted = {f'TV {n}' for n in range(3, 400) if n % 3 != 1 and text in f'tv {n}' and (group is None or not n % 3)}
+            assert names == wanted and len(found) == len(wanted)
+            first = {channel.name for _, channel in db.page(revision, text=text, group=group)}
+            assert first <= wanted and len(first) == min(len(wanted), 100)
+        gone = db._channel(bytes.fromhex(listed[0].key), 'TV 0', '', '', '').uuid
+        db.select(revision, '', None, None, False, lambda: False)
+        assert db.find(revision, gone, selected=True) == -1
+        # Nothing is written for the choice it has, and all are back without one.
+        changes = db.db.total_changes
+        db.hide(revision, choice)
+        assert db.db.total_changes == changes
+        db.hide(revision, Choice())
+        assert db.shown_size(revision) == 400 and len(db.groups(revision)) == 2
+
+
+def test_a_choice_follows_channels_whose_addresses_change(tmp_path):
+    def entries(day):
+        return [_entry('News', f'{day}/1', 'A'), _entry('Sport', f'{day}/2', 'A'), _entry('Sport', f'{day}/3', 'A'),
+                _entry('Film', f'{day}/4', 'A'), _entry('Kids', f'{day}/5', 'B')]
+
+    db, revision, Choice = _hidden_list(tmp_path, entries('mon'))
+    with closing(db):
+        listed = db.listing(revision)
+        # News and one of the two called Sport.
+        choice = Choice.of(listed, [channel.key for channel in listed[2:]])
+        revision = db.replace(entries('tue'))
+        db.hide(revision, choice)
+        # Which Sport it was cannot be told any more, so neither is hidden.
+        assert [channel.name for channel in db.listing(revision) if channel.hidden] == ['News']
+        # A group that is away for a day is still left out when it comes back.
+        listed = db.listing(revision)
+        choice = Choice.of(listed, [channel.key for channel in listed[:4]])
+        assert choice.groups == ('B',)
+        revision = db.replace(entries('wed')[:4])
+        listed = db.listing(revision)
+        choice = Choice.of(listed, [channel.key for channel in listed], choice)
+        assert choice.groups == ('B',)
+        revision = db.replace(entries('thu'))
+        db.hide(revision, choice)
+        assert db.shown_size(revision) == 4
+
+
+def test_choosing_from_a_long_list_is_quick(tmp_path):
+    import time
+    size = 60000
+    db, revision, Choice = _hidden_list(tmp_path, (_entry(f'TV {n}', n, f'Group {n % 500}') for n in range(size)))
+    with closing(db):
+        started = time.monotonic()
+        listed = db.listing(revision)
+        choice = Choice.of(listed, [channel.key for n, channel in enumerate(listed) if n % 500 < 250 and n % 7])
+        db.hide(revision, choice)
+        assert db.select(revision, '', None, None, False, lambda: False) == db.shown_size(revision)
+        took = time.monotonic() - started
+        assert took < 8, took

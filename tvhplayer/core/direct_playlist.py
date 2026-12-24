@@ -68,7 +68,7 @@ class DirectPlaylist:
                 info = db.info()
                 if info is None:
                     raise StaleCatalog('Playlist changed. Reload the channels.')
-            self.revision, self.size, _ = info
+            self.revision, total, _ = info
             self.details = db.details()
             if self.library is not None:
                 self.library.reconcile(self.source.state_id, db, self.revision, self.cancelled.is_set)
@@ -76,7 +76,11 @@ class DirectPlaylist:
             if self.last_key:
                 row = db.locate(self.revision, self.last_key)
                 if row is not None:
-                    self.last_channel = db.page(self.revision, row)[0][1]
+                    # One that was left out is not played either.
+                    self.last_channel = next((channel for rank, channel in db.page(self.revision, row)[:1]
+                                              if rank == row + 1), None)
+            self.size = db.shown_size(self.revision)
+            self.filtered = self.size < total
             groups = db.groups(self.revision)
             self.tags = [ChannelTag(str(key), name, key) for key, name, _ in groups]
             self.group_ids = {name: key for key, name, _ in groups}

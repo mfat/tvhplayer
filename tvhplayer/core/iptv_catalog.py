@@ -9,6 +9,7 @@ import time
 import unicodedata
 import uuid
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -43,6 +44,12 @@ _TABLES = (
 LOCK_SECONDS = 15
 
 
+# Channels the user left out, by row, and the choice they come from.
+_HIDDEN = ('CREATE TABLE IF NOT EXISTS hidden(channel INTEGER PRIMARY KEY)',
+           'CREATE TABLE IF NOT EXISTS hidden_for(choice BLOB)')
+_SHOWN = 'c.id NOT IN (SELECT channel FROM hidden)'
+
+
 def fold(text):
     return unicodedata.normalize('NFC', text.casefold())
 
@@ -59,6 +66,56 @@ class StaleCatalog(PlaylistError):
 def _check(cancelled):
     if cancelled():
         raise PlaylistError(STOPPED)
+
+
+class ListedChannel:
+    """One channel to choose from. ``name`` is the user's, ``folded`` the provider's; ``groups`` has its first."""
+
+    __slots__ = ('key', 'name', 'groups', 'folded', 'guide', 'hidden')
+
+    def __init__(self, key, name, groups, folded, guide, hidden):
+        self.key, self.name, self.groups = key, name, groups
+        self.folded, self.guide, self.hidden = folded, guide, hidden
+
+    @property
+    def alike(self):
+        return self.folded, self.guide, self.groups[0] if self.groups else ''
+
+
+@dataclass(frozen=True)
+class Choice:
+    """What the user left out of a source: whole groups by name, '' for channels without one, and channels.
+
+    A channel is ``(key, folded name, guide id, group, alone)``. When its key is
+    gone, as with addresses that change every day, it is known by the rest, but
+    only if no channel that was kept had the same (``alone``).
+    """
+
+    groups: tuple = ()
+    channels: tuple = ()
+
+    @classmethod
+    def of(cls, listed, kept, before=None):
+        """The choice of who keeps the keys ``kept`` of ``listed``.
+
+        What ``before`` left out and is not listed now stays left out, for when it comes back.
+        """
+        kept = set(kept)
+        used, keys, alike, seen, present = set(), set(), set(), set(), set()
+        for channel in listed:
+            seen.add(channel.alike)
+            keys.add(channel.key)
+            present.add(channel.alike[2])
+            if channel.key in kept:
+                used.add(channel.alike[2])
+                alike.add(channel.alike)
+        groups = present - used
+        channels = [(channel.key, *channel.alike, channel.alike not in alike) for channel in listed
+                    if channel.key not in kept and channel.alike[2] in used]
+        if before is not None:
+            groups |= set(before.groups) - present
+            channels += [item for item in before.channels if item[0] not in keys and item[1:4] not in seen]
+        return cls(tuple(sorted(groups)), tuple(sorted(channels)))
 
 
 class Catalog:
@@ -137,7 +194,8 @@ class Catalog:
         """Clear credentials without unlinking a file that a reader may still hold."""
         self.db.execute('PRAGMA secure_delete=ON')
         with self._transaction(lambda: False, write=True):
-            for table in ('legacy_selection', 'search', 'member', 'category', 'stream', 'channel', 'detail', 'original', 'meta'):
+            for table in ('legacy_selection', 'search', 'member', 'category', 'stream', 'channel', 'detail', 'original',
+                          'hidden', 'hidden_for', 'meta'):
                 self.db.execute('DROP TABLE IF EXISTS ' + table)
             self.db.execute('PRAGMA user_version=0')
         self.db.execute('VACUUM')
@@ -150,7 +208,8 @@ class Catalog:
         for table in ('meta', 'channel', 'stream', 'category', 'member', 'detail', 'original'):
             db.execute('DELETE FROM ' + table)
         db.execute('DROP INDEX IF EXISTS channel_identity')
-        db.execute('DROP TABLE IF EXISTS search')
+        for table in ('search', 'hidden', 'hidden_for'):
+            db.execute('DROP TABLE IF EXISTS ' + table)
         try:
             db.execute("""CREATE VIRTUAL TABLE search USING fts5(
                 folded, number, content='', tokenize='trigram case_sensitive 1')""")
@@ -339,10 +398,26 @@ class Catalog:
             raise StaleCatalog('Playlist changed. Reload the channels.')
         return info
 
+    def _hides(self):
+        return bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE name='hidden'").fetchone()
+                    and self.db.execute('SELECT 1 FROM hidden LIMIT 1').fetchone())
+
+    def shown_size(self, revision):
+        """How many channels are listed without those left out."""
+        with self._transaction(lambda: False):
+            size = self._revision(revision)[1]
+            return size - self.db.execute('SELECT count(*) FROM hidden').fetchone()[0] if self._hides() else size
+
     def groups(self, revision):
+        """``(id, name, channels)`` of each group that has any to show."""
         with self._transaction(lambda: False):
             self._revision(revision)
-            return self.db.execute('SELECT id,name,size FROM category ORDER BY id').fetchall()
+            groups = self.db.execute('SELECT id,name,size FROM category ORDER BY id').fetchall()
+            if not self._hides():
+                return groups
+            less = dict(self.db.execute("""SELECT category,count(*) FROM member
+                                           WHERE channel IN (SELECT channel FROM hidden) GROUP BY category"""))
+        return [(key, name, size - less.get(key, 0)) for key, name, size in groups if size > less.get(key, 0)]
 
     def page(self, revision, after=0, group=None, text='', cancelled=lambda: False, selected=False):
         """Return (cursor, channel) pairs. Unfiltered cursors are one-based ranks."""
@@ -351,6 +426,7 @@ class Catalog:
             fields = 'c.identity,c.name,c.number,c.logo,c.guide_id'
             query = fold(text.replace('\x00', ''))
             params = []
+            hides = not selected and self._hides()
             if selected:
                 sql = f"""SELECT m.rank,{fields} FROM temp.selection m CROSS JOIN channel c ON c.id=m.channel
                           WHERE m.rank>?"""
@@ -373,6 +449,8 @@ class Catalog:
             if query and (group is not None or not indexed or len(query) < 3):
                 sql += ' AND (instr(c.folded,?) OR instr(c.number,?))'
                 params.extend((query, query))
+            if hides:
+                sql += ' AND ' + _SHOWN
             rows = self.db.execute(sql + f' ORDER BY {order} LIMIT {PAGE_SIZE}', params).fetchall()
         return [(rank, self._channel(*row)) for rank, *row in rows]
 
@@ -388,6 +466,63 @@ class Catalog:
                                   (self._key(uuid) or b'',)).fetchone()
         return self._channel(*row) if row else None
 
+    def _first_groups(self):
+        # Members are kept by group: finding those of each batch would read them all each time.
+        self.db.execute('DROP TABLE IF EXISTS temp.first_group')
+        self.db.execute('CREATE TEMP TABLE first_group(channel INTEGER PRIMARY KEY, category INTEGER)')
+        self.db.execute('INSERT INTO first_group SELECT channel,min(category) FROM member GROUP BY channel')
+
+    def listing(self, revision, cancelled=lambda: False):
+        """Every channel as a ``ListedChannel``, also those left out."""
+        with self._transaction(cancelled):
+            self._revision(revision)
+            self._first_groups()
+            table, _name, _number, folded = self._provided()
+            left = 'c.id IN (SELECT channel FROM hidden)' if self._hides() else '0'
+            groups = {key: [name] for key, name in self.db.execute('SELECT id,name FROM category')}
+            return [ListedChannel(key.hex(), name, groups.get(group, []), known, guide, bool(hidden))
+                    for key, name, group, known, guide, hidden in self.db.execute(
+                        f"""SELECT c.identity,c.name,(SELECT category FROM temp.first_group WHERE channel=c.id),
+                                   {folded},c.guide_id,{left} FROM {table} ORDER BY c.id""")]
+
+    def hide(self, revision, choice, cancelled=lambda: False):
+        """Leave out what the user did not choose. Nothing is written when the list has this choice already."""
+        db = self.db
+        mark = hashlib.sha256(json.dumps([choice.groups, choice.channels]).encode()).digest() \
+            if choice.groups or choice.channels else b''
+        made = db.execute("SELECT 1 FROM sqlite_master WHERE name='hidden_for'").fetchone()
+        row = db.execute('SELECT choice FROM hidden_for').fetchone() if made else None
+        if mark == (row[0] if row else b''):
+            return
+        with self._transaction(cancelled, write=True):
+            self._revision(revision)
+            for statement in _HIDDEN:
+                db.execute(statement)
+            db.execute('DELETE FROM hidden')
+            db.execute('DELETE FROM hidden_for')
+            if mark:
+                self._first_groups()
+                db.execute('CREATE TEMP TABLE left_groups(name TEXT PRIMARY KEY)')
+                db.execute('''CREATE TEMP TABLE left_out(identity BLOB PRIMARY KEY, folded TEXT, guide TEXT,
+                                                         name TEXT, alone INTEGER)''')
+                db.executemany('INSERT INTO left_groups VALUES(?)', [(name,) for name in choice.groups])
+                db.executemany('INSERT INTO left_out VALUES(?,?,?,?,?)',
+                               [(bytes.fromhex(key), *rest) for key, *rest in choice.channels])
+                group = "coalesce((SELECT g.name FROM temp.first_group f JOIN category g ON g.id=f.category WHERE f.channel=c.id),'')"
+                db.execute(f'INSERT INTO hidden SELECT c.id FROM channel c WHERE {group} IN (SELECT name FROM temp.left_groups)')
+                db.execute('''INSERT OR IGNORE INTO hidden SELECT c.id FROM temp.left_out l
+                              CROSS JOIN channel c ON c.identity=l.identity''')
+                db.execute('''CREATE TEMP TABLE left_names(folded TEXT, guide TEXT, name TEXT,
+                                                           PRIMARY KEY(folded,guide,name)) WITHOUT ROWID''')
+                db.execute('''INSERT OR IGNORE INTO left_names SELECT folded,guide,name FROM temp.left_out
+                              WHERE alone AND identity NOT IN (SELECT identity FROM channel)''')
+                table, _name, _number, folded = self._provided()
+                db.execute(f'''INSERT OR IGNORE INTO hidden SELECT c.id FROM {table} CROSS JOIN temp.left_names n
+                               ON n.folded={folded} AND n.guide=c.guide_id AND n.name={group}''')
+                for name in ('left_groups', 'left_out', 'left_names'):
+                    db.execute('DROP TABLE temp.' + name)
+            db.execute('INSERT INTO hidden_for VALUES(?)', (mark,))
+
     def all_channels(self, revision, batch=10000):
         """Lists of (key, name, guide id, first group), without one long transaction."""
         after = 0
@@ -395,10 +530,7 @@ class Catalog:
             with self._transaction(lambda: False):
                 self._revision(revision)
                 if not after:
-                    # Members are kept by group: finding those of each batch would read them all each time.
-                    self.db.execute('DROP TABLE IF EXISTS temp.first_group')
-                    self.db.execute('CREATE TEMP TABLE first_group(channel INTEGER PRIMARY KEY, category INTEGER)')
-                    self.db.execute('INSERT INTO first_group SELECT channel,min(category) FROM member GROUP BY channel')
+                    self._first_groups()
                 rows = self.db.execute("""SELECT c.id,c.identity,c.name,c.guide_id FROM channel c
                                           WHERE c.id>? ORDER BY c.id LIMIT ?""", (after, batch)).fetchall()
                 if not rows:
@@ -434,6 +566,8 @@ class Catalog:
                            OR c.identity IN (SELECT identity FROM temp.assigned)
                            OR c.identity IN (SELECT channel FROM guide.binding WHERE source=?))"""
                 params.extend((own, self.source_id))
+                if not isinstance(group, tuple) and self._hides():
+                    sql += ' AND ' + _SHOWN
                 rows = db.execute(sql + ' ORDER BY c.id LIMIT ?', (*params, limit)).fetchall()
                 key = self._key(anchor) if anchor else None
                 if key and all(row[1] != key for row in rows):
@@ -637,6 +771,8 @@ class Catalog:
             _, _, indexed = self._revision(revision)
             params = []
             sql = 'SELECT c.id FROM channel c'
+            # A favorite is one the user chose by itself, so it stays among the favorites.
+            hides = not isinstance(group, tuple) and self._hides()
             if isinstance(group, tuple):
                 # The keys of chosen channels.
                 self.db.execute('DROP TABLE IF EXISTS temp.chosen')
@@ -648,9 +784,15 @@ class Catalog:
                 sql = 'SELECT c.id FROM member m CROSS JOIN channel c ON c.id=m.channel WHERE m.category=?'
                 params.append(group)
             query = fold(text.replace('\x00', ''))
+            searches = bool(query and indexed and len(query) >= 3 and not group)
+            if hides and not searches:
+                sql += (' AND ' if group else ' WHERE ') + _SHOWN
+                group = True
             if query:
-                if indexed and len(query) >= 3 and not group:
+                if searches:
                     sql = 'SELECT rowid AS id FROM search WHERE search MATCH ?'
+                    if hides:
+                        sql += ' AND rowid NOT IN (SELECT channel FROM hidden)'
                     params.append('"' + query.replace('"', '""') + '"')
                     if order:
                         sql = 'SELECT c.id FROM (' + sql + ') s JOIN channel c ON c.id=s.id'

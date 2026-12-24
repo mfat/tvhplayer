@@ -58,7 +58,7 @@ Open: competitor applications were not timed.
 | Key gone, exactly one channel with the same name and guide ID, and it never had a twin | Followed |
 | Anything else | `missing`: the user decides |
 
-An M3U channel without a guide ID may be followed by its unique name. A damaged file is set aside and kept. The user's names and numbers are kept there too. `Catalog.customize` writes them into the list, so searching and sorting use them, and keeps the provider's in the `original` table, which `Catalog.match` reads. Open: there is no backup or export.
+An M3U channel without a guide ID may be followed by its unique name. A damaged file is set aside and kept. The user's names and numbers are kept there too. `Catalog.customize` writes them into the list, so searching and sorting use them, and keeps the provider's in the `original` table, which `Catalog.match` reads. What the user left out of a list is a `Choice` in the same file (`left_group`, `left_out`). `Catalog.hide` writes the rows it leaves out into the list's `hidden` table, and every reader skips them; `match`, `stream` and the guide's `all_channels` still see all. Then `CatalogSnapshot.filtered` is set and the rows shown always come from `select`. Open: there is no backup or export.
 
 ## 4. Finished — guides apart from channel sources
 
