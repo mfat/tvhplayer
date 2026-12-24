@@ -90,11 +90,10 @@ class WindowsSetupChecks(QWidget):
         self.box.setSpacing(12)
 
     def set_checks(self, rows, fix_button=None, fix_action=None, setup=None):
-        """``setup`` is the expected step to take next: only what is left to do is shown."""
+        """``setup`` is the expected step to take next: only that step is shown."""
         self.setup = setup in SETUP_STEPS
         if self.setup:
-            rows = [row for row in rows if row.get('status') == 'failed' and row.get('action') in SETUP_STEPS
-                    and (setup != 'reboot' or row.get('action') == 'reboot')]
+            rows = [row for row in rows if row.get('status') == 'failed' and row.get('action') == setup]
         self.details_panel = None
         if fix_button is not None:
             fix_button.setParent(self)

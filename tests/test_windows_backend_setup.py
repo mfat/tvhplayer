@@ -178,6 +178,8 @@ def _shown_text(widget):
 
 @pytest.mark.parametrize('action, state, installed, version', [
     ('install', {'firmware': True, 'feature': 1}, False, None),
+    # Installing WSL turns on the Windows feature too, so that is not a second step.
+    ('install', {'hypervisor': True, 'firmware': False, 'feature': 2}, False, None),
     ('update', {'firmware': True, 'feature': 1}, True, (2, 1, 0)),
     ('repair', {'firmware': True, 'feature': 2}, True, (3, 0, 3)),
     ('reboot', {}, None, None),
