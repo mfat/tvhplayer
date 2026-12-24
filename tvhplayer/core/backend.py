@@ -463,6 +463,9 @@ def create_backend(server) -> TvhBackend:
         config = ServerConfig.from_dict(server)
     else:
         config = server
+    if (config.url or '').startswith('direct:'):
+        # The settings key of a direct playlist, not an address.
+        raise ValueError('A direct playlist is not a TVHeadend server')
     if config.protocol == PROTOCOL_HTSP:
         from .htsp_backend import HtspBackend
 
