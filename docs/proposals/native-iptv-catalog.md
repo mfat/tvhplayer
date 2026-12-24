@@ -11,6 +11,7 @@ Use a disposable SQLite catalog per native source. Keep saved accounts, preferen
 | Hypnotix ac4928f | usr/lib/hypnotix/common.py and hypnotix.py, on_search | Provider and group lists hold channel objects. A substring search walks the provider list. Avoid that walk for every keystroke. |
 | dopeIPTV 4e330c2 | dopeiptv/ui/channel_list.py, ChannelListModel and ui/main_window.py, _search_filter | A delegate paints rows efficiently. Filtering still creates a Python list. Keep the delegate and move selection of rows off the GUI thread. |
 | IPTVnator cb9293dd8 | libs/shared/database/src/lib/m3u-search-index-table.ts and apps/electron-backend/src/app/database/operations/m3u-search-index.operations.ts | Electron already uses trigram FTS over playlist row ranges and a document fallback. Aim for fast first paint, paging and refresh as well as search. Avoid storing a serialized channel in the search index. |
+| [Headendarr 0e88a76](headendarr-catalog-review.md) | backend/models.py, backend/playlists.py and backend/channel_suggestions.py | Keep provider stream IDs separate from guide mappings and credentials. Let a saved channel refer to multiple prioritized feeds. Keep suggestion matching off the refresh path. |
 
 TVHplayer's ChannelFetch prepares metadata off-thread but ChannelTableModel.set_channels builds several O(N) Python collections. Its _filtered visits every position and _apply_channel_filter also builds a group set. Loading a large provider into that model on every launch would forfeit much of the value of a database.
 
