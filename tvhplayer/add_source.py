@@ -182,7 +182,7 @@ SOURCE_ICONS = {
 }
 SIGN_IN_FAILED = 'Could not sign in'
 # Where IPTV goes that no server is needed for.
-DIRECT = {'name': 'TVHplayer, without a server', 'url': 'direct', 'direct': True}
+DIRECT = {'name': 'TVHplayer', 'url': 'direct', 'direct': True}
 # What to look at when a source could not be read, by its kind.
 CHECKS = {
     PLAYLIST: (
@@ -1698,7 +1698,7 @@ class IptvPage(_Page):
         self.server_combo.setMinimumWidth(200)
         for entry in window.servers:
             self.server_combo.addItem(entry.get('name') or 'Server')
-        describe(self.server_combo, 'Add channels to', 'Without a server they play directly.')
+        describe(self.server_combo, 'Add channels to', 'TVHplayer plays them by itself; a server can also record them and share them.')
         self.server_row = QWidget()
         row = QHBoxLayout(self.server_row)
         row.setContentsMargins(0, 0, 0, 0)

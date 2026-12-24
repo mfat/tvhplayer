@@ -16,7 +16,7 @@ https://github.com/user-attachments/assets/81b82de6-d414-4de1-824e-5ae826cfe540
 
 
 ## About
-TVHplayer plays live IPTV directly on Linux, Windows and macOS. Connect to [Tvheadend](https://tvheadend.org/) for tuner channels, server programme guides and recording.
+TVHplayer plays live IPTV on Linux, Windows and macOS. Connect to [Tvheadend](https://tvheadend.org/) for tuner channels, server programme guides and recording.
 
 <img width="1443" height="944" alt="image" src="https://github.com/user-attachments/assets/b5d95ff8-a524-46b6-9ce3-ac33c6af7db9" />
 
@@ -26,13 +26,13 @@ You can watch an M3U playlist, Xtream Codes live channels or a Stalker portal wi
 
 1. Choose **File → Add TV Source…**, then **IPTV**.
 2. Enter a playlist address, choose an M3U file, or enter your Xtream Codes or Stalker portal details.
-3. Choose **Add**. The channels play directly in TVHplayer, unless you choose a server under **Add channels to**. Use the **Source** menu above the channel list to switch between saved playlists and servers.
+3. Choose **Add**. The channels are added to TVHplayer itself, unless you choose a server under **Add channels to**. Use the **Source** menu above the channel list to switch between saved playlists and servers.
 
-The channel list shows only the playlist or server you select. Direct playback accepts HTTP and HTTPS streams. Use **F5** to refresh a playlist, particularly if the provider rotates stream links. **Remove Source** on its page in **File → TV Sources…** removes it and clears its cached channels. The original playlist file stays in place.
+The channel list shows only the playlist or server you select. Without a server, TVHplayer plays HTTP and HTTPS streams. Use **F5** to refresh a playlist, particularly if the provider rotates stream links. **Remove Source** on its page in **File → TV Sources…** removes it and clears its cached channels. The original playlist file stays in place.
 
-Keep your local TVHplayer profile private. It contains provider settings, and the M3U cache includes stream addresses and headers. For direct Xtream playback, TVHplayer builds the URL from your account and the cached stream ID when you play a channel.
+Keep your local TVHplayer profile private. It contains provider settings, and the M3U cache includes stream addresses and headers. For Xtream Codes, TVHplayer builds the URL from your account and the cached stream ID when you play a channel.
 
-Direct playlists also have:
+Without a server, playlists, accounts and portals also have:
 
 - **Favorites.** Right-click a channel and choose **Add to Favorites**, then choose **Favorites** in the **Group** menu.
 - **Your own names and numbers.** Right-click a channel and choose **Rename…** or **Change Number…**.
@@ -42,7 +42,7 @@ Direct playlists also have:
 
 If your provider removes a channel you saved or gives its place to another, TVHplayer asks you under **Saved channels** on the playlist's page and does not guess.
 
-Channels of direct playlists can be cast to a Chromecast as well. Existing server imports stay on their servers.
+Their channels can be cast to a Chromecast as well. Existing server imports stay on their servers.
 
 ## Features
 
@@ -72,7 +72,7 @@ Channels of direct playlists can be cast to a Chromecast as well. Existing serve
 - **macOS:** [Apple silicon](https://mfat.github.io/tvhplayer/download.html?format=macos-arm64). For Intel Macs, [4.7.6](https://github.com/mfat/tvhplayer/releases/tag/v4.7.6) is the last version.
 - **Windows:** [installer](https://mfat.github.io/tvhplayer/download.html?format=windows-setup) · [portable zip](https://mfat.github.io/tvhplayer/download.html?format=windows-zip)
 
-The download links automatically get the latest version. The Flatpak, AppImage, deb and rpm include the built-in server, mpv and ffmpeg, or pull them in as dependencies. Complete Windows installer and ZIP packages include the optional offline WSL Containers backend. macOS supports direct playlists and remote Tvheadend servers.
+The download links automatically get the latest version. The Flatpak, AppImage, deb and rpm include the built-in server, mpv and ffmpeg, or pull them in as dependencies. Complete Windows installer and ZIP packages include the optional offline WSL Containers backend. macOS supports playlists and remote Tvheadend servers.
 
 Python requirements depend on the package format:
 

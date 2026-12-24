@@ -112,7 +112,7 @@ try:
         file_icon,
         svg_icon,
     )
-    from .add_source import AddSourceDialog, _Section as section_title, card as source_card, page_area
+    from .add_source import SOURCE_ICONS, AddSourceDialog, _Section as section_title, card as source_card, page_area
     from .playlist_dialogs import PlaylistJob
     from .direct_source_page import DirectSourcePage
     from .sources_panel import (
@@ -236,7 +236,7 @@ except ImportError:
         file_icon,
         svg_icon,
     )
-    from add_source import AddSourceDialog, _Section as section_title, card as source_card, page_area
+    from add_source import SOURCE_ICONS, AddSourceDialog, _Section as section_title, card as source_card, page_area
     from playlist_dialogs import PlaylistJob
     from direct_source_page import DirectSourcePage
     from sources_panel import (
@@ -3952,12 +3952,49 @@ class ServerPicker(QComboBox):
 
     manage_requested = pyqtSignal()
     MANAGE = object()
+    # The icon and the type of a source.
+    ICON_NAME, KIND = Qt.ItemDataRole.UserRole + 1, Qt.ItemDataRole.UserRole + 2
 
-    def __init__(self):
+    def __init__(self, icons_dir=''):
         super().__init__()
+        self._icons_dir = Path(icons_dir)
         self._opened_at = 0.0
         self.view().viewport().installEventFilter(self)
         self.view().installEventFilter(self)
+
+    def add_source(self, name, icon, kind):
+        """Add a source with the icon of its type. ``kind`` is the type in words."""
+        self.addItem(name)
+        row = self.count() - 1
+        self.setItemData(row, icon, self.ICON_NAME)
+        self.setItemData(row, kind, self.KIND)
+        self.setItemIcon(row, self._icon(icon))
+        self.setItemData(row, kind, Qt.ItemDataRole.ToolTipRole)
+        self._say_type(row)
+
+    def rename_source(self, row, name):
+        self.setItemText(row, name)
+        self._say_type(row)
+
+    def _say_type(self, row):
+        self.setItemData(row, f"{self.itemText(row)}, {self.itemData(row, self.KIND)}", Qt.ItemDataRole.AccessibleTextRole)
+
+    def _icon(self, name):
+        path, palette = str(self._icons_dir / SOURCE_ICONS[name]), self.palette()
+        icon = file_icon(path, palette.color(QPalette.ColorRole.Text).name(), 16)
+        # On the row under the pointer, whose text changes color too.
+        chosen = file_icon(path, palette.color(QPalette.ColorRole.HighlightedText).name(), 16)
+        for mode in (QIcon.Mode.Selected, QIcon.Mode.Active):
+            icon.addPixmap(chosen.pixmap(QSize(16, 16)), mode)
+        return icon
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:
+            for row in range(self.count()):
+                name = self.itemData(row, self.ICON_NAME)
+                if name:
+                    self.setItemIcon(row, self._icon(name))
 
     def showPopup(self):
         self._drop_extra()
@@ -5204,7 +5241,7 @@ class TVHeadendClient(QMainWindow):
         # Server selection with add/remove buttons. In a narrow pane the
         # server names are cut short.
         server_layout = QHBoxLayout()
-        self.server_combo = ServerPicker()
+        self.server_combo = ServerPicker(self.icons_dir)
         self.server_combo.manage_requested.connect(lambda: self.manage_sources())
         self.server_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.server_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -5751,13 +5788,14 @@ class TVHeadendClient(QMainWindow):
         combo.clear()
         combo.setPlaceholderText("Choose a source" if self.servers or self._direct_sources else "")
         for server in self.servers:
-            combo.addItem(server['name'])
+            combo.add_source(server['name'], 'server', "TVHeadend")
         if direct_id or not 0 <= selected < len(self.servers):
             selected = -1
         for source in self._direct_sources:
             if source.state_id == direct_id:
                 selected = combo.count()
-            combo.addItem(f'{source.name} (direct)')
+            combo.add_source(source.name, IPTV_ICONS.get(source.source_type, 'iptv'),
+                             IPTV_TYPES.get(source.source_type, 'IPTV'))
         combo.setCurrentIndex(selected)
         combo.blockSignals(blocked)
 
@@ -5812,7 +5850,7 @@ class TVHeadendClient(QMainWindow):
     def direct_source_edited(self, source, moved=False):
         """Its settings changed, and with ``moved`` where it is read from."""
         self._store_direct_sources()
-        self.server_combo.setItemText(len(self.servers) + self._direct_sources.index(source), f'{source.name} (direct)')
+        self.server_combo.rename_source(len(self.servers) + self._direct_sources.index(source), source.name)
         self.save_config()
         if moved and source is self._direct_source():
             self.fetch_channels(keep_place=True)

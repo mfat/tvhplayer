@@ -279,7 +279,7 @@ def test_settings_and_removal(tv, manager, monkeypatch):
     tv.settle()
     saved = json.loads(json.dumps(tv.window.config['direct_playlists'][0]))
     assert (saved['name'], saved['update_every'], saved['max_streams']) == ('My TV', 'daily', 2)
-    assert tv.window.server_combo.currentText() == 'My TV (direct)'
+    assert tv.window.server_combo.currentText() == 'My TV'
     assert not tv.window.config['direct_guides'] and saved['last_updated']
     dialog = manager()
     dialog.direct_page.ask_remove()
@@ -515,6 +515,30 @@ def test_the_list_says_what_type_each_source_is(tv, manager):
     tv.server_calls.clear()
 
 
+def test_the_source_menu_says_what_type_each_source_is(tv):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QColor, QPalette
+    remote(tv, 'Remote')
+    tv.window._direct_sources = [PlaylistSource(name, f'http://x.invalid/{name}', 'direct', source_type=kind)
+                                 for name, kind in (('Home', 'm3u'), ('Account', 'xc'), ('Portal', 'stalker'))]
+    tv.window._fill_source_picker(0)
+    combo = tv.window.server_combo
+    assert [combo.itemText(row) for row in range(4)] == ['Remote', 'Home', 'Account', 'Portal']
+    said = [combo.itemData(row, Qt.ItemDataRole.AccessibleTextRole) for row in range(4)]
+    assert said == ['Remote, TVHeadend', 'Home, Playlist', 'Account, Xtream Codes', 'Portal, Stalker portal']
+    assert not any(combo.itemIcon(row).isNull() for row in range(4))
+    # The icons follow the colors of the window.
+    before = combo.itemIcon(1).pixmap(16, 16).toImage()
+    palette = combo.palette()
+    palette.setColor(QPalette.ColorRole.Text, QColor('#ff0000'))
+    combo.setPalette(palette)
+    assert combo.itemIcon(1).pixmap(16, 16).toImage() != before
+    combo.showPopup()
+    combo.hidePopup()
+    tv.window.direct_source_edited(tv.window._direct_sources[0])
+    assert combo.itemText(1) == 'Home' and combo.count() == 4
+
+
 def test_a_playlist_cannot_be_reached_past_unsaved_changes(tv, manager, monkeypatch):
     tv.add(guide=False)
     remote(tv, 'Remote')
@@ -666,7 +690,7 @@ def test_a_playlist_that_is_not_shown_is_updated_and_removed(tv, manager, monkey
     assert [name for name, _words in lines(dialog)] == ['Home'] and len(tv.names()) == 5
     assert page.page_title.text() == 'Home'
     assert [item['name'] for item in tv.window.config['direct_playlists']] == ['Home']
-    assert tv.window.server_combo.currentText() == 'Home (direct)'
+    assert tv.window.server_combo.currentText() == 'Home'
     # The one shown.
     page.ask_remove()
     page.confirm.confirmed.emit()

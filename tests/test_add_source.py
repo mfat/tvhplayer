@@ -598,7 +598,7 @@ def test_iptv_is_played_directly_unless_a_server_is_chosen(tvh, monkeypatch):
     assert window.source_page.iptv_radio.isChecked() and window.windowTitle() == 'Add TV Source'
     window.next()
     assert not page.server_row.isHidden() and page.destination.isHidden()
-    assert [page.server_combo.itemText(row) for row in range(3)] == ['TVHplayer, without a server', 'Living Room', 'Office']
+    assert [page.server_combo.itemText(row) for row in range(3)] == ['TVHplayer', 'Living Room', 'Office']
     assert page.server_combo.currentIndex() == 0 and window.next_btn.text() == '&Add'
     page.server_combo.setCurrentIndex(2)
     assert window.form.server() == OTHER and window.next_btn.text() == '&Next'

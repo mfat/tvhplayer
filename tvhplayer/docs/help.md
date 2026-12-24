@@ -16,7 +16,7 @@ Choose **File → TV Sources…** and click it to see its status, and to start o
 
 ### TV sources
 
-A TV source is anything you can watch from: a playlist, an Xtream Codes account or a Stalker portal played directly, or a Tvheadend server. **File → TV Sources…**, or the button beside the **Source** menu, lists them all. Click one to see its page. A server has two parts: **Networks**, where its channels come from, and **Connection**.
+A TV source is anything that has channels: a playlist, an Xtream Codes account, a Stalker portal or a Tvheadend server. **File → TV Sources…**, or the button beside the **Source** menu, lists them all with their type. Click one to see its page. A server has two parts: **Networks**, where its channels come from, and **Connection**.
 
 ### Connecting to your own Tvheadend server
 
@@ -118,9 +118,9 @@ Right-click a channel to change it on the server, so every app connected to that
 These need a login that may change the server's settings. The built-in server always has one.
 
 
-### Playlists without a server
+### Playlists, accounts and portals
 
-**File → Add TV Source…** can open a playlist, an Xtream Codes account or a Stalker portal directly in TVHplayer. Choose it in the **Source** menu above the channel list. Its channels are never mixed with those of another playlist or server.
+**File → Add TV Source…** can add a playlist, an Xtream Codes account or a Stalker portal. No server is needed. Choose it in the **Source** menu above the channel list. Its channels are never mixed with those of another playlist or server.
 
 - **Favorites:** right-click a channel and choose **Add to Favorites**. Choose **Favorites** in the **Group** menu to see them.
 - **Names and numbers:** right-click a channel and choose **Rename…** or **Change Number…**. They stay when the playlist is read again. **Use the Provider's Name and Number** undoes both.
@@ -134,13 +134,13 @@ These need a login that may change the server's settings. The built-in server al
 
 You can add internet TV channels from a playlist, an Xtream Codes provider or a Stalker portal.
 
-1. Choose **File → Add TV Source…** (Ctrl+I), then **IPTV** and **Next**. The channels play directly in TVHplayer. To put them on a Tvheadend server, which can record them and share them with your other devices, choose it under **Add channels to**.
+1. Choose **File → Add TV Source…** (Ctrl+I), then **IPTV** and **Next**. The channels are added to TVHplayer itself. To put them on a Tvheadend server, which can record them and share them with your other devices, choose it under **Add channels to**.
 2. Choose **Playlist** and paste its web address or pick a file, or choose **Xtream Codes** and enter the server address, user name and password.
-3. For a Stalker portal, choose **Stalker portal** and enter the portal address and MAC address your provider gave you. Under **More Options**, fill in the serial number and device IDs only if this account already uses them in another app. A portal can be played directly in TVHplayer or added to the built-in server, not to a server elsewhere. Its channels play while TVHplayer is open.
+3. For a Stalker portal, choose **Stalker portal** and enter the portal address and MAC address your provider gave you. Under **More Options**, fill in the serial number and device IDs only if this account already uses them in another app. A portal can be added to TVHplayer itself or to the built-in server, not to a server elsewhere. Its channels play while TVHplayer is open.
 4. If the provider requires them, add its user agent and other headers under **More Options**. These are used both to fetch the channel list and to open its streams; headers attached to an individual playlist entry take precedence. If a provider accepts only well-known players, pick VLC or Chrome from the **User agent** list.
 5. Click **Add**. For a server, click **Next**, choose the groups and channels you want, and click **Add Channels**.
 
-The rest of this section is about channels on a server; see [Playlists without a server](#playlists-without-a-server) for the others. The channels appear in the channel list when they are added. Their streams are not tested. To find channels that do not work, choose **Settings → Channels → Check channels now**.
+The rest of this section is about channels on a server; see [Playlists, accounts and portals](#playlists-accounts-and-portals) for the others. The channels appear in the channel list when they are added. Their streams are not tested. To find channels that do not work, choose **Settings → Channels → Check channels now**.
 
 The server keeps the channels, so TVHplayer does not read the playlist again by itself unless you ask it to. When your provider adds or removes channels, or changes their addresses, refresh it. To manage your playlists, choose **File → TV Sources…**, the server, and click one under **Networks**:
 

@@ -447,7 +447,7 @@ def test_apply_persists_and_only_reloads_changed_active_connection(ui, monkeypat
         def __init__(self):
             super().__init__()
             self.servers = [_remote('A'), _remote('B', 'http://other:9981')]
-            self.server_combo = QComboBox()
+            self.server_combo = ui.ServerPicker()
             self.server_combo.addItems(['A', 'B'])
             self.builtin = None
             self.config = {'builtin_http_port': 9981, 'builtin_htsp_port': 9982, 'builtin_autostart': True}
