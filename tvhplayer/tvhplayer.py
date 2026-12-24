@@ -9395,7 +9395,10 @@ class TVHeadendClient(QMainWindow):
             self.config['builtin_autostart'] = False
             self.save_config()
         windows_problem = hasattr(self.builtin, 'setup_checks')
-        self.statusbar.showMessage('The built-in server needs attention.' if windows_problem else message)
+        issue = getattr(self.builtin, 'setup_issue', None)
+        step = self._builtin_setup_step(issue.action) if issue is not None else None
+        self.statusbar.showMessage(step[0] if step else
+                                   'The built-in server needs attention.' if windows_problem else message)
         if is_builtin_server(self.current_server()) and not self._channels:
             if windows_problem:
                 self._show_builtin_problem()
@@ -9404,6 +9407,14 @@ class TVHeadendClient(QMainWindow):
         if (getattr(self.builtin, 'setup_issue', None) is not None
                 and not getattr(self.builtin, 'disabled', False) and is_builtin_server(self.current_server())):
             self.show_windows_backend_setup()
+
+    @staticmethod
+    def _builtin_setup_step(action):
+        try:
+            from .windows_setup_checks import setup_step
+        except ImportError:
+            from windows_setup_checks import setup_step
+        return setup_step(action)
 
     def _show_builtin_problem(self):
         try:
@@ -9419,9 +9430,12 @@ class TVHeadendClient(QMainWindow):
             from windows_setup_checks import problem_summary
         diagnostic = getattr(self.builtin, 'last_error', '')
         summary = problem_summary(diagnostic) if diagnostic and action == 'diagnose' else 'The built-in server needs attention'
+        step = self._builtin_setup_step(action) if issue else None
+        if step:
+            summary = '\n\n'.join(step)
         self._show_channel_state(summary,
                                  retry=not getattr(self.builtin, 'disabled', False))
-        self.channel_state.checklist.set_checks(rows)
+        self.channel_state.checklist.set_checks(rows, setup=action if step else None)
         self.channel_state.checklist.set_diagnostics(getattr(self.builtin, 'last_error', ''))
         self.channel_state.checklist.show()
 

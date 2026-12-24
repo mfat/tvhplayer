@@ -34,6 +34,30 @@ BUTTONS = {'bios': 'How to turn it on', 'repair': 'Enable Virtual Machine Platfo
            'install': 'Install WSL…', 'update': 'Update WSL…', 'diagnose': 'Troubleshooting help',
            'image': 'Download TVHplayer'}
 
+# What a computer that never ran the built-in server is expected to need. These
+# are steps to take, not faults: heading, explanation, step and what it involves.
+SETUP_STEPS = {
+    'install': ('Install WSL to use the built-in server',
+                'The built-in server runs in WSL, a free part of Windows from Microsoft. '
+                'Servers on other computers work without it.',
+                'Install WSL', 'Windows asks for administrator permission and needs a restart afterwards.'),
+    'update': ('Update WSL to use the built-in server',
+               'The built-in server needs a newer version of WSL, a free part of Windows from Microsoft.',
+               'Update WSL', 'Windows asks for administrator permission.'),
+    'repair': ('Turn on a Windows feature to use the built-in server',
+               'The feature is part of Windows. Servers on other computers work without it.',
+               'Turn on Virtual Machine Platform',
+               'Windows asks for administrator permission and needs a restart afterwards.'),
+    'reboot': ('Restart Windows to finish setting up',
+               'Setup continues when you open TVHplayer again.',
+               'Restart Windows', 'Save your work first.'),
+}
+
+
+def setup_step(action):
+    """(heading, explanation) of an expected setup step, or None when something is wrong."""
+    return SETUP_STEPS[action][:2] if action in SETUP_STEPS else None
+
 
 def problem_summary(message):
     text = message.lower()
@@ -60,11 +84,17 @@ class WindowsSetupChecks(QWidget):
         self.help_labels = {}
         self.buttons = {}
         self.diagnostics = ''
+        self.setup = False
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(0, 0, 0, 0)
         self.box.setSpacing(12)
 
-    def set_checks(self, rows, fix_button=None, fix_action=None):
+    def set_checks(self, rows, fix_button=None, fix_action=None, setup=None):
+        """``setup`` is the expected step to take next: only what is left to do is shown."""
+        self.setup = setup in SETUP_STEPS
+        if self.setup:
+            rows = [row for row in rows if row.get('status') == 'failed' and row.get('action') in SETUP_STEPS
+                    and (setup != 'reboot' or row.get('action') == 'reboot')]
         self.details_panel = None
         if fix_button is not None:
             fix_button.setParent(self)
@@ -85,7 +115,7 @@ class WindowsSetupChecks(QWidget):
             line = QHBoxLayout()
             icon = QLabel()
             icon.setFixedWidth(22)
-            if status in ('passed', 'failed'):
+            if status in ('passed', 'failed') and not self.setup:
                 standard = (QStyle.StandardPixmap.SP_DialogApplyButton if status == 'passed'
                             else QStyle.StandardPixmap.SP_MessageBoxWarning)
                 icon.setPixmap(self.style().standardIcon(standard).pixmap(18, 18))
@@ -95,15 +125,17 @@ class WindowsSetupChecks(QWidget):
             action = row.get('action', 'diagnose')
             if status == 'failed' and action == 'reboot':
                 title = 'Windows needs a restart'
+            if self.setup:
+                title = SETUP_STEPS[action][2]
             label = QLabel(title)
             label.setWordWrap(True)
-            label.setAccessibleName(f'{status.capitalize()}: {title}')
+            label.setAccessibleName(f'{"To do" if self.setup else status.capitalize()}: {title}')
             self.labels[key] = label
             line.addWidget(icon, 0, Qt.AlignmentFlag.AlignTop)
             line.addWidget(label, 1)
             layout.addLayout(line)
             if status == 'failed':
-                help_label = QLabel(HELP.get(action, HELP['diagnose']))
+                help_label = QLabel(SETUP_STEPS[action][3] if self.setup else HELP.get(action, HELP['diagnose']))
                 help_label.setWordWrap(True)
                 help_label.setContentsMargins(28, 0, 0, 0)
                 layout.addWidget(help_label)
@@ -145,7 +177,7 @@ class WindowsSetupChecks(QWidget):
         layout.addWidget(self.details_text)
         layout.addWidget(self.copy_details, 0, Qt.AlignmentFlag.AlignLeft)
         self.box.addWidget(self.details_panel)
-        self.details_panel.setVisible(bool(self.diagnostics))
+        self.details_panel.setVisible(bool(self.diagnostics) and not self.setup)
 
     def _action(self, action):
         if action in ('bios', 'diagnose', 'image'):

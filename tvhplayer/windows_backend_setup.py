@@ -8,10 +8,13 @@ from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QPushButton, QPro
 
 try:
     from .core.windows_prerequisites import failed_checks, save_setup
-    from .windows_setup_checks import WindowsSetupChecks, problem_summary
+    from .windows_setup_checks import WindowsSetupChecks, problem_summary, setup_step
 except ImportError:
     from core.windows_prerequisites import failed_checks, save_setup
-    from windows_setup_checks import WindowsSetupChecks, problem_summary
+    from windows_setup_checks import WindowsSetupChecks, problem_summary, setup_step
+
+PREPARING = 'Getting the built-in server ready'
+PROBLEM = 'The built-in server needs attention'
 
 
 def setup_command(action):
@@ -38,15 +41,15 @@ class WindowsBackendSetup(QDialog):
         self.setMinimumWidth(480)
         self.setMaximumWidth(640)
         layout = QVBoxLayout(self)
-        description = QLabel('The built-in server needs attention')
-        font = description.font()
+        self.heading = QLabel(PREPARING)
+        font = self.heading.font()
         font.setBold(True)
-        description.setFont(font)
-        description.setWordWrap(True)
-        layout.addWidget(description)
+        self.heading.setFont(font)
+        self.heading.setWordWrap(True)
+        layout.addWidget(self.heading)
         issue = supervisor.setup_issue
         self.action = issue.action if issue else 'check'
-        self.message = QLabel('Fix the items below, then try again.' if issue else 'Check Windows and start the built-in server.')
+        self.message = QLabel('Check Windows and start the built-in server.')
         self.message.setWordWrap(True)
         self.message.setTextFormat(Qt.TextFormat.PlainText)
         if getattr(supervisor, 'disabled', False):
@@ -79,8 +82,8 @@ class WindowsBackendSetup(QDialog):
         self._update_action()
         diagnostic = getattr(supervisor, 'last_error', '') or (str(issue) if issue else '')
         self.checklist.set_diagnostics(diagnostic)
-        if issue is None and diagnostic:
-            self.message.setText(problem_summary(diagnostic))
+        if issue is not None or diagnostic or self.action == 'bios':
+            self._describe(diagnostic)
         if supervisor.status in ('starting', 'installing'):
             self._status(supervisor.status)
 
@@ -97,6 +100,18 @@ class WindowsBackendSetup(QDialog):
         self.install.setEnabled(not busy and self.action in ('install', 'update', 'repair'))
         self.check.setEnabled(not busy)
 
+    def _describe(self, diagnostic):
+        """Say what to do next; only a real fault is called a problem."""
+        issue = self.supervisor.setup_issue
+        step = setup_step(self.action) if issue else None
+        if step:
+            self.heading.setText(step[0])
+            self.message.setText(step[1])
+            return
+        self.heading.setText(PROBLEM)
+        self.message.setText('Fix the items below, then try again.' if self.action == 'bios'
+                             else problem_summary(diagnostic))
+
     def _update_action(self):
         issue = self.supervisor.setup_issue
         self.action = issue.action if issue else self.action
@@ -108,8 +123,13 @@ class WindowsBackendSetup(QDialog):
         rows = getattr(self.supervisor, 'setup_checks', [])
         if self.supervisor.setup_issue or getattr(self.supervisor, 'disabled', False):
             rows = failed_checks(rows, self.action)
-        self.checklist.set_checks(rows, self.install, self.action)
+        self.checklist.set_checks(rows, self.install, self.action,
+                                  setup=self.action if self.supervisor.setup_issue else None)
         self.checklist.setVisible(bool(rows))
+        # The step to take is the main button, not checking for it again.
+        offered = self.action in self.checklist.buttons and self.checklist.buttons[self.action] is self.install
+        (self.install if offered else self.check).setDefault(True)
+        (self.install if offered else self.check).setFocus()
 
     def _fix(self, action):
         self.action = action
@@ -139,6 +159,7 @@ class WindowsBackendSetup(QDialog):
                 self.action = 'reboot'
                 self.install.hide()
                 self.checklist.hide()
+                self.heading.setText(setup_step('reboot')[0])
                 self.message.setText('Setup finished. Restart Windows, even if Windows did not show a reboot prompt. '
                                      'Then reopen TVHplayer to continue.')
             else:
@@ -161,6 +182,7 @@ class WindowsBackendSetup(QDialog):
     def _status(self, status):
         if status in ('starting', 'installing'):
             self._busy(True)
+            self.heading.setText(PREPARING)
             self.message.setText('Preparing the built-in server…' if status == 'installing' else 'Starting the built-in server…')
         elif status in ('failed', 'stopped'):
             self._busy(False)
@@ -168,14 +190,14 @@ class WindowsBackendSetup(QDialog):
     def _progress_stage(self, message):
         self._busy(True)
         self.checklist.hide()
+        self.heading.setText(PREPARING)
         self.message.setText(message)
 
     def _failed(self, message):
         self._update_action()
         self._busy(False)
         self.checklist.set_diagnostics(message)
-        self.message.setText('Fix the items below, then try again.' if self.supervisor.setup_issue and self.action in
-                             ('bios', 'repair', 'install', 'update', 'reboot') else problem_summary(message))
+        self._describe(message)
 
     def _ready(self, *_ports):
         self.accept()

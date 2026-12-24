@@ -103,6 +103,7 @@ try:
     from .signal_meter import SignalMeter
     from .source_form import PLAYLIST, PORTAL, XTREAM, SourceForm
     from .ui_theme import color as theme_color, is_active as theme_is_active, is_organic
+    from .windows_setup_checks import setup_step
 except ImportError:
     from a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast, set_item_access
     from core.errors import PlaylistError, TvhAuthError, TvhConnectionError
@@ -163,6 +164,7 @@ except ImportError:
     from signal_meter import SignalMeter
     from source_form import PLAYLIST, PORTAL, XTREAM, SourceForm
     from ui_theme import color as theme_color, is_active as theme_is_active, is_organic
+    from windows_setup_checks import setup_step
 
 POLL_MS = 2000
 # A scan that finds nothing new for this long has stalled.
@@ -2030,6 +2032,9 @@ class AddSourceDialog(QDialog):
             else 'Could not add the channels')
         supervisor = getattr(self.host, 'builtin', None)
         setup = bool(job.server.get('builtin')) and getattr(supervisor, 'setup_issue', None) is not None
+        step = setup_step(getattr(supervisor.setup_issue, 'action', '')) if setup else None
+        if step:
+            title, message = step
         self.failed_page.show_problem(
             title, message, CHECKS[kind] if isinstance(error, PlaylistError) and not job.wrote else (),
             not job.wrote, setup)

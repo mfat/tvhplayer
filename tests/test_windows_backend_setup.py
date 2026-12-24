@@ -1,7 +1,10 @@
+import pytest
 from PyQt6.QtCore import QProcess
 
 from tvhplayer.core.windows_wslc import WslcPrerequisiteError
+from tvhplayer.core.windows_prerequisites import failed_checks, setup_checks
 from tvhplayer.windows_backend_setup import WindowsBackendSetup
+from tvhplayer.windows_setup_checks import SETUP_STEPS
 from tvhplayer.wslc_builtin_supervisor import WslcBuiltinSupervisor
 
 
@@ -165,3 +168,77 @@ def test_unfinished_setup_does_not_nag_someone_who_uses_another_server(tmp_path,
     host.config = {'builtin_autostart': True}
     TVHeadendClient._resume_windows_backend_setup(host)
     assert calls == ['dialog', 'start']
+
+
+def _shown_text(widget):
+    from PyQt6.QtWidgets import QLabel, QPushButton
+    return [child.text() for kind in (QLabel, QPushButton) for child in widget.findChildren(kind)
+            if child.isVisibleTo(widget)]
+
+
+@pytest.mark.parametrize('action, state, installed, version', [
+    ('install', {'firmware': True, 'feature': 1}, False, None),
+    ('update', {'firmware': True, 'feature': 1}, True, (2, 1, 0)),
+    ('repair', {'firmware': True, 'feature': 2}, True, (3, 0, 3)),
+    ('reboot', {}, None, None),
+])
+def test_a_first_time_step_does_not_look_like_an_error(tmp_path, qapp, action, state, installed, version):
+    supervisor = WslcBuiltinSupervisor(tmp_path / 'config', tmp_path / 'bundle')
+    supervisor.setup_issue = WslcPrerequisiteError('WSL Containers is missing.', action)
+    supervisor.setup_checks = failed_checks(setup_checks(state, installed, version), action)
+    supervisor.last_error = str(supervisor.setup_issue)
+    dialog = WindowsBackendSetup(supervisor)
+    for _ in range(2):
+        words = ' '.join(_shown_text(dialog))
+        for alarming in ('needs attention', 'Fix the items', 'not checked', 'could not', 'Technical details'):
+            assert alarming not in words
+        assert dialog.heading.text() == SETUP_STEPS[action][0]
+        assert len(dialog.checklist.labels) == 1
+        assert next(iter(dialog.checklist.labels.values())).accessibleName().startswith('To do: ')
+        assert (action in dialog.checklist.buttons) == (action != 'reboot')
+        assert (dialog.install if action != 'reboot' else dialog.check).isDefault()
+        # Checking again and finding the same is not an error either.
+        supervisor.failed.emit(supervisor.last_error)
+    dialog.reject()
+
+
+def test_a_real_fault_after_a_setup_step_is_shown_as_one(tmp_path, qapp):
+    supervisor = WslcBuiltinSupervisor(tmp_path / 'config', tmp_path / 'bundle')
+    supervisor.setup_issue = WslcPrerequisiteError('WSL is missing', 'install')
+    dialog = WindowsBackendSetup(supervisor)
+    supervisor.setup_progress.emit('Checking Windows support…')
+    assert dialog.heading.text() == 'Getting the built-in server ready'
+    supervisor.setup_issue = WslcPrerequisiteError('WSL could not start', 'diagnose')
+    supervisor.setup_checks = failed_checks(setup_checks({'feature': 1}, True, (3, 0, 3)), 'diagnose')
+    supervisor.failed.emit('WSL could not start')
+    assert dialog.heading.text() == 'The built-in server needs attention'
+    assert 'Technical details' in _shown_text(dialog)
+    assert 'server' in dialog.checklist.help_labels
+    dialog.reject()
+
+
+def test_channel_list_shows_the_setup_step_in_place_of_a_problem(tmp_path, qapp):
+    from types import SimpleNamespace
+    from tvhplayer.tvhplayer import ChannelListState, TVHeadendClient
+    state, status, opened = ChannelListState(), [], []
+    issue = WslcPrerequisiteError('WSL Containers is missing.', 'install')
+    host = SimpleNamespace(
+        _channels=[], config={}, channel_state=state, background=SimpleNamespace(hidden=False),
+        builtin=SimpleNamespace(setup_issue=issue, last_error=str(issue),
+                                setup_checks=failed_checks(setup_checks({}, False), 'install')),
+        current_server=lambda: {'builtin': True}, statusbar=SimpleNamespace(showMessage=status.append),
+        _show_channel_state=state.show_state, _builtin_setup_step=TVHeadendClient._builtin_setup_step,
+        _show_builtin_problem=lambda: TVHeadendClient._show_builtin_problem(host),
+        show_windows_backend_setup=lambda: opened.append(True))
+    TVHeadendClient._on_builtin_failed(host, str(issue))
+    assert status == ['Install WSL to use the built-in server']
+    assert opened == [True]
+    words = ' '.join(_shown_text(state))
+    assert 'Install WSL to use the built-in server' in words
+    assert 'attention' not in words and 'Technical details' not in words and 'not checked' not in words
+    # A fault keeps its warning and its details.
+    host.builtin.setup_issue = WslcPrerequisiteError('WSL could not start', 'diagnose')
+    host.builtin.setup_checks = failed_checks(setup_checks({}, True, (3, 0, 3)), 'diagnose')
+    TVHeadendClient._on_builtin_failed(host, 'WSL could not start')
+    assert status[-1] == 'The built-in server needs attention.'
+    assert 'Technical details' in _shown_text(state)

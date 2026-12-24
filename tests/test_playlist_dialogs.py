@@ -351,6 +351,21 @@ def test_a_built_in_server_that_cannot_start_says_so_and_offers_setup(app, tmp_p
     dialog.window.reject()
 
 
+def test_a_built_in_server_without_wsl_asks_for_it_in_place_of_an_error(app, tmp_path):
+    from tvhplayer.core.windows_wslc import WslcPrerequisiteError
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    host.builtin = types.SimpleNamespace(setup_issue=WslcPrerequisiteError('WSL Containers is missing.', 'install'))
+    host.ensure_server_ready = lambda server, ready, failed: failed('WSL Containers is missing.')
+    dialog = AddIptv(host, server=BUILTIN)
+    dialog.location_input.setText(_playlist(tmp_path, TWO))
+    _run(app, dialog)
+    page = dialog.window.failed_page
+    assert dialog.window.page is page and not page.setup_btn.isHidden()
+    assert page.heading.text() == 'Install WSL to use the built-in server'
+    assert 'missing' not in page.message.text()
+    dialog.window.reject()
+
+
 def test_import_to_builtin_server_in_one_step(app, tmp_path):
     host = FakeHost([BUILTIN, OTHER], current=BUILTIN)
     dialog = AddIptv(host)
