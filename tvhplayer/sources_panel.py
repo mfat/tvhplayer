@@ -1,4 +1,8 @@
-"""Manage Sources: the sources of a server, and the page of each."""
+"""The networks of a TVHeadend server in TV Sources, and the page of each.
+
+A network is what Tvheadend gets channels from: an antenna, a cable, a satellite
+or a playlist. The code calls it a source.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +16,6 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QFormLayout,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -21,7 +24,6 @@ from PyQt6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSizePolicy,
-    QStackedWidget,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -39,7 +41,7 @@ try:
     from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from .core.playlist import ChannelPlan
     from .core.playlist_sync import (
-        UPDATE_LABELS, PlaylistSource, account_state, choose_channels, find_server, find_source, same_source, server_key, unique_name,
+        UPDATE_LABELS, PlaylistSource, account_state, choose_channels, find_source, same_source, server_key, unique_name,
     )
     from .core.tuner_setup import follow_new_channels, map_services
     from .core.tuner_sources import (
@@ -64,7 +66,7 @@ except ImportError:
     from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from core.playlist import ChannelPlan
     from core.playlist_sync import (
-        UPDATE_LABELS, PlaylistSource, account_state, choose_channels, find_server, find_source, same_source, server_key, unique_name,
+        UPDATE_LABELS, PlaylistSource, account_state, choose_channels, find_source, same_source, server_key, unique_name,
     )
     from core.tuner_setup import follow_new_channels, map_services
     from core.tuner_sources import (
@@ -271,6 +273,7 @@ class SourcesPanel(QWidget):
 
     # A job that changes the server started or ended.
     busy_changed = pyqtSignal()
+    languages_changed = pyqtSignal()
 
     def __init__(self, host, parent=None):
         super().__init__(parent)
@@ -324,7 +327,7 @@ class SourcesPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
         row = self.top_row = QHBoxLayout()
-        self.add_btn = button_for('+ Add S&ource…', 'Add channels from an antenna, cable, satellite or IPTV', self._add, 'Add source')
+        self.add_btn = button_for('+ Add Net&work…', 'Add channels from an antenna, cable, satellite or IPTV', self._add, 'Add network')
         self.add_btn.setProperty('primary', True)
         font = QFont(self.add_btn.font())
         font.setWeight(QFont.Weight.DemiBold)
@@ -361,7 +364,7 @@ class SourcesPanel(QWidget):
         self.source_list.setItemDelegate(SourceDelegate(getattr(self._host, 'icons_dir', ''), self.source_list))
         self.source_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.source_list.setMinimumHeight(120)
-        describe(self.source_list, 'Sources', 'Where the channels of this server come from. Press Enter to open one.')
+        describe(self.source_list, 'Networks', 'Where the channels of this server come from. Press Enter to open one.')
         layout.addWidget(self.source_list, 1)
         self.list_status = QLabel('')
         self.list_status.setWordWrap(True)
@@ -371,7 +374,7 @@ class SourcesPanel(QWidget):
         self.bottom = QWidget()
         row = QHBoxLayout(self.bottom)
         row.setContentsMargins(0, 0, 0, 0)
-        self.languages_btn = button_for('A&udio/Subtitle settings', 'Set preferred language for audio/subtitle for all sources',
+        self.languages_btn = button_for('A&udio/Subtitle settings', 'Set preferred language for audio/subtitle for all its channels',
                                         self._languages)
         row.addWidget(self.languages_btn)
         row.addStretch(1)
@@ -387,7 +390,7 @@ class SourcesPanel(QWidget):
         layout.setContentsMargins(0, 0, 4, 0)
         layout.setSpacing(14)
         self.back_btn = _BackButton(self.back)
-        self.back_btn.set_place('All sources')
+        self.back_btn.set_place('All networks')
         layout.addWidget(self.back_btn, 0, Qt.AlignmentFlag.AlignLeft)
         head = QHBoxLayout()
         head.setSpacing(14)
@@ -450,7 +453,7 @@ class SourcesPanel(QWidget):
         self.notice.row.addWidget(self.notice_btn)
         self.notice.hide()
         layout.addWidget(self.notice)
-        self.origin_label = QLabel('This source was not added with TVHplayer. You can change it here all the same.')
+        self.origin_label = QLabel('This network was not added with TVHplayer. You can change it here all the same.')
         self.origin_label.setObjectName('rowDesc')
         self.origin_label.setWordWrap(True)
         layout.addWidget(self.origin_label)
@@ -458,7 +461,7 @@ class SourcesPanel(QWidget):
         self._body.setSpacing(14)
         layout.addLayout(self._body)
         layout.addStretch(1)
-        self.remove_btn = button_for('Re&move Source', 'Remove this source and all its channels', self._ask_remove)
+        self.remove_btn = button_for('Re&move Network', 'Remove this network and all its channels', self._ask_remove)
         color_button(self.remove_btn)
         layout.addWidget(self.remove_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.confirm = ConfirmBar(self.remove_btn)
@@ -597,17 +600,17 @@ class SourcesPanel(QWidget):
         title, text, action = '', self._message, self._action if self._message else None
         if not self._message and not listed:
             if self._orphans:
-                title = 'No sources'
+                title = 'No networks'
             elif self._reading:
-                text = 'Reading the sources…'
+                text = 'Reading the networks…'
             elif self._read_error:
                 text = self._read_error
                 if text == UNREACHABLE:
                     title = f"{self._server.get('name') or 'The server'} does not answer."
                     text = 'Check that it is on, and that its address is right.'
-                action = ('&Try Again', 'Ask the server for its sources again', self._try_again)
+                action = ('&Try Again', 'Ask the server for its networks again', self._try_again)
             else:
-                title, text = 'No sources yet', 'Add one to get channels.'
+                title, text = 'No networks yet', 'Add one to get channels.'
         for label, words in ((self.note_title, title), (self.note_text, text)):
             label.setText(words)
             label.setVisible(bool(words))
@@ -855,7 +858,7 @@ class SourcesPanel(QWidget):
             self.scan_btn.setEnabled(not running and bool(source.tuners))
             place = {'aerial': 'transmitter or region', 'cable': 'region or provider', 'satellite': 'satellite'}[source.signal]
             explain(self.scan_btn, f'Find new channels, or switch to another {place}' if source.tuners
-                    else 'Choose a tuner for this source first')
+                    else 'Choose a tuner for this network first')
         elif other:
             if source.iptv and source.address:
                 self.streams_btn.setEnabled(not running and not self._adding and source.streams > source.channels)
@@ -869,7 +872,7 @@ class SourcesPanel(QWidget):
             self.refresh_btn.setVisible(not stoppable)
             has_server = self._server_of(source) is not None
             self.refresh_btn.setEnabled(not running and not busy and has_server and self.playlist.editor is None)
-            explain(self.refresh_btn, 'This source is being updated now' if busy else 'Get the latest channels from your provider')
+            explain(self.refresh_btn, 'This network is being updated now' if busy else 'Get the latest channels from your provider')
             self.playlist.set_enabled(not running)
             self.playlist.choose_btn.setEnabled(self.playlist.choose_btn.isEnabled() and not busy and self.playlist.editor is None)
 
@@ -892,7 +895,7 @@ class SourcesPanel(QWidget):
         if isinstance(source, TunerSource):
             kind = RECEIVER[source.signal]
             if not source.tuners:
-                title, text = 'No tuner assigned to this source', 'Its channels do not play until you choose one below.'
+                title, text = 'No tuner assigned to this network', 'Its channels do not play until you choose one below.'
             elif source.new_devices:
                 device = source.new_devices[0]
                 count = len(device.of(source.signal))
@@ -900,13 +903,13 @@ class SourcesPanel(QWidget):
                 title = f'New tuners can be used with this {kind}' if many else f'A new tuner can be used with this {kind}'
                 text = ('With them' if many else f"{device.name} has {'1 tuner' if count == 1 else f'{count} tuners'}. With it") \
                     + ' you can watch and record more channels at once.'
-                button, tip, primary = '&Use Them' if many else '&Use It', 'Use it with this source', True
+                button, tip, primary = '&Use Them' if many else '&Use It', 'Use it with this network', True
                 found = source.new_devices
                 action = lambda: self.tuners.use(found)  # noqa: E731
         elif not isinstance(source, OtherSource) and self.playlist.editor is None:
             state, words = account_state(vars(source), time.time())
             if state in ACCOUNT_COLORS:
-                button, tip, action = '&Enter New Account', 'Change the address or login of this source', self.playlist.edit
+                button, tip, action = '&Enter New Account', 'Change the address or login of this network', self.playlist.edit
                 primary = state != 'soon'
             if state == 'soon':
                 title = f"The subscription {words.replace('expires', 'ends')}"
@@ -1060,6 +1063,7 @@ class SourcesPanel(QWidget):
         dialog = LanguagesDialog(self._host, self._server, self.window())
         dialog.exec()
         dialog.deleteLater()
+        self.languages_changed.emit()
 
     def _guides_read(self, channels, guides):
         """How many channels have a guide, when pointing at the button. ``guides`` is None when that is not known."""
@@ -1457,166 +1461,65 @@ class LanguagesDialog(QDialog):
             combo.setEnabled(not self.same_check.isChecked())
 
 
-# The place of a server for playlists that have none.
-DIRECT = {'name': 'Played directly', 'url': 'direct', 'direct': True}
+class NetworksView(QWidget):
+    """The networks of the server chosen in TV Sources, or why there are none to list.
 
-
-def _direct_panel_class():
-    # It is built from the parts of this module.
-    try:
-        from .direct_sources_panel import DirectSourcesPanel
-    except ImportError:
-        from direct_sources_panel import DirectSourcesPanel
-    return DirectSourcesPanel
-
-
-class SourcesDialog(QDialog):
-    """Manage Sources: where the channels of a server come from.
-
-    It opens on ``server``, or the one in use. Only who has several servers
-    is offered another. ``source`` is the one to open.
+    The built-in server can be started from here. ``host`` is the main window.
     """
 
-    def __init__(self, host, parent=None, server=None, source=None):
+    # A job that changes the server started or ended.
+    busy_changed = pyqtSignal()
+    # The languages of the server were changed.
+    languages_changed = pyqtSignal()
+
+    def __init__(self, host, parent=None):
         super().__init__(parent)
         self._host = host
         self._closed = False
-        self.setModal(True)
-        self.setMinimumSize(640, 460)
-        self.resize(760, 700)
+        self._server = None
+        self._orphans = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        body = QWidget()
-        inner = QVBoxLayout(body)
-        inner.setContentsMargins(20, 16, 20, 12)
-        inner.setSpacing(4)
-        self.server_combo = QComboBox()
-        self.server_combo.setMinimumWidth(200)
-        describe(self.server_combo, 'Server')
-        self.server_row = QWidget()
-        row = QHBoxLayout(self.server_row)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(buddy_label('Ser&ver:', self.server_combo))
-        row.addWidget(self.server_combo)
         self.panel = SourcesPanel(host)
-        # Playlists that belong to no server. Made when first shown.
-        self.direct_panel = None
-        self._panels = QStackedWidget()
-        self._panels.addWidget(self.panel)
-        # Beside the button at the top of the list, so the two take one row.
-        self.panel.top_row.insertWidget(0, self.server_row)
-        inner.addWidget(self._panels, 1)
-        self._area = page_area(body)
-        layout.addWidget(self._area, 1)
-        footer = QFrame()
-        footer.setObjectName('dialogFooter')
-        row = QHBoxLayout(footer)
-        row.setContentsMargins(20, 12, 20, 12)
-        row.addStretch(1)
-        self.close_btn = QPushButton('&Close')
-        self.close_btn.clicked.connect(self.reject)
-        row.addWidget(self.close_btn)
-        layout.addWidget(footer)
+        layout.addWidget(self.panel)
         for button in self.findChildren(QPushButton):
-            # Enter opens the source, and presses no button.
+            # Enter opens the network, and presses no button.
             button.setAutoDefault(False)
-
-        self.servers = []
-        direct = getattr(host, '_direct_source', lambda: None)() if server is None and source is None else None
-        self._fill(DIRECT if direct is not None else server if server is not None else host.current_server(),
-                   orphans=source is not None and host.server_for_playlist(source) is None)
-        if source is not None:
-            self.panel.reload(source)
-            self.panel.open_source()
-        self.server_combo.currentIndexChanged.connect(lambda _index: self._show())
-        self.panel.busy_changed.connect(self._busy_changed)
+        self.panel.busy_changed.connect(self.busy_changed)
+        self.panel.languages_changed.connect(self.languages_changed)
         self._supervisor = getattr(host, 'builtin', None)
         if self._supervisor is not None:
             self._supervisor.status_changed.connect(self._builtin_changed)
 
-    def _fit_width(self):
-        """Never so narrow that the buttons at the end are cut off, whatever the font. The page scrolls only down."""
-        needed = self._area.widget().minimumSizeHint().width() + self._area.verticalScrollBar().sizeHint().width()
-        self.setMinimumWidth(max(640, needed))
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        self._fit_width()
-
-    def _has_orphans(self):
-        return any(self._host.server_for_playlist(source) is None for source in self._host.playlist_sources())
-
-    def _fill(self, server, orphans=False):
-        """Offer the servers, and those of removed ones that still have sources."""
-        self.servers = list(self._host.import_targets())
-        if hasattr(self._host, 'direct_sources') and (self._host.direct_sources() or not self.servers):
-            self.servers.insert(0, DIRECT)
-        index = find_server(self.servers, server)
-        if self._has_orphans():
-            self.servers.append(None)
-            if orphans or len(self.servers) == 1:
-                index = len(self.servers) - 1
-        self.server_combo.blockSignals(True)
-        self.server_combo.clear()
-        for entry in self.servers:
-            self.server_combo.addItem(REMOVED_SERVERS if entry is None else entry.get('name') or 'Server')
-        self.server_combo.setCurrentIndex((index or 0) if self.servers else -1)
-        self.server_combo.blockSignals(False)
-        self.server_row.setVisible(len(self.servers) > 1)
-        self._show()
-
     def server(self):
         """The chosen server as it is now, or None for the removed ones and without any."""
-        index = self.server_combo.currentIndex()
-        chosen = self.servers[index] if 0 <= index < len(self.servers) else None
+        chosen = self._server
         if chosen is not None and chosen.get('builtin'):
             # It gets its address when it starts.
             return next((target for target in self._host.import_targets() if target.get('builtin')), chosen)
         return chosen
 
-    def _show(self):
-        self._show_server()
-        self._fit_width()
+    def show_server(self, server, orphans=False):
+        """List the networks of ``server``, or with ``orphans`` those left from servers that were removed."""
+        self._server, self._orphans = server, orphans
+        self._show()
 
-    def _show_server(self):
-        server = self.server()
-        direct = bool(server) and bool(server.get('direct'))
-        self._use_panel(direct)
-        if direct:
-            self.setWindowTitle('Sources Played Directly')
-            self.setAccessibleName('Sources Played Directly')
-            return
-        name = (server.get('name') or 'Server') if server is not None else REMOVED_SERVERS
-        title = f'Sources on {name}' if server is not None else 'Sources of Removed Servers' if self.servers else 'Sources'
-        self.setWindowTitle(title)
-        self.setAccessibleName(title)
+    def _show(self):
+        server, supervisor = self.server(), self._supervisor
         if server is None:
-            self.panel.show_server(None, orphans=bool(self.servers),
-                                   message='' if self.servers else 'Add a server first, under File → Servers.')
+            self.panel.show_server(None, orphans=self._orphans)
             return
-        supervisor = getattr(self._host, 'builtin', None)
+        name = server.get('name') or 'The server'
         if not server.get('builtin') or supervisor is None or supervisor.is_running():
             self.panel.show_server(server)
+        elif getattr(supervisor, 'disabled', False):
+            self.panel.show_server(server, message='This computer cannot run it now. Connection has Check Again.')
         elif supervisor.status in ('starting', 'installing'):
             self.panel.show_server(server, message=f'{name} is starting…')
         else:
             self.panel.show_server(
-                server, message=f'The sources appear here once {name} is running.',
+                server, message=f'The networks appear here once {name} is running.',
                 action=('&Start Server', 'Start the server that runs on this computer', self._start))
-
-    def _use_panel(self, direct):
-        if direct and self.direct_panel is None:
-            self.direct_panel = _direct_panel_class()(self._host, self.reject)
-            self._panels.addWidget(self.direct_panel)
-        panel = self.direct_panel if direct else self.panel
-        if self._panels.currentWidget() is not panel:
-            panel.top_row.insertWidget(0, self.server_row)
-            self._panels.setCurrentWidget(panel)
-        if direct:
-            panel.start()
-        elif self.direct_panel is not None:
-            self.direct_panel.stop()
 
     def _start(self):
         server = self.server()
@@ -1637,24 +1540,25 @@ class SourcesDialog(QDialog):
             # Later: the main window takes the new address on the same signal.
             QTimer.singleShot(0, lambda: None if self._closed else self._show())
 
-    def _busy_changed(self):
-        busy = self.panel.is_running()
-        self.server_combo.setEnabled(not busy)
-        if not busy and None in self.servers and not self._has_orphans():
-            self._fill(self.server())
+    def take_focus(self):
+        """Give the keyboard to the first thing there is to do."""
+        panel = self.panel
+        for widget in (panel.step_back_btn, panel.back_btn, panel.source_list, panel.note_btn, panel.add_btn,
+                       panel.languages_btn):
+            if widget.isVisible() and widget.isEnabled():
+                widget.setFocus()
+                return
 
-    def reject(self):
-        if self.panel.can_close():
-            super().reject()
+    def open_network(self, source):
+        """Show the page of ``source``."""
+        self.panel.reload(source)
+        self.panel.open_source()
 
-    def done(self, result):
+    def close_down(self):
         self._closed = True
-        if self.direct_panel is not None:
-            self.direct_panel.stop()
         self.panel.close_down()
         if self._supervisor is not None:
             try:
                 self._supervisor.status_changed.disconnect(self._builtin_changed)
             except TypeError:
                 pass
-        super().done(result)

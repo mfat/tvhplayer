@@ -578,7 +578,7 @@ def test_playlists_dialog_refreshes_and_removes(app, tmp_path, monkeypatch):
     assert removed == ['news']
     assert host.stored == []
     assert dialog.status_label.text() == 'Removed the channels from news.'
-    assert dialog.source_list.count() == 0 and dialog.note_title.text() == 'No sources yet'
+    assert dialog.source_list.count() == 0 and dialog.note_title.text() == 'No networks yet'
 
 
 def test_one_job_per_playlist(app, tmp_path):

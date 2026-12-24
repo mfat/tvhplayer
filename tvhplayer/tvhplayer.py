@@ -114,7 +114,8 @@ try:
     )
     from .add_source import AddSourceDialog, _Section as section_title, card as source_card, page_area
     from .playlist_dialogs import PlaylistJob
-    from .sources_panel import LanguagesDialog, SourcesDialog
+    from .direct_source_page import DirectSourcePage
+    from .sources_panel import REMOVED_SERVERS, IPTV_TYPES, LanguagesDialog, NetworksView
     from .guide_dialogs import ChooseGuideDialog, GuideJob
     from .about_dialog import AboutDialog
     from .media_info import MediaInfoDialog
@@ -235,7 +236,8 @@ except ImportError:
     )
     from add_source import AddSourceDialog, _Section as section_title, card as source_card, page_area
     from playlist_dialogs import PlaylistJob
-    from sources_panel import LanguagesDialog, SourcesDialog
+    from direct_source_page import DirectSourcePage
+    from sources_panel import REMOVED_SERVERS, IPTV_TYPES, LanguagesDialog, NetworksView
     from guide_dialogs import ChooseGuideDialog, GuideJob
     from about_dialog import AboutDialog
     from media_info import MediaInfoDialog
@@ -2423,10 +2425,15 @@ class ConnectionTest(QObject):
         self.done.emit(self._token, ok, int((time.monotonic() - started) * 1000), error)
 
 
-class ServerDialog(QDialog):
-    """Servers: the servers on the left, the selected one's connection on the right.
+class TvSourcesDialog(QDialog):
+    """TV Sources: everything that can be watched from on the left, the page of the selected one on the right.
 
-    The fields of the connection are a draft, which Save keeps and gives to the
+    A TVHeadend server has its networks and its connection; a playlist, account
+    or portal played directly has a page of its own. The rows of the list are the
+    servers, in the order of ``servers``, then the direct sources, then one for
+    the networks left from servers that were removed.
+
+    The fields of a connection are a draft, which Save keeps and gives to the
     main window with ``applied``.
     """
 
@@ -2434,8 +2441,10 @@ class ServerDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Servers")
+        self.setWindowTitle("TV Sources")
         self.setModal(True)
+        # The main window, when it can say what the servers and playlists have.
+        self._host = parent if hasattr(parent, 'direct_sources') else None
         self.servers = []
         # The copy being edited, the server it is of, and whether that one is new and in no list yet.
         self.draft = None
@@ -2450,20 +2459,20 @@ class ServerDialog(QDialog):
         self._loading = False
         self._supervisor = getattr(parent, 'builtin', None)
         self.setup_ui()
-        self.setMinimumSize(720, 440)
-        self.resize(860, 566)
+        self.setMinimumSize(760, 480)
+        self.resize(1000, 700)
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        self.setAccessibleName("Servers")
+        self.setAccessibleName("TV Sources")
         columns = QHBoxLayout()
         columns.setSpacing(0)
         layout.addLayout(columns, 1)
 
         left = QWidget()
-        left.setFixedWidth(240)
+        left.setFixedWidth(250)
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(14, 16, 14, 16)
         self.server_list = QListWidget()
@@ -2471,19 +2480,24 @@ class ServerDialog(QDialog):
         self.server_list.setIconSize(QSize(10, 10))
         describe(
             self.server_list,
-            "Servers",
-            "Press Enter to edit the selected server, or Delete to remove it.",
+            "TV sources",
+            "Press Enter to go to the selected source, or Delete to remove it.",
         )
         left_layout.addWidget(self.server_list, 1)
-        self.add_btn = QPushButton("+ &Add Server…")
-        explain(self.add_btn, "Add another Tvheadend server", "Add server")
-        self.add_btn.clicked.connect(self.add_server)
+        self.add_btn = QPushButton("+ &Add TV Source…")
+        explain(self.add_btn, "Add IPTV, an antenna, cable or satellite", "Add TV source")
+        self.add_btn.clicked.connect(self.add_source)
+        self.add_btn.setVisible(self._host is not None)
         left_layout.addWidget(self.add_btn)
+        self.add_server_btn = QPushButton("+ Add Se&rver…")
+        explain(self.add_server_btn, "Add another TVHeadend server", "Add server")
+        self.add_server_btn.clicked.connect(self.add_server)
+        left_layout.addWidget(self.add_server_btn)
         columns.addWidget(left)
 
         right = QWidget()
         side = QVBoxLayout(right)
-        side.setContentsMargins(8, 16, 20, 12)
+        side.setContentsMargins(0, 14, 8, 4)
         side.setSpacing(16)
         self.run_btn = QPushButton("S&tart Server")
         explain(self.run_btn, "Start the server that runs on this computer")
@@ -2511,10 +2525,10 @@ class ServerDialog(QDialog):
         self.header = QWidget()
         header = QHBoxLayout(self.header)
         header.setContentsMargins(0, 0, 0, 0)
-        title = section_title("Connection")
-        header.addWidget(title, 1)
+        self.server_title = section_title("")
+        self.server_title.setTextFormat(Qt.TextFormat.PlainText)
+        header.addWidget(self.server_title, 1)
         header.addWidget(self.more_btn)
-        side.addWidget(self.header)
         self.connection, detail = source_card()
         detail.setContentsMargins(18, 16, 18, 16)
         detail.setSpacing(12)
@@ -2559,7 +2573,41 @@ class ServerDialog(QDialog):
         side.addWidget(self.connection)
         side.addStretch(1)
         # Scrolls rather than squeezing the fields, with a large font or in a small window.
-        columns.addWidget(page_area(right), 1)
+        self.connection_page = page_area(right)
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.networks = None
+        if self._host is not None:
+            self.networks = NetworksView(self._host)
+            self.networks.layout().setContentsMargins(0, 14, 0, 4)
+            self.networks.busy_changed.connect(self._networks_busy)
+            self.networks.languages_changed.connect(self._take_languages)
+            self.tabs.addTab(self.networks, "&Networks")
+        self.tabs.addTab(self.connection_page, "&Connection")
+        self.tabs.tabBar().setVisible(self.networks is not None)
+        describe(self.tabs.tabBar(), "Parts of this server")
+        self.server_page = QWidget()
+        page = QVBoxLayout(self.server_page)
+        page.setContentsMargins(0, 0, 0, 0)
+        page.setSpacing(6)
+        page.addWidget(self.header)
+        page.addWidget(self.tabs, 1)
+        self.direct_page = None
+        if self._host is not None:
+            self.direct_page = DirectSourcePage(self._host, self.reject)
+            self.direct_page.states_changed.connect(self._sync_extras)
+            self.direct_page.removed.connect(self._direct_removed)
+        self.empty_page = QLabel("No TV sources yet. Add one to get channels.")
+        self.empty_page.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_page.setWordWrap(True)
+        self.pages = QStackedWidget()
+        for page in (self.server_page, self.direct_page, self.empty_page):
+            if page is not None:
+                self.pages.addWidget(page)
+        shown = QVBoxLayout()
+        shown.setContentsMargins(8, 16, 20, 12)
+        shown.addWidget(self.pages)
+        columns.addLayout(shown, 1)
 
         bottom = QFrame()
         bottom.setObjectName('dialogFooter')
@@ -2647,7 +2695,7 @@ class ServerDialog(QDialog):
         self.servers = [dict(server) for server in servers]
         self.test_results.clear()
         self.draft = self._edited = None
-        self._list_servers(0 if self.servers else -1)
+        self._list_servers(0)
 
     def _list_servers(self, row):
         self.server_list.blockSignals(True)
@@ -2655,10 +2703,130 @@ class ServerDialog(QDialog):
         for index in range(len(self.servers)):
             self.server_list.addItem(QListWidgetItem())
             self._sync_item(index)
-        self.server_list.setCurrentRow(min(row, self.server_list.count() - 1))
+        for _extra in self._extras():
+            self.server_list.addItem(QListWidgetItem())
+        self._sync_extras()
+        self.server_list.setCurrentRow(min(max(row, 0), self.server_list.count() - 1))
         self.server_list.blockSignals(False)
         self._row = self.server_list.currentRow()
         self._refresh_selected()
+        self._show_page()
+
+    # What is no server --------------------------------------------------------
+
+    def _extras(self):
+        """The rows after the servers: the direct sources, and None for networks of removed servers."""
+        if self._host is None:
+            return []
+        left = any(self._host.server_for_playlist(source) is None for source in self._host.playlist_sources())
+        return [*self._host.direct_sources(), *([None] if left else [])]
+
+    def _selected_extra(self):
+        """The direct source selected, None for the removed servers, and False for a server or nothing."""
+        row, extras = self.server_list.currentRow() - len(self.servers), self._extras()
+        return extras[row] if 0 <= row < len(extras) else False
+
+    def _sync_extras(self):
+        """Say how the direct sources are."""
+        for row, source in enumerate(self._extras(), len(self.servers)):
+            item = self.server_list.item(row)
+            if item is None:
+                return
+            if source is None:
+                name, kind, (color, words) = REMOVED_SERVERS, '', (STATUS_STOPPED, "Still have networks here")
+            else:
+                name, kind = source.name, IPTV_TYPES.get(source.source_type, 'IPTV')
+                color, words = self.direct_page.state(source)
+            if (item.text(), item.data(SERVER_STATUS_ROLE)) == (name, words):
+                continue
+            item.setText(name)
+            item.setData(SERVER_STATUS_ROLE, words)
+            item.setIcon(QIcon(status_dot(color)))
+            item.setToolTip(kind)
+            set_item_access(item, ', '.join(filter(None, (name, kind, words))))
+
+    def _show_page(self):
+        """Show the page of the selected row: called when another is selected, or the servers changed."""
+        server, extra = self._selected_server(), self._selected_extra()
+        direct = extra or None
+        if self.direct_page is not None:
+            self.direct_page.show_source(direct)
+        if direct is not None:
+            self.pages.setCurrentWidget(self.direct_page)
+            return
+        if server is None and extra is False:
+            self.pages.setCurrentWidget(self.empty_page)
+            return
+        self.pages.setCurrentWidget(self.server_page)
+        self.more_btn.setVisible(server is not None)
+        if server is None:
+            self.server_title.setText(REMOVED_SERVERS)
+        connection = self.tabs.indexOf(self.connection_page)
+        self.tabs.setTabVisible(connection, server is not None)
+        if self.networks is None:
+            return
+        # What is not saved yet has no networks to ask for.
+        usable = server is None or not self._new and (
+            bool(server.get('builtin')) or not validate_server_url(server.get('url') or ''))
+        self.tabs.setTabEnabled(self.tabs.indexOf(self.networks), usable)
+        if not usable:
+            self.tabs.setCurrentIndex(connection)
+        elif server is None:
+            self.tabs.setCurrentWidget(self.networks)
+        self.networks.show_server(dict(server) if server is not None and usable else None, orphans=server is None)
+
+    def show_network(self, source):
+        """Open the page of one of the networks of the selected server."""
+        self.tabs.setCurrentWidget(self.networks)
+        self.networks.open_network(source)
+
+    def select_extra(self, source):
+        """Go to a direct source, or with None to the networks of removed servers."""
+        for row, extra in enumerate(self._extras(), len(self.servers)):
+            if extra is source:
+                self.server_list.setCurrentRow(row)
+
+    def _direct_removed(self, _name):
+        self._list_servers(self.server_list.currentRow())
+        self.server_list.setFocus()
+
+    def _networks_busy(self):
+        """The rest of the window waits for a job that changes the server."""
+        busy = self.networks.panel.is_running()
+        for part in (self.server_list, self.add_btn, self.add_server_btn, self.more_btn):
+            part.setEnabled(not busy)
+        self.tabs.setTabEnabled(self.tabs.indexOf(self.connection_page), not busy)
+        if not busy and self.server_list.count() != len(self.servers) + len(self._extras()):
+            self._list_servers(self.server_list.currentRow())
+
+    def _take_languages(self):
+        """The main window keeps the languages with the server at once; Save must not bring the old ones back."""
+        server = self._selected_server()
+        index = find_server(self._host.servers, server) if server is not None else None
+        if index is None:
+            return
+        for entry in (server, self.draft):
+            for key in ('audio_language', 'subtitle_language'):
+                if entry is None:
+                    continue
+                entry.pop(key, None)
+                if key in self._host.servers[index]:
+                    entry[key] = self._host.servers[index][key]
+
+    def add_source(self):
+        if not self._leave_edit():
+            return
+        before = {source.state_id for source in self._host.direct_sources()}
+        dialog = AddSourceDialog(self._host, self, server=self._selected_server(), direct=True)
+        dialog.exec()
+        dialog.deleteLater()
+        added = next((source for source in self._host.direct_sources() if source.state_id not in before), None)
+        self._list_servers(self.server_list.currentRow())
+        self.direct_page.read_all()
+        if added is not None:
+            self.select_extra(added)
+        elif self.networks is not None and dialog.message:
+            self.networks.panel._changed(dialog.message)
 
     def select_server(self, server):
         """Go to the entry of ``server``."""
@@ -2677,6 +2845,7 @@ class ServerDialog(QDialog):
         # Leaving a new server takes its row away.
         self._row = self.server_list.currentRow()
         self._refresh_selected()
+        self._show_page()
 
     def _selected_server(self):
         row = self.server_list.currentRow()
@@ -2763,10 +2932,10 @@ class ServerDialog(QDialog):
             self._drop_draft()
         if server is not None and self.draft is None:
             self._begin_edit(server)
-        for part in (self.header, self.connection):
-            part.setVisible(server is not None)
+        self.connection.setVisible(server is not None)
         if server is None:
             return
+        self.server_title.setText(server.get('name') or UNTITLED_SERVER)
         self._sync_item(self.server_list.currentRow())
         shown = self.draft
         builtin = bool(server.get('builtin'))
@@ -2898,6 +3067,13 @@ class ServerDialog(QDialog):
     def edit_server(self):
         server = self._selected_server()
         if server is None:
+            if self._selected_extra():
+                self.direct_page.show_btn.setFocus()
+            elif self._selected_extra() is None:
+                self.networks.take_focus()
+            return
+        if self.networks is not None and self.tabs.currentWidget() is self.networks:
+            self.networks.take_focus()
             return
         (self.autostart if server.get('builtin') else self.name_input).setFocus()
 
@@ -2961,6 +3137,8 @@ class ServerDialog(QDialog):
 
     def _emit(self):
         self.applied.emit([dict(server) for server in self.servers if not (self._new and server is self._edited)])
+        if self.server_list.count() == len(self.servers) + len(self._extras()):
+            self._show_page()
 
     def _drop_draft(self):
         """Forget the draft. Returns whether it was a new server, whose row goes too."""
@@ -2979,9 +3157,11 @@ class ServerDialog(QDialog):
         return new
 
     def cancel_edit(self):
-        self._drop_draft()
+        new = self._drop_draft()
         self._row = self.server_list.currentRow()
         self._refresh_selected()
+        if new:
+            self._show_page()
 
     def _leave_edit(self):
         """Ask about unsaved changes before something else is shown. False when the user stays."""
@@ -3027,6 +3207,7 @@ class ServerDialog(QDialog):
         self._begin_edit(server)
         self._new = True
         self._refresh_selected()
+        self._show_page()
         self.name_input.setFocus()
         self.name_input.selectAll()
 
@@ -3052,6 +3233,8 @@ class ServerDialog(QDialog):
 
     def remove_server(self):
         server = self._selected_server()
+        if self._selected_extra():
+            self.direct_page.ask_remove()
         if server is None or server.get('builtin'):
             return
         if self._new:
@@ -3069,14 +3252,21 @@ class ServerDialog(QDialog):
         row = self.server_list.currentRow()
         self.servers.pop(row)
         self._emit()
-        self._list_servers(min(row, len(self.servers) - 1))
+        self._list_servers(row)
 
     # Testing -------------------------------------------------------------------------
 
     def showEvent(self, event):
         super().showEvent(event)
+        # Never so narrow that buttons are cut off, whatever the font.
+        if self.networks is not None:
+            # The list on the left, and the margins around the two.
+            needed = self.networks.panel._list_view.minimumSizeHint().width() + 250 + 60
+            self.setMinimumWidth(max(self.minimumWidth(), needed))
         if not self._initial_checks_started:
             self._initial_checks_started = True
+            if self.direct_page is not None:
+                self.direct_page.start()
             for server in self.servers:
                 self._test_server(server)
 
@@ -3161,10 +3351,13 @@ class ServerDialog(QDialog):
     # Closing ----------------------------------------------------------------------------
 
     def reject(self):
-        if self._leave_edit():
+        if self._leave_edit() and (self.networks is None or self.networks.panel.can_close()):
             super().reject()
 
     def done(self, result):
+        if not self._closed and self.networks is not None:
+            self.networks.close_down()
+            self.direct_page.stop()
         self._closed = True
         for test in self._tests:
             try:
@@ -3741,7 +3934,7 @@ class PlaybackSpinner(QWidget):
 
 
 class ServerPicker(QComboBox):
-    """The servers to choose from, with Manage Servers under them while the list is open.
+    """The sources to choose from, with Manage TV Sources under them while the list is open.
 
     That row is no server. It is there only in the open list, so the arrow
     keys and the wheel never come upon it, and it is not counted as one.
@@ -3763,7 +3956,7 @@ class ServerPicker(QComboBox):
         if self.count():
             self.insertSeparator(self.count())
             self.setItemData(self.count() - 1, self.MANAGE)
-        self.addItem("Manage Servers…", self.MANAGE)
+        self.addItem("Manage TV Sources…", self.MANAGE)
         # Qt chooses the first row that comes into an empty list.
         self.setCurrentIndex(chosen)
         self.blockSignals(blocked)
@@ -4954,26 +5147,11 @@ class TVHeadendClient(QMainWindow):
         self.add_source_action.triggered.connect(lambda: self.show_add_source())
         file_menu.addAction(self.add_source_action)
 
-        self.remove_direct_action = QAction("Remove Direct Playlist…", self)
-        self.remove_direct_action.triggered.connect(self._remove_direct_playlist)
-        self._file_menu = file_menu
-        self.direct_settings_action = QAction("Playlist Se&ttings…", self)
-        self.direct_settings_action.setStatusTip("Name, updates and TV guide of this playlist")
-        self.direct_settings_action.triggered.connect(lambda: self.direct.show_settings())
-        self.saved_channels_action = QAction("Sa&ved Channels…", self)
-        self.saved_channels_action.setStatusTip("Your favorites, and channels that changed or are gone")
-        self.saved_channels_action.triggered.connect(lambda: self.direct.show_saved())
-        self._direct_actions = (self.direct_settings_action, self.saved_channels_action, self.remove_direct_action)
-
-        self.sources_action = QAction("&Manage TV Sources…", self)
-        self.sources_action.setStatusTip("Your playlists, antennas, cables and satellites")
+        self.sources_action = QAction("&TV Sources…", self)
+        self.sources_action.setStatusTip("Your playlists and TVHeadend servers")
         self.sources_action.triggered.connect(lambda: self.manage_sources())
         file_menu.addAction(self.sources_action)
 
-        self.servers_action = QAction("&Servers…", self)
-        self.servers_action.setStatusTip("Add a server, or change its address and login")
-        self.servers_action.triggered.connect(lambda: self.manage_servers())
-        file_menu.addAction(self.servers_action)
         file_menu.addSeparator()
         settings_action = QAction("S&ettings…", self)
         settings_action.setShortcut("Ctrl+,")
@@ -5013,7 +5191,7 @@ class TVHeadendClient(QMainWindow):
         # server names are cut short.
         server_layout = QHBoxLayout()
         self.server_combo = ServerPicker()
-        self.server_combo.manage_requested.connect(lambda: self.manage_servers())
+        self.server_combo.manage_requested.connect(lambda: self.manage_sources())
         self.server_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.server_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.server_combo.setMinimumContentsLength(7)
@@ -5030,10 +5208,10 @@ class TVHeadendClient(QMainWindow):
         server_layout.addWidget(self.server_combo)
         describe(
             self.manage_sources_btn,
-            "Manage TV sources",
-            "Your playlists, antennas, cables and satellites",
+            "TV sources",
+            "Opens the source you are watching from, among all of them.",
         )
-        self.manage_sources_btn.setToolTip("Your playlists, antennas, cables and satellites")
+        self.manage_sources_btn.setToolTip("Your playlists and TVHeadend servers")
         server_layout.addWidget(self.manage_sources_btn)
         self.reload_channels_btn = IconToolButton(self.icons_dir / 'refresh.svg', 18)
         self.reload_channels_btn.clicked.connect(lambda: self.fetch_channels(keep_place=True))
@@ -5352,8 +5530,8 @@ class TVHeadendClient(QMainWindow):
         for button, name in ((self.playlist_activity, "Playlist activity"), (self.playlist_warning, "Subscription")):
             button.setAutoRaise(True)
             button.setVisible(False)
-            button.setToolTip("Open Manage TV Sources")
-            describe(button, name, "Open Manage TV Sources.")
+            button.setToolTip("Open TV Sources")
+            describe(button, name, "Open TV Sources.")
         self.playlist_activity.clicked.connect(lambda: self.show_source(self._active_source()))
         self.playlist_warning.clicked.connect(lambda: self.show_source(self._warned_source))
         self._warned_source = None
@@ -5573,16 +5751,6 @@ class TVHeadendClient(QMainWindow):
         self._direct_sources.append(source)
         self._refresh_direct = True
         self._save_direct_selection(source.state_id)
-
-    def _remove_direct_playlist(self):
-        source = self._direct_source()
-        if source is None:
-            return
-        text = f'Remove {source.name} from TVHplayer? The playlist file will be kept.'
-        if self.direct.recordings.pending(source.state_id):
-            text += ' Its planned recordings are cancelled. What was recorded is kept.'
-        if QMessageBox.question(self, 'Remove Direct Playlist', text) == QMessageBox.StandardButton.Yes:
-            self.remove_direct_source(source)
 
     def remove_direct_source(self, source):
         """Forget a playlist, shown or not. The one shown stays unless it is this one."""
@@ -6743,10 +6911,6 @@ class TVHeadendClient(QMainWindow):
         self._sync_record_controls()
         server = self.current_server()
         source = self._direct_source()
-        for action in self._direct_actions:
-            self._file_menu.removeAction(action)
-            if source is not None:
-                self._file_menu.insertAction(self.sources_action, action)
         if source is not None:
             info = self._source_info(source)
             server = {'url': info.key, 'name': info.name}
@@ -8685,20 +8849,20 @@ class TVHeadendClient(QMainWindow):
         # and can interrupt the OpenGL video surface.
         menu.popup(self.video_frame.mapToGlobal(position))
 
-    def manage_servers(self, server=None):
-        """Open Servers, at ``server`` when given."""
-        dialog = ServerDialog(self)
+    def manage_sources(self, server=None, source=None):
+        """Open TV Sources at ``server``, or what is in use, and at its network ``source`` when given."""
+        dialog = TvSourcesDialog(self)
         dialog.load_servers(self.servers)
         dialog.applied.connect(self._apply_servers)
-        dialog.server_list.setCurrentRow(self.server_combo.currentIndex())
         if server is not None:
             dialog.select_server(server)
-        dialog.exec()
-        dialog.deleteLater()
-
-    def manage_sources(self, server=None, source=None):
-        """Open Manage TV Sources at ``server``, or what is in use, and at ``source`` when given."""
-        dialog = SourcesDialog(self, self, server=server, source=source)
+        elif source is not None:
+            dialog.select_extra(None)
+        else:
+            # The picker has the same rows.
+            dialog.server_list.setCurrentRow(max(self.server_combo.currentIndex(), 0))
+        if source is not None:
+            dialog.show_network(source)
         dialog.exec()
         dialog.deleteLater()
 
@@ -8741,7 +8905,7 @@ class TVHeadendClient(QMainWindow):
             self.fetch_channels()
 
     def show_source(self, raw):
-        """Open Manage TV Sources at a playlist, or at the server in use without one."""
+        """Open TV Sources at a playlist, or at the server in use without one."""
         if raw is None:
             self.manage_sources()
             return
@@ -8795,9 +8959,9 @@ class TVHeadendClient(QMainWindow):
 
     def on_server_changed(self, index):
         if index >= len(self.servers) + len(self._direct_sources):
-            # A native popup chose Manage Servers itself.
+            # A native popup chose Manage TV Sources itself.
             self._fill_source_picker(self.config.get('last_server', -1), self.config.get('last_direct'))
-            QTimer.singleShot(0, self.manage_servers)
+            QTimer.singleShot(0, self.manage_sources)
         elif index >= 0:
             self._source_changed()
 
@@ -11010,7 +11174,7 @@ class TVHeadendClient(QMainWindow):
             return
         if getattr(supervisor, 'disabled', False):
             on_failed('The built-in server is disabled because virtualization is unavailable. '
-                      'Choose another server, or use Check Again for the built-in server under File → Servers.')
+                      'Choose another server, or use Check Again for the built-in server under File → TV Sources.')
             return
         current = find_builtin_server(self.servers)
         if builtin_requests_ready(current, supervisor.is_running()):

@@ -205,8 +205,7 @@ def test_a_replaced_or_removed_source_is_closed(fake, monkeypatch):
     assert not second.closed
     t.loaded()
     assert second.closed and not t.sessions[-1].closed
-    monkeypatch.setattr(t.ui.QMessageBox, 'question', lambda *args: t.ui.QMessageBox.StandardButton.Yes)
-    t.window.remove_direct_action.trigger()
+    t.window.remove_direct_source(t.window._direct_source())
     assert t.sessions[-1].closed and t.window._session is None
 
 

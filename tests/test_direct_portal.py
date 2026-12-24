@@ -184,8 +184,7 @@ def test_a_portal_in_the_window(monkeypatch, tmp_path):
         # Reading the list asks for the groups too; the guide does not.
         assert len(tv.names()) == 3 and 'get_genres' not in fake.asked
         assert len(tv.features.favorite_keys()) == 1
-        monkeypatch.setattr(tv.ui.QMessageBox, 'question', lambda *args: tv.ui.QMessageBox.StandardButton.Yes)
-        tv.window.remove_direct_action.trigger()
+        tv.window.remove_direct_source(tv.window._direct_source())
         tv.settle()
         assert not tv.features.portals.has_accounts
     finally:

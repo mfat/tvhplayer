@@ -41,7 +41,7 @@ def _answer(monkeypatch, ui, *names):
 
 
 def _editing(ui, *servers):
-    dialog = ui.ServerDialog()
+    dialog = ui.TvSourcesDialog()
     dialog.load_servers(list(servers) or [_remote()])
     dialog.edit_server()
     return dialog
@@ -86,7 +86,7 @@ def test_address_check_messages(ui):
 
 
 def test_an_edit_is_a_draft_until_saved(ui):
-    dialog = ui.ServerDialog()
+    dialog = ui.TvSourcesDialog()
     dialog.load_servers([_remote(username='tv')])
     saved = []
     dialog.applied.connect(saved.append)
@@ -233,7 +233,7 @@ def test_bad_address_is_flagged_and_not_saved(ui):
 
 
 def test_add_duplicate_and_remove(ui, monkeypatch):
-    dialog = ui.ServerDialog()
+    dialog = ui.TvSourcesDialog()
     dialog.load_servers([_remote('A'), _remote('B')])
     saved = []
     dialog.applied.connect(lambda servers: saved.append([server['name'] for server in servers]))
@@ -288,7 +288,7 @@ def test_opening_checks_all_valid_remote_servers_once(ui, monkeypatch):
             started.append(self)
 
     monkeypatch.setattr(ui, 'ConnectionTest', Test)
-    dialog = ui.ServerDialog()
+    dialog = ui.TvSourcesDialog()
     dialog.load_servers([
         _remote('A'), _remote('B'), _remote('Local', builtin=True),
         _remote('Invalid', 'ftp://host'),
@@ -330,7 +330,7 @@ def test_a_server_that_cannot_be_reached_opens_for_editing(ui, monkeypatch):
             pass
 
     monkeypatch.setattr(ui, 'create_backend', Backend)
-    dialog = ui.ServerDialog()
+    dialog = ui.TvSourcesDialog()
     dialog.load_servers([_remote(), _remote('Cabin', 'http://bad.local:9981')])
     assert _status(ui, dialog) == "Not checked"
     dialog.test_btn.click()
@@ -361,7 +361,7 @@ def test_a_server_that_cannot_be_reached_opens_for_editing(ui, monkeypatch):
 
 def test_a_test_the_user_asks_for_shows_that_it_ran(ui, monkeypatch):
     # A near server answered so fast that the button seemed to do nothing.
-    dialog = ui.ServerDialog()
+    dialog = ui.TvSourcesDialog()
     dialog.load_servers([_remote()])
     dialog.show()
     assert _wait(lambda: _status(ui, dialog) == 'Connected')
@@ -418,7 +418,7 @@ def test_htsp_connection_requires_working_http_endpoint(ui, monkeypatch, http_er
     assert results[0][1] is True
     if http_error:
         assert results[0][3].startswith('Live TV works') and http_error not in results[0][3]
-        dialog = ui.ServerDialog()
+        dialog = ui.TvSourcesDialog()
         dialog.load_servers([server])
         dialog.test_results[id(dialog.servers[0])] = {
             'phase': 'done', 'ok': True, 'ms': 10, 'error': results[0][3],
@@ -467,7 +467,7 @@ def test_apply_persists_and_only_reloads_changed_active_connection(ui, monkeypat
         def fetch_channels(self):
             self.fetched += 1
 
-    class Dialog(ui.ServerDialog):
+    class Dialog(ui.TvSourcesDialog):
         def exec(self):
             if change == 'rename_other':
                 self.servers[1]['name'] = 'Renamed'
@@ -484,9 +484,9 @@ def test_apply_persists_and_only_reloads_changed_active_connection(ui, monkeypat
             self.applied.emit(self.servers)
             return self.DialogCode.Rejected
 
-    monkeypatch.setattr(ui, 'ServerDialog', Dialog)
+    monkeypatch.setattr(ui, 'TvSourcesDialog', Dialog)
     window = Window()
-    ui.TVHeadendClient.manage_servers(window)
+    ui.TVHeadendClient.manage_sources(window)
     assert len(window.saved) == 1
     assert window.closed == window.fetched == reloads
     assert window.server_combo.currentIndex() == selected
@@ -501,7 +501,7 @@ def test_connection_key_accepts_builtin_without_address(ui):
 
 
 def test_normalizing_address_keeps_connection_result(ui):
-    dialog = ui.ServerDialog()
+    dialog = ui.TvSourcesDialog()
     dialog.load_servers([_remote(url='http://tvh.example')])
     result = {'phase': 'done', 'ok': True, 'ms': 10, 'error': ''}
     dialog.test_results[id(dialog.servers[0])] = result
@@ -514,7 +514,7 @@ def test_normalizing_address_keeps_connection_result(ui):
 
 
 def test_name_edit_keeps_connection_result(ui):
-    dialog = ui.ServerDialog()
+    dialog = ui.TvSourcesDialog()
     dialog.load_servers([_remote()])
     result = {'phase': 'done', 'ok': True, 'ms': 10, 'error': ''}
     dialog.test_results[id(dialog.servers[0])] = result
@@ -534,7 +534,7 @@ def test_name_edit_keeps_connection_result(ui):
 def test_open_web_normalizes_without_requiring_save(ui, monkeypatch, url, expected):
     opened = []
     monkeypatch.setattr(ui.QDesktopServices, 'openUrl', lambda value: opened.append(value.toString()))
-    dialog = ui.ServerDialog()
+    dialog = ui.TvSourcesDialog()
     dialog.load_servers([_remote(url=url)])
     dialog._open_web()
     assert opened == [expected]
@@ -563,7 +563,7 @@ def test_log_viewer_is_modal_child_of_server_management(ui, monkeypatch, builtin
 
     monkeypatch.setattr(ui.QDialog, 'exec', inspect_exec)
     window = Window()
-    dialog = ui.ServerDialog(window)
+    dialog = ui.TvSourcesDialog(window)
     dialog.load_servers([_remote(builtin=builtin)])
     dialog._show_log()
     assert opened == [(dialog, ui.Qt.WindowModality.WindowModal)]
@@ -632,7 +632,7 @@ def test_builtin_server_page(ui):
             self.config['builtin_autostart'] = checked
 
     window = Window()
-    dialog = ui.ServerDialog(window)
+    dialog = ui.TvSourcesDialog(window)
     # HTSP, as the app makes it: the port field was shown for it, squeezed behind the check box.
     builtin = {'name': 'Built-in server', 'url': 'http://127.0.0.1:9981', 'builtin': True, 'protocol': 'htsp'}
     dialog.load_servers([builtin, _remote(protocol='htsp')])

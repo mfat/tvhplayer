@@ -120,7 +120,7 @@ class DirectFeatures(QObject):
         self._guide_stop = None
         self._guide_retry = {}
         self._dialogs = {}
-        # {state id: [session, what it is doing]} of playlists being read for Manage TV Sources.
+        # {state id: [session, what it is doing]} of playlists being read for TV Sources.
         self._updates = {}
         self._visible_timer = QTimer(self)
         self._visible_timer.setSingleShot(True)
@@ -188,8 +188,8 @@ class DirectFeatures(QObject):
             doubtful = sum(1 for item in items if item.state)
             if doubtful:
                 self.host.statusbar.showMessage(
-                    'A saved channel needs your attention. See File > Saved Channels.' if doubtful == 1 else
-                    f'{doubtful} saved channels need your attention. See File > Saved Channels.')
+                    'A saved channel needs your attention. See Saved Channels in File → TV Sources.' if doubtful == 1 else
+                    f'{doubtful} saved channels need your attention. See Saved Channels in File → TV Sources.')
 
         self.workers.in_turn(lambda: self.library.channels(source_id), self._for_source(read))
 
@@ -383,7 +383,7 @@ class DirectFeatures(QObject):
 
     def choose_guide(self, channel):
         if not self.has_guide():
-            self.host.statusbar.showMessage('This playlist has no TV guide. Add one in File > Playlist Settings.')
+            self.host.statusbar.showMessage('This playlist has no TV guide. Add one in File → TV Sources.')
             return
         self._show('station', ChooseStationDialog(self, channel, self.host))
 
@@ -393,7 +393,7 @@ class DirectFeatures(QObject):
             self.host.statusbar.showMessage('Waiting for the playlist to open.')
             return
         if not self.has_guide():
-            self.host.statusbar.showMessage('This playlist has no TV guide. Add one in File > Playlist Settings.')
+            self.host.statusbar.showMessage('This playlist has no TV guide. Add one in File → TV Sources.')
             return
         self._show_at = channel
         self.reload_guide_view(opening=True)
@@ -476,7 +476,7 @@ class DirectFeatures(QObject):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.record(channel, *dialog.values(), source=source)
 
-    # Manage TV Sources, for any playlist
+    # TV Sources, for any playlist
 
     def summary(self, source, done):
         """``done({'channels': …, 'expires': …})`` from the saved list, without asking the provider."""

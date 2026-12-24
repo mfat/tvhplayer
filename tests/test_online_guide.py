@@ -233,7 +233,7 @@ def test_online_guides_in_the_window(monkeypatch, tmp_path):
             return dialog.DialogCode.Accepted
 
         monkeypatch.setattr('tvhplayer.direct_features.PlaylistSettingsDialog.exec', off)
-        tv.window.direct_settings_action.trigger()
+        tv.features.show_settings()
         tv.until(lambda: not tv.features.guide.stations('casablanca') and
                  tv.features.guide.stations('station a'), 'only the chosen guide')
         assert not tv.window.finds_guides() and not tv.features.guide.stations('film4')
@@ -245,9 +245,9 @@ def test_online_guides_in_the_window(monkeypatch, tmp_path):
 
         # A playlist with no guide of its own is left without any.
         monkeypatch.setattr('tvhplayer.direct_features.PlaylistSettingsDialog.exec', nothing)
-        tv.window.direct_settings_action.trigger()
+        tv.features.show_settings()
         tv.until(lambda: tv.features.guide.stations('casablanca') or tv.features.guide.stations('film4'), 'online again')
-        tv.window.direct_settings_action.trigger()
+        tv.features.show_settings()
         tv.until(lambda: not tv.features.guide.stations() and not tv.window._now_next, 'no guide')
     finally:
         tv.close()

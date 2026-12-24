@@ -718,7 +718,7 @@ def error_message(exc: Exception, server_name: str, verb: str = 'add') -> str:
     if isinstance(exc, TvhAuthError):
         return (
             f'This account cannot add channels to {server_name}. '
-            'Sign in with an administrator account under File → Servers.'
+            'Sign in with an administrator account under File → TV Sources.'
         )
     if isinstance(exc, TvhConnectionError):
         problem = dns_problem(exc)

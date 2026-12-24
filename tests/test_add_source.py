@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from PyQt6.QtCore import QPoint, QPointF, QRect, Qt
 from PyQt6.QtGui import QWheelEvent
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QApplication, QDialog, QVBoxLayout, QWidget
 
 from tvhplayer import add_source, source_pages, sources_panel
 from tvhplayer.core import source_streams
@@ -836,7 +836,7 @@ def test_the_tuners_of_a_source_are_taken_at_once(tvh):
     # Without any, its channels cannot play.
     for row in panel.tuners.rows:
         row.check.click()
-    _until(lambda: panel.notice.title.text() == 'No tuner assigned to this source')
+    _until(lambda: panel.notice.title.text() == 'No tuner assigned to this network')
     assert not tvh.nodes['usb 2-dvbt']['networks'] and not tvh.nodes['usb-dvbt']['networks']
     assert panel.notice_btn.isHidden() and not panel.scan_btn.isEnabled()
     panel.close_down()
@@ -932,7 +932,7 @@ def test_the_panel_lists_and_removes_an_aerial(tvh):
     host = Host(SERVER)
     panel = sources_panel.SourcesPanel(host)
     panel.show_server(SERVER)
-    assert panel.note_text.text() == 'Reading the sources…'
+    assert panel.note_text.text() == 'Reading the networks…'
     _until(lambda: panel.source_list.count())
     assert panel.source_list.item(0).text() == 'Antenna, Crystal Palace'
     _open(panel)
@@ -1609,49 +1609,46 @@ def _names(dialog):
     return [dialog.panel.source_list.item(row).text() for row in range(dialog.panel.source_list.count())]
 
 
-def test_manage_sources_starts_at_the_server_in_use_and_offers_the_others(tvh):
+class Shown(QDialog):
+    """A window with the networks of a server, as in TV Sources."""
+
+    def __init__(self, host, server=None, orphans=False):
+        super().__init__()
+        self.view = sources_panel.NetworksView(host, self)
+        self.panel = self.view.panel
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.view)
+        self.resize(760, 700)
+        self.view.show_server(None if orphans else server or host.current, orphans=orphans)
+
+    def done(self, result):
+        self.view.close_down()
+        super().done(result)
+
+
+def test_the_networks_of_another_server_are_listed(tvh):
     tvh.nodes['web'] = {'class': 'iptv_network', 'networkname': 'Cameras'}
-    dialog = sources_panel.SourcesDialog(Manager(SERVER, OTHER, current=OTHER))
-    assert not dialog.server_row.isHidden() and dialog.server_combo.currentText() == 'Office'
-    assert dialog.windowTitle() == 'Sources on Office'
+    dialog = Shown(Manager(SERVER, OTHER, current=OTHER))
+    assert dialog.panel._server == OTHER
     _until(lambda: _names(dialog) == ['Cameras'])
-    dialog.server_combo.setCurrentIndex(0)
-    assert dialog.windowTitle() == 'Sources on Living Room' and dialog.panel._server == SERVER
+    dialog.view.show_server(SERVER)
+    assert dialog.panel._server == SERVER and _names(dialog) == []
     _until(lambda: _names(dialog) == ['Cameras'])
     dialog.reject()
-    # With one server there is nothing to choose.
-    dialog = sources_panel.SourcesDialog(Manager(SERVER))
-    assert dialog.server_row.isHidden() and dialog.windowTitle() == 'Sources on Living Room'
-    dialog.reject()
-    dialog = sources_panel.SourcesDialog(Manager())
-    assert dialog.server_row.isHidden() and 'Add a server first' in dialog.panel.note_text.text()
-    assert dialog.panel.add_btn.isHidden()
-    dialog.reject()
 
 
-def test_the_login_in_use_is_the_one_whose_sources_are_shown(tvh):
-    dialog = sources_panel.SourcesDialog(Manager(FIRST, SECOND, current=SECOND))
-    assert dialog.server_combo.currentText() == 'Guest' and dialog.panel._server['username'] == 'guest'
-    dialog.reject()
-
-
-def test_sources_of_removed_servers_are_offered_until_they_are_gone(tvh):
+def test_networks_of_removed_servers_can_be_forgotten(tvh):
     from tvhplayer.core.playlist_sync import PlaylistSource
 
     host = Manager(SERVER)
     left = PlaylistSource('Old', 'http://x/old.m3u', 'http://gone:9981')
     host.saved = [left]
-    dialog = sources_panel.SourcesDialog(host)
-    assert [dialog.server_combo.itemText(row) for row in range(2)] == ['Living Room', 'Removed servers']
-    assert dialog.server_combo.currentIndex() == 0
-    dialog.reject()
-    dialog = sources_panel.SourcesDialog(host, source=left)
-    assert dialog.windowTitle() == 'Sources of Removed Servers' and _names(dialog) == ['Old']
-    # It was opened for that one.
+    dialog, ended = Shown(host, orphans=True), []
+    dialog.view.busy_changed.connect(lambda: ended.append(True))
+    dialog.view.open_network(left)
     assert dialog.panel.page_title.text() == 'Old' and not dialog.panel.playlist.edit_btn.isEnabled()
     dialog.panel.remove_btn.click()
-    assert host.saved == [] and dialog.server_combo.count() == 1 and dialog.server_row.isHidden()
-    assert dialog.windowTitle() == 'Sources on Living Room'
+    assert host.saved == [] and ended and _names(dialog) == []
     dialog.reject()
 
 
@@ -1668,7 +1665,7 @@ def test_a_server_that_cannot_be_reached_can_be_tried_again(tvh, monkeypatch):
 
     monkeypatch.setattr(sources_panel, 'read_sources', read)
     host = Manager(SERVER)
-    dialog = sources_panel.SourcesDialog(host)
+    dialog = Shown(host)
     panel = dialog.panel
     _until(lambda: panel.note_title.text() == 'Living Room does not answer.')
     assert panel.note_text.text() == 'Check that it is on, and that its address is right.'
@@ -1676,13 +1673,13 @@ def test_a_server_that_cannot_be_reached_can_be_tried_again(tvh, monkeypatch):
     down[0] = False
     tvh.nodes['web'] = {'class': 'iptv_network', 'networkname': 'Cameras'}
     panel.note_btn.click()
-    assert panel.note_btn.isHidden() and panel.note_text.text() == 'Reading the sources…'
+    assert panel.note_btn.isHidden() and panel.note_text.text() == 'Reading the networks…'
     _until(lambda: _names(dialog) == ['Cameras'])
     dialog.reject()
     # Its playlists are known here all the same.
     down[0] = True
     host.saved = [PlaylistSource('News', 'http://x/a.m3u', SERVER['url'])]
-    dialog = sources_panel.SourcesDialog(host)
+    dialog = Shown(host)
     _until(lambda: dialog.panel.status_label.text() == 'The server cannot be reached.')
     assert _names(dialog) == ['News']
     dialog.reject()
@@ -1704,9 +1701,9 @@ def test_the_built_in_server_is_started_from_its_sources(tvh):
     asked = []
     host.ensure_server_ready = lambda _server, ready, failed: asked.append((ready, failed))
     tvh.nodes['web'] = {'class': 'iptv_network', 'networkname': 'Cameras'}
-    dialog = sources_panel.SourcesDialog(host)
+    dialog = Shown(host)
     panel = dialog.panel
-    assert panel.note_text.text() == 'The sources appear here once Built-in Server is running.'
+    assert panel.note_text.text() == 'The networks appear here once Built-in Server is running.'
     assert panel.note_btn.text() == '&Start Server' and panel.add_btn.isHidden()
     panel.note_btn.click()
     assert len(asked) == 1 and panel.note_text.text() == 'Built-in Server is starting…' and panel.note_btn.isHidden()
@@ -1769,12 +1766,12 @@ def test_the_languages_of_a_server_are_set_where_its_sources_are(tvh, monkeypatc
         window.reject()
 
     monkeypatch.setattr(sources_panel.LanguagesDialog, 'exec', use)
-    dialog = sources_panel.SourcesDialog(host)
+    dialog = Shown(host)
     button = dialog.panel.languages_btn
     assert button.text().replace('&', '') == 'Audio/Subtitle settings'
-    assert button.toolTip() == 'Set preferred language for audio/subtitle for all sources'
+    assert button.toolTip() == 'Set preferred language for audio/subtitle for all its channels'
     button.click()
-    dialog.server_combo.setCurrentIndex(1)
+    dialog.view.show_server(OTHER)
     button.click()
     # The languages in use are shown, whether they come from Settings or not.
     assert shown == [
@@ -1809,7 +1806,7 @@ def test_escape_answers_the_question_and_leaves_the_window_open(tvh):
     from PyQt6.QtTest import QTest
 
     _aerial(tvh)
-    dialog = sources_panel.SourcesDialog(Manager(SERVER))
+    dialog = Shown(Manager(SERVER))
     dialog.show()
     panel = dialog.panel
     _until(lambda: panel.source_list.count())
@@ -1837,15 +1834,14 @@ def test_the_buttons_of_the_window_are_whole_at_its_smallest(tvh, monkeypatch):
     monkeypatch.setattr(sources_panel.ChannelGuides, 'start', lambda *_args: None)
     here = {'name': 'Here', 'url': 'http://127.0.0.1:9981'}
     tvh.nodes['web'] = {'class': 'iptv_network', 'networkname': 'Cameras'}
-    dialog = sources_panel.SourcesDialog(Manager(here, OTHER))
+    dialog = Shown(Manager(here, OTHER))
     font = dialog.font()
     font.setPointSizeF(font.pointSizeF() * 1.4)
     dialog.setFont(font)
     dialog.show()
     panel = dialog.panel
     _until(lambda: panel.source_list.count())
-    dialog._fit_width()
-    dialog.resize(dialog.minimumSize())
+    dialog.resize(dialog.minimumSizeHint())
     for button in (panel.add_btn, panel.languages_btn, panel.guide_btn):
         _until(lambda: button.isVisible() and button.mapTo(dialog, button.rect().topRight()).x() < dialog.width() - 5)
         assert button.width() >= button.sizeHint().width()
@@ -1895,7 +1891,7 @@ print('fine')
 
 def _sliding(tvh):
     _aerial(tvh)
-    dialog = sources_panel.SourcesDialog(Manager(SERVER))
+    dialog = Shown(Manager(SERVER))
     dialog.show()
     _until(lambda: dialog.panel.source_list.count())
     return dialog, dialog.panel, dialog.panel.stack
@@ -2039,7 +2035,7 @@ def test_leaving_the_title_keeps_the_name_and_escape_does_not_close_the_window(t
     from PyQt6.QtTest import QTest
 
     net, _source = _aerial(tvh)
-    dialog = sources_panel.SourcesDialog(Manager(SERVER))
+    dialog = Shown(Manager(SERVER))
     dialog.show()
     panel = dialog.panel
     _until(lambda: panel.source_list.count())

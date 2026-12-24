@@ -1,4 +1,4 @@
-"""The parts of a source's page in Manage Sources: its tuners, channels, settings, and the steps opened from it."""
+"""The parts of a source's page in TV Sources: its tuners, channels, settings, and the steps opened from it."""
 
 from __future__ import annotations
 
@@ -279,7 +279,7 @@ class SourcePart(QWidget):
 class TunersCard(SourcePart):
     """Which tuners receive a source, taken at once. Its channels stay as they are."""
 
-    INTRO = 'Choose tuners to use with this source.'
+    INTRO = 'Choose tuners to use with this network.'
 
     def __init__(self, host, server, source, parent=None):
         super().__init__(server, source, parent)
@@ -535,7 +535,7 @@ class ScanStep(SourcePart):
         self.scan_btn.setProperty('primary', True)
         self.cancel_btn = button_for('Cancel', 'Go back without scanning', self.ended.emit)
         self.again_btn = button_for('&Back to Scan', 'Choose again what to scan for', self._again)
-        self.done_btn = button_for('&Done', 'Go back to the source', self.ended.emit)
+        self.done_btn = button_for('&Done', 'Go back to the network', self.ended.emit)
         self.done_btn.setProperty('primary', True)
         self.stop_btn = button_for('S&top', 'Stop the scan and keep the channels you had', self._stop)
         row = QHBoxLayout()
@@ -853,7 +853,7 @@ MORE_SETTINGS = (
         ('icon_url', 'Web address of channel logos', 'text', ''),
     )),
     ('Playing', (
-        ('priority', 'Preference over other sources with the same channel', 'rank', ''),
+        ('priority', 'Preference over other networks with the same channel', 'rank', ''),
         ('spriority', 'The same, for watching on other devices', 'rank', ''),
         ('max_bandwidth', 'Data limit, in kilobits per second', 'number', 'No limit'),
         ('use_libav', 'Convert streams the server cannot read as they are', 'check', ''),
@@ -961,8 +961,8 @@ class OtherSettings(SourcePart):
         self.settings = {}
         self.group = SettingsGroup()
         self.limit_combo, self.wait_combo = QComboBox(), QComboBox()
-        self.enabled_check = ToggleSwitch('Use this source')
-        rows = [('Use this source', 'When off, its channels stay in the list but do not play', self.enabled_check)]
+        self.enabled_check = ToggleSwitch('Use this network')
+        rows = [('Use this network', 'When off, its channels stay in the list but do not play', self.enabled_check)]
         if source.iptv:
             rows[:0] = [('Streams at the same time', 'As many as your provider allows', self.limit_combo),
                         ('Wait for a stream to start', 'For streams that are slow to begin', self.wait_combo)]
@@ -1143,7 +1143,7 @@ class OtherSettings(SourcePart):
 
     def _save(self):
         values = self._values()
-        for field, key, problem in ((self.name_input, 'networkname', 'Give this source a name.'),
+        for field, key, problem in ((self.name_input, 'networkname', 'Give this network a name.'),
                                     (self.address_input, 'url', 'Enter the web address.')):
             if values.get(key) == '':
                 announce_label(self.status, problem)
@@ -1343,7 +1343,7 @@ class StreamsCard(SourcePart):
                 self._say(f'Could not read the channels: {error}')
                 return
             self.streams = streams
-            self._say(message or ('' if streams else 'This source has no channels yet.'))
+            self._say(message or ('' if streams else 'This network has no channels yet.'))
             self._list()
 
         self.call(lambda admin: read_streams(admin, uuid), done)

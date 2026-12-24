@@ -28,7 +28,7 @@ You can watch an M3U playlist, Xtream Codes live channels or a Stalker portal wi
 2. Choose **IPTV**. Enter a playlist address, choose an M3U file, or enter your Xtream Codes or Stalker portal details.
 3. Choose **Open Playlist**. Use the **Source** menu above the channel list to switch between saved playlists and servers.
 
-The channel list shows only the playlist or server you select. Direct playback accepts HTTP and HTTPS streams. Use **F5** to refresh a playlist, particularly if the provider rotates stream links. **File → Remove Direct Playlist…** removes the selected source and clears its cached channels. The original playlist file stays in place.
+The channel list shows only the playlist or server you select. Direct playback accepts HTTP and HTTPS streams. Use **F5** to refresh a playlist, particularly if the provider rotates stream links. **Remove Source** on its page in **File → TV Sources…** removes it and clears its cached channels. The original playlist file stays in place.
 
 Keep your local TVHplayer profile private. It contains provider settings, and the M3U cache includes stream addresses and headers. For direct Xtream playback, TVHplayer builds the URL from your account and the cached stream ID when you play a channel.
 
@@ -36,11 +36,11 @@ Direct playlists also have:
 
 - **Favorites.** Right-click a channel and choose **Add to Favorites**, then choose **Favorites** in the **Group** menu.
 - **Your own names and numbers.** Right-click a channel and choose **Rename…** or **Change Number…**.
-- **A TV guide**, from the playlist or your provider, and from free guides online for channels without one. **File → Playlist Settings…** takes another address. **Choose Guide…** on a channel gives it another channel of that guide, or moves its times.
+- **A TV guide**, from the playlist or your provider, and from free guides online for channels without one. **Edit…** on the playlist's page in **File → TV Sources…** takes another address. **Choose Guide…** on a channel gives it another channel of that guide, or moves its times.
 - **Recordings** on this computer, now, from the guide, or at a time you set under **View → DVR Status**. Programmes from the guide start a little early and end late, as set under **Settings → Recordings**. TVHplayer has to be open for a planned recording.
-- **Automatic updates**, under **File → Playlist Settings…**. **File → Manage TV Sources…** lists all your playlists, to refresh, edit or remove them.
+- **Automatic updates**, under **Edit…** on the same page. **File → TV Sources…** lists all your playlists and servers, to refresh, edit or remove them.
 
-If your provider removes a channel you saved or gives its place to another, TVHplayer asks you in **File → Saved Channels…** and does not guess.
+If your provider removes a channel you saved or gives its place to another, TVHplayer asks you under **Saved channels** on the playlist's page and does not guess.
 
 Channels of direct playlists can be cast to a Chromecast as well. Existing server imports stay on their servers.
 
@@ -164,7 +164,7 @@ import into an existing remote server does not require local WSL setup.
 If hardware virtualization is disabled or unavailable, TVHplayer disables the
 built-in server and its automatic setup checks, including after relaunch.
 Remote servers remain usable. After enabling virtualization in BIOS/UEFI, use
-**File → Servers**, select Built-in Server, and choose **Check Again…** to retry.
+**File → TV Sources**, select Built-in Server, and under **Connection** choose **Check Again…** to retry.
 
 The installer and ZIP use the same in-app setup. Extract the entire ZIP before
 opening TVHplayer. The app requests administrator permission only when you choose

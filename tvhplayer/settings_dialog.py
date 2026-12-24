@@ -71,7 +71,7 @@ FAST_START_HELP = (
     'Sets mpv --demuxer-lavf-analyzeduration=0.5. Turn off if sound or a sound track is missing. '
     'Applies the next time a channel starts.'
 )
-PLAYLIST_UPDATES_HELP = 'Adds new channels and removes old ones. A playlist can have its own choice under File → Manage TV Sources.'
+PLAYLIST_UPDATES_HELP = 'Adds new channels and removes old ones. A playlist can have its own choice under File → TV Sources.'
 LANGUAGE_HELP = 'Used when a channel has it, from the next channel you start.'
 HARDWARE_DECODING_HELP = (
     'Software uses the CPU. Automatic and copy-back use the GPU when available; '

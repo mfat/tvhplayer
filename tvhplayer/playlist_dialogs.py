@@ -1,6 +1,6 @@
 """The work of IPTV sources, and its parts of the windows: importing, choosing channels, editing, and check results.
 
-Add Source and Manage Sources start it. Every technical choice is made by
+Add Source and TV Sources start it. Every technical choice is made by
 ``core.playlist`` and ``core.playlist_sync``; this module runs them off the
 UI thread and reports the outcome in plain words.
 """
@@ -946,7 +946,7 @@ def save_edit(host, existing, source, server):
 
 
 class SourceEditor(QWidget):
-    """Change a saved IPTV source, on its page in Manage Sources.
+    """Change a saved IPTV source, on its page in TV Sources.
 
     A change of name or account is saved at once and given to the server
     afterwards. A new address is read first, and replaces the old one only

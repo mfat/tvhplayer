@@ -229,7 +229,7 @@ def test_ui_module_uses_pyqt6(monkeypatch):
     duration.set_duration(1, 30)
     assert duration.get_duration() == 5400
 
-    server_dialog = ui.ServerDialog()
+    server_dialog = ui.TvSourcesDialog()
     server_dialog.load_servers([{
         'name': 'local',
         'url': 'http://127.0.0.1:9981',
@@ -1462,7 +1462,7 @@ def test_accessibility_names_keyboard_and_contrast(monkeypatch, tmp_path):
         assert window.record_more_btn.accessibleName() == "Start another recording"
         assert window.mute_btn.accessibleName() == "Mute"
         assert window.fullscreen_btn.accessibleName() == "Fullscreen"
-        assert window.manage_sources_btn.accessibleName() == "Manage TV sources"
+        assert window.manage_sources_btn.accessibleName() == "TV sources"
         assert window.volume_slider.accessibleName() == "Volume"
         assert window.video_frame.accessibleName() == "Video player"
         assert window.channel_list.accessibleName() == "Channels"
@@ -1643,12 +1643,12 @@ def test_accessibility_names_keyboard_and_contrast(monkeypatch, tmp_path):
         assert any(label.buddy() is duration.preset_buttons['30'] for label in duration.findChildren(ui.QLabel))
         duration.close()
 
-        config = ui.ServerDialog()
+        config = ui.TvSourcesDialog()
         assert config.password_input.echoMode() == ui.QLineEdit.EchoMode.Password
         assert any(label.buddy() is config.password_input for label in config.findChildren(ui.QLabel))
         assert any(label.buddy() is config.url_input for label in config.findChildren(ui.QLabel))
-        # The window is called Servers, so the list needs no label of its own.
-        assert config.server_list.accessibleName() == "Servers"
+        # The window is called TV Sources, so the list needs no label of its own.
+        assert config.server_list.accessibleName() == "TV sources"
         config.close()
 
         channel = Channel(uuid="c", name="News", number=1)
@@ -6927,7 +6927,7 @@ def test_every_settings_page_has_an_icon_in_the_color_of_its_text(monkeypatch, t
 @pytest.mark.parametrize("scale, stretch", [(1.4, 100), (1.0, 170), (1.2, 200)])
 def test_server_management_leaves_every_field_its_whole_height(monkeypatch, tmp_path, scale, stretch):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
-    dialog = ui.ServerDialog(window)
+    dialog = ui.TvSourcesDialog(window)
     dialog._test_server = lambda *_args: None
     try:
         # A larger font needs more than the fixed minimum, as the Organic theme does,
@@ -6937,6 +6937,7 @@ def test_server_management_leaves_every_field_its_whole_height(monkeypatch, tmp_
         font.setStretch(stretch)
         dialog.setFont(font)
         dialog.load_servers([{'name': 'tv', 'url': 'http://tv:9981', 'protocol': 'http'}])
+        dialog.tabs.setCurrentWidget(dialog.connection_page)
         dialog.edit_server()
         dialog.url_input.setText('ftp://tv')
         dialog.show()
@@ -7156,21 +7157,19 @@ def test_a_mistyped_cast_address_can_be_corrected(monkeypatch, tmp_path):
         app.processEvents()
 
 
-def test_the_file_menu_has_the_servers_sources_settings_and_quit(monkeypatch, tmp_path):
+def test_the_file_menu_has_the_sources_settings_and_quit(monkeypatch, tmp_path):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     try:
         file_menu = next(menu for menu in window.findChildren(ui.QMenu) if menu.title() == '&File')
         names = [action.text() for action in file_menu.actions()]
-        assert names == ['&Add TV Source…', '&Manage TV Sources…', '&Servers…', '', 'S&ettings…', '', '&Quit TVHplayer']
+        assert names == ['&Add TV Source…', '&TV Sources…', '', 'S&ettings…', '', '&Quit TVHplayer']
         assert window.add_source_action.shortcut().toString() == 'Ctrl+I'
         opened = []
-        monkeypatch.setattr(window, 'manage_servers', lambda: opened.append('servers'))
         monkeypatch.setattr(window, 'manage_sources', lambda: opened.append('sources'))
         monkeypatch.setattr(window, 'show_add_source', lambda *args: opened.append('add'))
-        window.servers_action.trigger()
         window.add_source_action.trigger()
         window.sources_action.trigger()
-        assert opened == ['servers', 'add', 'sources']
+        assert opened == ['add', 'sources']
     finally:
         window.close()
         app.processEvents()
@@ -7187,16 +7186,16 @@ def test_the_subscription_warning_opens_its_source(monkeypatch, tmp_path):
     server = {'name': 'tv', 'url': 'http://tv:9981', 'protocol': 'http'}
     shown = []
 
-    class Dialog(ui.SourcesDialog):
+    class Dialog(ui.TvSourcesDialog):
         def showEvent(self, event):
             pass
 
         def exec(self):
-            shown.append((self.server_combo.currentText(), self.panel.selected().name))
+            shown.append((self.server_list.currentItem().text(), self.networks.panel.selected().name))
             self.reject()
 
     try:
-        monkeypatch.setattr(ui, 'SourcesDialog', Dialog)
+        monkeypatch.setattr(ui, 'TvSourcesDialog', Dialog)
         monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
         window.servers = [{'name': 'first', 'url': 'http://first:9981'}, server]
         for name in ('Fine', 'Ending'):
@@ -7271,7 +7270,7 @@ def test_the_playback_menu_leads_to_the_servers_languages(monkeypatch, tmp_path)
 def _servers_window(ui, window, monkeypatch, *servers):
     tests = []
     monkeypatch.setattr(ui.ConnectionTest, 'start', lambda test: tests.append(test))
-    dialog = ui.ServerDialog(window)
+    dialog = ui.TvSourcesDialog(window)
     dialog.load_servers(list(servers))
     dialog.show()
     return dialog, tests
@@ -7284,6 +7283,10 @@ def test_enter_in_the_list_of_servers_goes_to_the_fields(monkeypatch, tmp_path):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     try:
         dialog, _tests = _servers_window(ui, window, monkeypatch, {'name': 'one', 'url': 'http://one:9981', 'protocol': 'http'})
+        dialog.server_list.setFocus()
+        QTest.keyClick(dialog.server_list, Qt.Key.Key_Return)
+        assert dialog.focusWidget() is not dialog.server_list and dialog.tabs.currentWidget() is dialog.networks
+        dialog.tabs.setCurrentWidget(dialog.connection_page)
         for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             dialog.server_list.setFocus()
             QTest.keyClick(dialog.server_list, key)
@@ -7294,7 +7297,7 @@ def test_enter_in_the_list_of_servers_goes_to_the_fields(monkeypatch, tmp_path):
         app.processEvents()
 
 
-def test_the_servers_window_has_only_the_connection(monkeypatch, tmp_path):
+def test_a_server_says_why_it_does_not_answer_and_keeps_its_languages(monkeypatch, tmp_path):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     first, second = ({'name': name, 'url': f'http://{name}:9981', 'protocol': 'http', 'audio_language': 'fr'}
                      for name in ('one', 'two'))
@@ -7302,11 +7305,12 @@ def test_the_servers_window_has_only_the_connection(monkeypatch, tmp_path):
         dialog, tests = _servers_window(ui, window, monkeypatch, first, second)
         saved = []
         dialog.applied.connect(saved.append)
+        dialog.tabs.setCurrentWidget(dialog.connection_page)
         assert dialog.connection.isVisible()
         by_name = {test._server['name']: test for test in tests}
         by_name['one'].done.emit(by_name['one']._token, False, 5, 'Nothing answers.')
         assert dialog.problem_label.text() == 'Nothing answers.' and dialog.connection.isVisible()
-        # The languages, set in Manage Sources, stay with the server.
+        # The languages, set at its networks, stay with the server.
         dialog.name_input.setText('Changed')
         dialog.save_edit()
         assert saved[-1][0]['name'] == 'Changed' and saved[-1][0]['audio_language'] == 'fr'
@@ -7336,20 +7340,23 @@ def test_saving_on_the_way_to_another_server_shows_that_server(monkeypatch, tmp_
 # Buttons whose label says it all, or whose explanation stands beside them.
 SAYS_IT_ALL = {
     'Cancel', 'Close', 'Save', 'Save and Connect', 'Back', 'Next', 'Add', 'Add Channels', 'OK',
-    'Use this source', 'Rescan', 'Antenna, cable or satellite', 'IPTV', 'Antenna', 'Cable', 'Satellite',
+    'Use this network', 'Rescan', 'Antenna, cable or satellite', 'IPTV', 'Antenna', 'Cable', 'Satellite',
     'Also add encrypted channels, which need a subscription card', 'Don’t open setup automatically',
     'Switch to another transmitter or region',
 }
 # Words for programmers, which say nothing to the people who use the app.
 JARGON = re.compile(
-    r'\b(mux|network|service|idnode|uuid|json|api|m3u|url|ffmpeg|http|socket|daemon|xmltv|epg|config|boolean|null|'
+    r'\b(mux|service|idnode|uuid|json|api|m3u|url|ffmpeg|http|socket|daemon|xmltv|epg|config|boolean|null|'
     r'playlist source|instance|parameter|thread|cache|scan(ned)? table|dvb-\w+)\b', re.IGNORECASE)
 
 
 def _buttons(window):
-    from PyQt6.QtWidgets import QAbstractButton
+    from PyQt6.QtWidgets import QAbstractButton, QTabBar
 
     for button in window.findChildren(QAbstractButton):
+        if isinstance(button.parent(), QTabBar):
+            # The arrows Qt itself gives a row of tabs.
+            continue
         label = (button.text() or button.accessibleName()).replace('&', '').rstrip('…').strip()
         if label:
             yield label, button
@@ -7376,7 +7383,7 @@ def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
         window.store_playlist_source(source.to_dict())
         servers, _tests = _servers_window(ui, window, monkeypatch, server)
         opened = [
-            window, servers, ui.SourcesDialog(window, server=server), ui.LanguagesDialog(window, server), ui.AddSourceDialog(window, None, server=server),
+            window, servers, ui.LanguagesDialog(window, server), ui.AddSourceDialog(window, None, server=server),
             source_pages.TunersCard(window, server, antenna), source_pages.LastScanCard(server, antenna),
             source_pages.ScanStep(server, antenna), source_pages.StreamsCard(server, other), source_pages.StreamForm(),
             source_pages._StreamLine(stream, None, None), source_pages.OtherSettings(server, other),
@@ -7408,31 +7415,31 @@ def test_manage_sources_opens_at_the_server_in_use(monkeypatch, tmp_path):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     opened = []
 
-    class Dialog(ui.SourcesDialog):
+    class Dialog(ui.TvSourcesDialog):
         def exec(self):
-            opened.append(self.windowTitle())
+            opened.append((self.windowTitle(), self.server_title.text(), self.networks.panel._server['name']))
             self.reject()
 
     try:
-        monkeypatch.setattr(ui, 'SourcesDialog', Dialog)
+        monkeypatch.setattr(ui, 'TvSourcesDialog', Dialog)
         monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
         window.servers = [{'name': name, 'url': f'http://{name}:9981'} for name in ('one', 'two')]
-        window.current_server = lambda: window.servers[1]
+        window._fill_source_picker(1)
         window.sources_action.trigger()
         window.manage_sources_btn.click()
-        assert opened == ['Sources on two'] * 2 and not window.manage_sources_btn.icon().isNull()
+        assert opened == [('TV Sources', 'two', 'two')] * 2 and not window.manage_sources_btn.icon().isNull()
     finally:
         window.close()
         app.processEvents()
 
 
-def test_the_server_picker_leads_to_the_servers(monkeypatch, tmp_path):
+def test_the_source_picker_leads_to_the_sources(monkeypatch, tmp_path):
     from PyQt6.QtCore import Qt
     from PyQt6.QtTest import QTest
 
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     opened, changed = [], []
-    monkeypatch.setattr(window, 'manage_servers', lambda: opened.append(True))
+    monkeypatch.setattr(window, 'manage_sources', lambda: opened.append(True))
     monkeypatch.setattr(window, 'fetch_channels', lambda *_args, **_kwargs: changed.append(window.server_combo.currentIndex()))
     try:
         combo = window.server_combo
@@ -7458,7 +7465,7 @@ def test_the_server_picker_leads_to_the_servers(monkeypatch, tmp_path):
             app.processEvents()
 
         combo.showPopup()
-        assert rows() == ['one', 'two', '', 'Manage Servers…']
+        assert rows() == ['one', 'two', '', 'Manage TV Sources…']
         # The end of the click that opened the list, when the list comes up under the mouse.
         view = combo.view()
         QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton,
@@ -7491,7 +7498,7 @@ def test_the_server_picker_leads_to_the_servers(monkeypatch, tmp_path):
         opened.clear()
         combo.showPopup()
         app.processEvents()
-        assert rows() == ['Manage Servers…'] and combo.currentIndex() == -1 and not opened
+        assert rows() == ['Manage TV Sources…'] and combo.currentIndex() == -1 and not opened
         combo.hidePopup()
         app.processEvents()
         assert rows() == [] and not opened
@@ -7587,8 +7594,7 @@ def test_native_page_cache_search_restart_and_removal(monkeypatch, tmp_path):
         assert window.channel_model.rowCount() == 4000
         assert window.current_server() is None
         assert window._direct_source().state_id == source.state_id
-        monkeypatch.setattr(ui.QMessageBox, 'question', lambda *args: ui.QMessageBox.StandardButton.Yes)
-        window.remove_direct_action.trigger()
+        window.remove_direct_source(window._direct_source())
         assert not window.direct_sources()
         assert window.channel_model.rowCount() == 0
         assert window.current_server() is None

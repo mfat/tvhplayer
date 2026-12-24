@@ -255,7 +255,7 @@ def test_the_streams_a_provider_allows(tv, monkeypatch):
     assert 'Film is recorded at the same time' in asked[0] and len(tv.features.recordings.items) == 1
 
 
-def test_settings_and_removal(tv, monkeypatch):
+def test_settings_and_removal(tv, manager, monkeypatch):
     tv.add()
     tv.features.record(tv.channel(0), 'Film', tv.now + 3000, tv.now + 3600)
     tv.features.toggle_favorite(tv.channel(1))
@@ -275,22 +275,20 @@ def test_settings_and_removal(tv, monkeypatch):
         return dialog.DialogCode.Accepted
 
     monkeypatch.setattr('tvhplayer.direct_features.PlaylistSettingsDialog.exec', edit)
-    tv.window.direct_settings_action.trigger()
+    tv.features.show_settings()
     tv.settle()
     saved = json.loads(json.dumps(tv.window.config['direct_playlists'][0]))
     assert (saved['name'], saved['update_every'], saved['max_streams']) == ('My TV', 'daily', 2)
     assert tv.window.server_combo.currentText() == 'My TV (direct)'
     assert not tv.window.config['direct_guides'] and saved['last_updated']
-    questions = []
-    monkeypatch.setattr(tv.ui.QMessageBox, 'question',
-                        lambda *args: questions.append(args[2]) or tv.ui.QMessageBox.StandardButton.Yes)
-    tv.window.remove_direct_action.trigger()
+    dialog = manager()
+    dialog.direct_page.ask_remove()
+    assert 'planned recordings are cancelled' in dialog.direct_page.confirm.findChild(tv.ui.QLabel).text()
+    dialog.direct_page.confirm.confirmed.emit()
     tv.settle()
-    assert 'planned recordings are cancelled' in questions[0] and tv.file.exists()
+    assert tv.file.exists()
     assert not tv.features.library.recordings() and not tv.features.library.channels(tv.source.state_id)
     assert tv.features.epg.source(tv.source.state_id).info() is None
-    assert not tv.window.saved_channels_action.isVisible() or tv.window.saved_channels_action not in \
-        tv.window._file_menu.actions()
 
 
 def test_a_due_playlist_is_read_again_and_a_failure_keeps_it(tv):
@@ -423,13 +421,25 @@ def test_moving_the_guide_of_a_channel(tv):
 
 
 @pytest.fixture
-def manager(tv):
-    """Manage TV Sources, without waiting for someone to close it."""
+def manager(tv, monkeypatch):
+    """TV Sources as the main window opens it, without waiting for someone to close it."""
+    from tvhplayer import sources_panel
     dialogs = []
 
+    class Dialog(tv.ui.TvSourcesDialog):
+        def exec(self):
+            dialogs.append(self)
+            self.show()
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(tv.ui, 'TvSourcesDialog', Dialog)
+    monkeypatch.setattr(tv.ui.ConnectionTest, 'start', lambda _test: None)
+    monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
+
     def open_it(**options):
-        dialogs.append(tv.ui.SourcesDialog(tv.window, tv.window, **options))
-        dialogs[-1].show()
+        tv.window.manage_sources(**options)
         tv.settle()
         return dialogs[-1]
 
@@ -438,10 +448,10 @@ def manager(tv):
         dialog.done(0)
 
 
-def lines(panel):
+def lines(dialog):
     from tvhplayer.two_line_list import STATUS_ROLE
-    return [(panel.source_list.item(row).text(), panel.source_list.item(row).data(STATUS_ROLE))
-            for row in range(panel.source_list.count())]
+    rows = dialog.server_list
+    return [(rows.item(row).text(), rows.item(row).data(STATUS_ROLE)) for row in range(rows.count())]
 
 
 def second(tv, name='Other', names='XY'):
@@ -453,39 +463,121 @@ def second(tv, name='Other', names='XY'):
     return source
 
 
-def test_manage_sources_lists_direct_playlists(tv, manager):
+def remote(tv, *names):
+    shown = tv.window._direct_source()
+    tv.window.servers = [{'name': name, 'url': f'http://{name.lower()}.invalid:9981', 'protocol': 'http'} for name in names]
+    tv.window._fill_source_picker(-1, shown.state_id if shown else None)
+
+
+def test_the_window_lists_servers_and_direct_playlists(tv, manager):
     tv.add(guide=False)
     second(tv)
+    remote(tv, 'Remote')
     dialog = manager()
-    panel = dialog.direct_panel
-    assert dialog.windowTitle() == 'Sources Played Directly' and panel.isVisible() and not dialog.panel.isVisible()
-    tv.until(lambda: len(lines(panel)) == 2 and all('channels' in (words or '') for _name, words in lines(panel)), 'lists')
-    (home, first), (other, last) = lines(panel)
-    assert not panel.source_list.selectedItems() and panel.source_list.currentRow() == 0
-    assert (home, other) == ('Home', 'Other') and first.startswith('5 channels, updated today at')
-    assert last.startswith('2 channels')
-    panel.source_list.setCurrentRow(0)
-    panel.open_source()
-    assert panel.page_title.text() == 'Home' and panel.type_label.text() == 'Playlist'
-    assert panel.refresh_btn.isVisible() and not panel.stop_btn.isVisible()
-    panel._show_channels()
+    assert dialog.windowTitle() == 'TV Sources'
+    # It opens at the one being watched from.
+    assert dialog.server_list.currentItem().text() == 'Other' and dialog.direct_page.page_title.text() == 'Other'
+    tv.until(lambda: all('channels' in words for _name, words in lines(dialog)[1:]), 'lists')
+    (server, _words), (home, first), (other, last) = lines(dialog)
+    assert (server, home, other) == ('Remote', 'Home', 'Other')
+    assert first.startswith('5 channels, updated today at') and last.startswith('2 channels')
+    dialog.server_list.setCurrentRow(0)
+    assert dialog.pages.currentWidget() is dialog.server_page and dialog.server_title.text() == 'Remote'
+    assert dialog.tabs.currentWidget() is dialog.networks and dialog.networks.panel._server['name'] == 'Remote'
+    dialog.tabs.setCurrentWidget(dialog.connection_page)
+    assert dialog.url_input.text() == 'http://remote.invalid:9981'
+    dialog.server_list.setCurrentRow(1)
+    page = dialog.direct_page
+    assert page.isVisible() and page.page_title.text() == 'Home' and page.type_label.text() == 'Playlist'
+    assert page.refresh_btn.isVisible() and not page.stop_btn.isVisible()
+    # Those of another playlist are matched with the channels in the main window.
+    assert not page.saved_btn.isEnabled()
+    page.show_channels()
     tv.settle()
     assert tv.window._direct_source().name == 'Home' and dialog._closed
 
 
-def test_manage_sources_beside_servers(tv, manager):
-    tv.window.servers = [{'name': 'Remote', 'url': 'http://192.0.2.1:9981'}]
-    tv.window.import_targets = lambda: list(tv.window.servers)
+def test_a_playlist_cannot_be_reached_past_unsaved_changes(tv, manager, monkeypatch):
     tv.add(guide=False)
+    remote(tv, 'Remote')
+    dialog = manager(server=tv.window.servers[0])
+    dialog.tabs.setCurrentWidget(dialog.connection_page)
+    dialog.name_input.setText('Changed')
+    answers = [tv.ui.QMessageBox.StandardButton.Cancel, tv.ui.QMessageBox.StandardButton.Save]
+    monkeypatch.setattr(tv.ui.QMessageBox, 'exec', lambda _box: answers.pop(0))
+    dialog.server_list.setCurrentRow(1)
+    assert dialog.server_list.currentRow() == 0 and dialog.name_input.text() == 'Changed'
+    dialog.server_list.setCurrentRow(1)
+    assert dialog.direct_page.isVisible() and tv.window.servers[0]['name'] == 'Changed'
+    # What is watched did not change with the servers.
+    assert tv.window._direct_source() is tv.source
+
+
+def test_a_new_server_has_no_networks_until_it_is_saved(tv, manager):
+    tv.add(guide=False)
+    remote(tv, 'Remote')
     dialog = manager()
-    combo = dialog.server_combo
-    assert [combo.itemText(row) for row in range(combo.count())] == ['Played directly', 'Remote']
-    assert dialog.direct_panel.isVisible() and combo.isVisible()
-    dialog.panel.show_server = lambda server, **_options: tv.shown.append(server['name'])
-    combo.setCurrentIndex(1)
-    assert tv.shown[-1] == 'Remote' and dialog.panel.isVisible() and combo.isVisible()
-    combo.setCurrentIndex(0)
-    assert dialog.direct_panel.isVisible() and combo.isVisible()
+    dialog.add_server()
+    networks = dialog.tabs.indexOf(dialog.networks)
+    # Before the playlists, as in the picker.
+    assert [name for name, _words in lines(dialog)] == ['Remote', 'New server', 'Home']
+    assert dialog.tabs.currentWidget() is dialog.connection_page and not dialog.tabs.isTabEnabled(networks)
+    dialog.cancel_edit()
+    assert [name for name, _words in lines(dialog)] == ['Remote', 'Home'] and dialog.direct_page.isVisible()
+    dialog.add_server()
+    dialog.url_input.setText('http://new.invalid:9981')
+    dialog.save_edit()
+    assert dialog.tabs.isTabEnabled(networks) and dialog.networks.panel._server['url'] == 'http://new.invalid:9981'
+    assert [server['name'] for server in tv.window.servers] == ['Remote', 'New server']
+    assert tv.window._direct_source() is tv.source
+
+
+def test_languages_set_at_the_networks_are_not_undone_by_save(tv, manager):
+    remote(tv, 'Remote')
+    dialog = manager()
+    tv.window.set_server_language(tv.window.servers[0], 'audio_language', 'fr')
+    dialog.networks.languages_changed.emit()
+    assert not dialog._is_dirty()
+    dialog.name_input.setText('Changed')
+    dialog.save_edit()
+    assert (tv.window.servers[0]['name'], tv.window.servers[0]['audio_language']) == ('Changed', 'fr')
+    # With nothing else to watch, the server was opened.
+    tv.settle()
+    tv.server_calls.clear()
+
+
+def test_the_window_waits_for_a_job_on_a_server(tv, manager, monkeypatch):
+    remote(tv, 'Remote', 'Second')
+    dialog = manager()
+    busy = [True]
+    monkeypatch.setattr(dialog.networks.panel, 'is_running', lambda: busy[0])
+    dialog.networks.busy_changed.emit()
+    connection = dialog.tabs.indexOf(dialog.connection_page)
+    assert not dialog.server_list.isEnabled() and not dialog.add_btn.isEnabled() and not dialog.tabs.isTabEnabled(connection)
+    busy[0] = False
+    dialog.networks.busy_changed.emit()
+    assert dialog.server_list.isEnabled() and dialog.add_btn.isEnabled() and dialog.tabs.isTabEnabled(connection)
+
+
+def test_networks_of_a_removed_server_stay_listed_until_they_are_gone(tv, manager, monkeypatch):
+    from tvhplayer.core.playlist_sync import server_key
+    tv.add(guide=False)
+    remote(tv, 'Remote', 'Gone')
+    left = PlaylistSource('Old', 'http://x.invalid/old.m3u', server_key(tv.window.servers[1]))
+    tv.window.store_playlist_source(left.to_dict())
+    dialog = manager()
+    assert [name for name, _words in lines(dialog)] == ['Remote', 'Gone', 'Home']
+    dialog.server_list.setCurrentRow(1)
+    monkeypatch.setattr(tv.ui.QMessageBox, 'exec', lambda _box: tv.ui.QMessageBox.StandardButton.Yes)
+    dialog.remove_server()
+    assert [name for name, _words in lines(dialog)] == ['Remote', 'Home', 'Removed servers']
+    dialog.done(0)
+    dialog = manager(source=left)
+    assert dialog.server_list.currentItem().text() == 'Removed servers' and dialog.server_title.text() == 'Removed servers'
+    assert dialog.networks.panel.page_title.text() == 'Old'
+    assert not dialog.tabs.isTabVisible(dialog.tabs.indexOf(dialog.connection_page))
+    dialog.networks.panel.remove_btn.click()
+    assert [name for name, _words in lines(dialog)] == ['Remote', 'Home'] and dialog.direct_page.isVisible()
 
 
 def test_a_playlist_that_is_not_shown_is_updated_and_removed(tv, manager, monkeypatch):
@@ -493,41 +585,41 @@ def test_a_playlist_that_is_not_shown_is_updated_and_removed(tv, manager, monkey
     source = second(tv)
     tv.window.select_direct_source(tv.window.direct_sources()[0])
     tv.settle()
-    panel = manager().direct_panel
+    dialog = manager()
+    page = dialog.direct_page
     (tv.folder / 'Other.m3u').write_text('#EXTM3U\n#EXTINF:-1,Z\nhttps://o.invalid/Z\n')
-    panel.source_list.setCurrentRow(1)
-    panel.open_source()
-    panel.refresh_btn.click()
-    assert tv.features.updating(source) and panel.stop_btn.isVisible()
+    dialog.server_list.setCurrentRow(1)
+    page.refresh_btn.click()
+    assert tv.features.updating(source) and page.stop_btn.isVisible()
     tv.settle()
-    tv.until(lambda: panel.state_label.text().startswith('1 channel, '), 'the update')
+    tv.until(lambda: page.state_label.text().startswith('1 channel, '), 'the update')
+    assert lines(dialog)[1][1] == page.state_label.text()
     assert tv.window._direct_source().name == 'Home' and len(tv.names()) == 5
     # One that fails says why and keeps the list.
     (tv.folder / 'Other.m3u').unlink()
-    panel.refresh_btn.click()
-    tv.until(lambda: panel.page_status.text(), 'the reason')
-    assert 'playlist file' in panel.page_status.text()
-    tv.until(lambda: panel.state_label.text().startswith('1 channel, '), 'its list')
-    panel._ask_remove()
-    panel.confirm.confirmed.emit()
+    page.refresh_btn.click()
+    tv.until(lambda: page.page_status.text(), 'the reason')
+    assert 'playlist file' in page.page_status.text()
+    tv.until(lambda: page.state_label.text().startswith('1 channel, '), 'its list')
+    dialog.remove_server()
+    page.confirm.confirmed.emit()
     tv.settle()
-    assert [name for name, _words in lines(panel)] == ['Home'] and len(tv.names()) == 5
+    assert [name for name, _words in lines(dialog)] == ['Home'] and len(tv.names()) == 5
+    assert page.page_title.text() == 'Home'
     assert [item['name'] for item in tv.window.config['direct_playlists']] == ['Home']
     assert tv.window.server_combo.currentText() == 'Home (direct)'
     # The one shown.
-    panel.open_source()
-    panel._ask_remove()
-    panel.confirm.confirmed.emit()
+    page.ask_remove()
+    page.confirm.confirmed.emit()
     tv.settle()
-    assert not tv.window.direct_sources() and 'Nothing is played directly yet' in panel.list_status.text()
+    assert not tv.window.direct_sources() and dialog.empty_page.isVisible()
     assert tv.window.channel_model.rowCount() == 0
 
 
 def test_stopping_an_update(tv, manager, monkeypatch):
     import threading
     tv.add(guide=False)
-    panel = manager().direct_panel
-    panel.open_source()
+    panel = manager().direct_page
     waiting = threading.Event()
 
     def slow(_source, _part, cancelled, _portals=None):
@@ -548,8 +640,7 @@ def test_editing_where_a_playlist_is_read_from(tv, manager, monkeypatch):
     tv.add(guide=False)
     tv.features.toggle_favorite(tv.channel(0))
     tv.settle()
-    panel = manager().direct_panel
-    panel.open_source()
+    panel = manager().direct_page
     moved = tv.folder / 'moved.m3u'
     moved.write_text(tv.file.read_text() + '#EXTINF:-1 tvg-id="F",TV F\nhttps://t.invalid/F\n')
 
@@ -575,6 +666,6 @@ def test_editing_where_a_playlist_is_read_from(tv, manager, monkeypatch):
 
 def test_an_account_that_ended_is_named(tv, manager):
     tv.add(guide=False)
-    panel = manager().direct_panel
+    panel = manager().direct_page
     panel._found[tv.source.state_id] = {'channels': 5, 'expires': time.time() - 90000}
-    assert 'xpired' in panel._state(tv.window.direct_sources()[0])[1]
+    assert 'xpired' in panel.state(tv.window.direct_sources()[0])[1]
