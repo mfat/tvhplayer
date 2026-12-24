@@ -116,7 +116,7 @@ These need a login that may change the server's settings. The built-in server al
 
 ### Playlists without a server
 
-**File → Add TV Source…** can open a playlist or an Xtream Codes account directly in TVHplayer. Choose it in the **Source** menu above the channel list. Its channels are never mixed with those of another playlist or server.
+**File → Add TV Source…** can open a playlist, an Xtream Codes account or a Stalker portal directly in TVHplayer. Choose it in the **Source** menu above the channel list. Its channels are never mixed with those of another playlist or server.
 
 - **Favorites:** right-click a channel and choose **Add to Favorites**. Choose **Favorites** in the **Group** menu to see them.
 - **TV guide:** it comes with the playlist when the provider has one. Otherwise enter a web address or file under **File → Playlist Settings…**. If a channel shows no programmes, right-click it and choose **Choose Guide…**. The guide window lists the first 500 channels with programmes in the group you chose; choose another group to see others.
@@ -131,7 +131,7 @@ You can add internet TV channels from a playlist, an Xtream Codes provider or a 
 
 1. Choose **File → Add TV Source…** (Ctrl+I), choose the server under **Add channels to**, then **IPTV**.
 2. Choose **Playlist** and paste its web address or pick a file, or choose **Xtream Codes** and enter the server address, user name and password.
-3. For a Stalker portal, choose **Stalker portal** and enter the portal address and MAC address your provider gave you. Under **More Options**, fill in the serial number and device IDs only if this account already uses them in another app. This works only on the built-in server on Linux, and its channels play while TVHplayer is open.
+3. For a Stalker portal, choose **Stalker portal** and enter the portal address and MAC address your provider gave you. Under **More Options**, fill in the serial number and device IDs only if this account already uses them in another app. A portal can be played directly in TVHplayer or added to the built-in server, not to a server elsewhere. Its channels play while TVHplayer is open.
 4. If the provider requires them, add its user agent and other headers under **More Options**. These are used both to fetch the channel list and to open its streams; headers attached to an individual playlist entry take precedence. If a provider accepts only well-known players, pick VLC or Chrome from the **User agent** list.
 5. Click **Next**, choose the groups and channels you want, and click **Add Channels**.
 

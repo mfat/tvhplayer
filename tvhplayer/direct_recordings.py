@@ -43,9 +43,9 @@ class NeedsChoice(PlaylistError):
         super().__init__(NEEDS_CHOICE)
 
 
-def open_stream(directory, library, source, channel_id):
+def open_stream(directory, library, source, channel_id, portals=None):
     """The stream of a saved channel, with the source's current login. Blocks."""
-    session = DirectSession(directory, source, library=library)
+    session = DirectSession(directory, source, library=library, portals=portals)
     try:
         catalog = session.load()
         saved = next((item for item in library.channels(source.state_id) if item.id == channel_id), None)
@@ -78,10 +78,12 @@ class DirectRecordings(QObject):
 
     changed = pyqtSignal()
 
-    def __init__(self, host, library, workers, directory, parent=None, open_stream=open_stream, clock=time.time):
+    def __init__(self, host, library, workers, directory, parent=None, open_stream=open_stream, clock=time.time,
+                 portals=None):
         super().__init__(parent)
         self.host, self.library, self.workers, self.directory = host, library, workers, directory
         self._open_stream = open_stream
+        self._portals = portals
         self._clock = clock
         self.items = []
         self.active = {}
@@ -263,7 +265,8 @@ class DirectRecordings(QObject):
             elif self._clock() < item_now.stop:
                 self._start(item_now, active, folder, *result)
 
-        self.workers.apart(lambda: self._open_stream(self.directory, self.library, source, item.channel), opened)
+        self.workers.apart(lambda: self._open_stream(
+            self.directory, self.library, source, item.channel, self._portals), opened)
 
     def _start(self, item, active, folder, channel, stream):
         host = self.host

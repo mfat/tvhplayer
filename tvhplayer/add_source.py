@@ -1291,8 +1291,9 @@ class SourcePage(_Page):
         self._show_iptv_kinds()
 
     def _show_iptv_kinds(self):
-        """What IPTV can come from: only the built-in server takes a Stalker portal."""
-        portals = self.window_.host.supports_portals() and self.window_.server().get('builtin')
+        """What IPTV can come from: a server elsewhere takes no Stalker portal."""
+        server = self.window_.server()
+        portals = server.get('direct') or self.window_.host.supports_portals() and server.get('builtin')
         words = 'Channels over the internet, from a playlist, Xtream Codes or a Stalker portal.' if portals else \
             'Channels over the internet, from a playlist or Xtream Codes.'
         self.iptv_card.set_detail(words)

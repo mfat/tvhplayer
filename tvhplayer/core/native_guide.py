@@ -17,7 +17,7 @@ import requests
 from .catalog_import import run_process
 from .channel_info import NowNext, channel_key
 from .errors import PlaylistError
-from .guide_feeds import GuideError, _copy, _download, _elements, is_web_address, open_guide, parse_time
+from .guide_feeds import PORTAL_GUIDE, GuideError, _copy, _download, _elements, is_web_address, open_guide, parse_time
 from .iptv_catalog import fold
 from .models import EpgEvent
 
@@ -140,13 +140,19 @@ class NativeGuide:
             yield db
             db.rollback()
 
-    def refresh(self, location, headers=None, cancelled=lambda: False, progress=lambda count: None, now=None):
-        """Download the guide and replace this one. The last good guide stays when that fails."""
+    def refresh(self, location, headers=None, cancelled=lambda: False, progress=lambda count: None, now=None,
+                portal_guide=None):
+        """Download the guide and replace this one. The last good guide stays when that fails.
+
+        ``portal_guide(state_id, out, cancelled)`` writes the guide of a portal.
+        """
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         part = self.path.parent / f'{self.source_id}-{uuid.uuid4().hex}.part'
         try:
             with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | getattr(os, 'O_BINARY', 0), 0o600), 'wb') as out:
-                if is_web_address(location):
+                if location.startswith(PORTAL_GUIDE) and portal_guide is not None:
+                    portal_guide(location[len(PORTAL_GUIDE):], out, cancelled)
+                elif is_web_address(location):
                     with requests.Session() as session:
                         session.headers.update(dict(headers or {}))
                         _download(location, out, lambda *_: None, cancelled, session)

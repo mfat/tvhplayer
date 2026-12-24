@@ -66,7 +66,7 @@ An M3U channel without a guide ID may be followed by its unique name. A damaged 
 
 `direct_recordings.py` runs planned and immediate recordings with FFmpeg through `LocalRecorder`. `open_stream` finds the saved channel and builds its address at the start time, so a new password is used and an uncertain channel is refused. A stream that ends or stays silent for 45 s is opened again and recorded into another file. After a restart, the rest of a running programme is recorded. A planned recording stops playback when the provider's limit is reached; other recordings wait for a free stream. Open: the computer is not woken for a recording, padding before and after a programme is not offered, and the stream address is visible in the process list while FFmpeg runs, as for server recordings.
 
-Direct casting, additional providers and migrating Stalker away from the built-in server need separate scope decisions. No automatic backend substitution.
+Stalker portals can be played directly as well, see [Stalker portals](../stalker-portals.md); existing imports stay on the built-in server. Direct casting and additional providers need separate scope decisions. No automatic backend substitution.
 
 ## 6. Verification and release
 

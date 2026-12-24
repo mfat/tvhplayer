@@ -61,6 +61,8 @@ _PROFILE = {
     'image_version': '216',
     'hw_version': '1.7-BD-00',
 }
+# Before a channel's command in a saved list: its address is asked for when it is opened.
+PORTAL_LINK = 'portal-link:'
 _ACCOUNT_FIELDS = ('mac', 'login', 'password', 'serial', 'device', 'device2')
 _MAC = re.compile(r'^[0-9A-F]{12}$')
 
@@ -576,6 +578,11 @@ class Portal:
 def guide_id(state_id: str, channel_id: str, xmltv_id='') -> str:
     """What joins a channel to its programmes: the portal's guide ID, or one made from its number."""
     return str(xmltv_id or '').strip() or f'portal.{state_id[:12]}.{channel_id}'
+
+
+def made_up_guide_id(value: str) -> bool:
+    """Whether ``guide_id`` made it from the channel's number, so that it says nothing about the channel."""
+    return value.startswith('portal.')
 
 
 def write_guide(portal: Portal, state_id: str, out, cancelled: Callable[[], bool] = lambda: False) -> None:

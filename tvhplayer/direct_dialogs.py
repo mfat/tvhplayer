@@ -63,7 +63,7 @@ class PlaylistSettingsDialog(QDialog):
         self.streams_input.setSpecialValueText('No limit known')
         self.streams_input.setValue(source.max_streams)
         describe(self.streams_input, 'Streams at a time', 'How many channels your provider lets you open at once.')
-        if source.source_type != 'xc':
+        if source.source_type == 'm3u':
             # An account says so itself.
             form.addRow(buddy_label('&Streams at a time:', self.streams_input), self.streams_input)
         layout.addLayout(form)

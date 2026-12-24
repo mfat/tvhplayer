@@ -127,7 +127,7 @@ class SourceForm(QWidget):
         kinds.setSpacing(28)
         self.kind_group = QButtonGroup(self)
         self.kind_radios = {}
-        portals = host.supports_portals() or (source is not None and source.source_type == PORTAL)
+        portals = host.supports_portals() or hasattr(host, 'direct_sources') or (source is not None and source.source_type == PORTAL)
         for kind, text, words in KINDS:
             if kind == PORTAL and not portals:
                 continue
@@ -245,13 +245,14 @@ class SourceForm(QWidget):
         self.kind_radios[kind].setChecked(True)
 
     def set_server(self, server):
-        """The server a new source is for. A portal needs the built-in one."""
+        """Where a new source goes. A portal can be played directly or go to the built-in server."""
         self._server = server
         if self.source is None:
             self.update_box.setVisible(not (server or {}).get('direct'))
         portal = self.kind_radios.get(PORTAL)
         if self.source is None and portal is not None:
-            here = bool(server) and bool(server.get('builtin'))
+            here = bool(server) and bool(
+                server.get('direct') or server.get('builtin') and self._host.supports_portals())
             if not here and portal.isChecked():
                 self.set_kind(PLAYLIST)
             portal.setVisible(here)

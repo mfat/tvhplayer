@@ -9,19 +9,23 @@ from pathlib import Path
 from .catalog_import import run_import
 from .iptv_catalog import Catalog
 from .models import ChannelTag
+from .errors import PlaylistError
 from .playlist import fetch_source
+from .stalker import PORTAL_FAILED, PORTAL_LINK
 
 # A download left by a crash is removed after this long.
 STALE_SECONDS = 24 * 3600
 
 
 class DirectPlaylist:
-    def __init__(self, directory, source, refresh, last_key=None, library=None):
+    def __init__(self, directory, source, refresh, last_key=None, library=None, portals=None):
         self.directory = directory
         self.source = source
         self.refresh = refresh
         self.last_key = last_key
         self.library = library
+        # The PortalHelper with the sessions of portal accounts.
+        self.portals = portals
         self.last_channel = None
         self.cancelled = threading.Event()
 
@@ -52,7 +56,7 @@ class DirectPlaylist:
             if self.refresh or not info:
                 if progress:
                     progress('Downloading playlist…')
-                saved = fetch_source(self.source, self._part(), self.cancelled.is_set)
+                saved = fetch_source(self.source, self._part(), self.cancelled.is_set, self.portals)
                 try:
                     run_import(self.directory, self.source, saved, self.last_key, self.cancelled.is_set, staged)
                 finally:
@@ -91,4 +95,10 @@ class DirectPlaylist:
 
     def stream(self, channel):
         with self.open() as db:
-            return db.stream(self.revision, channel)
+            address, headers = db.stream(self.revision, channel)
+        if not address.startswith(PORTAL_LINK):
+            return address, headers
+        if self.portals is None or not self.portals.running:
+            raise PlaylistError(PORTAL_FAILED)
+        # The helper asks the portal for a new address whenever this one is opened.
+        return self.portals.address(self.source.state_id, address[len(PORTAL_LINK):]), {}

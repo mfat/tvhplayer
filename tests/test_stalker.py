@@ -743,6 +743,7 @@ def test_the_guide_reaches_the_process_that_loads_it(fake, helper, cache):
     assert portal.count('get_epg_info') == asked
     # A failure keeps the copy, with the portal's own reason.
     portal.options['reject'] = True
-    helper._portals.clear()
+    helper.set_accounts([])
+    serve(helper, portal)
     failed, counts = run_guide_update({}, cache, [source], {}, True, update=_count_programmes)
     assert failed == {'Box guide': PORTAL_REFUSED} and counts == [2]

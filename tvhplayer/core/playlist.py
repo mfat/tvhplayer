@@ -221,6 +221,7 @@ class SourceFile:
     temporary: bool = False
     categories: Dict[str, str] = field(default_factory=dict)
     account: Optional[AccountInfo] = None
+    guide_url: str = ''
 
     def close(self):
         if self.temporary:
@@ -230,8 +231,13 @@ class SourceFile:
                 pass
 
 
-def fetch_source(source, part, cancelled) -> SourceFile:
-    """Get a direct source's channel list. A download is saved as ``part``."""
+def fetch_source(source, part, cancelled, portals=None) -> SourceFile:
+    """Get a direct source's channel list. A download is saved as ``part``.
+
+    ``portals`` is the ``PortalHelper`` with the session of a portal's account.
+    """
+    if source.source_type == 'stalker':
+        return _fetch_portal(source, part, cancelled, portals)
     if source.source_type == 'xc':
         return _fetch_xtream(source, part, cancelled)
     location = (source.location or '').strip()
@@ -267,12 +273,37 @@ def _fetch_xtream(source, part, cancelled):
     return saved
 
 
+def _private_file(path):
+    """The list can hold passwords, so only this user may read it."""
+    return os.fdopen(
+        os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_BINARY', 0), 0o600), 'wb')
+
+
+def _fetch_portal(source, part, cancelled, portals):
+    from .stalker import PORTAL_LINK, load_portal
+
+    if portals is None:
+        raise PlaylistError(DOWNLOAD_FAILED)
+    # The command is kept, since the address made from it ends within seconds.
+    found = load_portal(portals.portal(source.location), lambda cmd: PORTAL_LINK + cmd, source.state_id, cancelled)
+    saved = SourceFile(str(part), temporary=True, guide_url=found.guide_url,
+                       account=AccountInfo(found.max_connections))
+    try:
+        with _private_file(part) as out:
+            out.write(b'[')
+            for number, entry in enumerate(found.entries):
+                out.write(b',' * bool(number) + json.dumps([entry.name, entry.url, entry.groups, entry.attrs]).encode())
+            out.write(b']')
+    except BaseException:
+        saved.close()
+        raise
+    return saved
+
+
 def _saved(session, url, params, part, cancelled):
     saved = SourceFile(str(part), temporary=True)
     try:
-        # The list can hold passwords, so only this user may read it.
-        with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_BINARY', 0), 0o600),
-                       'wb') as out:
+        with _private_file(part) as out:
             size = 0
             for chunk in _chunks(session, url, params, cancelled):
                 size += len(chunk)
@@ -290,6 +321,9 @@ def read_source(source, saved, playlist, cancelled):
     try:
         if source.source_type == 'xc':
             yield from _xtream_entries(iter_json_array(saved.path, cancelled), saved.categories, cancelled)
+        elif source.source_type == 'stalker':
+            for name, url, groups, attrs in iter_json_array(saved.path, cancelled):
+                yield PlaylistEntry(name, url, groups=groups, attrs=attrs)
         else:
             yield from _file_entries(saved.path, source.request_headers, playlist, cancelled)
     except UnicodeDecodeError as exc:

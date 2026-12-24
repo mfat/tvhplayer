@@ -18,6 +18,7 @@ try:
     from .core.guide_grid import RECORDING, SCHEDULED
     from .core.library import Library
     from .core.native_guide import MAX_CHANNELS, NativeGuide, by_station
+    from .core.stalker_helper import PortalHelper
     from .direct_dialogs import (
         ChooseStationDialog, PlanRecordingDialog, PlaylistSettingsDialog, RecordingsDialog, SavedChannelsDialog,
         recording_file_name,
@@ -29,6 +30,7 @@ except ImportError:
     from core.guide_grid import RECORDING, SCHEDULED
     from core.library import Library
     from core.native_guide import MAX_CHANNELS, NativeGuide, by_station
+    from core.stalker_helper import PortalHelper
     from direct_dialogs import (
         ChooseStationDialog, PlanRecordingDialog, PlaylistSettingsDialog, RecordingsDialog, SavedChannelsDialog,
         recording_file_name,
@@ -97,7 +99,9 @@ class DirectFeatures(QObject):
         self.directory = Path(host.config_dir) / 'iptv'
         self.library = Library(Path(host.config_dir) / 'iptv-library.sqlite3')
         self.workers = Workers(self)
-        self.recordings = DirectRecordings(host, self.library, self.workers, self.directory, self)
+        # Opens the channels of portals played directly. It needs no server.
+        self.portals = PortalHelper()
+        self.recordings = DirectRecordings(host, self.library, self.workers, self.directory, self, portals=self.portals)
         self.recordings.changed.connect(self._recordings_changed)
         self.saved = {}
         self.source = None
@@ -116,6 +120,12 @@ class DirectFeatures(QObject):
         self._minute.timeout.connect(self._every_minute)
         self._minute.start(MINUTE_MS)
 
+    def accounts_changed(self, sources):
+        """The direct playlists in use, before any of them is read."""
+        self.portals.set_accounts([source.to_dict() for source in sources if source.source_type == 'stalker'])
+        if self.portals.has_accounts:
+            self.portals.start()
+
     # The selected playlist
 
     def source_loaded(self, source, catalog):
@@ -124,7 +134,7 @@ class DirectFeatures(QObject):
             self.source_closed()
         self.source, self.catalog = source, catalog
         self.guide = NativeGuide(self.directory, source.state_id)
-        if source.source_type == 'xc':
+        if source.source_type != 'm3u':
             source.max_streams = int(catalog.details.get('connections') or 0)
         self._read_saved()
         self.recordings.refresh()
@@ -248,7 +258,7 @@ class DirectFeatures(QObject):
             info = guide.info()
             if not force and info and info[0] == location and 0 <= time.time() - info[2] < GUIDE_SECONDS:
                 return False
-            guide.refresh(location, headers, stop.is_set)
+            guide.refresh(location, headers, stop.is_set, portal_guide=self.portals.write_guide)
             return True
 
         def refreshed(new, error):
@@ -462,4 +472,5 @@ class DirectFeatures(QObject):
         self.source_closed()
         for dialog in list(self._dialogs.values()):
             dialog.close()
+        self.portals.stop()
         self.workers.close()

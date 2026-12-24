@@ -4594,6 +4594,7 @@ class TVHeadendClient(QMainWindow):
         self._session = None
         self._refresh_direct = False
         self.direct = DirectFeatures(self)
+        self.direct.accounts_changed(self._direct_sources)
         self._builtin_binary = find_bundled_binary() if platform_supports_builtin() and not windows_backend_enabled() else None
         self.servers = ensure_builtin_server(
             self.config_store.servers,
@@ -5509,7 +5510,7 @@ class TVHeadendClient(QMainWindow):
         return direct_info(source)
 
     def _open_source_session(self, source, refresh, last_key):
-        return DirectSession(self.direct.directory, source, refresh, last_key, self.direct.library)
+        return DirectSession(self.direct.directory, source, refresh, last_key, self.direct.library, self.direct.portals)
 
     def selected_source(self):
         """The ``SourceInfo`` of the row chosen in the picker, or None."""
@@ -5579,6 +5580,7 @@ class TVHeadendClient(QMainWindow):
         self.config['direct_playlists'] = [
             {key: getattr(item, key) for key in fields} for item in self._direct_sources
         ]
+        self.direct.accounts_changed(self._direct_sources)
 
     def direct_source_edited(self, source):
         """Its settings changed, not where it reads from."""
@@ -10892,7 +10894,7 @@ class TVHeadendClient(QMainWindow):
         return [PlaylistSource.from_dict(raw) for raw in self.config.get('playlists') or []]
 
     def supports_portals(self):
-        """Stalker portals need the built-in server, which runs with the app that asks the portal."""
+        """Whether the built-in server can have them: it runs with the app that asks the portal."""
         return self.builtin is not None and self.builtin.available and hasattr(self.builtin, 'portals')
 
     def portal_helper(self):

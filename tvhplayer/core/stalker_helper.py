@@ -27,6 +27,7 @@ import socketserver
 import sys
 import threading
 import time
+import weakref
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, List, Optional
 from urllib.parse import urlsplit
@@ -52,6 +53,39 @@ STREAM_TIMEOUT = 20
 REACH_TIMEOUT = 20
 _PATH = re.compile(r'^/portal/([0-9a-f]{32})/([A-Za-z0-9_-]+)$')
 _HLS_TYPES = ('mpegurl',)
+
+
+class Sessions:
+    """The one session of each account in this app.
+
+    The same account can be on the built-in server and be played directly. With
+    a session each, every sign-in of one would end the other's. A session ends
+    when the last helper lets go of it, so an account added again signs in anew.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._held = {}
+
+    def take(self, location: str, holder, timeout: float) -> Portal:
+        with self._lock:
+            portal, holders = self._held.get(location, (None, ()))
+            if not holders:
+                portal, holders = Portal(location, timeout=timeout), weakref.WeakSet()
+                self._held[location] = portal, holders
+            holders.add(holder)
+            return portal
+
+    def release(self, location: str, holder) -> None:
+        with self._lock:
+            _portal, holders = self._held.get(location, (None, None))
+            if holders is not None:
+                holders.discard(holder)
+                if not holders:
+                    del self._held[location]
+
+
+SESSIONS = Sessions()
 
 
 def channel_path(state_id: str, cmd: str) -> str:
@@ -100,7 +134,7 @@ class PortalHelper:
     window's thread; everything that asks a portal runs in threads of its own.
     """
 
-    def __init__(self, portal=Portal, clock=time.monotonic, channel_port=0):
+    def __init__(self, portal=None, clock=time.monotonic, channel_port=0):
         # The port channels hold when they reach the helper through a tunnel; 0 for the helper's own.
         self._channel_port = channel_port
         # Set while the tunnel works.
@@ -129,6 +163,7 @@ class PortalHelper:
             self._locations = locations
             for location in set(self._portals) - set(locations.values()):
                 del self._portals[location]
+                SESSIONS.release(location, self)
                 self._last_opened.pop(location, None)
                 self._open_streams.discard(location)
 
@@ -137,7 +172,9 @@ class PortalHelper:
         with self._lock:
             portal = self._portals.get(location)
             if portal is None:
-                portal = self._portals[location] = self._portal_class(location, timeout=LINK_TIMEOUT)
+                portal = self._portals[location] = (
+                    self._portal_class(location, timeout=LINK_TIMEOUT) if self._portal_class is not None
+                    else SESSIONS.take(location, self, LINK_TIMEOUT))
             return portal
 
     def write_guide(self, state_id: str, out, cancelled) -> None:

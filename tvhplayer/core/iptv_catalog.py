@@ -16,6 +16,7 @@ from .errors import PlaylistError
 from .models import Channel
 from .playlist import STOPPED, _channel_number, _icon, xtream_identity, xtream_live_prefix
 from .playlist_sync import normalize_request_headers, valid_state_id
+from .stalker import PORTAL_LINK, made_up_guide_id, portal_identity
 
 PAGE_SIZE = 100
 SCHEMA = 1
@@ -64,6 +65,9 @@ class Catalog:
             raise ValueError('Invalid source ID')
         self.source_id = source.state_id
         self.xc = source.source_type == 'xc'
+        self.portal = source.source_type == 'stalker'
+        if self.portal:
+            self.account = json.dumps(portal_identity(source.location)).encode() + b'\0'
         self.version = XC_SCHEMA if self.xc else SCHEMA
         self.fingerprint = fingerprint(source, self.version)
         if self.xc:
@@ -270,11 +274,17 @@ class Catalog:
                     else:
                         try:
                             address = urlsplit(entry.url)
-                            if address.scheme not in ('http', 'https') or not address.hostname:
+                            if not (self.portal and entry.url.startswith(PORTAL_LINK)) and (
+                                    address.scheme not in ('http', 'https') or not address.hostname):
                                 continue
                         except ValueError:
                             continue
-                        identity = hashlib.sha256((guide or entry.url).encode()).digest()
+                        if self.portal:
+                            # The portal's number for the channel, as an Xtream account's stream ID.
+                            number = entry.attrs.get('portal-id') or entry.url
+                            identity = hashlib.sha256(self.account + number.encode()).digest()
+                        else:
+                            identity = hashlib.sha256((guide or entry.url).encode()).digest()
                         headers = normalize_request_headers(entry.headers)
                     size += 1
                     rows.append((size, identity, entry.name, _channel_number(entry.attrs),
@@ -444,13 +454,15 @@ class Catalog:
             others = alike.get(item.id, [])
             row = found.get(item.id)
             if row is None:
-                if len(others) != 1 or item.twins or not (item.guide_id or not self.xc):
+                if len(others) != 1 or item.twins or not (item.guide_id or not (self.xc or self.portal)):
                     continue
                 row = others[0]
             key, name, number, guide, folded = row
             same_name = folded == fold(item.name)
             # A repeated id says nothing by itself: only the name tells its channels apart.
-            same = same_name or (len(key) == 32 and bool(guide) and guide == item.guide_id)
+            same = same_name or (
+                len(key) == 32 and bool(guide) and guide == item.guide_id
+                and not (self.portal and made_up_guide_id(guide)))
             result[item.id] = key.hex(), name, number, guide, max(len(others) - 1, 0), same
         return result
 

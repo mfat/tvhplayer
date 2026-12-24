@@ -3,6 +3,12 @@
 Playlist → *Stalker portal* imports the live channels of a Stalker (Ministra)
 account into the built-in server on Linux and Windows.
 
+A portal can also be played directly, without a server, on every system. The
+catalog then keeps the channel's command behind `portal-link:`, never an address
+or the login. `direct_features.py` has a `PortalHelper` of its own, started only
+when such a source is saved, and the player and recorder open its addresses. A
+channel is known by the portal, the MAC address and the portal's number for it.
+
 - `core/stalker.py` signs in and reads channels. The protocol follows Kodi's
   `pvr.stalker`; iptvnator's notes supplied where portals differ from it.
 - `core/stalker_helper.py` listens on 127.0.0.1 while the built-in server
@@ -17,8 +23,8 @@ account into the built-in server on Linux and Windows.
   container's 127.0.0.1:9984, the address channels hold there. The app keeps
   connections open to the relay through a port published on 127.0.0.1, and the
   helper answers channels on them. The relay runs only when a portal is saved.
-- One session per account is shared by imports and playback, because a second
-  sign-in ends the first. Keep-alive messages never sign in, so a set-top box
+- One session per account is shared by imports, playback and both helpers
+  (`SESSIONS`), because a second sign-in ends the first. Keep-alive messages never sign in, so a set-top box
   that takes the account over keeps it until a channel is opened here.
 - A portal may tie the first device ID it sees to the MAC address for good.
   Nothing is ever made up or derived; only what the user typed is sent.
@@ -36,5 +42,5 @@ account into the built-in server on Linux and Windows.
   others can take another guide. One real portal had programmes for 1,066 of
   its 11,741 channels.
 
-Not supported: other servers (channels would stop when the app is closed),
+Not supported: importing into other servers (channels would stop when the app is closed),
 films, series, and HLS streams that need the login.
