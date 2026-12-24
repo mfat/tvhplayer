@@ -660,7 +660,9 @@ class Catalog:
             fields = {'name': ['folded'], 'number': ['CAST(number AS INTEGER)',
                       "CAST(CASE WHEN instr(number,'.') THEN substr(number,instr(number,'.')+1) END AS INTEGER)"]}
             direction = ' DESC' if descending else ' ASC'
-            sql += ' ORDER BY ' + ','.join(f + direction for f in fields.get(order, []) + ['id'])
+            # Both the hits of a search and the channels they are joined with have an id.
+            position = 'c.id' if ' channel c' in sql else 'id'
+            sql += ' ORDER BY ' + ','.join(f + direction for f in fields.get(order, []) + [position])
             self.db.execute('DROP TABLE IF EXISTS temp.selection')
             self.db.execute('CREATE TEMP TABLE selection(rank INTEGER PRIMARY KEY, channel INTEGER)')
             self.db.execute('INSERT INTO selection(channel) ' + sql, params)

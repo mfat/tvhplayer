@@ -50,6 +50,16 @@ def test_deep_pages_and_literal_search(tmp_path, source):
             db.stream(rev, channel)
 
 
+def test_a_search_can_be_sorted(tmp_path, source):
+    with closing(Catalog(tmp_path, source)) as db:
+        revision = db.replace(PlaylistEntry(name, f'https://test.invalid/{number}', {}, [], {'tvg-chno': number})
+                              for name, number in (('TV b', '3'), ('Radio', '1'), ('TV a', '2')))
+        for order, descending, names in (('', False, ['TV b', 'TV a']), ('name', False, ['TV a', 'TV b']),
+                                         ('number', False, ['TV a', 'TV b']), ('number', True, ['TV b', 'TV a'])):
+            assert db.select(revision, 'tv ', None, order, descending, lambda: False) == 2
+            assert [channel.name for _, channel in db.page(revision, selected=True)] == names
+
+
 def test_finding_the_row_of_a_channel(tmp_path, source):
     never = lambda: False
     with closing(Catalog(tmp_path, source)) as db:
