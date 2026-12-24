@@ -475,3 +475,18 @@ def test_epg_grid_pages_when_server_reports_total_count(monkeypatch):
         {'mode': 'now', 'start': 2, 'limit': 2},
         {'mode': 'now', 'start': 4, 'limit': 2},
     ]
+
+
+def test_channels_are_counted_without_reading_them(monkeypatch):
+    from tvhplayer.core.http_backend import HttpBackend
+    from tvhplayer.core.models import ServerConfig
+
+    backend, asked = HttpBackend(ServerConfig.from_dict({'name': 'a', 'url': 'http://x:9981'})), []
+
+    def request(method, path, params=None, **_options):
+        asked.append((method, path, params))
+        return {'entries': [{'uuid': 'a'}], 'total': 58868}
+
+    monkeypatch.setattr(backend, '_request', request)
+    assert backend.channel_count() == 58868
+    assert asked == [('GET', 'api/channel/grid', {'limit': 1, 'list': 'uuid'})]

@@ -113,7 +113,7 @@ try:
         svg_icon,
     )
     from .add_source import LOGO_BLUE, SOURCE_ICONS, AddSourceDialog, _Section as section_title, card as source_card, page_area
-    from .playlist_dialogs import PlaylistJob
+    from .playlist_dialogs import PlaylistJob, channel_count
     from .direct_source_page import DirectSourcePage
     from .source_pages import ConfirmBar, button_for, color_button
     from .settings_widgets import SettingRow, SettingsGroup, SlidingStack
@@ -239,7 +239,7 @@ except ImportError:
         svg_icon,
     )
     from add_source import LOGO_BLUE, SOURCE_ICONS, AddSourceDialog, _Section as section_title, card as source_card, page_area
-    from playlist_dialogs import PlaylistJob
+    from playlist_dialogs import PlaylistJob, channel_count
     from direct_source_page import DirectSourcePage
     from source_pages import ConfirmBar, button_for, color_button
     from settings_widgets import SettingRow, SettingsGroup, SlidingStack
@@ -2433,6 +2433,41 @@ class ConnectionTest(QObject):
         self.done.emit(self._token, ok, int((time.monotonic() - started) * 1000), error)
 
 
+class ChannelCount(QObject):
+    """Ask one server how many channels it has, off the UI thread."""
+
+    # What was asked for, and the count, or None when the server did not say.
+    done = pyqtSignal(object, object)
+
+    def __init__(self, server, key):
+        super().__init__()
+        # Every server has it over HTTP, where one short answer is enough.
+        self._server = dict(server, protocol=PROTOCOL_HTTP)
+        self._key = key
+
+    def start(self):
+        threading.Thread(target=self._run, name='channel-count', daemon=True).start()
+
+    def _run(self):
+        count = backend = None
+        try:
+            backend = create_backend(self._server)
+            count = backend.channel_count()
+        except Exception as exc:
+            print(f"Debug: Channels not counted: {type(exc).__name__}: {exc}")
+        finally:
+            if backend is not None:
+                try:
+                    backend.close()
+                except Exception:
+                    pass
+        try:
+            self.done.emit(self._key, count)
+        except RuntimeError:
+            # The app ended meanwhile.
+            pass
+
+
 class TvSourcesDialog(QDialog):
     """TV Sources: everything that can be watched from on the left, the page of the selected one on the right.
 
@@ -2464,6 +2499,9 @@ class TvSourcesDialog(QDialog):
         self.test_results = {}
         self._tests = set()
         self._test_token = 0
+        # How many channels a server has, by its connection, and the question under way for each.
+        self._channel_counts = {}
+        self._counting = {}
         self._initial_checks_started = False
         self._loading = False
         self._supervisor = getattr(parent, 'builtin', None)
@@ -2597,6 +2635,7 @@ class TvSourcesDialog(QDialog):
             self.networks = NetworksView(self._host)
             self.networks.busy_changed.connect(self._networks_busy)
             self.networks.languages_changed.connect(self._take_languages)
+            self.networks.panel.networks_read.connect(lambda: self._count_channels(self._selected_server()))
             self.networks.frame_list(self.header, self.connection_group, below=(remove,))
             self.parts.addWidget(self.networks)
         else:
@@ -2895,7 +2934,40 @@ class TvSourcesDialog(QDialog):
         return server.get('url') or ''
 
     def _status(self, server):
-        """Dot colour and words for a server's state."""
+        """Dot colour and words for a server's state, with its channels once it answered."""
+        color, words = self._state(server)
+        count = self._channel_counts.get(server_connection_key(server)) if color == STATUS_CONNECTED else None
+        if count is None:
+            return color, words
+        return color, f"{channel_count(count) if count else 'No channels yet'}, {words.lower()}"
+
+    def _count_channels(self, server):
+        """Ask a server that answers how many channels it has. Asked again meanwhile, the last answer counts."""
+        index = find_server(self._host.servers, server) if self._host is not None and server is not None else None
+        if index is None or self._closed:
+            return
+        # As the main window has it: the built-in server gets its address when it starts.
+        entry = self._host.servers[index]
+        if is_builtin_server(entry) and not builtin_requests_ready(entry, self._supervisor.is_running()):
+            return
+        key = server_connection_key(server)
+        question = self._counting[key] = ChannelCount(entry, key)
+        question.done.connect(lambda key, count, question=question: self._counted(question, key, count))
+        question.start()
+
+    def _counted(self, question, key, count):
+        if self._closed or self._counting.get(key) is not question:
+            return
+        del self._counting[key]
+        if count is None or self._channel_counts.get(key) == count:
+            return
+        self._channel_counts[key] = count
+        for row, server in enumerate(self.servers):
+            if server_connection_key(server) == key:
+                self._sync_item(row)
+        self._refresh_selected()
+
+    def _state(self, server):
         if server.get('builtin'):
             if getattr(self._supervisor, 'disabled', False):
                 return STATUS_STOPPED, 'Not available on this computer'
@@ -3339,6 +3411,8 @@ class TvSourcesDialog(QDialog):
                 self.direct_page.start()
             for server in self.servers:
                 self._test_server(server)
+                if server.get('builtin'):
+                    self._count_channels(server)
 
     def test_connection(self):
         self._test_server(self._shown_server(), asked=True)
@@ -3386,6 +3460,8 @@ class TvSourcesDialog(QDialog):
         self._sync_server(server)
         if server is self.draft or self._selected_server() is server:
             self._refresh_selected()
+        if ok and server is not self.draft:
+            self._count_channels(server)
 
     # The built-in server ----------------------------------------------------------------
 
@@ -3429,6 +3505,7 @@ class TvSourcesDialog(QDialog):
             self.networks.close_down()
             self.direct_page.stop()
         self._closed = True
+        self._counting.clear()
         for test in self._tests:
             try:
                 test.done.disconnect()

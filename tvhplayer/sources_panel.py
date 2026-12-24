@@ -346,6 +346,8 @@ class SourcesPanel(QWidget):
     # A job that changes the server started or ended.
     busy_changed = pyqtSignal()
     languages_changed = pyqtSignal()
+    # The server said what it has now.
+    networks_read = pyqtSignal()
 
     def __init__(self, host, parent=None):
         super().__init__(parent)
@@ -607,6 +609,7 @@ class SourcesPanel(QWidget):
         same, self._read_error = self._read_error == error and found == self._read, error
         if found is not None:
             self._read = found
+            self.networks_read.emit()
         if not same or not self.source_list.count():
             self.reload()
             if error and self.source_list.count():

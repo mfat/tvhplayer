@@ -709,6 +709,63 @@ def test_the_built_in_server_has_one_button_to_start_it(tv, manager, monkeypatch
     tv.server_calls.clear()
 
 
+def test_servers_say_how_many_channels_they_have(tv, manager, monkeypatch):
+    import threading
+    remote(tv, 'Remote', 'Second')
+    tests, asked, closed = [], [], []
+    counts = {'Remote': [42, 43], 'Second': [OSError('gone')]}
+    hold = threading.Event()
+    hold.set()
+
+    class Backend:
+        def __init__(self, server):
+            self.server = server
+
+        def channel_count(self):
+            assert threading.current_thread() is not threading.main_thread()
+            asked.append((self.server['name'], self.server['protocol']))
+            answer = counts[self.server['name']].pop(0)
+            hold.wait(10)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        def close(self):
+            closed.append(self.server['name'])
+
+    monkeypatch.setattr(tv.ui, 'create_backend', Backend)
+    monkeypatch.setattr(tv.ui.ConnectionTest, 'start', lambda test: tests.append(test))
+    dialog = manager()
+    assert not asked and lines(dialog)[0] == ('Remote', 'Connecting…')
+    for test in list(tests):
+        test.done.emit(test._token, True, 5, '')
+    tv.until(lambda: len(closed) == 2, 'the answers')
+    tv.until(lambda: lines(dialog)[0][1] == '42 channels, connected', 'the count')
+    assert dialog.header.state_label.text() == '42 channels, connected'
+    # One that does not say is connected all the same.
+    assert lines(dialog)[1][1] == 'Connected' and ('Remote', 'http') in asked
+    # A scan or an import changed them. Of two answers the last one counts.
+    hold.clear()
+    counts['Remote'].append(44)
+    dialog.networks.panel.networks_read.emit()
+    tv.until(lambda: len(asked) == 3, 'the second question')
+    dialog.networks.panel.networks_read.emit()
+    tv.until(lambda: len(asked) == 4, 'the third question')
+    hold.set()
+    tv.until(lambda: lines(dialog)[0][1] == '44 channels, connected', 'the new count')
+    tv.until(lambda: len(closed) == 4, 'the connections')
+    # An answer that comes after the window is closed changes nothing.
+    hold.clear()
+    counts['Remote'].append(50)
+    dialog.networks.panel.networks_read.emit()
+    tv.until(lambda: len(asked) == 5, 'the last question')
+    dialog.done(0)
+    hold.set()
+    tv.until(lambda: len(closed) == 5, 'its end')
+    tv.app.processEvents()
+    assert lines(dialog)[0][1] == '44 channels, connected'
+
+
 def test_leaving_the_connection_of_a_server(tv, manager, monkeypatch):
     remote(tv, 'Remote')
     dialog = manager()

@@ -452,6 +452,10 @@ class TvhBackend(ABC):
         unchanged. An empty reference returns ``''``.
         """
 
+    def channel_count(self) -> int:
+        """How many channels the server has for this login."""
+        return len(self.get_channels())
+
     def ping(self) -> None:
         """Cheap connectivity check; default is get_server_info()."""
         self.get_server_info()
