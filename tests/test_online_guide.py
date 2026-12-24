@@ -250,3 +250,35 @@ def test_online_guides_in_the_window(monkeypatch, tmp_path):
         tv.until(lambda: not tv.features.guide.stations() and not tv.window._now_next, 'no guide')
     finally:
         tv.close()
+
+
+@pytest.mark.parametrize('moment', ['searching', 'reading'])
+def test_a_playlist_read_again_meanwhile_does_not_stop_the_guide(world, monkeypatch, moment):
+    """Seen on 24 December: the list was refreshed 13 s after the app opened it, and no guide came."""
+    again = []
+
+    def replace():
+        if not again:
+            again.append(True)
+            with world.open() as db:
+                world.revision = db.replace([PlaylistEntry(name, f'https://t.invalid/{n}', groups=['UK'],
+                                                           attrs={'tvg-id': ident})
+                                             for n, (name, ident) in enumerate([*UK, ('UK: Dave', '')])])
+                world.channels = [channel for _, channel in db.page(world.revision)]
+
+    if moment == 'searching':
+        text = world.sites.text
+        monkeypatch.setattr(guide_update, 'fetch_text', lambda url: replace() or text(url))
+    else:
+        batches = Catalog.all_channels
+
+        def slow(self, revision, batch=2):
+            for number, rows in enumerate(batches(self, revision, 2)):
+                yield rows
+                if number == 0:
+                    replace()
+
+        monkeypatch.setattr(Catalog, 'all_channels', slow)
+    world.refresh()
+    assert again and world.on_now() == {'UK: BBC One HD': 'News at Ten', 'UK: Channel 4': 'Countdown',
+                                        'UK: Film4': 'Casablanca', 'UK: Dave': 'Taskmaster'}

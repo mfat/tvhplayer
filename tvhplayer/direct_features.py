@@ -132,6 +132,9 @@ class DirectFeatures(QObject):
         """The window shows a list of ``source``."""
         if self.source is None or self.source.state_id != source.state_id:
             self.source_closed()
+        if self.catalog is not None and self.catalog.revision != catalog.revision:
+            # What kept the guide from being updated may be over.
+            self._guide_retry.clear()
         self.source, self.catalog = source, catalog
         self.guide = NativeGuide(self.directory, source.state_id)
         if source.source_type != 'm3u':

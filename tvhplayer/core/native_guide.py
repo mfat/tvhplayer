@@ -28,7 +28,7 @@ from .guide_feeds import (
 )
 from .guide_match import ServerChannel, assign
 from .guide_update import GuideSearch, refresh_sources, search_guides
-from .iptv_catalog import Catalog, fold
+from .iptv_catalog import Catalog, StaleCatalog, fold
 from .models import EpgEvent
 from .stalker import made_up_guide_id
 
@@ -110,11 +110,10 @@ class _Online:
         self.index = None
         chosen = set(options['assigned'])
         with closing(Catalog(options['directory'], options['source'])) as catalog:
-            info = catalog.info()
-            if info is None:
+            if catalog.info() is None:
                 return
             sample = []
-            for batch in catalog.all_channels(info[0]):
+            for batch in self._channels(catalog):
                 sample += self._without(batch, covered)
                 if len(sample) >= SAMPLE:
                     break
@@ -131,7 +130,7 @@ class _Online:
                 self._refresh(found, now, cancelled)
                 self.sources += found
             self.index = build_index(self.cache, self.sources)
-            for batch in catalog.all_channels(info[0]):
+            for batch in self._channels(catalog):
                 if cancelled():
                     raise PlaylistError('Stopped.')
                 for channel, match in assign(self._without(batch, covered), self.index, {}).items():
@@ -142,6 +141,23 @@ class _Online:
         for guide in self.index.channels:
             if online_key(guide.source, guide.id) in chosen:
                 self.wanted.setdefault(guide.source, {})[guide.id] = guide.name
+
+    @staticmethod
+    def _channels(catalog):
+        """The channels in lists. When the playlist is read again meanwhile, the new list from its start.
+
+        This takes a minute and a playlist is often updated just after it was
+        opened. Channels keep their keys, so what the old list gave still holds.
+        """
+        while True:
+            info = catalog.info()
+            if info is None:
+                return
+            try:
+                yield from catalog.all_channels(info[0])
+                return
+            except StaleCatalog:
+                continue
 
     def _refresh(self, sources, now, cancelled):
         """Download what is old. The built-in server uses the same copies, so its downloads count too."""
