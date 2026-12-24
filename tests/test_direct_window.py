@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from tests.test_pyqt6_ui import _make_player, _wait_for_channels, _wait_until
+from tests.test_pyqt6_ui import _make_player, _wait_until
 from tvhplayer.core.library import DONE, MISSING, RECORDING, SCHEDULED
 from tvhplayer.core.playlist_sync import PlaylistSource
 
@@ -48,6 +48,8 @@ class Window:
 
     def close(self):
         self.window.local_jobs.clear()
+        # Nobody is there to answer whether planned recordings matter.
+        self.window._confirm_quit = lambda: True
         self.window.close()
         self.app.processEvents()
 
@@ -58,8 +60,9 @@ class Window:
         self.settle()
 
     def settle(self):
-        _wait_for_channels(self.app, self.window)
-        self.until(lambda: not self.features.workers.waiting and not self.features._visible_timer.isActive(), 'work')
+        # One can begin the other: a new name opens the list again.
+        self.until(lambda: self.window._channel_fetch is None and not self.features.workers.waiting
+                   and not self.features._visible_timer.isActive(), 'work')
 
     def until(self, predicate, what):
         _wait_until(self.app, predicate, what, timeout=15)
@@ -326,3 +329,41 @@ def test_the_list_of_recordings(tv):
     tv.settle()
     assert dialog.list.count() == 0 and not dialog.stop_btn.isEnabled()
     assert MISSING not in [item.state for item in tv.features.saved.values()]
+
+
+def test_renaming_and_renumbering(tv, monkeypatch):
+    tv.window.channel_options['two_line'] = True
+    tv.add()
+    tv.features.toggle_favorite(tv.channel(1))
+    tv.features.record(tv.channel(1), 'Film', tv.now + 3000, tv.now + 3600)
+    tv.settle()
+    tv.window.play_channel_by_data(tv.channel(1))
+    tv.until(lambda: not tv.window._server_calls, 'playback')
+    tv.file.unlink()  # Nothing of this reads the playlist again.
+    channel = tv.channel(1)
+    monkeypatch.setattr(tv.ui.QInputDialog, 'getText', lambda *args, **kwargs: (' Aardvark ', True))
+    tv.window._ask_channel_name(channel)
+    tv.settle()
+    monkeypatch.setattr(tv.ui.QInputDialog, 'getText', lambda *args, **kwargs: ('12.1', True))
+    tv.window._ask_channel_number(tv.channel(1))
+    tv.settle()
+    changed = tv.channel(1)
+    assert (changed.name, changed.number, changed.number_minor) == ('Aardvark', 12, 1)
+    assert changed.uuid == channel.uuid and tv.features.is_favorite(changed)
+    assert tv.window.channel_model.is_playing(changed) and tv.window._session is not None
+    assert tv.features.recordings.items[0].channel_name == 'Aardvark'
+    tv.until(lambda: tv.window._now_next.get(changed.uuid), 'its guide')
+    tv.window.search_box.setText('aard')
+    tv.until(lambda: tv.names() == ['Aardvark'], 'search')
+    tv.window.search_box.clear()
+    tv.features.show_saved()
+    assert 'renamed from TV B' in tv.features._dialogs['saved'].list.item(0).text()
+    tv.features.use_providers(changed)
+    tv.settle()
+    assert tv.channel(1).name == 'TV B' and tv.channel(1).number == 0
+    # A name that cannot be used changes nothing.
+    warned = []
+    monkeypatch.setattr(tv.ui.QMessageBox, 'warning', lambda *args: warned.append(args[2]))
+    monkeypatch.setattr(tv.ui.QInputDialog, 'getText', lambda *args, **kwargs: ('twelve', True))
+    tv.window._ask_channel_number(tv.channel(1))
+    assert warned and not any(tv.features.own(tv.channel(1)))

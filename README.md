@@ -35,6 +35,7 @@ Keep your local TVHplayer profile private. It contains provider settings, and th
 Direct playlists also have:
 
 - **Favorites.** Right-click a channel and choose **Add to Favorites**, then choose **Favorites** in the **Group** menu.
+- **Your own names and numbers.** Right-click a channel and choose **Rename…** or **Change Number…**.
 - **A TV guide**, from the playlist or your provider. **File → Playlist Settings…** takes another address. **Choose Guide…** on a channel gives it another channel of that guide.
 - **Recordings** on this computer, now, from the guide, or at a time you set under **View → DVR Status**. Programmes from the guide start a little early and end late, as set under **Settings → Recordings**. TVHplayer has to be open for a planned recording.
 - **Automatic updates**, under **File → Playlist Settings…**.

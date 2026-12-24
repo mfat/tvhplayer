@@ -6674,11 +6674,12 @@ class TVHeadendClient(QMainWindow):
         self._refresh_tag_combo()
         self._reload_channel_rows()
 
-    def fetch_channels(self, keep_place=False):
+    def fetch_channels(self, keep_place=False, refresh=True):
         """Load the channel list from the current server in the background.
 
         With keep_place, a reload of the same server keeps the selected row and
-        the scroll position instead of moving to the playing channel.
+        the scroll position instead of moving to the playing channel. Without
+        refresh, a playlist's saved list is opened and its provider not asked.
         """
         # A fetch still running for an earlier request is ignored when it ends.
         previous = self._channel_fetch
@@ -6728,7 +6729,7 @@ class TVHeadendClient(QMainWindow):
             return
         print(f"Debug: Fetching channels from server: {server['url']}")
         self._watch_stream_log()
-        refresh = keep_place or self._refresh_direct
+        refresh = keep_place and refresh or self._refresh_direct
         self._refresh_direct = False
         if source is None:
             fetch = ChannelFetch(
@@ -11080,6 +11081,11 @@ class TVHeadendClient(QMainWindow):
                 favorite = self.direct.is_favorite(channel_data)
                 favorite_action = menu.addAction("Remove From &Favorites" if favorite else "Add to &Favorites")
                 favorite_action.triggered.connect(lambda: self.direct.toggle_favorite(channel_data))
+                menu.addAction("Re&name…").triggered.connect(lambda: self._ask_channel_name(channel_data))
+                menu.addAction("Change N&umber…").triggered.connect(lambda: self._ask_channel_number(channel_data))
+                if any(self.direct.own(channel_data)):
+                    menu.addAction("Use the &Provider's Name and Number").triggered.connect(
+                        lambda: self.direct.use_providers(channel_data))
             if self._supports(Capability.GUIDE):
                 if not direct:
                     epg_action = menu.addAction("Show EPG")
@@ -11177,6 +11183,9 @@ class TVHeadendClient(QMainWindow):
         name, ok = QInputDialog.getText(self, "Rename Channel", f"New name for {channel.name}:", text=channel.name)
         name = name.strip()
         if ok and name and name != channel.name:
+            if self._direct_source():
+                self.direct.rename(channel, name)
+                return
             self._edit_channel(channel, lambda editor: editor.rename(channel, name), f"{channel.name} is now {name}.")
 
     def _ask_channel_number(self, channel):
@@ -11190,6 +11199,9 @@ class TVHeadendClient(QMainWindow):
             number = check_number(text)
         except ValueError as exc:
             QMessageBox.warning(self, "Change Channel Number", f"{exc}.")
+            return
+        if self._direct_source():
+            self.direct.renumber(channel, number)
             return
         self._edit_channel(
             channel, lambda editor: editor.set_number(channel, number), f"{channel.name} is now number {number}.",

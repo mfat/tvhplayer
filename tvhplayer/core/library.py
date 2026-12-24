@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .errors import PlaylistError
 
-SCHEMA = 2
+SCHEMA = 3
 OK, CHANGED, MISSING = '', 'changed', 'missing'
 SCHEDULED, RECORDING, DONE, FAILED, MISSED = 'scheduled', 'recording', 'done', 'failed', 'missed'
 PENDING = (SCHEDULED, RECORDING)
@@ -42,6 +42,8 @@ _ADDED = {
     # Minutes recorded before and after the programme.
     2: ('ALTER TABLE recording ADD COLUMN early INTEGER NOT NULL DEFAULT 0',
         'ALTER TABLE recording ADD COLUMN late INTEGER NOT NULL DEFAULT 0'),
+    3: ("ALTER TABLE channel ADD COLUMN own_name TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE channel ADD COLUMN own_number TEXT NOT NULL DEFAULT ''"),
 }
 
 
@@ -60,6 +62,13 @@ class SavedChannel:
     favorite: bool = False
     # Guide channel chosen by the user, in place of ``guide_id``.
     guide: str = ''
+    # What the user calls it, or '' for the provider's ``name`` and ``number``.
+    own_name: str = ''
+    own_number: str = ''
+
+    @property
+    def shown_name(self):
+        return self.own_name or self.name
 
     @property
     def uuid(self):
@@ -94,13 +103,13 @@ class Recording:
         return self.stop + 60 * self.late
 
 
-_CHANNEL = 'id,source,key,name,guide_id,number,twins,state,favorite,guide'
+_CHANNEL = 'id,source,key,name,guide_id,number,twins,state,favorite,guide,own_name,own_number'
 _RECORDING = '''SELECT r.id,r.source,r.channel,r.title,r.start,r.stop,r.state,r.file,r.message,
-                c.name,c.source||'-'||c.key,c.state,r.early,r.late FROM recording r JOIN channel c ON c.id=r.channel'''
+                CASE WHEN c.own_name='' THEN c.name ELSE c.own_name END,c.source||'-'||c.key,c.state,r.early,r.late FROM recording r JOIN channel c ON c.id=r.channel'''
 
 
 def _saved(row):
-    return SavedChannel(*row[:8], favorite=bool(row[8]), guide=row[9])
+    return SavedChannel(*row[:8], favorite=bool(row[8]), guide=row[9], own_name=row[10], own_number=row[11])
 
 
 class Library:
@@ -173,7 +182,7 @@ class Library:
 
     @staticmethod
     def _drop_unused(db, source):
-        db.execute("""DELETE FROM channel WHERE source=? AND favorite=0 AND guide=''
+        db.execute("""DELETE FROM channel WHERE source=? AND favorite=0 AND guide='' AND own_name='' AND own_number=''
                       AND id NOT IN (SELECT channel FROM recording)""", (source,))
 
     def set_favorite(self, source, channel, on):
@@ -187,10 +196,22 @@ class Library:
             db.execute('UPDATE channel SET guide=? WHERE id=?', (guide, self._row(db, source, channel)))
             self._drop_unused(db, source)
 
+    def set_name(self, source, channel, name):
+        """Call a channel ``name``, or '' to go back to the provider's."""
+        self._set_own(source, channel, 'own_name', name)
+
+    def set_number(self, source, channel, number):
+        self._set_own(source, channel, 'own_number', number)
+
+    def _set_own(self, source, channel, column, value):
+        with self._open() as db:
+            db.execute(f'UPDATE channel SET {column}=? WHERE id=?', (value, self._row(db, source, channel)))
+            self._drop_unused(db, source)
+
     def replace(self, saved_id, channel):
         """The user chose what a channel is now, perhaps the one its id leads to.
 
-        Its favourite, guide and recordings go along.
+        Its favourite, guide, own name and recordings go along.
         """
         with self._open() as db:
             row = db.execute(f'SELECT {_CHANNEL} FROM channel WHERE id=?', (saved_id,)).fetchone()
@@ -203,8 +224,10 @@ class Library:
                 db.execute('UPDATE channel SET state=?,name=?,guide_id=?,number=? WHERE id=?',
                            (OK, channel.name, raw.get('tvg-id') or '', str(raw.get('number') or ''), new))
                 return
-            db.execute("""UPDATE channel SET favorite=max(favorite,?), guide=CASE WHEN guide='' THEN ? ELSE guide END
-                          WHERE id=?""", (int(old.favorite), old.guide, new))
+            kept = ','.join(f"{column}=CASE WHEN {column}='' THEN ? ELSE {column} END"
+                            for column in ('guide', 'own_name', 'own_number'))
+            db.execute(f'UPDATE channel SET favorite=max(favorite,?),{kept} WHERE id=?',
+                       (int(old.favorite), old.guide, old.own_name, old.own_number, new))
             db.execute('UPDATE recording SET channel=? WHERE channel=?', (new, old.id))
             db.execute('DELETE FROM channel WHERE id=?', (old.id,))
 
@@ -220,11 +243,15 @@ class Library:
             db.execute('DELETE FROM channel WHERE source=?', (source,))
 
     def reconcile(self, source, catalog, revision):
-        """Find the saved channels in a list that was just read."""
+        """Find the saved channels in a list that was just read, and give it the user's names."""
         saved = self.channels(source)
-        if not saved:
-            return
-        found = catalog.match(revision, saved)
+        if saved:
+            self._settle(source, saved, catalog.match(revision, saved))
+        catalog.customize(revision, {
+            item.key: (item.own_name, item.own_number) for item in (self.channels(source) if saved else ())
+            if not item.state and (item.own_name or item.own_number)})
+
+    def _settle(self, source, saved, found):
         with self._open() as db:
             for item in saved:
                 match = found.get(item.id)

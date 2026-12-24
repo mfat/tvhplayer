@@ -131,15 +131,16 @@ class SavedChannelsDialog(QDialog):
     def fill(self):
         chosen = self.current()
         self.list.clear()
-        saved = sorted(self.features.saved.values(), key=lambda item: (not item.state, item.name.casefold()))
+        saved = sorted(self.features.saved.values(), key=lambda item: (not item.state, item.shown_name.casefold()))
         for item in saved:
             state = {CHANGED: 'the provider changed this channel', MISSING: 'no longer in the playlist'}.get(item.state)
             words = state or ', '.join(filter(None, (
                 'favorite' if item.favorite else '', 'own guide' if item.guide else '',
+                f'renamed from {item.name}' if item.own_name else '', 'own number' if item.own_number else '',
                 'to be recorded' if self.features.has_recording(item.uuid) else ''))) or 'saved'
-            row = QListWidgetItem(f'{item.name} — {words}')
+            row = QListWidgetItem(f'{item.shown_name} — {words}')
             row.setData(_ID, item.id)
-            set_item_access(row, f'{item.name}, {words}')
+            set_item_access(row, f'{item.shown_name}, {words}')
             self.list.addItem(row)
             if chosen is not None and item.id == chosen.id:
                 self.list.setCurrentItem(row)
@@ -174,7 +175,7 @@ class SavedChannelsDialog(QDialog):
     def _remove(self):
         item = self.current()
         if self.features.has_recording(item.uuid) and QMessageBox.question(
-                self, 'Remove Saved Channel', f'Remove {item.name} and the recordings planned on it?'
+                self, 'Remove Saved Channel', f'Remove {item.shown_name} and the recordings planned on it?'
         ) != QMessageBox.StandardButton.Yes:
             return
         self.features.remove_saved(item)

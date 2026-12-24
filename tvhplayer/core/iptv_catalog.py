@@ -22,6 +22,8 @@ PAGE_SIZE = 100
 SCHEMA = 1
 XC_SCHEMA = 2  # stream.address holds the encoded provider ID and extension.
 _XC_FILENAME = re.compile(r'([A-Za-z0-9_.~%-]+)\.[A-Za-z0-9]+')
+# The provider's name and number of a channel the user gave others.
+_ORIGINAL = 'CREATE TABLE IF NOT EXISTS original(id INTEGER PRIMARY KEY, name TEXT, number TEXT, folded TEXT)'
 _TABLES = (
     'CREATE TABLE IF NOT EXISTS meta(revision TEXT, fingerprint BLOB, size INTEGER, indexed INTEGER)',
     '''CREATE TABLE IF NOT EXISTS channel(
@@ -34,6 +36,7 @@ _TABLES = (
     ) WITHOUT ROWID''',
     # What the provider said beside the channels: guide address, streams at once.
     'CREATE TABLE IF NOT EXISTS detail(name TEXT PRIMARY KEY, value TEXT)',
+    _ORIGINAL,
 )
 # How long a writer waits for a worker that is being stopped.
 LOCK_SECONDS = 15
@@ -131,7 +134,7 @@ class Catalog:
         """Clear credentials without unlinking a file that a reader may still hold."""
         self.db.execute('PRAGMA secure_delete=ON')
         with self._transaction(lambda: False, write=True):
-            for table in ('legacy_selection', 'search', 'member', 'category', 'stream', 'channel', 'detail', 'meta'):
+            for table in ('legacy_selection', 'search', 'member', 'category', 'stream', 'channel', 'detail', 'original', 'meta'):
                 self.db.execute('DROP TABLE IF EXISTS ' + table)
             self.db.execute('PRAGMA user_version=0')
         self.db.execute('VACUUM')
@@ -141,7 +144,7 @@ class Catalog:
         db = self.db
         for statement in _TABLES:
             db.execute(statement)
-        for table in ('meta', 'channel', 'stream', 'category', 'member', 'detail'):
+        for table in ('meta', 'channel', 'stream', 'category', 'member', 'detail', 'original'):
             db.execute('DELETE FROM ' + table)
         db.execute('DROP INDEX IF EXISTS channel_identity')
         db.execute('DROP TABLE IF EXISTS search')
@@ -423,29 +426,81 @@ class Catalog:
         except ValueError:
             return None
 
+    def customize(self, revision, wanted):
+        """Show the user's names and numbers, ``{key: (name, number)}`` with '' for the provider's own.
+
+        They are written into the list, so that searching and sorting use them,
+        and are gone with it; the library keeps them. Nothing is written when
+        the list has them already.
+        """
+        db = self.db
+        wanted = {bytes.fromhex(key): custom for key, custom in wanted.items()}
+        try:
+            custom = db.execute("""SELECT c.identity,c.name,c.number,o.name,o.number
+                                   FROM original o JOIN channel c ON c.id=o.id""").fetchall()
+        except sqlite3.OperationalError:
+            # A list from before channels could be renamed.
+            custom = []
+        now = {key: (name, number) for key, name, number, _name, _number in custom}
+        own = {key: (name, number) for key, _name, _number, name, number in custom}
+        if now.keys() == wanted.keys() and all(
+                now[key] == (name or own[key][0], number or own[key][1]) for key, (name, number) in wanted.items()):
+            return
+        with self._transaction(lambda: False, write=True):
+            _, _, indexed = self._revision(revision)
+            db.execute(_ORIGINAL)
+
+            def change(row, old, new):
+                """``old`` and ``new`` are (name, number, folded)."""
+                if indexed:
+                    # The index keeps no text, so it has to be told what to forget.
+                    db.execute("INSERT INTO search(search,rowid,folded,number) VALUES('delete',?,?,?)",
+                               (row, old[2], old[1]))
+                    db.execute('INSERT INTO search(rowid,folded,number) VALUES(?,?,?)', (row, new[2], new[1]))
+                db.execute('UPDATE channel SET name=?,number=?,folded=? WHERE id=?', (*new, row))
+
+            for row, *texts in db.execute("""SELECT c.id,c.name,c.number,c.folded,o.name,o.number,o.folded
+                                             FROM original o JOIN channel c ON c.id=o.id""").fetchall():
+                change(row, texts[:3], texts[3:])
+            db.execute('DELETE FROM original')
+            for key, (name, number) in wanted.items():
+                found = db.execute('SELECT id,name,number,folded FROM channel WHERE identity=?', (key,)).fetchone()
+                if found is None:
+                    continue
+                row, *old = found
+                name = name or old[0]
+                db.execute('INSERT INTO original VALUES(?,?,?,?)', (row, *old))
+                change(row, old, (name, number or old[1], fold(name)))
+
     def match(self, revision, saved):
         """Look up the user's saved channels. ``{id: (key, name, number, guide id, twins, same)}``.
 
         A channel keeps its key while its provider keeps the id. ``same`` is
         False when neither the name nor the guide id is what it was: the id was
-        given to another channel. One whose id is gone is found again only by
+        given to another channel. Names are the provider's, not the user's own.
+        One whose id is gone is found again only by
         name and guide id together, and only when nothing else had or has both.
         """
         db = self.db
         with self._transaction(lambda: False):
             self._revision(revision)
+            table = 'channel c'
+            name, number, folded = 'c.name', 'c.number', 'c.folded'
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='original'").fetchone():
+                table = 'channel c LEFT JOIN original o ON o.id=c.id'
+                name, number, folded = (f'coalesce(o.{field},c.{field})' for field in ('name', 'number', 'folded'))
             db.execute('CREATE TEMP TABLE wanted(id INTEGER PRIMARY KEY, key BLOB, folded TEXT, guide TEXT)')
             try:
                 db.executemany('INSERT INTO wanted VALUES(?,?,?,?)',
                                [(item.id, bytes.fromhex(item.key), fold(item.name), item.guide_id) for item in saved])
-                fields = 'w.id,c.identity,c.name,c.number,c.guide_id,c.folded'
+                fields = f'w.id,c.identity,{name},{number},c.guide_id,{folded}'
                 found = {row[0]: row[1:] for row in db.execute(
-                    f'SELECT {fields} FROM wanted w CROSS JOIN channel c ON c.identity=w.key')}
+                    f'SELECT {fields} FROM wanted w CROSS JOIN {table} WHERE c.identity=w.key')}
                 # One pass over the list for them all.
                 db.execute('CREATE INDEX temp.wanted_name ON wanted(folded,guide)')
                 alike = {}
-                for row in db.execute(f"""SELECT {fields} FROM channel c CROSS JOIN wanted w
-                                          ON w.folded=c.folded AND w.guide=c.guide_id"""):
+                for row in db.execute(f"""SELECT {fields} FROM {table} CROSS JOIN wanted w
+                                          WHERE w.folded={folded} AND w.guide=c.guide_id"""):
                     alike.setdefault(row[0], []).append(row[1:])
             finally:
                 db.execute('DROP TABLE wanted')

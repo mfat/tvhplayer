@@ -56,7 +56,7 @@ Open: a changed password is entered by adding the account again. There is no edi
 | Key gone, exactly one channel with the same name and guide ID, and it never had a twin | Followed |
 | Anything else | `missing`: the user decides |
 
-An M3U channel without a guide ID may be followed by its unique name. A damaged file is set aside and kept. Open: renaming and renumbering channels are not offered, and there is no backup or export.
+An M3U channel without a guide ID may be followed by its unique name. A damaged file is set aside and kept. The user's names and numbers are kept there too. `Catalog.customize` writes them into the list, so searching and sorting use them, and keeps the provider's in the `original` table, which `Catalog.match` reads. Open: there is no backup or export.
 
 ## 4. Finished — native guide
 

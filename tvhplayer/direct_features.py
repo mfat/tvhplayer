@@ -206,9 +206,41 @@ class DirectFeatures(QObject):
         self.host.statusbar.showMessage(
             f'{channel.name} is now a favorite.' if on else f'{channel.name} is no longer a favorite.')
 
+    def own(self, channel):
+        """The user's ``(name, number)`` for a channel, '' where it has the provider's."""
+        item = self.saved.get(channel.uuid.partition('-')[2])
+        return (item.own_name, item.own_number) if item is not None else ('', '')
+
+    def rename(self, channel, name):
+        source_id = self.source.state_id
+        self._relist(lambda: self.library.set_name(source_id, channel, name))
+
+    def renumber(self, channel, number):
+        source_id = self.source.state_id
+        self._relist(lambda: self.library.set_number(source_id, channel, number))
+
+    def use_providers(self, channel):
+        source_id = self.source.state_id
+
+        def forget():
+            self.library.set_name(source_id, channel, '')
+            self.library.set_number(source_id, channel, '')
+
+        self._relist(forget)
+
+    def _relist(self, work):
+        """Change the user's file, then open the saved list again: opening gives it the user's names."""
+        def changed(_result, error):
+            if error is not None:
+                self.host.statusbar.showMessage(str(error))
+            else:
+                self.host.fetch_channels(keep_place=True, refresh=False)
+
+        self.workers.in_turn(work, self._for_source(changed))
+
     def replace_saved(self, item, channel):
         if item is not None and channel is not None:
-            self._change(lambda: self.library.replace(item.id, channel))
+            self._relist(lambda: self.library.replace(item.id, channel))
 
     def accept_changed(self, item):
         """The user says that the channel its id leads to is the one."""
@@ -222,13 +254,13 @@ class DirectFeatures(QObject):
             if channel is not None:
                 self.library.replace(item.id, channel)
 
-        self._change(accept)
+        self._relist(accept)
 
     def remove_saved(self, item):
         for recording in self.recordings.pending(item.source):
             if recording.channel == item.id:
                 self.recordings.cancel(recording.id)
-        self._change(lambda: self.library.remove(item.id))
+        self._relist(lambda: self.library.remove(item.id))
 
     def has_recording(self, uuid):
         return any(item.channel_uuid == uuid for item in self.recordings.pending())
