@@ -798,3 +798,47 @@ def test_jump_to_a_channel_the_playlist_lost(long_list):
     tv.window.go_to_playing_action.trigger()
     tv.until(lambda: tv.shown[-1] == f'Chan{DEEP} is not in the channel list', 'answer')
     assert tv.window._jump is None
+
+
+def step_to(tv, step, name):
+    before = tv.window._playback_channel
+    tv.window.play_adjacent_channel(step)
+    tv.until(lambda: tv.window._playback_channel is not before, 'switch')
+    assert tv.window._playback_channel.name == name
+
+
+@pytest.mark.parametrize('selected', [-1, 9])
+def test_next_and_previous_of_a_channel_played_from_the_guide(long_list, selected):
+    table, model = long_list.window.channel_list, long_list.window.channel_model
+    table.setCurrentIndex(model.index(selected, 1))
+    playing = long_list.window._playback_channel
+    step_to(long_list, 1, f'Chan{DEEP + 1}')
+    long_list.window.play_channel_by_data(playing)
+    # As at first: only the start of the list is loaded.
+    long_list.window._fill_channel_rows()
+    table.setCurrentIndex(model.index(selected, 1))
+    step_to(long_list, -1, f'Chan{DEEP - 1}')
+
+
+def test_next_follows_the_order_and_the_group_shown(long_list):
+    from PyQt6.QtCore import Qt
+    window = long_list.window
+    playing = window._playback_channel
+    window.channel_model.sort(long_list.ui.COL_NAME, Qt.SortOrder.DescendingOrder)
+    long_list.until(lambda: window.channel_model.rowCount() == 400, 'order')
+    step_to(long_list, 1, f'Chan{DEEP - 1}')
+    window.channel_model.sort(-1)
+    window.play_channel_by_data(playing)
+    window.tag_combo.setCurrentIndex(next(
+        row for row in range(window.tag_combo.count()) if window.tag_combo.itemText(row).startswith('Odd')))
+    long_list.until(lambda: window.channel_model.rowCount() == 200, 'group')
+    step_to(long_list, 1, f'Chan{DEEP + 2}')
+
+
+def test_next_counts_from_the_selection_when_a_search_hides_the_channel(long_list):
+    window = long_list.window
+    window.search_box.setText('chan1')
+    long_list.until(lambda: window.channel_model.rowCount() == 111, 'search')
+    window.channel_list.setCurrentIndex(window.channel_model.index(1, 1))
+    step_to(long_list, 1, 'Chan11')
+    assert window.search_box.text() == 'chan1'

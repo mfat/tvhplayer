@@ -452,3 +452,73 @@ def test_jump_while_the_list_is_read_again(fake):
     t.window._fill_channel_rows()
     session.find_gate.set()
     _wait_until(t.app, lambda: t.window.channel_list.currentRow() == DEEP, 'jump')
+
+
+def look_beside(t, session, *steps):
+    """Press Next or Previous while the row of the playing channel is still looked for."""
+    session.find_gate.clear()
+    for step in steps:
+        t.window.play_adjacent_channel(step)
+    _wait_until(t.app, lambda: bool(session.finds), 'lookup')
+
+
+def test_pressing_next_repeatedly_counts_every_press(fake):
+    t = fake()
+    session = play_deep(t)
+    look_beside(t, session, 1, 1, 1)
+    session.find_gate.set()
+    _wait_until(t.app, lambda: t.window._pending_play_row is not None, 'row')
+    # The page of the new row is still to be read.
+    t.window.play_adjacent_channel(1)
+    _wait_until(t.app, lambda: t.window._playback_channel.name == f'Huge {DEEP + 4}', 'switch')
+    t.idle()
+    assert len(session.finds) == 1 and len(t.played) == 2
+
+
+@pytest.mark.parametrize('change', ['search', 'source', 'play', 'stop', 'jump'])
+def test_a_late_answer_does_not_switch_the_channel(fake, change):
+    t = fake()
+    t.add('Other')
+    t.loaded()
+    session = play_deep(t)
+    look_beside(t, session, 1)
+    if change == 'search':
+        t.window.search_box.setText('5')
+    elif change == 'source':
+        t.select(0)
+    elif change == 'play':
+        t.play(3)
+    elif change == 'stop':
+        t.window.stop_playback()
+    else:
+        t.window.go_to_playing_action.trigger()
+    session.find_gate.set()
+    if change == 'source':
+        t.loaded()
+    t.idle()
+    spin(t)
+    playing = t.window._playback_channel
+    assert (playing and playing.name) == {'play': 'Huge 3', 'stop': None}.get(change, f'Huge {DEEP}')
+    if change == 'jump':
+        _wait_until(t.app, lambda: t.window.channel_list.currentRow() == DEEP, 'jump')
+
+
+def test_a_failed_lookup_keeps_the_channel_that_is_on(fake):
+    t = fake()
+    session = play_deep(t)
+    session.find_error = TimeoutError('The playlist is busy.')
+    t.window.play_adjacent_channel(1)
+    _wait_until(t.app, lambda: 'could not be looked up' in t.said[-1], 'failure')
+    assert t.window._playback_channel.name == f'Huge {DEEP}'
+    session.find_error = None
+    t.window.play_adjacent_channel(-1)
+    _wait_until(t.app, lambda: t.window._playback_channel.name == f'Huge {DEEP - 1}', 'switch')
+
+
+def test_next_while_the_list_is_read_again(fake):
+    t = fake()
+    session = play_deep(t)
+    look_beside(t, session, 1)
+    t.window._fill_channel_rows()
+    session.find_gate.set()
+    _wait_until(t.app, lambda: t.window._playback_channel.name == f'Huge {DEEP + 1}', 'switch')

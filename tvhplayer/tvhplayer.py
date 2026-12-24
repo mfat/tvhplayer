@@ -4813,6 +4813,8 @@ class TVHeadendClient(QMainWindow):
         self._pending_play_row = None
         # The channel to jump to in a paged list, the request for its row, and the row once known.
         self._jump = None
+        # The channel to step from in a paged list, the request for its row, and how many rows to step.
+        self._adjacent = None
         # Play generation whose stream address has not arrived yet.
         self._resolving = None
         self._stopping_recording = False
@@ -6160,7 +6162,8 @@ class TVHeadendClient(QMainWindow):
         is cleared first. A paged list is asked for the row, which is selected
         when the answer is in.
         """
-        self._jump = None
+        # A paged list looks for one channel at a time.
+        self._jump = self._adjacent = None
         if self._catalog and matches is None:
             row = self.channel_model.find_row(lambda listed: self._channels_match(listed, channel))
             if row >= 0:
@@ -6187,7 +6190,16 @@ class TVHeadendClient(QMainWindow):
         return row >= 0 and self._select_listed_row(row)
 
     def _channel_located(self, request, row, error):
-        """A paged list says where the channel to jump to is."""
+        """A paged list says where the channel to jump to or to step from is."""
+        if self._adjacent is not None and self._adjacent[1] is request:
+            (channel, _request, step), self._adjacent = self._adjacent, None
+            if request[0].is_set():
+                return
+            if error:
+                self.statusbar.showMessage(f"{channel.name} could not be looked up. {error}")
+            else:
+                self._play_beside(-1 if row is None else row, step)
+            return
         if self._jump is None or self._jump[1] is not request:
             return
         channel, self._jump = self._jump[0], None
@@ -6316,6 +6328,10 @@ class TVHeadendClient(QMainWindow):
                 channel, self._jump = self._jump[0], None
                 if self._catalog.owns(channel):
                     self._jump = channel, model.locate(channel.uuid), None
+            if self._adjacent is not None:
+                (channel, _request, step), self._adjacent = self._adjacent, None
+                if self._catalog.owns(channel):
+                    self._adjacent = channel, model.locate(channel.uuid), step
             self._visible_logo_timer.start()
             return
         shown = self._channels
@@ -7636,7 +7652,7 @@ class TVHeadendClient(QMainWindow):
         print("Debug: Stopping playback")
         self._play_generation += 1
         self._pending_play_row = None
-        self._jump = None
+        self._jump = self._adjacent = None
         self._stream = None
         self._stop_start_watch()
         self._awaiting_playback = False
@@ -9772,7 +9788,7 @@ class TVHeadendClient(QMainWindow):
         # URL or playback-start callback must not revive it during shutdown.
         self._play_generation += 1
         self._pending_play_row = None
-        self._jump = None
+        self._jump = self._adjacent = None
         self._play_on_start = False
         self._playback_active = self._awaiting_playback = False
         for name in ('_playlist_update_timer', 'hw_check_timer', 'hw_check_late_timer', '_now_next_timer', '_conversion_timer'):
@@ -11582,14 +11598,34 @@ class TVHeadendClient(QMainWindow):
 
         With nothing playing from this list, count from the selected row.
         """
-        count = self.channel_list.rowCount()
-        if count == 0:
+        if self.channel_list.rowCount() == 0:
             self.statusbar.showMessage("No channels to switch to")
+            return
+        if self._adjacent is not None and not self._adjacent[1][0].is_set():
+            # Pressed again while the row is looked for.
+            channel, request, steps = self._adjacent
+            self._adjacent = channel, request, steps + step
+            return
+        if self._pending_play_row and not self._pending_play_row[0].is_set():
+            # The channel stepped to last is still being read.
+            self._play_beside(self._pending_play_row[1], step)
             return
         row = -1
         playing = self._playing_channel()
         if playing is not None and self._playing_listed_here():
             row = self.channel_model.find_row(lambda listed: self._channels_match(listed, playing))
+            if row < 0 and self._catalog and self._catalog.owns(playing):
+                # Its row may be in a part of the list that is not loaded.
+                self._jump = None
+                self._adjacent = playing, self.channel_model.locate(playing.uuid), step
+                return
+        self._play_beside(row, step)
+
+    def _play_beside(self, row, step):
+        """Play the channel ``step`` rows from ``row``, or from the selected row when that is -1."""
+        count = self.channel_list.rowCount()
+        if count == 0:
+            return
         if row < 0:
             row = self.channel_list.currentRow()
         if row < 0:
@@ -11599,6 +11635,7 @@ class TVHeadendClient(QMainWindow):
         self._play_row(row)
 
     def _play_row(self, row):
+        self._jump = self._adjacent = None
         channel = self.channel_from_row(row)
         pages = self.channel_model.pages
         if channel is None and pages and 0 <= row < self.channel_model.rowCount():
@@ -11627,7 +11664,7 @@ class TVHeadendClient(QMainWindow):
     def play_channel_by_data(self, channel_data):
         """Play channel using channel data"""
         self._pending_play_row = None
-        self._jump = None
+        self._jump = self._adjacent = None
         try:
             if channel_data is None:
                 self.statusbar.showMessage("Please select a channel to play")
