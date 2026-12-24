@@ -358,9 +358,51 @@ class Catalog:
                 sql += ' AND (instr(c.folded,?) OR instr(c.number,?))'
                 params.extend((query, query))
             rows = self.db.execute(sql + f' ORDER BY {order} LIMIT {PAGE_SIZE}', params).fetchall()
-        return [(rank, Channel.from_raw({'uuid': self.source_id + '-' + key.hex(), 'name': name,
-                                         'number': number, 'icon': logo, 'tvg-id': guide}))
-                for rank, key, name, number, logo, guide in rows]
+        return [(rank, self._channel(*row)) for rank, *row in rows]
+
+    def _channel(self, key, name, number, logo, guide):
+        return Channel.from_raw({'uuid': self.source_id + '-' + key.hex(), 'name': name,
+                                 'number': number, 'icon': logo, 'tvg-id': guide})
+
+    def channel(self, revision, uuid):
+        """One channel by its key, or None when the list has it no more."""
+        with self._transaction(lambda: False):
+            self._revision(revision)
+            row = self.db.execute('SELECT identity,name,number,logo,guide_id FROM channel WHERE identity=?',
+                                  (self._key(uuid) or b'',)).fetchone()
+        return self._channel(*row) if row else None
+
+    def with_guide(self, revision, guide, group, assigned, anchor, limit):
+        """The first ``limit`` channels of a group found in the guide file, and ``anchor`` if it is one."""
+        db = self.db
+        db.execute('ATTACH ? AS guide', (str(guide),))
+        try:
+            with self._transaction(lambda: False):
+                self._revision(revision)
+                db.execute('CREATE TEMP TABLE assigned(identity BLOB PRIMARY KEY)')
+                db.executemany('INSERT OR IGNORE INTO assigned VALUES(?)', [(bytes.fromhex(key),) for key in assigned])
+                params = []
+                table = 'channel c WHERE'
+                if isinstance(group, tuple):
+                    db.execute('CREATE TEMP TABLE listed(identity BLOB PRIMARY KEY)')
+                    db.executemany('INSERT OR IGNORE INTO listed VALUES(?)', [(bytes.fromhex(key),) for key in group])
+                    table = 'temp.listed t CROSS JOIN channel c ON c.identity=t.identity WHERE'
+                elif group:
+                    table = 'member m CROSS JOIN channel c ON c.id=m.channel WHERE m.category=? AND'
+                    params.append(group)
+                sql = f"""SELECT c.id,c.identity,c.name,c.number,c.logo,c.guide_id FROM {table}
+                          (lower(c.guide_id) IN (SELECT key FROM guide.station)
+                           OR c.identity IN (SELECT identity FROM temp.assigned))"""
+                rows = db.execute(sql + ' ORDER BY c.id LIMIT ?', (*params, limit)).fetchall()
+                key = self._key(anchor) if anchor else None
+                if key and all(row[1] != key for row in rows):
+                    found = db.execute(sql + ' AND c.identity=?', (*params, key)).fetchall()
+                    rows = sorted(rows[:limit - len(found)] + found)
+                db.execute('DROP TABLE temp.assigned')
+                db.execute('DROP TABLE IF EXISTS temp.listed')
+        finally:
+            db.execute('DETACH guide')
+        return [self._channel(*row[1:]) for row in rows]
 
     def _key(self, uuid):
         source, _, key = str(uuid).partition('-')
@@ -370,6 +412,47 @@ class Catalog:
             return bytes.fromhex(key)
         except ValueError:
             return None
+
+    def match(self, revision, saved):
+        """Look up the user's saved channels. ``{id: (key, name, number, guide id, twins, same)}``.
+
+        A channel keeps its key while its provider keeps the id. ``same`` is
+        False when neither the name nor the guide id is what it was: the id was
+        given to another channel. One whose id is gone is found again only by
+        name and guide id together, and only when nothing else had or has both.
+        """
+        db = self.db
+        with self._transaction(lambda: False):
+            self._revision(revision)
+            db.execute('CREATE TEMP TABLE wanted(id INTEGER PRIMARY KEY, key BLOB, folded TEXT, guide TEXT)')
+            try:
+                db.executemany('INSERT INTO wanted VALUES(?,?,?,?)',
+                               [(item.id, bytes.fromhex(item.key), fold(item.name), item.guide_id) for item in saved])
+                fields = 'w.id,c.identity,c.name,c.number,c.guide_id,c.folded'
+                found = {row[0]: row[1:] for row in db.execute(
+                    f'SELECT {fields} FROM wanted w CROSS JOIN channel c ON c.identity=w.key')}
+                # One pass over the list for them all.
+                db.execute('CREATE INDEX temp.wanted_name ON wanted(folded,guide)')
+                alike = {}
+                for row in db.execute(f"""SELECT {fields} FROM channel c CROSS JOIN wanted w
+                                          ON w.folded=c.folded AND w.guide=c.guide_id"""):
+                    alike.setdefault(row[0], []).append(row[1:])
+            finally:
+                db.execute('DROP TABLE wanted')
+        result = {}
+        for item in saved:
+            others = alike.get(item.id, [])
+            row = found.get(item.id)
+            if row is None:
+                if len(others) != 1 or item.twins or not (item.guide_id or not self.xc):
+                    continue
+                row = others[0]
+            key, name, number, guide, folded = row
+            same_name = folded == fold(item.name)
+            # A repeated id says nothing by itself: only the name tells its channels apart.
+            same = same_name or (len(key) == 32 and bool(guide) and guide == item.guide_id)
+            result[item.id] = key.hex(), name, number, guide, max(len(others) - 1, 0), same
+        return result
 
     def locate(self, revision, uuid):
         """Return the playlist position for a saved key without reading earlier pages."""
@@ -411,7 +494,14 @@ class Catalog:
             _, _, indexed = self._revision(revision)
             params = []
             sql = 'SELECT c.id FROM channel c'
-            if group:
+            if isinstance(group, tuple):
+                # The keys of chosen channels.
+                self.db.execute('DROP TABLE IF EXISTS temp.chosen')
+                self.db.execute('CREATE TEMP TABLE chosen(identity BLOB PRIMARY KEY)')
+                self.db.executemany('INSERT OR IGNORE INTO chosen VALUES(?)', [(bytes.fromhex(key),) for key in group])
+                sql = 'SELECT c.id FROM temp.chosen t CROSS JOIN channel c ON c.identity=t.identity WHERE 1'
+                group = True
+            elif group:
                 sql = 'SELECT c.id FROM member m CROSS JOIN channel c ON c.id=m.channel WHERE m.category=?'
                 params.append(group)
             query = fold(text.replace('\x00', ''))

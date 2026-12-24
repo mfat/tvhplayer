@@ -54,7 +54,7 @@ def import_file(directory, source, saved, last_key, cancelled, progress):
         raise PlaylistError(_message(error)) from error
 
 
-def _worker(pipe, stop, directory, source, saved, last_key):
+def _worker(pipe, stop, task, args):
     # Short-lived, and it makes no cycles worth looking for.
     gc.disable()
     last = 0.0
@@ -67,7 +67,7 @@ def _worker(pipe, stop, directory, source, saved, last_key):
             last = now
 
     try:
-        import_file(directory, source, saved, last_key, stop.is_set, progress)
+        task(*args, stop.is_set, progress)
         pipe.send(('done', None))
     except Exception as error:
         pipe.send(('failed', _message(error)))
@@ -83,14 +83,18 @@ def run_import(directory, source, saved, last_key, cancelled, progress):
         size = 0
     if size < PROCESS_BYTES:
         import_file(directory, source, saved, last_key, cancelled, progress)
-        return
+    else:
+        run_process(import_file, (str(directory), source, saved, last_key), cancelled, progress)
+
+
+def run_process(task, args, cancelled, progress):
+    """Run ``task(*args, cancelled, progress)`` in a process and wait here for it."""
     if cancelled():
         raise PlaylistError(STOPPED)
     context = multiprocessing.get_context('spawn')
     reader, writer = context.Pipe(duplex=False)
     stop = context.Event()
-    process = context.Process(target=_worker, args=(writer, stop, str(directory), source, saved, last_key),
-                              name='playlist-import', daemon=True)
+    process = context.Process(target=_worker, args=(writer, stop, task, args), name='playlist-import', daemon=True)
     started = False
     try:
         process.start()

@@ -94,7 +94,7 @@ def in_process(monkeypatch):
 
 
 def test_a_long_list_is_imported_by_another_process(tmp_path, provider, in_process, monkeypatch):
-    monkeypatch.setattr(catalog_import, 'import_file', lambda *args: pytest.fail('imported here'))
+    monkeypatch.setattr(catalog_import, 'read_source', lambda *args: pytest.fail('imported here'))
     provider.streams = streams(2500)
     direct = DirectPlaylist(tmp_path, provider.source, True)
     messages = []
