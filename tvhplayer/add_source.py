@@ -178,9 +178,11 @@ DISCOVERY_WAIT_SECONDS = 4
 SOURCE_ICONS = {
     AERIAL: 'source_aerial.svg', CABLE: 'source_cable.svg', SATELLITE: 'source_satellite.svg',
     'iptv': 'source_iptv.svg', 'playlist': 'source_playlist.svg',
-    'network': 'device_network.svg', 'tuner': 'device_tuner.svg',
+    'server': 'dns.svg', 'network': 'device_network.svg', 'tuner': 'device_tuner.svg',
 }
 SIGN_IN_FAILED = 'Could not sign in'
+# Where IPTV goes that no server is needed for.
+DIRECT = {'name': 'TVHplayer, without a server', 'url': 'direct', 'direct': True}
 # What to look at when a source could not be read, by its kind.
 CHECKS = {
     PLAYLIST: (
@@ -1199,38 +1201,46 @@ class _Page(QWidget):
 
 
 class SourcePage(_Page):
-    """What the source is, and for a tuner which server has it."""
+    """What the source is, and for a tuner which server has it.
+
+    For a network of one server the tuners are looked for at once. Otherwise
+    only when the user chooses a tuner: that starts the built-in server.
+    """
 
     def __init__(self, window, folder):
-        super().__init__(window, 'Select your TV source')
+        super().__init__(window, 'Select the type of network' if window.fixed else 'Select your TV source')
         self._folder = folder
+        # The run that looks for tuners, or None when none was asked for.
+        self._run = None
         self.server_combo = QComboBox()
         self.server_combo.setMinimumWidth(200)
-        for entry in window.servers:
+        for entry in window.targets:
             self.server_combo.addItem(entry.get('name') or 'Server')
-        self.server_combo.setCurrentIndex(window.server_index)
-        describe(self.server_combo, 'Add channels to', 'The server that gets the channels.')
+        self.server_combo.setCurrentIndex(max(window.server_index - window.first_target, 0) if window.targets else -1)
+        describe(self.server_combo, 'Server with the tuner', 'The server that gets the channels.')
         self.server_row = QWidget()
         row = QHBoxLayout(self.server_row)
         row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(buddy_label('Add channels &to:', self.server_combo))
+        row.addWidget(buddy_label('Server &with the tuner:', self.server_combo))
         row.addWidget(self.server_combo)
         row.addStretch(1)
-        self.layout_.addWidget(self.server_row)
-        if len(window.servers) == 1:
-            # Nothing to choose; it is only said where the channels go.
-            self.server_row.hide()
-            if not window.servers[0].get('direct'):
-                self.set_destination(window.servers[0].get('name') or 'the server')
+        self.server_row.setVisible(len(window.targets) > 1)
+        if window.fixed:
+            self.set_destination(window.server().get('name') or 'the server')
         self.group = QButtonGroup(self)
         self.tuner_radio = QRadioButton('&Antenna, cable or satellite')
         self.iptv_radio = QRadioButton('&IPTV')
-        tuner_words = 'Uses a TV tuner on this server.'
+        self.server_radio = QRadioButton('TVHeadend &server')
+        tuner_words = 'Uses a TV tuner on this server.' if window.fixed else 'Uses a TV tuner, through a TVHeadend server.'
         describe(self.tuner_radio, 'Antenna, cable or satellite', tuner_words)
-        for radio in (self.tuner_radio, self.iptv_radio):
+        server_words = 'Watch and record with a server you have.'
+        explain(self.server_radio, 'You need its address, and the login if it has one', 'TVHeadend server')
+        for radio in (self.tuner_radio, self.iptv_radio, self.server_radio):
             self.group.addButton(radio)
         self.tuner_card = ChoiceCard(self.tuner_radio, tuner_words, SourceIcon(folder, SATELLITE, 'Antenna, cable or satellite'))
         self.iptv_card = ChoiceCard(self.iptv_radio, '', SourceIcon(folder, 'iptv', 'IPTV'))
+        self.server_card = ChoiceCard(self.server_radio, server_words, SourceIcon(folder, 'server', 'TVHeadend server'))
+        self.server_card.setVisible(not window.fixed)
 
         self.tuner_box = QWidget()
         rows = QVBoxLayout(self.tuner_box)
@@ -1269,10 +1279,11 @@ class SourcePage(_Page):
         firewall_rows.addWidget(self.copy_command_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.firewall.hide()
         rows.addWidget(self.firewall)
+        self.tuner_card.body.addWidget(self.server_row)
         self.tuner_card.body.addWidget(self.tuner_box)
 
-        self.layout_.addWidget(self.tuner_card)
-        self.layout_.addWidget(self.iptv_card)
+        for part in (self.tuner_card, self.iptv_card) if window.fixed else (self.iptv_card, self.server_card, self.tuner_card):
+            self.layout_.addWidget(part)
         self.layout_.addStretch(1)
         self.dismiss_automatic = QCheckBox('Don’t open setup automatically')
         self.dismiss_automatic.setVisible(window.automatic)
@@ -1283,17 +1294,19 @@ class SourcePage(_Page):
         self._picked = False
         self.iptv_radio.setChecked(True)
         self.tuner_radio.toggled.connect(self._kind_changed)
-        for radio in (self.tuner_radio, self.iptv_radio):
+        for radio in (self.tuner_radio, self.iptv_radio, self.server_radio):
             radio.clicked.connect(self._pick)
         self.tuner_card.picked.connect(self._pick)
         self.iptv_card.picked.connect(self._pick)
+        self.server_card.picked.connect(self._pick)
         self.server_combo.currentIndexChanged.connect(self.choose_server)
         self._show_iptv_kinds()
+        self._show_tuner_part()
 
     def _show_iptv_kinds(self):
         """What IPTV can come from: a server elsewhere takes no Stalker portal."""
         server = self.window_.server()
-        portals = server.get('direct') or self.window_.host.supports_portals() and server.get('builtin')
+        portals = not self.window_.fixed or self.window_.host.supports_portals() and server.get('builtin')
         words = 'Channels over the internet, from a playlist, Xtream Codes or a Stalker portal.' if portals else \
             'Channels over the internet, from a playlist or Xtream Codes.'
         self.iptv_card.set_detail(words)
@@ -1302,8 +1315,32 @@ class SourcePage(_Page):
     def _pick(self, *_args):
         self._picked = True
 
-    def _kind_changed(self, _on):
+    def _kind_changed(self, on):
+        if not self.window_.fixed:
+            if not on:
+                self.leave_server()
+            elif self._run is None:
+                self.choose_server(self.server_combo.currentIndex())
+        self._show_tuner_part()
         self.changed.emit()
+
+    def _show_tuner_part(self):
+        shown = self.window_.fixed or self.is_tuner() or self._run is not None
+        self.tuner_box.setVisible(shown)
+        self.server_row.setVisible(shown and len(self.window_.targets) > 1)
+
+    def leave_server(self):
+        """Forget the server whose tuners were looked for: something else was chosen."""
+        window = self.window_
+        window.calls.drop()
+        window.server_index = 0
+        window.devices = []
+        self._run, self._looking, self._blocked = None, False, []
+        self.firewall.hide()
+        self.count_label.setText('')
+        self._show_found([])
+        self._say('')
+        self._show_tuner_part()
 
     def _show_found(self, tuners):
         clear_layout(self._found)
@@ -1318,6 +1355,9 @@ class SourcePage(_Page):
     def is_tuner(self):
         return self.tuner_radio.isChecked()
 
+    def is_server(self):
+        return self.server_radio.isChecked()
+
     def ready(self):
         return not self.is_tuner() or bool(self.window_.devices)
 
@@ -1326,12 +1366,14 @@ class SourcePage(_Page):
         announce_label(self.status, text)
 
     def choose_server(self, index):
-        """Look for the tuners of a server, once it runs."""
+        """Look for the tuners of a server, once it runs. ``index`` is its place in the list of servers."""
         window = self.window_
-        if not 0 <= index < len(window.servers):
+        if not 0 <= index < len(window.targets):
+            self.look_btn.setEnabled(False)
+            self._say('A tuner needs a TVHeadend server. Add one first.')
             return
         window.calls.drop()
-        window.server_index = index
+        window.server_index = index = index + window.first_target
         window.devices = []
         self._show_iptv_kinds()
         self._looking = False
@@ -1342,13 +1384,7 @@ class SourcePage(_Page):
         self.look_btn.setEnabled(False)
         chosen = window.servers[index]
         run = self._run = object()
-        direct = bool(chosen.get('direct'))
-        self.tuner_card.setVisible(not direct)
-        if direct:
-            self.iptv_radio.setChecked(True)
-            self._say('')
-            self.changed.emit()
-            return
+        self._show_tuner_part()
         self._say(f'Looking for tuners on {chosen.get("name") or "the server"}…')
         self.changed.emit()
 
@@ -1390,7 +1426,7 @@ class SourcePage(_Page):
             return
         if not self.window_.server_known():
             # It did not start the last time.
-            self.choose_server(self.window_.server_index)
+            self.choose_server(self.server_combo.currentIndex())
             return
         self._looking = True
         self.look_btn.setEnabled(False)
@@ -1654,12 +1690,49 @@ class TunerPage(_Page):
 
 
 class IptvPage(_Page):
-    def __init__(self, window, server):
+    """The address and account, and where the channels go: played directly, unless a server is chosen."""
+
+    def __init__(self, window):
         super().__init__(window, 'IPTV')
-        self.form = SourceForm(window.host, server=server)
-        self.form.changed.connect(self.changed)
+        self.server_combo = QComboBox()
+        self.server_combo.setMinimumWidth(200)
+        for entry in window.servers:
+            self.server_combo.addItem(entry.get('name') or 'Server')
+        describe(self.server_combo, 'Add channels to', 'Without a server they play directly.')
+        self.server_row = QWidget()
+        row = QHBoxLayout(self.server_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(buddy_label('Add channels &to:', self.server_combo))
+        row.addWidget(self.server_combo)
+        row.addStretch(1)
+        self.layout_.addWidget(self.server_row)
+        self.server_row.setVisible(not window.fixed and len(window.servers) > 1)
+        self.form = SourceForm(window.host, server=window.servers[0] if window.servers else None)
+        self.form.changed.connect(self._form_changed)
         self.layout_.addWidget(self.form)
         self.layout_.addStretch(1)
+        self.server_combo.currentIndexChanged.connect(self._choose_server)
+        self._form_changed()
+
+    def _choose_server(self, _index):
+        self.window_.server_index = self.server_combo.currentIndex()
+        self.form.set_server(self.window_.server())
+        self.changed.emit()
+
+    def _form_changed(self):
+        """While a portal is entered, only what can play one can be chosen: a server elsewhere cannot."""
+        portal = self.form.kind() == PORTAL
+        for index, server in enumerate(self.window_.servers):
+            takes = server.get('direct') or server.get('builtin') and self.window_.host.supports_portals()
+            self.server_combo.model().item(index).setEnabled(bool(takes) or not portal)
+        self.changed.emit()
+
+    def open(self):
+        """The page is about to be shown: the server is the one chosen here."""
+        self.window_.server_index = self.server_combo.currentIndex()
+        self.form.set_server(self.window_.server())
+        if self.window_.fixed:
+            self.set_destination(self.window_.server().get('name') or 'the server')
 
 
 class WaitPage(_Page):
@@ -1753,21 +1826,26 @@ class ChannelsPage(_Page):
 class AddSourceDialog(QDialog):
     """``host`` is the main window.
 
-    ``server`` is the one chosen first, or with ``fixed`` the only one: the
-    window was opened for it, so it does not ask. ``automatic`` is whether the app opened
+    IPTV is played directly unless a server is chosen for it. A tuner needs a
+    server; ``server`` is the one chosen first. With ``fixed`` the window adds a
+    network to that server and nothing else. When a server itself is to be added
+    the window ends with ``wants_server``. ``automatic`` is whether the app opened
     this by itself, for a built-in server without channels.
     """
 
-    def __init__(self, host, parent=None, server=None, automatic=False, fixed=False, direct=False):
+    def __init__(self, host, parent=None, server=None, automatic=False, fixed=False):
         super().__init__(parent)
         self.host = host
         self.automatic = automatic
         self.closed = False
         self.calls = Calls(self)
-        self.servers = [dict(server)] if fixed else [dict(target) for target in host.import_targets()]
-        if direct and not fixed:
-            self.servers.insert(0, {'name': 'Play directly in TVHplayer', 'url': 'direct', 'direct': True})
-        self.server_index = find_server(self.servers, server) or 0
+        self.fixed = fixed
+        self.wants_server = False
+        # Where channels can go, and those of them that are servers, from ``first_target`` on.
+        self.first_target = 0 if fixed else 1
+        self.servers = [dict(server)] if fixed else [dict(DIRECT), *(dict(target) for target in host.import_targets())]
+        self.targets = self.servers[self.first_target:]
+        self.server_index = 0 if fixed or not self.targets else (find_server(self.targets, server) or 0) + 1
         self.devices = []
         self._job = None
         # A job the user went back from, which has not ended yet, and the request that waits for it.
@@ -1778,8 +1856,9 @@ class AddSourceDialog(QDialog):
         # What was added, for the window that opened this one.
         self.message = ''
         self.scanned = False
-        self.setWindowTitle('Add Source')
-        self.setAccessibleName('Add Source')
+        title = 'Add Network' if fixed else 'Add TV Source'
+        self.setWindowTitle(title)
+        self.setAccessibleName(title)
         self.setModal(True)
         self.setMinimumSize(520, 440)
         layout = QVBoxLayout(self)
@@ -1789,7 +1868,7 @@ class AddSourceDialog(QDialog):
         layout.addWidget(self.stack, 1)
         self.source_page = SourcePage(self, getattr(host, 'icons_dir', ''))
         self.tuner_page = TunerPage(self)
-        self.iptv_page = IptvPage(self, server)
+        self.iptv_page = IptvPage(self)
         self.form = self.iptv_page.form
         self.wait_page = WaitPage(self)
         self.failed_page = FailedPage(self)
@@ -1828,10 +1907,10 @@ class AddSourceDialog(QDialog):
         self.page = None
         self.show_page(self.source_page)
         self.resize(680, 640)
-        if self.servers:
-            self.source_page.choose_server(self.server_index)
-        else:
-            self.source_page._say('Add a server first.')
+        if not fixed:
+            self.server_index = 0
+        if fixed or automatic:
+            self.source_page.choose_server(self.source_page.server_combo.currentIndex())
 
     def _add_page(self, page, area):
         self._areas[page] = area
@@ -1865,7 +1944,7 @@ class AddSourceDialog(QDialog):
                                  or (wait and self._reading()) or (scan and over and not self.scan_page.added))
         self.next_btn.setVisible(not scan and not (wait and not self._reading()))
         self.next_btn.setText({
-            self.iptv_page: '&Open Playlist' if self.server().get('direct') else '&Next',
+            self.iptv_page: '&Add' if self.server().get('direct') else '&Next',
             self.tuner_page: '&Scan', self.failed_page: '&Try Again', self.channels_page: '&Add Channels',
         }.get(page, '&Next'))
         self.next_btn.setEnabled(page.ready() if not scan else False)
@@ -1900,14 +1979,13 @@ class AddSourceDialog(QDialog):
                 self.tuner_page.set_destination(self.server().get('name') or 'the server')
                 self.tuner_page.load()
                 self.show_page(self.tuner_page)
+            elif page.is_server():
+                self.wants_server = True
+                self.accept()
             else:
-                if self.server().get('direct'):
-                    self.iptv_page.destination.setText(
-                        'Play HTTP and HTTPS channels directly. No TVHeadend server is needed.')
-                    self.iptv_page.destination.show()
-                else:
-                    self.iptv_page.set_destination(self.server().get('name') or 'the server')
-                self.form.set_server(self.server())
+                if not self.fixed:
+                    page.leave_server()
+                self.iptv_page.open()
                 self.show_page(self.iptv_page)
                 self.form.location_input.setFocus()
         elif page is self.tuner_page:

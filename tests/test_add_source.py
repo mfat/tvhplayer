@@ -443,7 +443,7 @@ def tvh(monkeypatch):
 
 
 def _at_tuners(tvh, host=None):
-    window = add_source.AddSourceDialog(host or Host(SERVER))
+    window = add_source.AddSourceDialog(host or Host(SERVER), server=(host.targets[0] if host else SERVER), fixed=True)
     window.show()
     _until(lambda: window.devices)
     assert window.source_page.tuner_radio.isChecked()
@@ -555,11 +555,13 @@ def test_the_tuners_are_those_of_the_chosen_server(monkeypatch, tvh):
     assert [name for name, _slot in asked] == ['Living Room', 'Office']
     asked[1][1]([], '')
     assert page.status.text().startswith('No tuner found.') and not window.next_btn.isEnabled()
-    # IPTV can be added without a tuner.
+    # IPTV can be added without a tuner, and without a server.
     page.iptv_radio.click()
-    # The server is chosen for either kind of source.
-    assert not page.server_combo.isHidden() and not page.tuner_box.isAncestorOf(page.server_combo)
-    assert window.next_btn.isEnabled()
+    assert page.server_row.isHidden() and page.tuner_box.isHidden() and window.server().get('direct')
+    assert window.next_btn.isEnabled() and len(asked) == 2
+    # An answer that comes now finds nobody.
+    page.tuner_radio.click()
+    assert [name for name, _slot in asked] == ['Living Room', 'Office', 'Office']
     window.reject()
 
 
@@ -584,14 +586,66 @@ def test_add_source_from_a_server_does_not_ask_which_one(tvh, monkeypatch):
     panel.close_down()
 
 
-def test_add_source_asks_only_when_there_is_a_choice(tvh):
-    window = add_source.AddSourceDialog(Host(SERVER, OTHER), server=OTHER)
+def test_iptv_is_played_directly_unless_a_server_is_chosen(tvh, monkeypatch):
+    asked = []
+    host = Host(SERVER, OTHER)
+    host.ensure_server_ready = lambda *_args: asked.append(True)
+    host.direct_sources = lambda: []
+    opened = []
+    host.open_direct_playlist = opened.append
+    window = add_source.AddSourceDialog(host, server=OTHER)
+    page = window.iptv_page
+    assert window.source_page.iptv_radio.isChecked() and window.windowTitle() == 'Add TV Source'
+    window.next()
+    assert not page.server_row.isHidden() and page.destination.isHidden()
+    assert [page.server_combo.itemText(row) for row in range(3)] == ['TVHplayer, without a server', 'Living Room', 'Office']
+    assert page.server_combo.currentIndex() == 0 and window.next_btn.text() == '&Add'
+    page.server_combo.setCurrentIndex(2)
+    assert window.form.server() == OTHER and window.next_btn.text() == '&Next'
+    # The choice stays when going back and forth.
+    window.back()
+    window.next()
+    assert window.form.server() == OTHER
+    page.server_combo.setCurrentIndex(0)
+    window.form.location_input.setText('http://x.invalid/a.m3u')
+    window.next()
+    [source] = opened
+    assert source.location == 'http://x.invalid/a.m3u' and source.server == 'direct'
+    # No server was needed, so none was started.
+    assert not asked and window.closed
+
+
+@pytest.mark.parametrize('here', [False, True])
+def test_a_portal_goes_only_where_it_can_play(tvh, here):
+    built_in = {'name': 'Built-in', 'url': 'http://127.0.0.1:1', 'builtin': True}
+    host = Host(built_in, OTHER)
+    host.direct_sources = lambda: []
+    host.supports_portals = lambda: here
+    window = add_source.AddSourceDialog(host)
+    window.next()
+    combo = window.iptv_page.server_combo
+    enabled = lambda: [combo.model().item(row).isEnabled() for row in range(3)]
+    assert enabled() == [True] * 3
+    window.form.set_kind('stalker')
+    assert enabled() == [True, here, False]
+    window.form.set_kind('m3u')
+    combo.setCurrentIndex(2)
+    assert window.form.kind_radios['stalker'].isHidden()
+    window.reject()
+
+
+def test_without_a_server_a_tuner_says_what_it_needs(tvh):
+    window = add_source.AddSourceDialog(Host())
     page = window.source_page
-    assert not page.server_row.isHidden() and page.server_combo.currentText() == 'Office' and page.destination.isHidden()
-    window.reject()
-    window = add_source.AddSourceDialog(Host(SERVER))
-    assert window.source_page.server_row.isHidden() and not window.source_page.destination.isHidden()
-    window.reject()
+    window.next()
+    assert window.page is window.iptv_page and window.iptv_page.server_row.isHidden()
+    window.back()
+    page.tuner_radio.click()
+    assert page.status.text() == 'A tuner needs a TVHeadend server. Add one first.' and not window.next_btn.isEnabled()
+    page.server_radio.click()
+    assert page.status.text() == '' and window.next_btn.isEnabled()
+    window.next()
+    assert window.wants_server and window.closed
 
 
 def test_every_tuner_found_is_listed_on_the_first_step(tvh):
@@ -600,6 +654,7 @@ def test_every_tuner_found_is_listed_on_the_first_step(tvh):
     for index in range(4):
         tvh.add(f'h{index}', 'tvhdhomerun_frontend_dvbt', f'HDHomeRun DVB-T Tuner #{index} (192.168.8.148)', 'hdhr', networks=[])
     window = add_source.AddSourceDialog(Host(SERVER, OTHER))
+    window.source_page.tuner_radio.click()
     window.show()
     page = window.source_page
     _until(lambda: window.devices)
@@ -611,8 +666,7 @@ def test_every_tuner_found_is_listed_on_the_first_step(tvh):
         ('HDHomeRun 1240C1F5', 'On your network, 192.168.8.148', [(f'DVB-T Tuner #{index}', 'Antenna') for index in range(4)])]
     assert boxes[1].chips[0].toolTip() == 'HDHomeRun DVB-T Tuner #0 (192.168.8.148)'
     assert page.count_label.text() == '7 tuners found'
-    # Also while IPTV is chosen, and whole in the smallest window: those without room go to the next line.
-    page.iptv_radio.click()
+    # Whole in the smallest window: those without room go to the next line.
     window.resize(window.minimumSize())
 
     def whole():
@@ -651,7 +705,7 @@ def test_what_a_device_and_its_tuners_are_called(hardware, device_class, name, d
 def test_a_long_tuner_label_wraps_with_a_wide_font(tvh):
     # Windows has a wider one, and the end was cut off in a small window.
     tvh.stick('usb', 'isdb_s')
-    window = add_source.AddSourceDialog(Host(SERVER))
+    window = add_source.AddSourceDialog(Host(SERVER), server=SERVER, fixed=True)
     font = window.font()
     font.setPointSizeF(font.pointSizeF() * 2.4)
     window.setFont(font)
@@ -689,6 +743,7 @@ def test_a_late_answer_of_another_server_is_dropped(tvh, monkeypatch):
 
     monkeypatch.setattr(add_source, 'TvhAdmin', admin)
     window = add_source.AddSourceDialog(Host(SERVER, OTHER))
+    window.source_page.tuner_radio.click()
     _until(lambda: entered)
     window.source_page.server_combo.setCurrentIndex(1)
     _until(lambda: window.devices)
@@ -706,7 +761,7 @@ def test_a_firewall_that_hides_an_hdhomerun(tvh, monkeypatch):
     monkeypatch.setattr(add_source, 'firewall_blocked_devices', lambda: list(blocked))
     monkeypatch.setattr(add_source, 'firewall_allow_command', lambda address: f'sudo ufw allow from {address} proto udp')
     monkeypatch.setattr(add_source, 'DISCOVERY_WAIT_SECONDS', 0)
-    window = add_source.AddSourceDialog(Host({'name': 'Built-in', 'url': 'http://127.0.0.1:1', 'builtin': True}))
+    window = add_source.AddSourceDialog(Host(), server={'name': 'Built-in', 'url': 'http://127.0.0.1:1', 'builtin': True}, fixed=True)
     window.show()
     page = window.source_page
     _until(lambda: page.firewall.isVisible())
@@ -1451,9 +1506,11 @@ def test_the_chosen_login_is_used_when_two_share_an_address(monkeypatch, tvh):
     monkeypatch.setattr(add_source, 'TvhAdmin', lambda server: used.append(server['username']) or tvh)
     window = add_source.AddSourceDialog(Host(FIRST, SECOND), server=SECOND)
     assert window.source_page.server_combo.currentText() == 'Guest'
+    window.source_page.tuner_radio.click()
     _until(lambda: used)
     window.source_page.iptv_radio.click()
     window.next()
+    window.iptv_page.server_combo.setCurrentIndex(2)
     assert window.form.server()['username'] == 'guest' and used == ['guest']
     window.reject()
 
@@ -1512,6 +1569,7 @@ def test_a_place_chosen_for_one_server_is_not_scanned_on_another(tvh, monkeypatc
     release, real = threading.Event(), add_source.scan_regions
     tvh.stick('usb', 'dvbt')
     window = add_source.AddSourceDialog(Host(SERVER, OTHER))
+    window.source_page.tuner_radio.click()
     _until(lambda: window.devices)
     window.next()
     page = window.tuner_page
@@ -1549,7 +1607,7 @@ def test_looking_again_forgets_the_tuners_found_before(tvh, monkeypatch, answer)
     release, real = threading.Event(), add_source.read_tuners
     monkeypatch.setattr(add_source, 'DISCOVERY_WAIT_SECONDS', 0)
     tvh.stick('usb', 'dvbt')
-    window = add_source.AddSourceDialog(Host(SERVER))
+    window = add_source.AddSourceDialog(Host(SERVER), server=SERVER, fixed=True)
     page = window.source_page
     _until(lambda: window.devices)
     assert window.next_btn.isEnabled()
@@ -2098,7 +2156,7 @@ def test_add_source_knows_the_places_of_named_antennas(tvh):
     tvh.nodes[net]['networkname'] = 'Rooftop'
     host = Host(SERVER)
     host.places = {net: 'DVB-T uk-CrystalPalace'}
-    window = add_source.AddSourceDialog(host)
+    window = add_source.AddSourceDialog(host, server=SERVER, fixed=True)
     window.source_page.tuner_radio.click()
     _until(lambda: window.devices)
     window.next()

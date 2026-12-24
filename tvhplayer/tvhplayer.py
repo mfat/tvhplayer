@@ -2485,14 +2485,10 @@ class TvSourcesDialog(QDialog):
         )
         left_layout.addWidget(self.server_list, 1)
         self.add_btn = QPushButton("+ &Add TV Source…")
-        explain(self.add_btn, "Add IPTV, an antenna, cable or satellite", "Add TV source")
+        explain(self.add_btn, "Add IPTV, a TVHeadend server, an antenna, cable or satellite", "Add TV source")
         self.add_btn.clicked.connect(self.add_source)
         self.add_btn.setVisible(self._host is not None)
         left_layout.addWidget(self.add_btn)
-        self.add_server_btn = QPushButton("+ Add Se&rver…")
-        explain(self.add_server_btn, "Add another TVHeadend server", "Add server")
-        self.add_server_btn.clicked.connect(self.add_server)
-        left_layout.addWidget(self.add_server_btn)
         columns.addWidget(left)
 
         right = QWidget()
@@ -2793,7 +2789,7 @@ class TvSourcesDialog(QDialog):
     def _networks_busy(self):
         """The rest of the window waits for a job that changes the server."""
         busy = self.networks.panel.is_running()
-        for part in (self.server_list, self.add_btn, self.add_server_btn, self.more_btn):
+        for part in (self.server_list, self.add_btn, self.more_btn):
             part.setEnabled(not busy)
         self.tabs.setTabEnabled(self.tabs.indexOf(self.connection_page), not busy)
         if not busy and self.server_list.count() != len(self.servers) + len(self._extras()):
@@ -2817,15 +2813,20 @@ class TvSourcesDialog(QDialog):
         if not self._leave_edit():
             return
         before = {source.state_id for source in self._host.direct_sources()}
-        dialog = AddSourceDialog(self._host, self, server=self._selected_server(), direct=True)
+        dialog = AddSourceDialog(self._host, self, server=self._selected_server())
         dialog.exec()
         dialog.deleteLater()
+        if dialog.wants_server:
+            self.add_server()
+            return
         added = next((source for source in self._host.direct_sources() if source.state_id not in before), None)
         self._list_servers(self.server_list.currentRow())
         self.direct_page.read_all()
         if added is not None:
             self.select_extra(added)
-        elif self.networks is not None and dialog.message:
+        elif dialog.message:
+            self.select_server(dialog.server())
+            self.tabs.setCurrentWidget(self.networks)
             self.networks.panel._changed(dialog.message)
 
     def select_server(self, server):
@@ -5143,7 +5144,7 @@ class TVHeadendClient(QMainWindow):
 
         self.add_source_action = QAction("&Add TV Source…", self)
         self.add_source_action.setShortcut("Ctrl+I")
-        self.add_source_action.setStatusTip("Add channels from an antenna, cable, satellite or IPTV")
+        self.add_source_action.setStatusTip("Add IPTV, a TVHeadend server, an antenna, cable or satellite")
         self.add_source_action.triggered.connect(lambda: self.show_add_source())
         file_menu.addAction(self.add_source_action)
 
@@ -6917,7 +6918,7 @@ class TVHeadendClient(QMainWindow):
         self._sync_source_actions()
         if not server:
             self._clear_channels()
-            self._show_channel_state("Open a playlist directly or choose a TVHeadend server.")
+            self._show_channel_state("Add a TV source, or choose one above.")
             self.channel_state.add_btn.show()
             self.statusbar.showMessage("Choose a TV source")
             return
@@ -8849,8 +8850,11 @@ class TVHeadendClient(QMainWindow):
         # and can interrupt the OpenGL video surface.
         menu.popup(self.video_frame.mapToGlobal(position))
 
-    def manage_sources(self, server=None, source=None):
-        """Open TV Sources at ``server``, or what is in use, and at its network ``source`` when given."""
+    def manage_sources(self, server=None, source=None, add_server=False):
+        """Open TV Sources at ``server``, or what is in use, and at its network ``source`` when given.
+
+        ``add_server`` is to enter a new server there.
+        """
         dialog = TvSourcesDialog(self)
         dialog.load_servers(self.servers)
         dialog.applied.connect(self._apply_servers)
@@ -8863,6 +8867,8 @@ class TVHeadendClient(QMainWindow):
             dialog.server_list.setCurrentRow(max(self.server_combo.currentIndex(), 0))
         if source is not None:
             dialog.show_network(source)
+        if add_server:
+            dialog.add_server()
         dialog.exec()
         dialog.deleteLater()
 
@@ -10084,7 +10090,7 @@ class TVHeadendClient(QMainWindow):
             existing.raise_()
             return
         dialog = self._add_source = AddSourceDialog(
-            self, self, server=self.current_server(), automatic=automatic, direct=True)
+            self, self, server=self.current_server(), automatic=automatic)
         dialog.dismiss_automatic.setChecked(bool(self.config.get('setup_dismissed')))
         self.config['setup_started'] = True
         self.save_config()
@@ -10108,6 +10114,9 @@ class TVHeadendClient(QMainWindow):
         if self._add_source is dialog:
             self._add_source = None
         dialog.deleteLater()
+        if dialog.wants_server:
+            # After this window is gone.
+            QTimer.singleShot(0, lambda: self.manage_sources(add_server=True))
 
     def picon_count(self):
         return len(self.picons) if self.picons is not None else 0

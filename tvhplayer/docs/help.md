@@ -21,7 +21,7 @@ A TV source is anything you can watch from: a playlist, an Xtream Codes account 
 ### Connecting to your own Tvheadend server
 
 1. Choose **File → TV Sources…**, or **Manage TV Sources…** in the **Source** menu above the channel list.
-2. Click **Add Server…**.
+2. Click **Add TV Source…**, choose **TVHeadend server** and click **Next**.
 3. Enter a name and the server address, for example `192.168.1.10`. Omitted schemes default to `http://`, and HTTP defaults to port 9981. Include `https://` for HTTPS or an explicit port for a reverse proxy, for example `http://myserver:80`.
 4. Choose the **Connection method**. **HTSP (recommended)** (port 9982) is the default and provides live channel and recording updates. Use **HTTP / HTTPS** when HTSP is unavailable.
 5. Enter your Tvheadend username and password, if the server asks for one.
@@ -31,7 +31,7 @@ Servers are checked when this window opens. Where a server's channels come from,
 
 ### Setting up channels
 
-A Tvheadend server gets its channels from networks: an antenna, cable or satellite dish, or IPTV. Choose **File → Add TV Source…** (Ctrl+I), or **Add Network…** on the server's page in **TV Sources**. It also opens by itself the first time the built-in server starts without channels. From the File menu, choose the server that gets the channels under **Add channels to**; from **TV Sources** they go to the server you are looking at. It works for any server whose login may change its settings.
+A Tvheadend server gets its channels from networks: an antenna, cable or satellite dish, or IPTV. Choose **File → Add TV Source…** (Ctrl+I), or **Add Network…** on the server's page in **TV Sources**. It also opens by itself the first time the built-in server starts without channels. With **Add TV Source…**, choose **Antenna, cable or satellite** and the server with the tuner. **Add Network…** adds to the server you are looking at. It works for any server whose login may change its settings.
 
 - **Antenna, cable or satellite** uses the TV tuners of that server: USB and PCIe tuners as well as SAT>IP and HDHomeRun tuners on your network. Every tuner found is listed. The refresh button beside them searches again; an HDHomeRun that was just turned on can take 15 seconds to show up. Choose the signal, the tuners to use, and your country and transmitter, then **Scan**. For a dish, say how it is connected: to one satellite, or through a switch for two or four, and choose the satellite at each position. The server tries each frequency used there and adds the channels it finds; the TV guide fills in from the broadcast within minutes. Encrypted channels are left out unless you ask for them. If you cancel, nothing is added.
 - **IPTV** is described under [Adding IPTV channels](#adding-iptv-channels).
@@ -134,13 +134,13 @@ These need a login that may change the server's settings. The built-in server al
 
 You can add internet TV channels from a playlist, an Xtream Codes provider or a Stalker portal.
 
-1. Choose **File → Add TV Source…** (Ctrl+I), choose the server under **Add channels to**, then **IPTV**.
+1. Choose **File → Add TV Source…** (Ctrl+I), then **IPTV** and **Next**. The channels play directly in TVHplayer. To put them on a Tvheadend server, which can record them and share them with your other devices, choose it under **Add channels to**.
 2. Choose **Playlist** and paste its web address or pick a file, or choose **Xtream Codes** and enter the server address, user name and password.
 3. For a Stalker portal, choose **Stalker portal** and enter the portal address and MAC address your provider gave you. Under **More Options**, fill in the serial number and device IDs only if this account already uses them in another app. A portal can be played directly in TVHplayer or added to the built-in server, not to a server elsewhere. Its channels play while TVHplayer is open.
 4. If the provider requires them, add its user agent and other headers under **More Options**. These are used both to fetch the channel list and to open its streams; headers attached to an individual playlist entry take precedence. If a provider accepts only well-known players, pick VLC or Chrome from the **User agent** list.
-5. Click **Next**, choose the groups and channels you want, and click **Add Channels**.
+5. Click **Add**. For a server, click **Next**, choose the groups and channels you want, and click **Add Channels**.
 
-The channels appear in the channel list when they are added. Their streams are not tested. To find channels that do not work, choose **Settings → Channels → Check channels now**.
+The rest of this section is about channels on a server; see [Playlists without a server](#playlists-without-a-server) for the others. The channels appear in the channel list when they are added. Their streams are not tested. To find channels that do not work, choose **Settings → Channels → Check channels now**.
 
 The server keeps the channels, so TVHplayer does not read the playlist again by itself unless you ask it to. When your provider adds or removes channels, or changes their addresses, refresh it. To manage your playlists, choose **File → TV Sources…**, the server, and click one under **Networks**:
 

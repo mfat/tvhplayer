@@ -242,18 +242,17 @@ class AddIptv:
     """Add Source at its IPTV step, with the fields and the outcome under one name each."""
 
     def __init__(self, host, server=None):
-        self.window = add_source.AddSourceDialog(host, server=server)
-        self.window.source_page.iptv_radio.click()
+        self.window = add_source.AddSourceDialog(host)
         self.window.next()
+        self.add_to(host.targets.index(server) if server is not None else 0)
 
     def __getattr__(self, name):
         return getattr(self.window.form if hasattr(self.window.form, name) else self.window, name)
 
     def add_to(self, index):
-        """Go back to the first step and choose another server."""
-        self.window.show_page(self.window.source_page)
-        self.window.source_page.server_combo.setCurrentIndex(index)
-        self.window.next()
+        """Import to a server, in place of playing directly."""
+        self.window.show_page(self.window.iptv_page)
+        self.window.iptv_page.server_combo.setCurrentIndex(index + 1)
 
     @property
     def status_label(self):
@@ -369,7 +368,7 @@ def test_a_built_in_server_without_wsl_asks_for_it_in_place_of_an_error(app, tmp
 def test_import_to_builtin_server_in_one_step(app, tmp_path):
     host = FakeHost([BUILTIN, OTHER], current=BUILTIN)
     dialog = AddIptv(host)
-    assert dialog.iptv_page.destination.text() == 'Channels are added to Built-in Server.'
+    assert dialog.iptv_page.server_combo.currentText() == 'Built-in Server'
     dialog.location_input.setText(_playlist(tmp_path, TWO))
     _run(app, dialog)
     assert dialog.status_label.text() == 'Added 2 channels from news.'
@@ -2039,15 +2038,12 @@ def test_the_portal_fields(portal_host):
 
 def test_a_portal_is_only_for_the_built_in_server(portal_host):
     dialog = AddIptv(portal_host, server=BUILTIN)
-    page, portal = dialog.source_page, dialog.kind_radios['stalker']
-    assert 'Stalker' in page.iptv_radio.accessibleDescription()
+    portal = dialog.kind_radios['stalker']
     assert not portal.isHidden()
     dialog.set_kind('stalker')
     # Another server cannot take one, so the choice made before does not stay.
     dialog.add_to(1)
-    assert 'Stalker' not in page.iptv_radio.accessibleDescription()
     assert portal.isHidden() and dialog.kind() == 'm3u'
-    assert dialog.iptv_page.destination.text() == 'Channels are added to Living room.'
     assert dialog.form.server() == OTHER
     dialog.add_to(0)
     assert not portal.isHidden() and dialog.form.server() == BUILTIN
@@ -2057,8 +2053,10 @@ def test_a_portal_is_only_for_the_built_in_server(portal_host):
 def test_portals_are_offered_only_where_they_work(app):
     dialog = AddIptv(FakeHost([OTHER]))
     assert set(dialog.kind_radios) == {'m3u', 'xc'}
-    assert 'Stalker' not in dialog.source_page.iptv_radio.accessibleDescription()
     dialog.window.reject()
+    window = add_source.AddSourceDialog(FakeHost([OTHER]), server=OTHER, fixed=True)
+    assert 'Stalker' not in window.source_page.iptv_radio.accessibleDescription()
+    window.reject()
 
 
 def test_a_saved_portal_is_shown_for_editing(portal_host):

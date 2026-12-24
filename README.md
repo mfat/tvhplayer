@@ -24,9 +24,9 @@ TVHplayer plays live IPTV directly on Linux, Windows and macOS. Connect to [Tvhe
 ## Do I need a Tvheadend server to use this?
 You can watch an M3U playlist, Xtream Codes live channels or a Stalker portal without Tvheadend. On Windows this also works without WSL.
 
-1. Choose **File → Add TV Source…** and select **Play directly in TVHplayer** if several destinations are available.
-2. Choose **IPTV**. Enter a playlist address, choose an M3U file, or enter your Xtream Codes or Stalker portal details.
-3. Choose **Open Playlist**. Use the **Source** menu above the channel list to switch between saved playlists and servers.
+1. Choose **File → Add TV Source…**, then **IPTV**.
+2. Enter a playlist address, choose an M3U file, or enter your Xtream Codes or Stalker portal details.
+3. Choose **Add**. The channels play directly in TVHplayer, unless you choose a server under **Add channels to**. Use the **Source** menu above the channel list to switch between saved playlists and servers.
 
 The channel list shows only the playlist or server you select. Direct playback accepts HTTP and HTTPS streams. Use **F5** to refresh a playlist, particularly if the provider rotates stream links. **Remove Source** on its page in **File → TV Sources…** removes it and clears its cached channels. The original playlist file stays in place.
 

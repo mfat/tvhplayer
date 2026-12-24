@@ -43,7 +43,7 @@ Direct playback now shows the starting state and stops the previous channel befo
 - **Updates.** `update_every` and `last_updated` are saved for direct sources and checked each minute for the selected one. A failed update keeps the list and is tried again later. Playlists that are not selected are not updated by themselves.
 - `python -m benchmarks.iptv_import [streams]` serves JSON from another process and measures the whole path.
 
-- **TV Sources** (`TvSourcesDialog`) lists servers and direct sources. A direct one has its page in `direct_source_page.py`; a server has `NetworksView` and its connection. `DirectFeatures.update_source` reads any playlist again, shown or not. Editing keeps the source's id, so its favorites and recordings stay.
+- **TV Sources** (`TvSourcesDialog`) lists servers and direct sources. A direct one has its page in `direct_source_page.py`; a server has `NetworksView` and its connection. `AddSourceDialog` plays IPTV directly unless a server is chosen, and with `fixed` adds a network to one server. `DirectFeatures.update_source` reads any playlist again, shown or not. Editing keeps the source's id, so its favorites and recordings stay.
 
 Open: competitor applications were not timed.
 

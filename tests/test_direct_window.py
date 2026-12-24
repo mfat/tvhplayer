@@ -532,6 +532,47 @@ def test_a_new_server_has_no_networks_until_it_is_saved(tv, manager):
     assert tv.window._direct_source() is tv.source
 
 
+def test_what_is_added_from_the_window_is_shown_in_it(tv, manager, monkeypatch):
+    tv.add(guide=False)
+    remote(tv, 'Remote')
+    dialog = manager()
+    path = tv.folder / 'New.m3u'
+    path.write_text('#EXTM3U\n#EXTINF:-1,N\nhttps://o.invalid/N\n')
+
+    def playlist(window):
+        window.next()
+        window.form.location_input.setText(str(path))
+        window.next()
+
+    monkeypatch.setattr(tv.ui.AddSourceDialog, 'exec', playlist)
+    dialog.add_btn.click()
+    tv.settle()
+    assert [name for name, _words in lines(dialog)] == ['Remote', 'Home', 'New']
+    assert dialog.direct_page.page_title.text() == 'New' and tv.names() == ['N']
+
+    def server(window):
+        window.source_page.server_radio.click()
+        window.next()
+
+    monkeypatch.setattr(tv.ui.AddSourceDialog, 'exec', server)
+    dialog.add_btn.click()
+    assert dialog.server_list.currentItem().text() == 'New server' and dialog.tabs.currentWidget() is dialog.connection_page
+    dialog.cancel_edit()
+
+
+def test_a_server_is_added_from_the_file_menu(tv, manager):
+    tv.add(guide=False)
+    tv.window.show_add_source()
+    wizard = tv.window._add_source
+    wizard.source_page.server_radio.click()
+    opened = []
+    real = tv.window.manage_sources
+    tv.window.manage_sources = lambda **options: opened.append(options) or real(**options)
+    wizard.next()
+    tv.until(lambda: opened, 'TV Sources')
+    assert opened == [{'add_server': True}] and tv.window._add_source is None
+
+
 def test_languages_set_at_the_networks_are_not_undone_by_save(tv, manager):
     remote(tv, 'Remote')
     dialog = manager()
