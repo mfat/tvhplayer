@@ -139,6 +139,7 @@ class SavedChannelsDialog(QDialog):
             state = {CHANGED: 'the provider changed this channel', MISSING: 'no longer in the playlist'}.get(item.state)
             words = state or ', '.join(filter(None, (
                 'favorite' if item.favorite else '', 'own guide' if item.guide else '',
+                'guide times moved' if item.guide_shift else '',
                 f'renamed from {item.name}' if item.own_name else '', 'own number' if item.own_number else '',
                 'to be recorded' if self.features.has_recording(item.uuid) else ''))) or 'saved'
             row = QListWidgetItem(f'{item.shown_name} — {words}')
@@ -201,23 +202,39 @@ class ChooseStationDialog(QDialog):
         self.list = QListWidget()
         describe(self.list, "The guide's channels")
         layout.addWidget(self.list, 1)
+        self.shift_spin = QSpinBox()
+        self.shift_spin.setRange(-1440, 1440)
+        self.shift_spin.setSingleStep(15)
+        self.shift_spin.setSuffix(' min')
+        describe(self.shift_spin, 'Show programmes later by', "Use this when the guide's times are wrong for the channel.")
+        row = QHBoxLayout()
+        row.addWidget(buddy_label('Show programmes &later by:', self.shift_spin))
+        row.addWidget(self.shift_spin)
+        row.addStretch(1)
+        layout.addLayout(row)
+        # The shift it has now, once known, and whether the user set another.
+        self._shift, self._touched = None, False
+        self.shift_spin.valueChanged.connect(self._shift_changed)
         self.status = QLabel()
+        self.status.setWordWrap(True)
         layout.addWidget(self.status)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         self.own_btn = buttons.addButton("&Playlist's Own Guide", QDialogButtonBox.ButtonRole.ResetRole)
-        self.own_btn.clicked.connect(lambda: self._choose(''))
-        self.own_btn.setEnabled(bool(features.assigned().get(channel.uuid.partition('-')[2])))
+        self.own_btn.clicked.connect(self._reset)
+        key = channel.uuid.partition('-')[2]
+        self.own_btn.setEnabled(key in features.assigned() or key in features.shifts())
         self.ok_btn = buttons.button(QDialogButtonBox.StandardButton.Ok)
         self.ok_btn.setEnabled(False)
-        buttons.accepted.connect(lambda: self._choose(self.list.currentItem().data(_ID)))
+        buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self.list.currentItemChanged.connect(lambda item, _old: self.ok_btn.setEnabled(item is not None))
-        self.list.itemActivated.connect(lambda item: self._choose(item.data(_ID)))
+        self.list.currentItemChanged.connect(self._station_changed)
+        self.list.itemActivated.connect(self._save_station)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._read)
         self.search.textChanged.connect(lambda _text: self._timer.start(200))
+        features.current_guide(channel, self._current_known)
         self._read()
 
     def _read(self):
@@ -231,12 +248,52 @@ class ChooseStationDialog(QDialog):
                 item = QListWidgetItem(name)
                 item.setData(_ID, key)
                 self.list.addItem(item)
-            announce_label(self.status, '' if stations else 'No channels found.')
+            if text and not stations:
+                announce_label(self.status, 'No channels found.')
 
         self.features.find_stations(text, found)
 
-    def _choose(self, key):
-        self.features.set_guide(self.channel, key)
+    def _set_shift(self, minutes):
+        self.shift_spin.blockSignals(True)
+        self.shift_spin.setValue(minutes)
+        self.shift_spin.blockSignals(False)
+
+    def _current_known(self, current, error):
+        if error is not None:
+            return
+        name, self._shift = current
+        if not self._touched and self.list.currentItem() is None:
+            self._set_shift(self._shift)
+        announce_label(self.status, f'Now: {name}' if name else 'This channel has no programmes now.')
+
+    def _shift_changed(self, _minutes):
+        self._touched = True
+        self._sync()
+
+    def _station_changed(self, item, _old):
+        if not self._touched:
+            # What was right for the last one says nothing about another.
+            self._set_shift(0 if item is not None else self._shift or 0)
+        self._sync()
+
+    def _sync(self):
+        moved = self._touched and self._shift is not None and self.shift_spin.value() != self._shift
+        self.ok_btn.setEnabled(self.list.currentItem() is not None or moved)
+
+    def _save(self):
+        item = self.list.currentItem()
+        if item is not None:
+            self._save_station(item)
+            return
+        self.features.set_shift(self.channel, self.shift_spin.value())
+        self.accept()
+
+    def _save_station(self, item):
+        self.features.set_guide(self.channel, item.data(_ID), self.shift_spin.value())
+        self.accept()
+
+    def _reset(self):
+        self.features.set_guide(self.channel, '')
         self.accept()
 
 

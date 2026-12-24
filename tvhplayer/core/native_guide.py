@@ -32,7 +32,7 @@ from .iptv_catalog import Catalog, fold
 from .models import EpgEvent
 from .stalker import made_up_guide_id
 
-SCHEMA = 2
+SCHEMA = 3
 # How long a guide is used before it is read again, and sooner when the provider's failed.
 GUIDE_SECONDS = 12 * 3600
 FAILED_SECONDS = 3600
@@ -55,7 +55,8 @@ _TABLES = (
         id INTEGER PRIMARY KEY, station INTEGER, start INTEGER, stop INTEGER,
         title TEXT, subtitle TEXT, description TEXT)''',
     # Channels that take an online guide, by their key in the catalog.
-    'CREATE TABLE IF NOT EXISTS link(channel BLOB PRIMARY KEY, station TEXT)',
+    # ``shift`` is the minutes its programmes come later, as on a "+1" channel.
+    'CREATE TABLE IF NOT EXISTS link(channel BLOB PRIMARY KEY, station TEXT, shift INTEGER)',
     # Online guides in use, and every channel they have, to choose from.
     'CREATE TABLE IF NOT EXISTS feed(key TEXT PRIMARY KEY, location TEXT, name TEXT)',
     'CREATE TABLE IF NOT EXISTS offer(key TEXT PRIMARY KEY, id TEXT, name TEXT, folded TEXT)',
@@ -102,7 +103,7 @@ class _Online:
         self.cache = GuideCache(options['cache'])
         self.sources = []
         self.searched = {}
-        # {channel key: station key}
+        # {channel key: (station key, shift)}
         self.links = {}
         # {location: {guide id: name}} to read programmes for.
         self.wanted = {}
@@ -135,7 +136,8 @@ class _Online:
                     raise PlaylistError('Stopped.')
                 for channel, match in assign(self._without(batch, covered), self.index, {}).items():
                     if match.channel.programmes:
-                        self.links[bytes.fromhex(channel)] = online_key(match.channel.source, match.channel.id)
+                        self.links[bytes.fromhex(channel)] = (
+                            online_key(match.channel.source, match.channel.id), match.shift)
                         self.wanted.setdefault(match.channel.source, {})[match.channel.id] = match.channel.name
         for guide in self.index.channels:
             if online_key(guide.source, guide.id) in chosen:
@@ -229,7 +231,7 @@ def import_guide(path, download, location, now, online, cancelled, progress):
                         if programme is not None:
                             ident = element.get('channel')
                             keep(station(online_key(place, ident), wanted[ident], ident), programme)
-                db.executemany('INSERT INTO link VALUES(?,?)', extra.links.items())
+                db.executemany('INSERT INTO link VALUES(?,?,?)', ((key, *link) for key, link in extra.links.items()))
                 db.executemany('INSERT INTO feed VALUES(?,?,?)',
                                [(feed_key(item.location), item.location, item.name) for item in extra.sources])
                 db.executemany('INSERT INTO country VALUES(?,?)', extra.searched.items())
@@ -288,6 +290,12 @@ def import_station(path, cache, key, now, cancelled, progress):
         db.executemany(_INSERT, {row[0]: (number, *row) for row in rows if row}.values())
         _end_programmes(db)
         db.execute('COMMIT')
+
+
+class Wanted(dict):
+    """``{station key: [channel, …]}``, and in ``shifts`` the seconds by channel uuid that programmes come later."""
+
+    shifts = {}
 
 
 class NativeGuide:
@@ -401,17 +409,37 @@ class NativeGuide:
                                  WHERE instr(folded,?) OR instr(key,?) GROUP BY key
                                  ORDER BY folded LIMIT ?""", (fold(text), station_key(text), limit)).fetchall()
 
-    def wanted(self, channels, assigned=None):
-        """``{station key: [channel, …]}`` for the queries below, online guides included."""
+    def wanted(self, channels, assigned=None, shifts=None):
+        """What the queries below are asked for: the station of each channel, online guides included.
+
+        ``assigned`` and ``shifts``, in minutes, are the user's own choices by channel key.
+        """
         channels = list(channels)
-        links = {}
+        assigned, shifts = assigned or {}, shifts or {}
+        links, moved = {}, {}
         with self._open() as db:
             if db is not None:
                 for start in range(0, len(channels), 500):
                     keys = [bytes.fromhex(channel.uuid.partition('-')[2]) for channel in channels[start:start + 500]]
-                    links.update((key.hex(), station) for key, station in db.execute(
-                        f"SELECT channel,station FROM link WHERE channel IN ({','.join('?' * len(keys))})", keys))
-        return by_station(channels, {**links, **(assigned or {})})
+                    for key, station, shift in db.execute(
+                            f"SELECT channel,station,shift FROM link WHERE channel IN ({','.join('?' * len(keys))})",
+                            keys):
+                        links[key.hex()] = station
+                        if key.hex() not in assigned:
+                            moved[key.hex()] = shift
+        moved.update(shifts)
+        result = Wanted(by_station(channels, {**links, **assigned}))
+        result.shifts = {channel.uuid: 60 * moved[key] for channel in channels
+                         if moved.get(key := channel.uuid.partition('-')[2])}
+        return result
+
+    def current(self, channel, assigned=None, shifts=None):
+        """``(name of the station a channel takes, minutes of shift)`` for the window that changes them."""
+        wanted = self.wanted([channel], assigned, shifts)
+        with self._open() as db:
+            key = next(iter(wanted), '')
+            row = db.execute('SELECT name FROM station WHERE key=?', (key,)).fetchone() if db else None
+        return row[0] if row else '', wanted.shifts.get(channel.uuid, 0) // 60
 
     def channels(self, open_catalog, revision, group=None, assigned=None, anchor='', limit=MAX_CHANNELS):
         """The first channels of a group that have a guide, in the list's order, and ``anchor`` among them.
@@ -425,7 +453,9 @@ class NativeGuide:
             return catalog.with_guide(revision, self.path, group, assigned, anchor, limit)
 
     def _events(self, db, wanted, start, stop, extra='', params=(), limit=100000):
-        """``wanted`` is ``{station key: [channel, …]}``. Channels that share a guide each get their own events."""
+        """``wanted`` comes from the method of that name. Channels that share a guide each get their own events."""
+        shifts = getattr(wanted, 'shifts', {})
+        earliest, latest = min(shifts.values(), default=0), max(shifts.values(), default=0)
         db.execute('CREATE TEMP TABLE IF NOT EXISTS wanted(key TEXT PRIMARY KEY)')
         db.execute('DELETE FROM temp.wanted')
         db.executemany('INSERT INTO temp.wanted VALUES(?)', [(key,) for key in wanted])
@@ -433,13 +463,16 @@ class NativeGuide:
         rows = db.execute(f"""SELECT s.key,p.id,p.start,p.stop,p.title,p.subtitle,p.description
             FROM temp.wanted w CROSS JOIN station s ON s.key=w.key CROSS JOIN programme p ON p.station=s.id
             WHERE p.start>? AND p.start<? AND p.stop>? {extra} ORDER BY p.start LIMIT ?""",
-                          (start - 24 * 3600, stop, start, *params, limit)).fetchall()
-        return [EpgEvent(start=begin, stop=end, title=title, subtitle=subtitle, description=description,
+                          (start - 24 * 3600 - max(latest, 0), stop - min(earliest, 0), start - max(latest, 0),
+                           *params, limit)).fetchall()
+        found = [EpgEvent(start=begin + shift, stop=end + shift, title=title, subtitle=subtitle, description=description,
                          channel_uuid=channel.uuid, channel_name=channel.name,
                          # Unlike a server's, it is only for telling events apart in one window.
                          event_id=number * MAX_CHANNELS + place)
                 for key, number, begin, end, title, subtitle, description in rows
-                for place, channel in enumerate(wanted[key][:MAX_CHANNELS])]
+                for place, channel in enumerate(wanted[key][:MAX_CHANNELS])
+                for shift in (shifts.get(channel.uuid, 0),) if begin + shift < stop and end + shift > start]
+        return sorted(found, key=lambda event: event.start)[:limit] if shifts else found
 
     def events(self, wanted, start, stop):
         with self._open() as db:

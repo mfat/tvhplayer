@@ -128,6 +128,20 @@ def test_without_online_guides_nothing_is_asked_there(world):
     assert not world.sites.asked and world.guide.info() is None
 
 
+def test_a_plus_one_channel_is_an_hour_later(tmp_path, monkeypatch):
+    world = World(tmp_path, monkeypatch, [*UK, ('UK: Film4 +1', '')])
+    world.refresh()
+    plus = world.channels[-1]
+    key = plus.uuid.partition('-')[2]
+    start = {channel.name: world.guide.events(world.guide.wanted([channel]), NOW, NOW + 6 * HOUR)[0].start
+             for channel in (world.channels[2], plus)}
+    assert start == {'UK: Film4': NOW - HOUR, 'UK: Film4 +1': NOW}
+    assert world.guide.current(plus) == ('Film4 uk', 60) or world.guide.current(plus)[1] == 60
+    # The user's own shift takes its place, and another station does not inherit it.
+    assert world.guide.current(plus, shifts={key: 0})[1] == 0
+    assert world.guide.current(plus, {key: online_key(FILE, 'BBC.One.uk')})[1] == 0
+
+
 def test_what_was_found_is_kept_and_not_looked_for_again(world):
     world.refresh()
     world.sites.asked.clear()

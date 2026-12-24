@@ -167,3 +167,24 @@ def test_removing_the_guide_while_it_is_read(world):
     assert world.guide.info() is None
     world.load(programme('two', NOW, NOW + HOUR, 'Again'))
     assert world.titles(NOW, NOW + HOUR) == [('Two', 'Again')]
+
+
+@pytest.mark.parametrize('minutes', [60, -90, 1440, -1440])
+def test_a_channels_programmes_can_be_moved(world, minutes):
+    world.load(*(programme('one.uk', NOW + h * HOUR, NOW + (h + 1) * HOUR, f'Show {h}') for h in range(-30, 30)))
+    moved = world.channels[1]
+    wanted = world.guide.wanted(world.channels, shifts={moved.uuid.partition('-')[2]: minutes})
+    events = world.guide.events(wanted, NOW, NOW + 6 * HOUR)
+    assert [e.start for e in events] == sorted(e.start for e in events)
+    # The other channel of the same station stays where it is.
+    assert [e.title for e in events if e.channel_uuid == world.channels[0].uuid] == [f'Show {h}' for h in range(6)]
+    mine = [e for e in events if e.channel_uuid == moved.uuid]
+    assert all(e.start == NOW + int(e.title[5:]) * HOUR + minutes * 60 and e.stop - e.start == HOUR for e in mine)
+    # Every hour asked for is filled, and nothing beyond.
+    assert mine[0].start <= NOW < mine[0].stop and mine[-1].start < NOW + 6 * HOUR <= mine[-1].stop
+    assert len({e.event_id for e in events}) == len(events)
+    now = world.guide.now_next(wanted, NOW + 60)[moved.uuid]
+    assert now.now.start <= NOW + 60 < now.now.stop == now.next.start
+    found = world.guide.search(wanted, 'show 7', NOW)
+    assert {e.start for e in found} == {NOW + 7 * HOUR, NOW + 7 * HOUR + minutes * 60} - ({NOW - 17 * HOUR})
+    assert world.guide.current(moved, shifts={moved.uuid.partition('-')[2]: minutes}) == ('one.uk', minutes)

@@ -373,3 +373,46 @@ def test_renaming_and_renumbering(tv, monkeypatch):
     monkeypatch.setattr(tv.ui.QInputDialog, 'getText', lambda *args, **kwargs: ('twelve', True))
     tv.window._ask_channel_number(tv.channel(1))
     assert warned and not any(tv.features.own(tv.channel(1)))
+
+
+def test_moving_the_guide_of_a_channel(tv):
+    tv.window.channel_options['two_line'] = True
+    tv.add()
+    uuid = tv.channel(0).uuid
+    tv.until(lambda: uuid in tv.window._now_next, 'programmes')
+
+    def dialog():
+        tv.features.choose_guide(tv.channel(0))
+        opened = tv.features._dialogs['station']
+        tv.settle()
+        return opened
+
+    chooser = dialog()
+    assert (chooser.shift_spin.value(), chooser.status.text()) == (0, 'Now: Station a')
+    assert not chooser.ok_btn.isEnabled() and not chooser.own_btn.isEnabled()
+    chooser.shift_spin.setValue(120)
+    assert chooser.ok_btn.isEnabled()
+    chooser._save()
+    tv.settle()
+    # Two hours later, the first programme of the guide has yet to begin.
+    tv.until(lambda: tv.window._now_next[uuid].now is None, 'the moved guide')
+    assert tv.window._now_next[uuid].next.title == 'a-1'
+    tv.window.show_guide(tv.channel(0))
+    tv.until(lambda: getattr(tv.window, '_guide', None) is not None and tv.window._guide.isVisible(), 'guide')
+    grid = tv.window._guide.grid
+    tv.until(lambda: any(event.title == 'a1' for event in grid.data.events(uuid)), 'the guide window')
+    moved = next(event for event in grid.data.events(uuid) if event.title == 'a1')
+    assert abs(moved.start - (tv.now + 3600 - 1800 + 7200)) <= 1
+    # A recording follows the times shown.
+    tv.window._guide.toggle_recording(tv.channel(0), moved)
+    tv.settle()
+    assert tv.features.recordings.items[0].start == moved.start
+    chooser = dialog()
+    assert chooser.shift_spin.value() == 120 and chooser.own_btn.isEnabled()
+    # Another station begins without the shift of the last one.
+    chooser.list.setCurrentRow(1)
+    assert chooser.shift_spin.value() == 0
+    chooser._reset()
+    tv.settle()
+    assert not tv.features.shifts() and not tv.features.assigned()
+    tv.until(lambda: tv.window._now_next[uuid].now and tv.window._now_next[uuid].now.title == 'a0', 'its own guide')

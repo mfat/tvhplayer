@@ -203,6 +203,7 @@ def test_a_file_from_the_first_version_is_brought_up_to_date(world):
         db.execute('ALTER TABLE recording DROP COLUMN early')
         db.execute('ALTER TABLE recording DROP COLUMN late')
         db.execute('ALTER TABLE channel DROP COLUMN own_name')
+        db.execute('ALTER TABLE channel DROP COLUMN guide_shift')
         db.execute('ALTER TABLE channel DROP COLUMN own_number')
         db.execute('PRAGMA user_version=1')
         db.commit()
@@ -299,3 +300,16 @@ def test_own_names_without_the_search_index(world, monkeypatch):
         world.library.set_name(world.source.state_id, world.channels[0], 'Mine')
         world.library.reconcile(world.source.state_id, db, db.info()[0])
     assert names(world, text='mine') == [('Mine', 0)]
+
+
+def test_a_shift_of_the_guide_is_kept(world):
+    world.read((1, 'One', 'a'), (2, 'Two', 'b'))
+    source, library = world.source.state_id, world.library
+    library.set_guide(source, world.channels[0], '', 0)
+    assert [(item.guide, item.guide_shift) for item in world.saved] == [('', 0)]
+    library.set_guide(source, world.channels[0], '', -60)
+    world.read((2, 'Two', 'b'))
+    library.replace(world.saved[0].id, world.channels[0])
+    assert [(item.name, item.guide_shift) for item in world.saved] == [('Two', -60)]
+    library.set_guide(source, world.channels[0], '')
+    assert world.saved == []

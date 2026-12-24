@@ -269,6 +269,10 @@ class DirectFeatures(QObject):
     def assigned(self):
         return {key: item.guide for key, item in self.saved.items() if item.guide and not item.state}
 
+    def shifts(self):
+        return {key: item.guide_shift for key, item in self.saved.items()
+                if item.guide_shift is not None and not item.state}
+
     def guide_location(self):
         if self.source is None:
             return ''
@@ -332,8 +336,9 @@ class DirectFeatures(QObject):
     def _read_now_next(self):
         if self.guide is None or not self.host._wants_now_next():
             return
-        guide, channels, assigned = self.guide, self.host.channel_model.cached_channels(), self.assigned()
-        self.workers.apart(lambda: guide.now_next(guide.wanted(channels, assigned)), self._for_source(self._now_next_read))
+        guide, channels = self.guide, self.host.channel_model.cached_channels()
+        assigned, shifts = self.assigned(), self.shifts()
+        self.workers.apart(lambda: guide.now_next(guide.wanted(channels, assigned, shifts)), self._for_source(self._now_next_read))
 
     def _now_next_read(self, result, error):
         if error is None:
@@ -343,9 +348,18 @@ class DirectFeatures(QObject):
         guide = self.guide
         self.workers.apart(lambda: guide.stations(text) if guide else [], self._for_source(done))
 
-    def set_guide(self, channel, station):
+    def current_guide(self, channel, done):
+        """``done((name of its guide channel, minutes of shift), error)``."""
+        guide, assigned, shifts = self.guide, self.assigned(), self.shifts()
+        self.workers.apart(lambda: guide.current(channel, assigned, shifts), self._for_source(done))
+
+    def set_shift(self, channel, shift):
+        """Show the programmes of the guide it has now ``shift`` minutes later."""
+        self.set_guide(channel, self.assigned().get(channel.uuid.partition('-')[2], ''), shift)
+
+    def set_guide(self, channel, station, shift=None):
         source_id, guide, cache = self.source.state_id, self.guide, self.host.guide_cache().folder
-        self._change(lambda: self.library.set_guide(source_id, channel, station))
+        self._change(lambda: self.library.set_guide(source_id, channel, station, shift))
 
         def added(_result, error):
             if error is not None:
@@ -380,12 +394,12 @@ class DirectFeatures(QObject):
             return
         self._view_number += 1
         number, guide, catalog, source = self._view_number, self.guide, self.catalog, self.source
-        group, assigned = self.host._selected_group(), self.assigned()
+        group, assigned, shifts = self.host._selected_group(), self.assigned(), self.shifts()
         anchor = self._show_at.uuid if self._show_at is not None else ''
 
         def read():
             channels = guide.channels(catalog.open, catalog.revision, group, assigned, anchor, MAX_CHANNELS)
-            return channels, guide.wanted(channels, assigned)
+            return channels, guide.wanted(channels, assigned, shifts)
 
         def shown(result, error):
             if number != self._view_number:
