@@ -292,12 +292,17 @@ class LocalRecorder:
         self.stall_count = 0
 
     def status(self) -> RecorderStatus:
+        # Another thread may stop it meanwhile.
+        process, thread = self.process, self._stderr_thread
         path = self.file_path or ''
         exists = bool(path) and os.path.exists(path)
-        size = os.path.getsize(path) if exists else 0
+        try:
+            size = os.path.getsize(path) if exists else 0
+        except OSError:
+            exists, size = False, 0
         elapsed = time.time() - self.started_at if self.started_at else 0.0
-        return_code = self.process.poll() if self.process is not None else None
-        running = return_code is None and self.process is not None
+        return_code = process.poll() if process is not None else None
+        running = return_code is None and process is not None
         stalled = False
         if running and exists:
             if self.last_size is not None and size == self.last_size:
@@ -307,8 +312,7 @@ class LocalRecorder:
                 self.stall_count = 0
             self.last_size = size
         stderr = ''
-        if return_code is not None and self.process is not None:
-            thread = self._stderr_thread
+        if return_code is not None:
             if thread is not None:
                 thread.join(timeout=1)
             stderr = self._stderr_text()
