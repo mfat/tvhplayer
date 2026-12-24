@@ -538,6 +538,7 @@ class DirectFeatures(QObject):
             self.reload_guide_view()
 
     def _every_minute(self):
+        self.host.update_others_when_due()
         if self.source is None:
             return
         self._visible_timer.start(0)

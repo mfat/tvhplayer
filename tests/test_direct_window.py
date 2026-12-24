@@ -1260,3 +1260,46 @@ def test_a_playlist_has_languages_of_its_own(tv, manager, monkeypatch):
     window.remove_direct_source(source)
     tv.settle()
     assert window.config['playlist_languages'] == {}
+
+
+def test_playlists_that_are_not_watched_are_updated_when_due(tv, monkeypatch):
+    tv.add(guide=False)
+    others = [second(tv, name) for name in ('One', 'Two', 'Never')]
+    tv.window.server_combo.setCurrentIndex(0)
+    tv.settle()
+    for source in others[:2]:
+        source.update_every = 'daily'
+    read = []
+    real = tv.features.update_source
+    monkeypatch.setattr(tv.features, 'update_source', lambda source, done: read.append(source.name) or real(source, done))
+    tv.features._every_minute()
+    assert not read
+    for source in others:
+        source.last_updated -= 25 * 3600
+    old = others[1].last_updated
+    (tv.folder / 'One.m3u').write_text('#EXTM3U\n#EXTINF:-1,Z\nhttps://o.invalid/Z\n')
+    (tv.folder / 'Two.m3u').unlink()
+    # One after the other, and nothing twice.
+    tv.features._every_minute()
+    tv.features._every_minute()
+    assert read == ['One']
+    tv.settle()
+    tv.features._every_minute()
+    tv.settle()
+    assert read == ['One', 'Two'] and time.time() - others[0].last_updated < 60 and others[1].last_updated == old
+    # One that failed is not asked again at once. What is watched did not change.
+    tv.features._every_minute()
+    assert read == ['One', 'Two'] and tv.window._direct_source().name == 'Home' and len(tv.names()) == 5
+    tv.window.server_combo.setCurrentIndex(1)
+    tv.settle()
+    assert tv.names() == ['Z']
+    tv.window.server_combo.setCurrentIndex(2)
+    tv.settle()
+    assert tv.names() == ['X', 'Y']
+    # Also with a server, or nothing, chosen.
+    tv.window._direct_source().last_updated -= 25 * 3600
+    tv.window._playlist_retry.clear()
+    tv.window._save_direct_selection(None)
+    tv.features._every_minute()
+    assert read[2:] == ['Two']
+    tv.settle()

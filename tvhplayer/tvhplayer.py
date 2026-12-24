@@ -6028,6 +6028,21 @@ class TVHeadendClient(QMainWindow):
         if moved and source is self._direct_source():
             self.fetch_channels(keep_place=True)
 
+    def update_others_when_due(self):
+        """Read a playlist that is not shown again when its automatic update is due, one at a time."""
+        if self._closing or any(self.direct.updating(source) for source in self._direct_sources):
+            return
+        now, shown = time.time(), self._direct_source()
+        for source in self._direct_sources:
+            if source is shown or self._playlist_retry.get(source.state_id, 0) > time.monotonic():
+                continue
+            if update_is_due({'update_every': source.update_every, 'last_updated': source.last_updated},
+                             self._started_at, now, self.config['playlist_updates']):
+                self._playlist_retry[source.state_id] = time.monotonic() + PLAYLIST_RETRY_SECONDS
+                # What went wrong is said on its page when the user asks for an update there.
+                self.direct.update_source(source, lambda _problem: None)
+                return
+
     def update_direct_when_due(self):
         """Read the shown playlist again when its automatic update is due. The list stays while it is read."""
         source = self._direct_source()
