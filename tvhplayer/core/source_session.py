@@ -206,7 +206,7 @@ def direct_key(source) -> str:
     return DIRECT_PREFIX + source.state_id
 
 
-# The guide and recording are this app's own, see native_guide and direct_recordings.
+# The guide and recording are this app's own, see epg and direct_recordings.
 DIRECT_CAPABILITIES = frozenset((Capability.GUIDE, Capability.LOCAL_RECORDING, Capability.CAST))
 
 

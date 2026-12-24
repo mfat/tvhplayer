@@ -7,7 +7,7 @@ import sqlite3
 import time
 import unicodedata
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from itertools import islice
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -400,8 +400,11 @@ class Catalog:
             after = rows[-1][0]
             yield [(key, name, guide, groups.get(row, '')) for row, key, name, guide in rows]
 
-    def with_guide(self, revision, guide, group, assigned, anchor, limit):
-        """The first ``limit`` channels of a group found in the guide file, and ``anchor`` if it is one."""
+    def with_guide(self, revision, guide, own, group, assigned, anchor, limit):
+        """The first ``limit`` channels of a group with a station in the ``Epg`` file, and ``anchor`` if it is one.
+
+        ``own`` is the key of this source's own guide there.
+        """
         db = self.db
         db.execute('ATTACH ? AS guide', (str(guide),))
         try:
@@ -419,9 +422,10 @@ class Catalog:
                     table = 'member m CROSS JOIN channel c ON c.id=m.channel WHERE m.category=? AND'
                     params.append(group)
                 sql = f"""SELECT c.id,c.identity,c.name,c.number,c.logo,c.guide_id FROM {table}
-                          (lower(c.guide_id) IN (SELECT key FROM guide.station)
+                          (? || '|' || lower(c.guide_id) IN (SELECT key FROM guide.station)
                            OR c.identity IN (SELECT identity FROM temp.assigned)
-                           OR c.identity IN (SELECT channel FROM guide.link))"""
+                           OR c.identity IN (SELECT channel FROM guide.binding WHERE source=?))"""
+                params.extend((own, self.source_id))
                 rows = db.execute(sql + ' ORDER BY c.id LIMIT ?', (*params, limit)).fetchall()
                 key = self._key(anchor) if anchor else None
                 if key and all(row[1] != key for row in rows):
@@ -605,3 +609,31 @@ class Catalog:
             self.db.execute('CREATE TEMP TABLE selection(rank INTEGER PRIMARY KEY, channel INTEGER)')
             self.db.execute('INSERT INTO selection(channel) ' + sql, params)
             return self.db.execute('SELECT changes()').fetchone()[0]
+
+
+class CatalogChannels:
+    """A source's channels for the guide, read in another process from the saved list."""
+
+    def __init__(self, directory, source):
+        self.directory, self.source = str(directory), source
+
+    def lists(self):
+        """Lists of (key, name, id in its own guide, id others may know, group).
+
+        Finding guides takes a minute and a playlist is often updated just after
+        it was opened. When that happens the new list is given from its start:
+        channels keep their keys, so what came of the old one still holds.
+        """
+        portal = self.source.source_type == 'stalker'
+        with closing(Catalog(self.directory, self.source)) as catalog:
+            while True:
+                info = catalog.info()
+                if info is None:
+                    return
+                try:
+                    for batch in catalog.all_channels(info[0]):
+                        yield [(key, name, guide, '' if portal and made_up_guide_id(guide) else guide, group)
+                               for key, name, guide, group in batch]
+                    return
+                except StaleCatalog:
+                    continue

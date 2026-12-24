@@ -16,8 +16,9 @@ from PyQt6.QtWidgets import QDialog, QMessageBox
 try:
     from .core.direct_playlist import DirectPlaylist
     from .core.guide_grid import RECORDING, SCHEDULED
+    from .core.iptv_catalog import CatalogChannels
     from .core.library import Library
-    from .core.native_guide import GUIDE_SECONDS, MAX_CHANNELS, NativeGuide
+    from .core.epg import GUIDE_SECONDS, MAX_CHANNELS, Epg, remove_old_files
     from .core.stalker_helper import PortalHelper
     from .direct_dialogs import (
         ChooseStationDialog, PlanRecordingDialog, PlaylistSettingsDialog, RecordingsDialog, SavedChannelsDialog,
@@ -28,8 +29,9 @@ try:
 except ImportError:
     from core.direct_playlist import DirectPlaylist
     from core.guide_grid import RECORDING, SCHEDULED
+    from core.iptv_catalog import CatalogChannels
     from core.library import Library
-    from core.native_guide import GUIDE_SECONDS, MAX_CHANNELS, NativeGuide
+    from core.epg import GUIDE_SECONDS, MAX_CHANNELS, Epg, remove_old_files
     from core.stalker_helper import PortalHelper
     from direct_dialogs import (
         ChooseStationDialog, PlanRecordingDialog, PlaylistSettingsDialog, RecordingsDialog, SavedChannelsDialog,
@@ -98,7 +100,10 @@ class DirectFeatures(QObject):
         self.host = host
         self.directory = Path(host.config_dir) / 'iptv'
         self.library = Library(Path(host.config_dir) / 'iptv-library.sqlite3')
+        # Every guide this app reads itself, for all playlists.
+        self.epg = Epg(Path(host.config_dir) / 'epg.sqlite3')
         self.workers = Workers(self)
+        self.workers.in_turn(lambda: remove_old_files(self.directory))
         # Opens the channels of portals played directly. It needs no server.
         self.portals = PortalHelper()
         self.recordings = DirectRecordings(host, self.library, self.workers, self.directory, self, portals=self.portals)
@@ -136,7 +141,7 @@ class DirectFeatures(QObject):
             # What kept the guide from being updated may be over.
             self._guide_retry.clear()
         self.source, self.catalog = source, catalog
-        self.guide = NativeGuide(self.directory, source.state_id)
+        self.guide = self.epg.source(source.state_id)
         if source.source_type != 'm3u':
             source.max_streams = int(catalog.details.get('connections') or 0)
         self._read_saved()
@@ -299,7 +304,7 @@ class DirectFeatures(QObject):
 
         online = None
         if self.host.finds_guides():
-            online = {'directory': str(self.directory), 'source': source, 'cache': str(self.host.guide_cache().folder),
+            online = {'channels': CatalogChannels(self.directory, source), 'cache': str(self.host.guide_cache().folder),
                       'assigned': sorted(self.assigned().values())}
 
         def refresh():
@@ -536,7 +541,7 @@ class DirectFeatures(QObject):
 
         def forget():
             self.library.forget(source.state_id)
-            NativeGuide(directory, source.state_id).erase()
+            self.epg.source(source.state_id).erase()
             DirectPlaylist(directory, source, False).forget()
 
         def forgotten(_result, error):

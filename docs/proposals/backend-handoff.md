@@ -58,9 +58,17 @@ Open: a changed password is entered by adding the account again. There is no edi
 
 An M3U channel without a guide ID may be followed by its unique name. A damaged file is set aside and kept. The user's names and numbers are kept there too. `Catalog.customize` writes them into the list, so searching and sorting use them, and keeps the provider's in the `original` table, which `Catalog.match` reads. Open: there is no backup or export.
 
-## 4. Finished — native guide
+## 4. Finished — guides apart from channel sources
 
-`core/native_guide.py` keeps one SQLite file per source, replaced whole by a process. The address is the playlist's, the account's `xmltv.php` or the user's. It is read again after 12 hours. Programmes from one day back to 14 days ahead are kept. `direct_features.py` → `GuideView` gives the guide window up to 500 channels of the group shown in the main window. Where the source's guide has nothing, `_Online` uses `search_guides` and `assign`, as the built-in server does, and the same download cache. `link` joins channels to online stations and `offer` lists the others for **Choose Guide…**. One real portal with an empty guide got programmes for 1,971 of 4,366 channels. Four countries are searched per update. `Wanted.shifts` moves the programmes of a channel: by itself for a "+1" channel that takes the plain channel's guide, or by the user's `guide_shift` in the library. The server guide code is separate. Open: programme types, images and series are not read, and an XMLTV time without a zone is taken as UTC.
+`core/epg.py` is one file, `epg.sqlite3` beside the settings, with every guide this app reads itself. Its docstring describes the tables. `core/epg_update.py` fills it in a process of its own. Neither knows about playlists: a source is an id, and its channels come from an object with `lists()`, here `CatalogChannels`. The file can be thrown away. The user's choices (`guide`, `guide_shift`) are in the library.
+
+- **Shared.** A guide is stored once for all sources, and online guides found for one source serve the others. A source's own guide is only for that source, since the same guide ID can be another station elsewhere. Channel lists stay separate.
+- **Order.** A channel takes its own guide's station, then those in `binding`. Each begins where the one before it ends (`Wanted`), so two guides are never mixed at one time. Another guide is looked for when the first ends within three days. A station the user picked is taken alone.
+- **Online guides** come through `search_guides` and `assign`, as for the built-in server, and from the same download cache. Four countries are searched per update. "+1" channels are shifted by themselves.
+- **Reading** goes through `SourceGuide`: `wanted`, then `events`, `search` or `now_next`. `direct_features.py` → `GuideView` gives the guide window up to 500 channels.
+- One real portal with an empty guide got programmes for 2,021 of 4,366 channels. A second source with the same channels took 23 s instead of 68 s and added nothing to the file but its bindings.
+
+TVHeadend keeps its own guide, which also has what antennas and dishes send and which its recordings are made from. Open: filling the empty channels of a remote TVHeadend server from this file, which needs recordings by time there. Programme types, images and series are not read, and an XMLTV time without a zone is taken as UTC.
 
 ## 5. Finished — native recording
 
@@ -85,7 +93,7 @@ python -m benchmarks.iptv_qt 400000
 python -m benchmarks.iptv_qt 1000000 --xc
 python -m benchmarks.iptv_search 60000
 python -m benchmarks.iptv_import 400000
-python -m benchmarks.native_guide 200000 3000
+python -m benchmarks.epg 200000 3000
 git diff --check
 ```
 

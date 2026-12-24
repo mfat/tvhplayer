@@ -8,9 +8,9 @@ import requests
 from tests.fake_portal import MAC, VIDEO, FakePortal
 from tests.test_direct_window import Recorder, Window
 from tests.test_pyqt6_ui import _make_player
+from tvhplayer.core.epg import Epg
 from tvhplayer.core.errors import PlaylistError
 from tvhplayer.core.library import CHANGED, Library
-from tvhplayer.core.native_guide import NativeGuide, by_station
 from tvhplayer.core.playlist_sync import PlaylistSource
 from tvhplayer.core.source_session import DirectSession, SourceClosed
 from tvhplayer.core.stalker import portal_location
@@ -121,9 +121,9 @@ def test_the_portals_guide(portal):
                    xmltv=False)
     loaded = world.session().load()
     assert loaded.details['guide'] == 'portal:' + world.source.state_id
-    guide = NativeGuide(world.folder / 'iptv', world.source.state_id)
+    guide = Epg(world.folder / 'epg.sqlite3').source(world.source.state_id)
     guide.refresh(loaded.details['guide'], portal_guide=world.helper.write_guide)
-    found = guide.now_next(by_station(loaded.first))
+    found = guide.now_next(guide.wanted(loaded.first))
     assert {uuid: entry.now.title for uuid, entry in found.items()} == {loaded.first[1].uuid: 'Film'}
 
 

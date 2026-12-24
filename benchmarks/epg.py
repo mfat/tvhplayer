@@ -1,4 +1,4 @@
-"""A large XMLTV guide beside a large list. Run python -m benchmarks.native_guide [channels] [stations]."""
+"""A large XMLTV guide beside a large list. Run python -m benchmarks.epg [channels] [stations]."""
 
 import sys
 import time
@@ -6,9 +6,9 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from tvhplayer.core.epg import Epg
 from tvhplayer.core.iptv_catalog import Catalog
 from tvhplayer.core.library import Library
-from tvhplayer.core.native_guide import NativeGuide, by_station
 from tvhplayer.core.playlist import PlaylistEntry
 from tvhplayer.core.playlist_sync import PlaylistSource
 
@@ -47,19 +47,19 @@ if __name__ == '__main__':
         for channel in page[:50]:
             library.set_favorite(source.state_id, channel, True)
         print(f'{channels:,} channels, {stations * 100:,} programmes, {xml.stat().st_size / 2 ** 20:.0f} MiB of XML')
-        guide = NativeGuide(root, source.state_id)
+        guide = Epg(Path(root) / 'epg.sqlite3').source(source.state_id)
         start = time.perf_counter()
         guide.refresh(str(xml))
-        print(f'  import {time.perf_counter() - start:.1f} s, {guide.path.stat().st_size / 2 ** 20:.0f} MiB')
+        print(f'  import {time.perf_counter() - start:.1f} s, {guide.epg.path.stat().st_size / 2 ** 20:.0f} MiB')
 
         def opened():
             return closing(Catalog(root, source))
 
         shown = timed('channels of the guide window', lambda: guide.channels(opened, revision), 5)
         timed('channels of a group', lambda: guide.channels(opened, revision, 17), 5)
-        timed(f'six hours for {len(shown)} channels', lambda: guide.events(by_station(shown), now, now + 6 * 3600))
-        timed('now and next for 100 channels', lambda: guide.now_next(by_station(page)))
-        timed('search', lambda: guide.search(by_station(shown), 'show 57', now), 5)
+        timed(f'six hours for {len(shown)} channels', lambda: guide.events(guide.wanted(shown), now, now + 6 * 3600))
+        timed('now and next for 100 channels', lambda: guide.now_next(guide.wanted(page)))
+        timed('search', lambda: guide.search(guide.wanted(shown), 'show 57', now), 5)
         with opened() as db:
             timed('finding 50 saved channels again',
                   lambda: library.reconcile(source.state_id, db, revision), 5)

@@ -7,7 +7,6 @@ import pytest
 
 from tests.test_pyqt6_ui import _make_player, _wait_until
 from tvhplayer.core.library import DONE, MISSING, RECORDING, SCHEDULED
-from tvhplayer.core.native_guide import NativeGuide
 from tvhplayer.core.playlist_sync import PlaylistSource
 
 
@@ -284,7 +283,7 @@ def test_settings_and_removal(tv, monkeypatch):
     tv.settle()
     assert 'planned recordings are cancelled' in questions[0] and tv.file.exists()
     assert not tv.features.library.recordings() and not tv.features.library.channels(tv.source.state_id)
-    assert NativeGuide(tv.features.directory, tv.source.state_id).info() is None
+    assert tv.features.epg.source(tv.source.state_id).info() is None
     assert not tv.window.saved_channels_action.isVisible() or tv.window.saved_channels_action not in \
         tv.window._file_menu.actions()
 

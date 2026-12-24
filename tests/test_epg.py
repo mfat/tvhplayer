@@ -5,9 +5,10 @@ from contextlib import closing
 
 import pytest
 
+from tvhplayer.core.epg import Epg
+from tvhplayer.core.epg_update import LONGEST
 from tvhplayer.core.errors import PlaylistError
 from tvhplayer.core.iptv_catalog import Catalog
-from tvhplayer.core.native_guide import LONGEST, NativeGuide, by_station
 from tvhplayer.core.playlist import PlaylistEntry
 from tvhplayer.core.playlist_sync import PlaylistSource
 
@@ -28,7 +29,7 @@ class Guide:
     def __init__(self, folder, channels):
         self.source = PlaylistSource('S', 'x.m3u', 'direct')
         self.folder, self.file = folder, folder / 'guide.xml'
-        self.guide = NativeGuide(folder / 'iptv', self.source.state_id)
+        self.guide = Epg(folder / 'epg.sqlite3').source(self.source.state_id)
         with self.open() as db:
             self.revision = db.replace([PlaylistEntry(name, f'https://t.invalid/{n}', groups=[group],
                                                       attrs={'tvg-id': guide_id})
@@ -44,7 +45,7 @@ class Guide:
 
     def titles(self, start, stop, channels=None, assigned=None):
         return [(event.channel_name, event.title) for event in
-                self.guide.events(by_station(channels or self.channels, assigned), start, stop)]
+                self.guide.events(self.guide.wanted(channels or self.channels, assigned), start, stop)]
 
 
 @pytest.fixture
@@ -62,7 +63,7 @@ def test_programmes_are_found_by_channel_and_time(world):
                programme('two', NOW + 60 * 24 * HOUR, NOW + 61 * 24 * HOUR, 'Far'))
     assert world.titles(NOW, NOW + HOUR) == [('One', 'First'), ('One +1', 'First'), ('Two', 'Long')]
     assert world.titles(NOW + HOUR, NOW + 2 * HOUR) == [('Two', 'Long'), ('One', 'Second'), ('One +1', 'Second')]
-    events = world.guide.events(by_station(world.channels), NOW, NOW + 9 * HOUR)
+    events = world.guide.events(world.guide.wanted(world.channels), NOW, NOW + 9 * HOUR)
     assert len({event.event_id for event in events}) == len(events) == 5
     assert (events[0].subtitle, events[0].description) == ('Part 1', 'Söme')
     # Channels without programmes are of no use.
@@ -73,7 +74,7 @@ def test_programmes_are_found_by_channel_and_time(world):
 @pytest.mark.parametrize('zone,shift', [('+0330', 12600), ('-0500', -18000), ('', 0), ('+05:45', 20700)])
 def test_time_zones(world, zone, shift):
     world.load(programme('two', NOW, NOW + HOUR, zone=zone, shift=shift))
-    event, = world.guide.events(by_station(world.channels), NOW, NOW + HOUR)
+    event, = world.guide.events(world.guide.wanted(world.channels), NOW, NOW + HOUR)
     assert (event.start, event.stop) == (NOW, NOW + HOUR)
 
 
@@ -83,7 +84,7 @@ def test_missing_and_wrong_times_and_copies(world):
                programme('two', NOW + 5 * HOUR, NOW + 4 * HOUR, 'Backwards'),
                '<programme channel="two" start="soon"><title>x</title></programme>',
                '<programme start="20270101000000"><title>x</title></programme>')
-    events = world.guide.events(by_station(world.channels), NOW - HOUR, NOW + 20 * HOUR)
+    events = world.guide.events(world.guide.wanted(world.channels), NOW - HOUR, NOW + 20 * HOUR)
     assert [(e.title, e.start - NOW, e.stop - NOW) for e in events] == [
         ('No end', 0, HOUR), ('Last', HOUR, HOUR + LONGEST)]
 
@@ -91,7 +92,7 @@ def test_missing_and_wrong_times_and_copies(world):
 def test_now_and_next(world):
     world.load(programme('one.uk', NOW - HOUR, NOW + 10, 'Now'), programme('one.uk', NOW + 10, NOW + HOUR, 'Next'),
                programme('one.uk', NOW + HOUR, NOW + 2 * HOUR, 'Later'), programme('two', NOW + 99, NOW + 199, 'Soon'))
-    found = world.guide.now_next(by_station(world.channels), NOW)
+    found = world.guide.now_next(world.guide.wanted(world.channels), NOW)
     assert {key: (entry.now and entry.now.title, entry.next and entry.next.title) for key, entry in found.items()} == {
         world.channels[0].uuid: ('Now', 'Next'), world.channels[1].uuid: ('Now', 'Next'),
         world.channels[2].uuid: (None, 'Soon')}
@@ -106,7 +107,7 @@ def test_a_bad_guide_keeps_the_last_one(world, text):
         world.guide.refresh(str(world.file), now=NOW)
     assert world.guide.info() == info
     assert world.titles(NOW, NOW + HOUR) == [('Two', 'Film')]
-    assert not list((world.folder / 'iptv').glob('*.part'))
+    assert not list(world.folder.glob('*.part'))
 
 
 def test_a_packed_guide_and_a_cancelled_refresh(world):
@@ -143,7 +144,7 @@ def test_search(world):
     world.load(programme('two', NOW, NOW + HOUR, 'Fußball', more='<desc>Bayern</desc>'),
                programme('two', NOW + HOUR, NOW + 2 * HOUR, 'News'))
     def found(text, **options):
-        return [event.title for event in world.guide.search(by_station(world.channels), text, NOW, **options)]
+        return [event.title for event in world.guide.search(world.guide.wanted(world.channels), text, NOW, **options)]
     assert found('FUSSBALL') == found('bayern') == ['Fußball']
     assert found('') == ['Fußball', 'News'] and found('', limit=1) == ['Fußball']
     assert found('news', stop=NOW + HOUR) == []
@@ -159,7 +160,7 @@ def test_removing_the_guide(world):
 
 def test_removing_the_guide_while_it_is_read(world):
     world.load(programme('two', NOW, NOW + HOUR))
-    with world.guide._open() as db:
+    with world.guide.epg.reading() as db:
         assert db.execute('SELECT count(*) FROM programme').fetchone() == (1,)
         world.guide.erase()
         # The reader keeps what it began with.

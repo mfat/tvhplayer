@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from tvhplayer.core import catalog_import, playlist
+from tvhplayer.core import catalog_import, playlist, worker_process
 from tvhplayer.core.direct_playlist import DirectPlaylist
 from tvhplayer.core.errors import PlaylistError
 from tvhplayer.core.iptv_catalog import Catalog
@@ -145,7 +145,7 @@ def test_cancelling_a_refresh_is_quick_and_keeps_the_list(tmp_path, provider, in
 
 def test_a_worker_that_dies_is_reported(tmp_path, provider, in_process, monkeypatch):
     provider.streams = streams(5)
-    monkeypatch.setattr(catalog_import, '_worker', os.abort)
+    monkeypatch.setattr(worker_process, '_worker', os.abort)
     with pytest.raises(PlaylistError, match='could not be read'):
         DirectPlaylist(tmp_path, provider.source, True).get_channels()
 
