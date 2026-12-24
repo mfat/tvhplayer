@@ -1,6 +1,6 @@
 # TVHplayer backend migration handoff
 
-**Resume at step 1.** The implementation checkpoint is `b1d0e89` on `main`. Read [AGENTS.md](../../AGENTS.md) and the [design, code map and measurements](native-iptv-catalog.md) first. Check `git status --short` and recent commits before editing. Other sessions may have moved the work forward. Keep this checklist current by recording the commit, tests, open issues and next step for each completed item.
+**Resume at step 1.** The implementation checkpoint is `3320a36` on `main`. Read [AGENTS.md](../../AGENTS.md) and the [design, code map and measurements](native-iptv-catalog.md) first. Check `git status --short` and recent commits before editing. Other sessions may have moved the work forward. Keep this checklist current by recording the commit, tests, open issues and next step for each completed item.
 
 ## Product decisions
 
@@ -13,9 +13,9 @@
 
 | Commit | What the next contributor can rely on |
 |---|---|
-| `07c39a8` | Direct HTTP(S) playback from M3U and Xtream live sources, optional initial TVHeadend setup, source picker, per-source SQLite catalog, indexed search, paged Qt model, offline reopen, refresh and removal. |
-| `8362be8` | [Headendarr source review](headendarr-catalog-review.md) and the original password-change failure. The design also compares local Hypnotix, dopeIPTV and IPTVnator code. |
-| `b1d0e89` | Direct Xtream keys scoped by source, account and provider stream ID. Playback constructs the URL on demand. Cache v1 can upgrade offline to v2 for Xtream. M3U stays at v1. Direct entry conversion runs in batches. The UI isolation test covers two playlists and one simulated server. |
+| `dfe2de8` | Direct HTTP(S) playback from M3U and Xtream live sources, optional initial TVHeadend setup, source picker, per-source SQLite catalog, indexed search, paged Qt model, offline reopen, refresh and removal. |
+| `03d7064` | [Headendarr source review](headendarr-catalog-review.md) and the original password-change failure. The design also compares local Hypnotix, dopeIPTV and IPTVnator code. |
+| `3320a36` | Direct Xtream keys scoped by source, account and provider stream ID. Playback constructs the URL on demand. Cache v1 can upgrade offline to v2 for Xtream. M3U stays at v1. Direct entry conversion runs in batches. The UI isolation test covers two playlists and one simulated server. |
 
 The 60,000-stream password experiment previously lost 45,000 keys. All 60,000 survived after the fix. Repeated provider IDs remain manually playable and cannot auto-resume ambiguously. A provider reassigning a unique ID to a different station is still an open problem for unattended recording.
 
@@ -73,7 +73,7 @@ python -m benchmarks.iptv_search 60000
 git diff --check
 ```
 
-**Last verification during development of `b1d0e89`.** Linux offscreen Qt. The focused selection passed 62 tests. The slow-inclusive run recorded 1,626 passed, one skipped and one failure. Additional regression cases were checked separately. The failing test above reported the generated FFmpeg `Tone` channel as unavailable. One retry disconnected while reading it. The same availability failure reproduced in an isolated checkout of parent `8362be8` with the same TVHeadend binary. Investigate this separately by capturing TVHeadend and FFmpeg logs with a temporary server profile. Keep the assertion intact and report the result on each run.
+**Last verification during development of `3320a36`.** Linux offscreen Qt. The focused selection passed 62 tests. The slow-inclusive run recorded 1,626 passed, one skipped and one failure. Additional regression cases were checked separately. The failing test above reported the generated FFmpeg `Tone` channel as unavailable. One retry disconnected while reading it. The same availability failure reproduced in an isolated checkout of parent `03d7064` with the same TVHeadend binary. Investigate this separately by capturing TVHeadend and FFmpeg logs with a temporary server profile. Keep the assertion intact and report the result on each run.
 
 - [ ] Linux — exercise X11 and Wayland, real playback, keyboard focus, resizing, DPI and packaged startup. The offscreen tests do not cover these.
 - [ ] Windows — test installer and portable ZIP on a clean machine without WSL. Verify direct and remote use without setup, UAC or reboot prompts. Explicitly opt into the built-in server in a separate test. Verify cancellation, restart, upgrade and cache removal with open readers. See [first run](../builtin-first-run.md) and [packaging](../../windows/backend/README.md).

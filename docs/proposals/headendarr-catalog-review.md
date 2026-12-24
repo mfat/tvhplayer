@@ -1,6 +1,6 @@
 # Headendarr and the native IPTV catalog
 
-Reviewed local Headendarr `0e88a76` against TVHplayer `07c39a8`. Keep the [per-source SQLite catalog](native-iptv-catalog.md) for direct playback. **Preserve Xtream stream IDs before building saved channel features.** A password change can currently break the link to a previously selected channel.
+Reviewed local Headendarr `0e88a76` against TVHplayer `dfe2de8`. Keep the [per-source SQLite catalog](native-iptv-catalog.md) for direct playback. **Preserve Xtream stream IDs before building saved channel features.** A password change can currently break the link to a previously selected channel.
 
 **Follow-up.** The findings below describe the reviewed revision. The [current design and contributor plan](native-iptv-catalog.md) supersedes the recommendations. Direct Xtream keys now survive the password experiment. Any future feed bindings must stay within the selected source.
 
