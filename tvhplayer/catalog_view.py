@@ -14,12 +14,12 @@ except ImportError:
 class CatalogGroups(QAbstractListModel):
     """Keep group names in the worker result and format only visible rows."""
 
-    def __init__(self, playlist, parent):
+    def __init__(self, catalog, parent):
         super().__init__(parent)
-        self.playlist = playlist
+        self.catalog = catalog
 
     def rowCount(self, parent=QModelIndex()):
-        return 0 if parent.isValid() else 1 + len(self.playlist.tags)
+        return 0 if parent.isValid() else 1 + len(self.catalog.tags)
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid():
@@ -30,7 +30,7 @@ class CatalogGroups(QAbstractListModel):
         if role == Qt.ItemDataRole.DisplayRole:
             if not row:
                 return 'All channels'
-            return f'{self.playlist.tags[row-1].name} ({self.playlist.counts[row]})'
+            return f'{self.catalog.tags[row-1].name} ({self.catalog.counts[row]})'
         return None
 
 
@@ -39,10 +39,9 @@ class CatalogPages(QObject):
     failed = pyqtSignal(object, str)
     capacity = 12
 
-    def __init__(self, playlist, first):
+    def __init__(self, catalog):
         super().__init__()
-        self.playlist = playlist
-        self.first = first
+        self.catalog = catalog
         self.query = None
         self.pages = OrderedDict()
         self.pending = OrderedDict()
@@ -82,14 +81,14 @@ class CatalogPages(QObject):
 
     def _run(self):
         try:
-            with self.playlist.open() as db:
+            with self.catalog.open() as db:
                 self._read(db)
         except Exception as error:
             if not self.closed:
                 self.failed.emit(self.cancel, str(error))
 
     def _read(self, db):
-        revision = self.playlist.revision
+        revision = self.catalog.revision
         active = None
         while True:
             with self.condition:
@@ -112,7 +111,7 @@ class CatalogPages(QObject):
                     if selected:
                         count = db.select(revision, text, group, order, descending, token.is_set)
                     else:
-                        count = self.playlist.counts[group] if group else self.playlist.size
+                        count = self.catalog.counts[group] if group else self.catalog.size
                     active = token
                 rows = db.page(revision, start, group=group, selected=selected, cancelled=token.is_set)
                 if not token.is_set():

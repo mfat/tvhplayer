@@ -1,0 +1,323 @@
+"""The window with sources that are neither TVHeadend nor a playlist."""
+
+import json
+import threading
+from contextlib import nullcontext
+
+import pytest
+
+from tests.test_pyqt6_ui import _make_player, _wait_for_channels, _wait_until
+from tvhplayer.core.iptv_catalog import PAGE_SIZE
+from tvhplayer.core.models import Channel
+from tvhplayer.core.playlist_sync import PlaylistSource
+from tvhplayer.core.source_session import CatalogSnapshot, SourceInfo, SourceSession, Stream
+
+SIZE = 1_000_000
+
+
+class FakeSession(SourceSession):
+    """One page of a very long list. ``gate`` holds back the load, ``address`` the stream."""
+
+    def __init__(self, source):
+        super().__init__()
+        self.id = source.state_id
+        self.name = source.name
+        self.gate, self.address = threading.Event(), threading.Event()
+        self.gate.set()
+        self.address.set()
+        self.error = None
+        self.pages = []
+        self.asked = []
+        self.closes = 0
+
+    def close(self):
+        self.closes += 1
+        super().close()
+
+    def _rows(self, start):
+        return [Channel(uuid=f'{self.id}-{n}', name=f'{self.name} {n}') for n in range(start, start + PAGE_SIZE)]
+
+    def load(self, progress=None):
+        assert self.gate.wait(5)
+        if self.error:
+            raise self.error
+        self._check()
+        return CatalogSnapshot(self.id, 'r1', SIZE, self._rows(0), lambda: nullcontext(self))
+
+    def page(self, _revision, after=0, **_query):
+        self.pages.append(after)
+        return list(enumerate(self._rows(after), after + 1))
+
+    def resolve(self, channel, profile=None):
+        self.asked.append(channel.name)
+        assert self.address.wait(5)
+        if self.error:
+            raise self.error
+        self._check()
+        return Stream(f'https://fake.invalid/{channel.name}', {'X-Token': 'secret'})
+
+
+class Window:
+    def __init__(self, monkeypatch, tmp_path, servers=()):
+        self.server_calls = []
+        (tmp_path / 'tvhplayer.conf').write_text(
+            json.dumps({'servers': list(servers), 'last_server': -1}), encoding='utf-8')
+
+        def prepare(ui):
+            monkeypatch.setattr(ui, 'windows_backend_enabled', lambda: True)
+            monkeypatch.setattr(ui, 'create_supervisor', ui.BuiltinSupervisor)
+            monkeypatch.setattr(ui.BuiltinSupervisor, 'start', lambda *a: self.server_calls.append('start'))
+            monkeypatch.setattr(ui.TVHeadendClient, 'ensure_server_ready',
+                                lambda *a: self.server_calls.append('setup'))
+            monkeypatch.setattr(ui, 'create_backend', lambda *a: self.server_calls.append('connect'))
+
+        self.app, self.ui, self.window, self.player = _make_player(monkeypatch, tmp_path, prepare)
+        self.sessions = []
+        self.prepare_session = lambda session: None
+        self.played = []
+        self.player.play = lambda url, headers=None: self.played.append((url, headers))
+        self.window._source_info = lambda source: SourceInfo('fake:' + source.state_id, source.name)
+        self.window._open_source_session = self._open
+
+    def _open(self, source, _refresh, _last_key):
+        session = FakeSession(source)
+        self.prepare_session(session)
+        self.sessions.append(session)
+        return session
+
+    def add(self, name):
+        self.window.open_direct_playlist(PlaylistSource(name, name, 'direct'))
+        return self.sessions[-1]
+
+    def select(self, index):
+        self.window.server_combo.setCurrentIndex(len(self.window.servers) + index)
+        return self.sessions[-1]
+
+    def loaded(self):
+        _wait_for_channels(self.app, self.window)
+
+    def idle(self):
+        _wait_until(self.app, lambda: not self.window._server_calls, 'last reply')
+
+    def first_name(self):
+        return self.window.channel_from_row(0).name
+
+    def play(self, row=0):
+        self.window.play_channel_by_data(self.window.channel_from_row(row))
+
+
+@pytest.fixture
+def fake(monkeypatch, tmp_path):
+    opened = []
+
+    def make(servers=()):
+        opened.append(Window(monkeypatch, tmp_path, servers))
+        return opened[-1]
+
+    yield make
+    for item in opened:
+        for session in item.sessions:
+            session.gate.set()
+            session.address.set()
+        item.window.close()
+        item.app.processEvents()
+
+
+def test_another_backend_loads_and_plays_without_a_server(fake):
+    t = fake()
+    session = t.add('Huge')
+    t.loaded()
+    model = t.window.channel_model
+    assert model.rowCount() == SIZE and len(model._channels) == PAGE_SIZE
+    model.data(model.index(900_050, t.ui.COL_NAME))
+    _wait_until(t.app, lambda: model.channel_at(900_050) is not None, 'deep page')
+    assert model.channel_at(900_050).name == 'Huge 900050'
+    assert len(session.pages) < 20
+    t.play(3)
+    _wait_until(t.app, lambda: bool(t.played), 'playback')
+    assert t.played == [('https://fake.invalid/Huge 3', {'X-Token': 'secret'})]
+    assert t.window.config['last_channel']['server'].startswith('fake:')
+    assert not t.server_calls
+
+
+def test_commands_follow_what_the_source_can_do(fake):
+    server = {'name': 'Remote', 'url': 'http://test.invalid:9981'}
+    t = fake([server])
+    window = t.window
+    record, stop, record_local, stop_local = window._record_items
+    bar = window.controls_bar
+    limited = [window.guide_btn, window.guide_action, window.server_status_action, window.dvr_status_action,
+               record, stop, record_local, bar.record_btn, bar.record_server_action, bar.record_local_action]
+    t.add('Huge')
+    t.loaded()
+    window._sync_record_controls()
+    assert not any(item.isEnabled() for item in limited)
+    # A recording started on a server can still be stopped from here.
+    assert stop_local.isEnabled()
+    menu = {action.text().split('\t')[0]: action for action in window._video_context_menu().actions()}
+    assert not any(menu[name].isEnabled() for name in menu if name.startswith(('Record', 'Show EPG')))
+    # Callbacks refuse too, whatever called them.
+    channel = window.channel_from_row(0)
+    shown = []
+    window.statusbar.showMessage = lambda text, *_args: shown.append(text)
+    for command in (window.start_recording, window.start_local_recording, window.show_guide, window.show_channel_epg):
+        shown.clear()
+        command(channel)
+        assert 'not available for this source' in shown[-1], command.__name__
+    window.show_server_status()
+    window.show_dvr_status()
+    assert not t.server_calls
+    window.server_combo.setCurrentIndex(0)
+    assert all(item.isEnabled() for item in limited)
+
+
+def test_switching_there_and_back_while_loading(fake):
+    t = fake()
+    t.add('A')
+    t.loaded()
+    t.add('B')
+    t.loaded()
+    t.prepare_session = lambda session: session.gate.clear()
+    first, second, third = t.select(0), t.select(1), t.select(0)
+    assert first.closed and second.closed and not third.closed
+    third.gate.set()
+    t.loaded()
+    assert t.first_name() == 'A 0' and t.window._session is third
+    # Both answer late, one with an error.
+    first.gate.set()
+    second.error = TimeoutError('late')
+    second.gate.set()
+    for _ in range(20):
+        t.app.processEvents()
+        threading.Event().wait(0.01)
+    assert t.first_name() == 'A 0' and t.window.channel_model.rowCount() == SIZE
+    assert t.window._session is third and not third.closed
+
+
+def test_a_replaced_or_removed_source_is_closed(fake, monkeypatch):
+    t = fake()
+    first = t.add('A')
+    t.loaded()
+    second = t.add('B')
+    assert first.closed
+    t.loaded()
+    t.window.fetch_channels(keep_place=True)
+    assert not second.closed
+    t.loaded()
+    assert second.closed and not t.sessions[-1].closed
+    monkeypatch.setattr(t.ui.QMessageBox, 'question', lambda *args: t.ui.QMessageBox.StandardButton.Yes)
+    t.window.remove_direct_action.trigger()
+    assert t.sessions[-1].closed and t.window._session is None
+
+
+def test_a_failed_reload_keeps_the_list_and_its_streams(fake):
+    t = fake()
+    session = t.add('A')
+    t.loaded()
+
+    def fail(new):
+        new.error = TimeoutError('too slow')
+
+    t.prepare_session = fail
+    t.window.fetch_channels(keep_place=True)
+    t.loaded()
+    assert t.window.channel_model.rowCount() == SIZE and t.window._session is session
+    t.play()
+    _wait_until(t.app, lambda: bool(t.played), 'playback')
+
+
+def test_changing_source_drops_an_address_still_on_its_way(fake):
+    t = fake()
+    session = t.add('A')
+    t.loaded()
+    session.address.clear()
+    t.play()
+    _wait_until(t.app, lambda: bool(session.asked), 'address lookup')
+    assert t.window._awaiting_playback
+    t.add('B')
+    assert not t.window._awaiting_playback and t.window._playback_channel is None
+    t.loaded()
+    session.address.set()
+    t.idle()
+    assert not t.played and t.first_name() == 'B 0'
+
+
+def test_reloading_asks_the_new_list_for_the_address(fake):
+    t = fake()
+    old = t.add('A')
+    t.loaded()
+    old.address.clear()
+    t.play(2)
+    _wait_until(t.app, lambda: bool(old.asked), 'address lookup')
+    t.window.fetch_channels(keep_place=True)
+    t.loaded()
+    assert old.closed
+    old.address.set()
+    _wait_until(t.app, lambda: bool(t.played), 'playback')
+    assert t.sessions[-1].asked == ['A 2'] and len(t.played) == 1
+
+
+def test_only_the_last_channel_chosen_plays(fake):
+    t = fake()
+    session = t.add('A')
+    t.loaded()
+    session.address.clear()
+    for row in range(5):
+        t.play(row)
+    session.address.set()
+    t.idle()
+    assert [url for url, _headers in t.played] == ['https://fake.invalid/A 4']
+
+
+def test_an_address_that_times_out_leaves_the_list(fake):
+    t = fake()
+    session = t.add('A')
+    t.loaded()
+    session.error = TimeoutError('too slow')
+    t.play()
+    t.idle()
+    assert not t.played and not t.window._awaiting_playback
+    assert t.window.channel_model.rowCount() == SIZE and not session.closed
+
+
+def test_closing_the_window_drops_a_late_address(fake):
+    t = fake()
+    session = t.add('A')
+    t.loaded()
+    session.address.clear()
+    t.play()
+    _wait_until(t.app, lambda: bool(session.asked), 'address lookup')
+    t.window.close()
+    assert session.closed
+    session.address.set()
+    for _ in range(20):
+        t.app.processEvents()
+        threading.Event().wait(0.01)
+    assert not t.played
+
+
+def test_a_recording_on_this_computer_survives_a_change_of_source(fake):
+    t = fake([{'name': 'Remote', 'url': 'http://test.invalid:9981'}])
+    window = t.window
+    stopped = []
+
+    class Recorder:
+        file_path = '/nowhere/one.ts'
+        is_running = True
+
+        def stop(self):
+            pass
+
+    job = t.ui.LocalJob(Recorder(), Channel(uuid='server-one', name='One'))
+    window.local_jobs.append(job)
+    window._stop_local_job = stopped.append
+    try:
+        for name in ('A', 'B'):
+            t.add(name)
+            t.loaded()
+        assert window.local_jobs == [job] and not stopped
+        # Stop, from a source that cannot record, ends that recording.
+        window._record_items[3].trigger()
+        assert stopped == [job]
+    finally:
+        window.local_jobs.remove(job)

@@ -11,9 +11,9 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication
 
 from tvhplayer.channel_view import ChannelTableModel, ChannelTableView
-from tvhplayer.core.direct_playlist import DirectPlaylist
 from tvhplayer.core.playlist import xtream_playlist_url
 from tvhplayer.core.playlist_sync import PlaylistSource
+from tvhplayer.core.source_session import DirectSession
 
 
 def xc_rows(count):
@@ -47,17 +47,17 @@ def measure(root, count, xc=False):
     model = ChannelTableModel()
     view.setModel(model)
     view.show()
-    playlist = DirectPlaylist(root, source, True)
-    first = []
+    session = DirectSession(root, source, True)
+    loaded = []
     errors = []
 
     def load():
         try:
             if xc:
                 with patch('tvhplayer.core.playlist._xtream_json', side_effect=replies):
-                    first.extend(playlist.get_channels())
+                    loaded.append(session.load())
             else:
-                first.extend(playlist.get_channels())
+                loaded.append(session.load())
         except Exception as error:
             errors.append(error)
 
@@ -75,7 +75,7 @@ def measure(root, count, xc=False):
         if errors:
             raise errors[0]
         print(f'Import {count:,} {source.source_type.upper()} rows: {time.perf_counter()-start:.2f}s')
-        model.set_catalog(playlist, first, '', None)
+        model.set_catalog(loaded[0], '', None)
         assert model.rowCount() == count
         for text in ('T', 'TV', 'TV 0', f'TV {count-1:07d}'):
             model.filter_catalog(text, None)
@@ -91,7 +91,7 @@ def measure(root, count, xc=False):
         print(f'10 ms timer, {len(gaps)} gaps: p95 {gaps[int(.95*len(gaps))]:.2f} max {max(gaps):.2f} ms')
     finally:
         timer.stop()
-        playlist.close()
+        session.close()
         model.set_channels([])
         view.close()
         app.processEvents()

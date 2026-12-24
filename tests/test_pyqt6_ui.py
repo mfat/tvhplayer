@@ -60,6 +60,7 @@ def _load_channels(window, fetch, result):
 
 def _onboarding_channels(ui, window, server, channels):
     fetch = types.SimpleNamespace(server=server, key=ui.server_key(server), backend=None,
+                                  session=ui.ServerSession(),
                                   keep_place=False, _now_next=False, deleteLater=lambda: None)
     window._channel_fetch = fetch
     _load_channels(window, fetch, {'channels': channels, 'tags': [], 'services': [], 'now_next': {}})
@@ -5360,6 +5361,7 @@ def test_htsp_list_appears_whole_then_takes_live_changes_and_ignores_old_server(
         window.server_combo.blockSignals(False)
         window.channel_options['logos'] = False
         fetch = types.SimpleNamespace(server=dict(server), backend=backend, key=ui.server_key(server),
+                                      session=ui.ServerSession(backend=backend),
                                       keep_place=False, _now_next=False, deleteLater=lambda: None)
         window._channel_fetch = fetch
         backend._on_async({'method': 'channelAdd', 'channelId': 1, 'channelName': 'First', 'channelNumber': 1})
@@ -5411,6 +5413,7 @@ def test_htsp_completion_keeps_updates_received_during_optional_requests(monkeyp
         window.server_combo.blockSignals(False)
         window.channel_options['logos'] = False
         fetch = types.SimpleNamespace(server=server, backend=backend, key=ui.server_key(server),
+                                      session=ui.ServerSession(backend=backend),
                                       keep_place=False, _now_next=False, deleteLater=lambda: None)
         window._channel_fetch = fetch
         backend._on_async({'method': 'channelAdd', 'channelId': 1, 'channelName': 'Old'})
@@ -7597,6 +7600,7 @@ def test_native_page_cache_search_restart_and_removal(monkeypatch, tmp_path):
 def test_direct_playback_stopped_before_address_arrives(monkeypatch, tmp_path):
     import threading
     from tvhplayer.core.playlist_sync import PlaylistSource
+    from tvhplayer.core.source_session import Stream
 
     path = tmp_path / 'tv.m3u'
     path.write_text('#EXTM3U\nhttps://test.invalid/live\n')
@@ -7605,15 +7609,15 @@ def test_direct_playback_stopped_before_address_arrives(monkeypatch, tmp_path):
     played = []
     player.play = played.append
 
-    def slow(_channel):
+    def slow(_channel, _profile=None):
         ready.set()
         assert release.wait(5)
-        return 'https://test.invalid/late', {}
+        return Stream('https://test.invalid/late')
 
     try:
         window.open_direct_playlist(PlaylistSource('TV', str(path), 'direct'))
         _wait_for_channels(app, window)
-        window._direct_catalog.stream = slow
+        window._session.resolve = slow
         window.play_channel_by_data(window.channel_from_row(0))
         _wait_until(app, ready.is_set, 'stream lookup')
         window.stop_playback()
@@ -7664,7 +7668,7 @@ def test_direct_sources_and_server_keep_separate_channel_lists(monkeypatch, tmp_
         assert keys[0] != keys[1]
         window.server_combo.setCurrentIndex(0)
         _wait_for_channels(app, window)
-        assert window._direct_catalog is None
+        assert window._catalog is None
         assert window.channel_model.rowCount() == 1
         assert window.channel_from_row(0).uuid == 'server-news'
         assert not window._channel_tags

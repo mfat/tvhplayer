@@ -958,6 +958,7 @@ def _big_htsp_window(monkeypatch, tmp_path, count=BIG_LIST, groups=0):
     window.server_combo.blockSignals(False)
     window.channel_options['logos'] = False
     fetch = types.SimpleNamespace(server=dict(server), backend=backend, key=ui.server_key(server),
+                                  session=ui.ServerSession(backend=backend),
                                   keep_place=False, _now_next=False, deleteLater=lambda: None)
     window._channel_fetch = fetch
     for number in range(1, count + 1):
@@ -1102,6 +1103,7 @@ def test_a_big_list_arriving_keeps_the_window_answering(monkeypatch, tmp_path):
     window.server_combo.setCurrentIndex(0)
     window.server_combo.blockSignals(False)
     fetch = types.SimpleNamespace(server=dict(server), backend=backend, key=ui.server_key(server),
+                                  session=ui.ServerSession(backend=backend),
                                   keep_place=False, _now_next=False, deleteLater=lambda: None)
     window._channel_fetch = fetch
     for number in range(1, count + 1):

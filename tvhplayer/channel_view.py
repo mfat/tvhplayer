@@ -291,9 +291,9 @@ class ChannelTableModel(QAbstractTableModel):
             self.pages.close()
             self.pages = None
 
-    def set_catalog(self, playlist, first, text, group):
+    def set_catalog(self, catalog, text, group):
         self.close_catalog()
-        self.pages = CatalogPages(playlist, first)
+        self.pages = CatalogPages(catalog)
         self.pages.ready.connect(self._page_ready)
         self.pages.failed.connect(self._page_failed)
         self._search, self._members = '', None
@@ -312,8 +312,8 @@ class ChannelTableModel(QAbstractTableModel):
         self.pages.pages.clear()
         self._rows = range(0)
         if not any((text, group, order)):
-            self._rows = range(self.pages.playlist.size)
-            self._cache_page(0, self.pages.first)
+            self._rows = range(self.pages.catalog.size)
+            self._cache_page(0, self.pages.catalog.first)
         self.endResetModel()
 
     def _cache_page(self, start, channels):

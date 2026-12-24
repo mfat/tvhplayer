@@ -1,6 +1,6 @@
 # TVHplayer backend migration handoff
 
-**Resume at step 1.** The implementation checkpoint is `3320a36` on `main`. Read [AGENTS.md](../../AGENTS.md) and the [design, code map and measurements](native-iptv-catalog.md) first. Check `git status --short` and recent commits before editing. Other sessions may have moved the work forward. Keep this checklist current by recording the commit, tests, open issues and next step for each completed item.
+**Resume at step 2 or 3.** Step 1 is finished on `main`: `48eb597` adds the contract and the next commit routes the window through it. Read [AGENTS.md](../../AGENTS.md) and the [design, code map and measurements](native-iptv-catalog.md) first. Check `git status --short` and recent commits before editing. Other sessions may have moved the work forward. Keep this checklist current by recording the commit, tests, open issues and next step for each completed item.
 
 ## Product decisions
 
@@ -19,18 +19,21 @@
 
 The 60,000-stream password experiment previously lost 45,000 keys. All 60,000 survived after the fix. Repeated provider IDs remain manually playable and cannot auto-resume ambiguously. A provider reassigning a unique ID to a different station is still an open problem for unattended recording.
 
-## 1. Next change — separate backend capabilities from the window
+## 1. Finished — backend capabilities separate from the window
 
-Aim for a first commit containing a minimal source session interface, two adapters and contract tests. Keep existing UI behavior. A later commit can switch the window to the interface. Names below describe responsibilities and are proposals.
+`core/source_session.py` holds the contract.
 
-- [ ] Trace `TVHeadendClient.fetch_channels` → `ChannelFetch` → `_on_channels_loaded` → `_channels_prepared` → `ChannelTableModel` in `tvhplayer/tvhplayer.py` and `tvhplayer/channel_view.py`. Trace `_play_direct_channel`, `_play_last_channel`, `_adopt_backend`, `close_backend` and source removal. Record who owns the worker, session, reader and playback job at each transition.
-- [ ] Define a small interface in `tvhplayer/core/` for selected source identity, supported operations, cancellable load, stream resolution and close. A load result must represent either the existing server snapshot or a revision with a bounded first page, group counts and page reader. Stream resolution must preserve request headers. Keep credentials out of row data, identifiers, diagnostics and error displays.
-- [ ] Wrap `core/direct_playlist.py` and the existing `core/backend.py` factory. Keep `TvhBackend`, HTTP and HTSP available to existing server callers. A direct source must never pass its `direct:<state_id>` routing key to the server factory. Keep TVHeadend live updates, reconnects, service lookups and administration in its adapter. See the [TVHeadend contract](../backend.md) and [DVR contract](../dvr-backend.md).
-- [ ] Test a fake third backend with a very large reported size, one page and a delayed stream resolver. Assert that opening it never starts TVHeadend, requests WSL, loads all channels or needs server-only methods. Exercise timeout, cancellation, repeated close and late completion.
-- [ ] Route loading and playback through the interface. Replace scattered source-type checks for guide, recording, casting, server management and other actions with capability checks. Check menus, keyboard shortcuts and callbacks as well as toolbar buttons. Preserve permissions and readiness checks on supported server operations.
-- [ ] Switch A → B → A during fetch, search and URL resolution. Reject stale replies using the active request generation, source, revision and playback generation as applicable. A late failure must never replace the current list. Close superseded resources without blocking Qt. Verify that recording jobs retain their original owner.
+- **`SourceInfo`** is the selected source before anything opens: settings key, name and `Capability` set. `_supports` in the window reads it for the guide, server and local recording, casting and administration. It gates buttons, menus, shortcuts and the callbacks behind them.
+- **`SourceSession`** has `load`, `resolve` and `close`. `ServerSession` returns a `ServerSnapshot` and carries the whole `TvhBackend`. `DirectSession` returns a `CatalogSnapshot`: a revision, a first page of at most 100 channels, group counts and a page reader.
+- **Ownership.** `ChannelFetch` owns a session until its list is shown. The window then keeps a direct session in `_session`, or detaches the server connection into `_backend`. `close_backend` ends both. A superseded fetch closes its own session.
+- **Playback.** `_resolve_stream` serves every source except the built-in server's ready-made address. Replies are checked against the play generation and channel. Changing source stops a channel still waiting for its address. Reloading the same source asks the new revision again.
+- `create_backend` refuses a `direct:` key. Live updates, reconnects and administration stay on `TvhBackend`.
 
-**Exit check.** The fake backend loads and plays through the ordinary window path. All existing direct and server tests pass or have an independently reproduced baseline issue. Direct startup, remote startup and selecting the built-in server remain separate paths.
+To add a backend, supply its `SourceInfo` and `SourceSession` through `_source_info` and `_open_source_session`. The picker still lists only servers and direct playlists, so a real third backend also needs its own settings and picker entry.
+
+Tests: `tests/test_source_session.py` (contract) and `tests/test_source_window.py` (a fake million-channel backend in the ordinary window: A → B → A while loading, a switch while an address is on its way, late replies and failures, timeouts, reload, removal, shutdown). A switch in the middle of a search relies on the existing page-token test and has no test of its own.
+
+Direct playback now shows the starting state and stops the previous channel before the address arrives, as server playback did already.
 
 ## 2. Import performance and source lifecycle
 
@@ -46,7 +49,7 @@ This work can proceed independently of step 1. Coordinate any edits to the share
 
 ## 3–5. Remaining feature work
 
-These are proposed milestones. The product decisions above apply to all of them.
+These are proposed milestones. Enable a feature by adding its `Capability` to the source. The product decisions above apply to all of them.
 
 - [ ] **3. Durable channel choices.** Keep favorites, overrides, guide assignments and future schedules outside the disposable catalog. Scope records by backend and source. Allocate records only for saved or customized channels. Specify migration, removal and recovery before writing the store. Test rotating M3U links, duplicate or reused IDs, missing feeds and cache rebuilds. Require explicit resolution of ambiguous matches. Any future alternate feeds stay within the chosen source.
 - [ ] **4. Native guide.** Build on capabilities and durable overrides. Import XMLTV in a cancellable worker, publish a complete revision, index by source, guide ID and time, and request bounded windows. Test time zones, repeated IDs, broken downloads, missing events and switching sources mid-refresh. Keep the server guide independent.
@@ -73,7 +76,7 @@ python -m benchmarks.iptv_search 60000
 git diff --check
 ```
 
-**Last verification during development of `3320a36`.** Linux offscreen Qt. The focused selection passed 62 tests. The slow-inclusive run recorded 1,626 passed, one skipped and one failure. Additional regression cases were checked separately. The failing test above reported the generated FFmpeg `Tone` channel as unavailable. One retry disconnected while reading it. The same availability failure reproduced in an isolated checkout of parent `03d7064` with the same TVHeadend binary. Investigate this separately by capturing TVHeadend and FFmpeg logs with a temporary server profile. Keep the assertion intact and report the result on each run.
+**Last verification, step 1.** Linux, offscreen Qt, system Python 3.14. All 1,743 tests that apply here passed, run in parallel parts. Four were skipped: three slow ones and one for Windows only. The three slow tests with a real TVHeadend passed separately, including `test_import_plays_refreshes_and_removes`, which failed during `3320a36`. It passed once and its earlier failure is unexplained. The 400,000-stream Xtream probe before and after: import 19.88 s and 17.86 s, last search result 5.70 ms and 7.33 ms, longest timer gap 63.87 ms and 66.34 ms, one run each. Windows, macOS, a visible desktop and real playback were not checked.
 
 - [ ] Linux — exercise X11 and Wayland, real playback, keyboard focus, resizing, DPI and packaged startup. The offscreen tests do not cover these.
 - [ ] Windows — test installer and portable ZIP on a clean machine without WSL. Verify direct and remote use without setup, UAC or reboot prompts. Explicitly opt into the built-in server in a separate test. Verify cancellation, restart, upgrade and cache removal with open readers. See [first run](../builtin-first-run.md) and [packaging](../../windows/backend/README.md).
