@@ -497,6 +497,24 @@ def test_the_window_lists_servers_and_direct_playlists(tv, manager):
     assert tv.window._direct_source().name == 'Home' and dialog._closed
 
 
+def test_the_list_says_what_type_each_source_is(tv, manager):
+    from PyQt6.QtCore import Qt
+    from tvhplayer.sources_panel import KIND_ROLE, TYPE_ROLE
+    remote(tv, 'Remote')
+    tv.window._direct_sources = [PlaylistSource(name, f'http://x.invalid/{name}', 'direct', source_type=kind)
+                                 for name, kind in (('Home', 'm3u'), ('Account', 'xc'), ('Portal', 'stalker'))]
+    dialog = manager()
+    rows = [dialog.server_list.item(row) for row in range(4)]
+    assert [(row.text(), row.data(TYPE_ROLE), row.data(KIND_ROLE)) for row in rows] == [
+        ('Remote', 'TVHeadend', 'server'), ('Home', 'Playlist', 'playlist'),
+        ('Account', 'Xtream Codes', 'iptv'), ('Portal', 'Stalker portal', 'iptv')]
+    # It is written in the row, not only there for who points at it.
+    line, _end = dialog.server_list.itemDelegate()._parts(dialog.server_list.model().index(2, 0))
+    assert line.startswith('Xtream Codes · ')
+    assert all(row.data(TYPE_ROLE) in row.data(Qt.ItemDataRole.AccessibleTextRole) for row in rows)
+    tv.server_calls.clear()
+
+
 def test_a_playlist_cannot_be_reached_past_unsaved_changes(tv, manager, monkeypatch):
     tv.add(guide=False)
     remote(tv, 'Remote')

@@ -87,6 +87,8 @@ DOT_ROLE = STATUS_ROLE + 1
 KIND_ROLE = STATUS_ROLE + 2
 TYPE_ROLE = STATUS_ROLE + 3
 IPTV_TYPES = {'m3u': 'Playlist', 'xc': 'Xtream Codes', 'stalker': 'Stalker portal'}
+# The icon of each: an account or a portal is no list of its own.
+IPTV_ICONS = {'m3u': 'playlist'}
 KIND_WORDS = {'aerial': 'Antenna', 'cable': 'Cable', 'satellite': 'Satellite', 'iptv': 'IPTV', 'playlist': 'IPTV'}
 ACCOUNT_COLORS = {'ended': '#dc2626', 'blocked': '#dc2626', 'soon': NEWS_COLOR}
 BUSY_POLL_MS = 1000
@@ -123,10 +125,23 @@ class SourceDelegate(QStyledItemDelegate):
         height = QFontMetrics(option.font).height() + QFontMetrics(smaller_font(option.font)).height() + 12
         return QSize(super().sizeHint(option, index).width(), max(height, self.ICON + 12))
 
+    def _parts(self, index):
+        """The line under the name, and what stands at the end of the row."""
+        return index.data(STATUS_ROLE) or '', index.data(TYPE_ROLE) or ''
+
+    def _draw_arrow(self, painter, ink, rect):
+        """Draw it at the end of ``rect``, and take its room away."""
+        tip, middle = rect.right(), rect.center().y()
+        painter.setPen(QPen(ink, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.drawPolyline([QPointF(tip - self.ARROW, middle - self.ARROW), QPointF(tip, middle),
+                              QPointF(tip - self.ARROW, middle + self.ARROW)])
+        rect.adjust(0, 0, -self.ARROW - 12, 0)
+
     def paint(self, painter, option, index):
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
-        name, status = opt.text, index.data(STATUS_ROLE) or ''
+        name = opt.text
+        status, kind = self._parts(index)
         opt.text = ''
         style = opt.widget.style() if opt.widget is not None else QApplication.style()
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
@@ -140,18 +155,13 @@ class SourceDelegate(QStyledItemDelegate):
         middle = rect.center().y()
         self._icon(index.data(KIND_ROLE) or 'iptv', ink).paint(
             painter, QRect(rect.left(), middle - self.ICON // 2, self.ICON, self.ICON))
-        painter.setPen(QPen(ink, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        tip = rect.right()
-        painter.drawPolyline([QPointF(tip - self.ARROW, middle - self.ARROW), QPointF(tip, middle),
-                              QPointF(tip - self.ARROW, middle + self.ARROW)])
-        rect.adjust(0, 0, -self.ARROW - 12, 0)
+        self._draw_arrow(painter, ink, rect)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(index.data(DOT_ROLE) or IDLE_COLOR))
         painter.drawEllipse(rect.right() - self.DOT, middle - self.DOT // 2, self.DOT, self.DOT)
         rect.adjust(self.ICON + 12, 0, -self.DOT - 12, 0)
         small_font = smaller_font(opt.font)
         above, below = QFontMetrics(opt.font), QFontMetrics(small_font)
-        kind = index.data(TYPE_ROLE) or ''
         if kind:
             painter.setFont(small_font)
             painter.setPen(dim)
@@ -166,6 +176,17 @@ class SourceDelegate(QStyledItemDelegate):
             painter.drawText(QRect(rect.left(), y, rect.width(), metrics.height()), align,
                              metrics.elidedText(text, Qt.TextElideMode.ElideRight, rect.width()))
         painter.restore()
+
+
+class TvSourceDelegate(SourceDelegate):
+    """A row of TV Sources: its icon, its name over its type and state, and a dot. The page is beside the list, so no arrow."""
+
+    def _parts(self, index):
+        kind, status = index.data(TYPE_ROLE) or '', index.data(STATUS_ROLE) or ''
+        return ' · '.join(filter(None, (kind, status))), ''
+
+    def _draw_arrow(self, painter, ink, rect):
+        pass
 
 
 class _PageTitle(_Title):

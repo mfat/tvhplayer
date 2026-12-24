@@ -115,12 +115,14 @@ try:
     from .add_source import AddSourceDialog, _Section as section_title, card as source_card, page_area
     from .playlist_dialogs import PlaylistJob
     from .direct_source_page import DirectSourcePage
-    from .sources_panel import REMOVED_SERVERS, IPTV_TYPES, LanguagesDialog, NetworksView
+    from .sources_panel import (
+        DOT_ROLE, IPTV_ICONS, IPTV_TYPES, KIND_ROLE, REMOVED_SERVERS, TYPE_ROLE, LanguagesDialog, NetworksView, TvSourceDelegate,
+    )
     from .guide_dialogs import ChooseGuideDialog, GuideJob
     from .about_dialog import AboutDialog
     from .media_info import MediaInfoDialog
     from .settings_dialog import SettingsDialog
-    from .two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, TwoLineDelegate, on_enter, smaller_font, status_dot
+    from .two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, on_enter, smaller_font, status_dot
     from .sleep_inhibit import SleepInhibitor
     from .core.sleep_guard import SCHEDULED_REASON, awake_reason, server_on_this_computer
     from .core.storage import free_bytes, low_space_message
@@ -237,12 +239,14 @@ except ImportError:
     from add_source import AddSourceDialog, _Section as section_title, card as source_card, page_area
     from playlist_dialogs import PlaylistJob
     from direct_source_page import DirectSourcePage
-    from sources_panel import REMOVED_SERVERS, IPTV_TYPES, LanguagesDialog, NetworksView
+    from sources_panel import (
+        DOT_ROLE, IPTV_ICONS, IPTV_TYPES, KIND_ROLE, REMOVED_SERVERS, TYPE_ROLE, LanguagesDialog, NetworksView, TvSourceDelegate,
+    )
     from guide_dialogs import ChooseGuideDialog, GuideJob
     from about_dialog import AboutDialog
     from media_info import MediaInfoDialog
     from settings_dialog import SettingsDialog
-    from two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, TwoLineDelegate, on_enter, smaller_font, status_dot
+    from two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, on_enter, smaller_font, status_dot
     from sleep_inhibit import SleepInhibitor
     from core.sleep_guard import SCHEDULED_REASON, awake_reason, server_on_this_computer
     from core.storage import free_bytes, low_space_message
@@ -2438,6 +2442,7 @@ class TvSourcesDialog(QDialog):
     """
 
     applied = pyqtSignal(list)
+    LIST_WIDTH = 300
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -2472,12 +2477,12 @@ class TvSourcesDialog(QDialog):
         layout.addLayout(columns, 1)
 
         left = QWidget()
-        left.setFixedWidth(250)
+        left.setFixedWidth(self.LIST_WIDTH)
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(14, 16, 14, 16)
         self.server_list = QListWidget()
-        self.server_list.setItemDelegate(TwoLineDelegate(self.server_list))
-        self.server_list.setIconSize(QSize(10, 10))
+        self.server_list.setItemDelegate(TvSourceDelegate(getattr(self._host, 'icons_dir', ''), self.server_list))
+        self.server_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         describe(
             self.server_list,
             "TV sources",
@@ -2729,17 +2734,15 @@ class TvSourcesDialog(QDialog):
             if item is None:
                 return
             if source is None:
-                name, kind, (color, words) = REMOVED_SERVERS, '', (STATUS_STOPPED, "Still have networks here")
+                name, kind, icon = REMOVED_SERVERS, '', 'server'
+                color, words = STATUS_STOPPED, "Still have networks here"
             else:
                 name, kind = source.name, IPTV_TYPES.get(source.source_type, 'IPTV')
+                icon = IPTV_ICONS.get(source.source_type, 'iptv')
                 color, words = self.direct_page.state(source)
             if (item.text(), item.data(SERVER_STATUS_ROLE)) == (name, words):
                 continue
-            item.setText(name)
-            item.setData(SERVER_STATUS_ROLE, words)
-            item.setIcon(QIcon(status_dot(color)))
-            item.setToolTip(kind)
-            set_item_access(item, ', '.join(filter(None, (name, kind, words))))
+            self._fill_item(item, name, icon, kind, color, words)
 
     def _show_page(self):
         """Show the page of the selected row: called when another is selected, or the servers changed."""
@@ -2904,10 +2907,16 @@ class TvSourcesDialog(QDialog):
         server = self.servers[row]
         name = server.get('name') or UNTITLED_SERVER
         color, text = self._status(server)
+        self._fill_item(item, name, 'server', "TVHeadend", color, text)
+
+    @staticmethod
+    def _fill_item(item, name, icon, kind, color, words):
         item.setText(name)
-        item.setData(SERVER_STATUS_ROLE, text)
-        item.setIcon(QIcon(status_dot(color)))
-        set_item_access(item, f"{name}, {text}")
+        for role, value in ((SERVER_STATUS_ROLE, words), (DOT_ROLE, color), (KIND_ROLE, icon), (TYPE_ROLE, kind)):
+            item.setData(role, value)
+        # The line in the list is cut short when it is long.
+        item.setToolTip('\n'.join(filter(None, (name, kind, words))))
+        set_item_access(item, ', '.join(filter(None, (name, kind, words))))
 
     def _sync_server(self, server):
         for row, entry in enumerate(self.servers):
@@ -3262,7 +3271,7 @@ class TvSourcesDialog(QDialog):
         # Never so narrow that buttons are cut off, whatever the font.
         if self.networks is not None:
             # The list on the left, and the margins around the two.
-            needed = self.networks.panel._list_view.minimumSizeHint().width() + 250 + 60
+            needed = self.networks.panel._list_view.minimumSizeHint().width() + self.LIST_WIDTH + 60
             self.setMinimumWidth(max(self.minimumWidth(), needed))
         if not self._initial_checks_started:
             self._initial_checks_started = True
