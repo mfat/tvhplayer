@@ -14,6 +14,8 @@ A fresh installation can open a playlist with no server. Connecting to a remote 
 
 ## Contributor guide
 
+Start with the [implementation handoff and remaining checklist](backend-handoff.md) for the next commit, dependencies, test baseline and platform checks.
+
 Read the repository's [engineering rules](../../AGENTS.md) first. Pick one deliverable below and identify its state owner, consumers and failure path before editing. Search by symbol, since line numbers change. Keep changes to the shared window small and coordinate them with other contributors. Preserve unrelated work and commit the verified task files separately. Update this page when a decision, milestone or measurement changes.
 
 ### Current implementation map

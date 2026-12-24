@@ -126,7 +126,7 @@ TVHPLAYER_DEBUG_SPINNER=1 python3 tvhplayer/tvhplayer.py
 
 ## Technical information
 
-See the [backend design and contributor plan](docs/proposals/native-iptv-catalog.md) for source ownership, implementation details, milestones and test commands.
+See the [backend design](docs/proposals/native-iptv-catalog.md) for source ownership and performance measurements. The [implementation handoff](docs/proposals/backend-handoff.md) tracks remaining work and verification steps.
 
 - Talks to Tvheadend over HTSP or its HTTP JSON API
 - Plays with libmpv (OpenGL into the window on Wayland and X11)
