@@ -1,5 +1,6 @@
 """Worker-only, per-source SQLite channel cache. No Qt or network access."""
 
+import copy
 import hashlib
 import json
 import re
@@ -78,6 +79,8 @@ class Catalog:
             self.legacy_fingerprint = fingerprint(source)
             self.account = json.dumps(xtream_identity(source.location)).encode() + b'\0'
             self.headers = normalize_request_headers(source.request_headers)
+        # Tells accounts apart whatever their password; '' for a playlist, which names none.
+        self.provider = hashlib.sha256(self.account).hexdigest()[:32] if self.xc or self.portal else ''
         root = Path(directory)
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path = root / (source.state_id + '.sqlite3')
@@ -391,12 +394,17 @@ class Catalog:
         while True:
             with self._transaction(lambda: False):
                 self._revision(revision)
+                if not after:
+                    # Members are kept by group: finding those of each batch would read them all each time.
+                    self.db.execute('DROP TABLE IF EXISTS temp.first_group')
+                    self.db.execute('CREATE TEMP TABLE first_group(channel INTEGER PRIMARY KEY, category INTEGER)')
+                    self.db.execute('INSERT INTO first_group SELECT channel,min(category) FROM member GROUP BY channel')
                 rows = self.db.execute("""SELECT c.id,c.identity,c.name,c.guide_id FROM channel c
                                           WHERE c.id>? ORDER BY c.id LIMIT ?""", (after, batch)).fetchall()
                 if not rows:
                     return
-                groups = dict(self.db.execute("""SELECT m.channel,g.name FROM category g JOIN member m ON m.category=g.id
-                    WHERE m.channel>? AND m.channel<=? ORDER BY g.id DESC""", (after, rows[-1][0])))
+                groups = dict(self.db.execute("""SELECT f.channel,g.name FROM temp.first_group f
+                    CROSS JOIN category g ON g.id=f.category WHERE f.channel>? AND f.channel<=?""", (after, rows[-1][0])))
             after = rows[-1][0]
             yield [(key, name, guide, groups.get(row, '')) for row, key, name, guide in rows]
 
@@ -492,53 +500,84 @@ class Catalog:
                 db.execute('INSERT INTO original VALUES(?,?,?,?)', (row, *old))
                 change(row, old, (name, number or old[1], fold(name)))
 
-    def match(self, revision, saved):
+    def check(self, revision):
+        """Raise ``StaleCatalog`` when the list is another by now."""
+        self._revision(revision)
+
+    def _provided(self):
+        """``(tables, name, number, folded name)`` in SQL, as the provider has them and not the user."""
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE name='original'").fetchone():
+            return 'channel c', 'c.name', 'c.number', 'c.folded'
+        return ('channel c LEFT JOIN original o ON o.id=c.id',
+                *(f'coalesce(o.{field},c.{field})' for field in ('name', 'number', 'folded')))
+
+    def twins(self, channel):
+        """How many others have the name and guide id of a listed channel, or None when it is not listed so any more."""
+        with self._transaction(lambda: False):
+            if self.info() is None:
+                return None
+            table, name, _number, folded = self._provided()
+            row = self.db.execute(f'SELECT {name},c.name,{folded},c.guide_id FROM {table} WHERE c.identity=?',
+                                  (self._key(channel.uuid) or b'',)).fetchone()
+            if row is None or channel.name not in row[:2] or ((channel.raw or {}).get('tvg-id') or '') != row[3]:
+                return None
+            return self.db.execute(f'SELECT count(*) FROM {table} WHERE {folded}=? AND c.guide_id=?',
+                                   row[2:]).fetchone()[0] - 1
+
+    def match(self, revision, saved, cancelled=lambda: False):
         """Look up the user's saved channels. ``{id: (key, name, number, guide id, twins, same)}``.
 
         A channel keeps its key while its provider keeps the id. ``same`` is
         False when neither the name nor the guide id is what it was: the id was
         given to another channel. Names are the provider's, not the user's own.
-        One whose id is gone is found again only by
-        name and guide id together, and only when nothing else had or has both.
+        One whose id is gone is found again only by name and guide id together,
+        only when nothing else had or has both, and only in the same account.
+        ``twins`` is how many others have the name and guide id it has now.
         """
         db = self.db
-        with self._transaction(lambda: False):
+        with self._transaction(cancelled):
             self._revision(revision)
-            table = 'channel c'
-            name, number, folded = 'c.name', 'c.number', 'c.folded'
-            if db.execute("SELECT 1 FROM sqlite_master WHERE name='original'").fetchone():
-                table = 'channel c LEFT JOIN original o ON o.id=c.id'
-                name, number, folded = (f'coalesce(o.{field},c.{field})' for field in ('name', 'number', 'folded'))
-            db.execute('CREATE TEMP TABLE wanted(id INTEGER PRIMARY KEY, key BLOB, folded TEXT, guide TEXT)')
+            table, name, number, folded = self._provided()
+            fields = f'c.identity,{name},{number},c.guide_id,{folded}'
+            db.execute('CREATE TEMP TABLE wanted(id INTEGER PRIMARY KEY, key BLOB)')
+            db.execute('CREATE TEMP TABLE alike(id INTEGER PRIMARY KEY, folded TEXT, guide TEXT, UNIQUE(folded,guide))')
             try:
-                db.executemany('INSERT INTO wanted VALUES(?,?,?,?)',
-                               [(item.id, bytes.fromhex(item.key), fold(item.name), item.guide_id) for item in saved])
-                fields = f'w.id,c.identity,{name},{number},c.guide_id,{folded}'
+                db.executemany('INSERT INTO wanted VALUES(?,?)', [(item.id, bytes.fromhex(item.key)) for item in saved])
                 found = {row[0]: row[1:] for row in db.execute(
-                    f'SELECT {fields} FROM wanted w CROSS JOIN {table} WHERE c.identity=w.key')}
-                # One pass over the list for them all.
-                db.execute('CREATE INDEX temp.wanted_name ON wanted(folded,guide)')
-                alike = {}
-                for row in db.execute(f"""SELECT {fields} FROM {table} CROSS JOIN wanted w
-                                          WHERE w.folded={folded} AND w.guide=c.guide_id"""):
-                    alike.setdefault(row[0], []).append(row[1:])
+                    f'SELECT w.id,{fields} FROM wanted w CROSS JOIN {table} WHERE c.identity=w.key')}
+                db.executemany('INSERT OR IGNORE INTO alike(folded,guide) VALUES(?,?)', {
+                    *((fold(item.name), item.guide_id) for item in saved), *((row[4], row[3]) for row in found.values())})
+                # One pass over the list for them all. Only counted: a list can have a name thousands of times.
+                alike = {row[:2]: row[2:] for row in db.execute(
+                    f"""SELECT a.folded,a.guide,n.size,n.row FROM (
+                            SELECT a.id,count(*) AS size,min(c.id) AS row FROM {table} CROSS JOIN temp.alike a
+                            WHERE a.folded={folded} AND a.guide=c.guide_id GROUP BY a.id) n
+                        CROSS JOIN temp.alike a ON a.id=n.id""")}
+                for item in saved:
+                    # By the name alone it would be a guess in an account, whose channels have ids.
+                    if item.id in found or item.twins or (self.provider and not item.guide_id) or (
+                            item.account != self.provider):
+                        continue
+                    size, row = alike.get((fold(item.name), item.guide_id), (0, None))
+                    if size == 1:
+                        found[item.id] = db.execute(f'SELECT {fields} FROM {table} WHERE c.id=?', (row,)).fetchone()
             finally:
+                # Stopped, the transaction takes them along.
+                db.set_progress_handler(None, 0)
                 db.execute('DROP TABLE wanted')
+                db.execute('DROP TABLE alike')
         result = {}
         for item in saved:
-            others = alike.get(item.id, [])
             row = found.get(item.id)
             if row is None:
-                if len(others) != 1 or item.twins or not (item.guide_id or not (self.xc or self.portal)):
-                    continue
-                row = others[0]
+                continue
             key, name, number, guide, folded = row
             same_name = folded == fold(item.name)
             # A repeated id says nothing by itself: only the name tells its channels apart.
             same = same_name or (
                 len(key) == 32 and bool(guide) and guide == item.guide_id
                 and not (self.portal and made_up_guide_id(guide)))
-            result[item.id] = key.hex(), name, number, guide, max(len(others) - 1, 0), same
+            result[item.id] = key.hex(), name, number, guide, alike[folded, guide][0] - 1, same
         return result
 
     def locate(self, revision, uuid):
@@ -632,7 +671,8 @@ class CatalogChannels:
     """A source's channels for the guide, read in another process from the saved list."""
 
     def __init__(self, directory, source):
-        self.directory, self.source = str(directory), source
+        # The settings can be edited before the other process has begun.
+        self.directory, self.source = str(directory), copy.deepcopy(source)
 
     def lists(self):
         """Lists of (key, name, id in its own guide, id others may know, group).

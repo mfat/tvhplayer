@@ -385,8 +385,9 @@ def test_the_current_login_is_used_and_changed_channels_refused(tmp_path):
     source = PlaylistSource('S', str(path), 'direct')
     library = Library(tmp_path / 'library.sqlite3')
     from tvhplayer.core.source_session import DirectSession
-    channel, = DirectSession(tmp_path / 'c', source, library=library).load().first
-    item = library.add_recording(source.state_id, channel, 'Film', 0, 1)
+    loaded = DirectSession(tmp_path / 'c', source, library=library).load()
+    channel, = loaded.first
+    item = library.add_recording(source.state_id, channel, 'Film', 0, 1, catalog=loaded.open)
     path.write_text('#EXTM3U\n#EXTINF:-1 tvg-id="one",One\nhttps://t.invalid/new\n')
     DirectSession(tmp_path / 'c', source, refresh=True, library=library).load()
     assert open_stream(tmp_path / 'c', library, source, item.channel)[1].url == 'https://t.invalid/new'

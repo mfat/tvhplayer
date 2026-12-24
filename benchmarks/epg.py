@@ -45,7 +45,7 @@ if __name__ == '__main__':
             page = [channel for _, channel in db.page(revision, after=1000)]
         library = Library(Path(root) / 'library.sqlite3')
         for channel in page[:50]:
-            library.set_favorite(source.state_id, channel, True)
+            library.set_favorite(source.state_id, channel, True, lambda: closing(Catalog(root, source)))
         print(f'{channels:,} channels, {stations * 100:,} programmes, {xml.stat().st_size / 2 ** 20:.0f} MiB of XML')
         guide = Epg(Path(root) / 'epg.sqlite3').source(source.state_id)
         start = time.perf_counter()

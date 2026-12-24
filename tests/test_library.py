@@ -30,7 +30,10 @@ class World:
         return self.channels
 
     def favorite(self, index=0, on=True):
-        self.library.set_favorite(self.source.state_id, self.channels[index], on)
+        self.library.set_favorite(self.source.state_id, self.channels[index], on, self.open)
+
+    def open(self):
+        return closing(Catalog(self.folder, self.source))
 
     @property
     def saved(self):
@@ -99,15 +102,15 @@ def test_missing_channels_come_back_and_can_be_resolved(world):
     world.read((1, 'One', 'a'), (2, 'Two', 'b'))
     source = world.source.state_id
     world.favorite()
-    world.library.set_guide(source, world.channels[0], 'other')
-    recording = world.library.add_recording(source, world.channels[0], 'Film', 100, 200)
+    world.library.set_guide(source, world.channels[0], 'other', world.open)
+    recording = world.library.add_recording(source, world.channels[0], 'Film', 100, 200, catalog=world.open)
     world.read((2, 'Two', 'b'))
     assert world.saved[0].state == MISSING
     assert world.library.recordings()[0].channel_state == MISSING
     world.read((1, 'One', 'a'), (2, 'Two', 'b'))
     assert world.saved[0].state == OK
     world.read((2, 'Two', 'b'))
-    world.library.replace(world.saved[0].id, world.channels[0])
+    world.library.replace(world.saved[0].id, world.channels[0], world.open)
     item, = world.saved
     assert (item.name, item.state, item.favorite, item.guide) == ('Two', OK, True, 'other')
     moved, = world.library.recordings()
@@ -121,7 +124,7 @@ def test_a_changed_channel_is_kept_only_on_request(world):
     world.read((1, 'Shopping', 'z'))
     item, = world.saved
     assert (item.state, item.name) == (CHANGED, 'One')
-    world.library.replace(item.id, world.channels[0])
+    world.library.replace(item.id, world.channels[0], world.open)
     world.read((1, 'Shopping', 'z'))
     item, = world.saved
     assert (item.state, item.name) == (OK, 'Shopping')
@@ -134,7 +137,7 @@ def test_sources_do_not_share_choices(tmp_path):
     first.favorite()
     assert second.saved == [] and first.channels[0].uuid != second.channels[0].uuid
     with pytest.raises(PlaylistError):
-        second.library.set_favorite(second.source.state_id, first.channels[0], True)
+        second.library.set_favorite(second.source.state_id, first.channels[0], True, second.open)
     second.favorite()
     first.library.forget(first.source.state_id)
     assert first.saved == [] and len(second.saved) == 1
@@ -153,8 +156,8 @@ def test_rebuilding_the_list_keeps_the_choices(world):
 def test_recordings_are_listed_updated_and_removed(world):
     world.read((1, 'One', 'a'))
     source = world.source.state_id
-    late = world.library.add_recording(source, world.channels[0], 'Late', 300, 400)
-    early = world.library.add_recording(source, world.channels[0], 'Early', 100, 200)
+    late = world.library.add_recording(source, world.channels[0], 'Late', 300, 400, catalog=world.open)
+    early = world.library.add_recording(source, world.channels[0], 'Early', 100, 200, catalog=world.open)
     assert [item.title for item in world.library.recordings()] == ['Early', 'Late']
     assert early.state == SCHEDULED and early.channel_name == 'One'
     world.library.update_recording(early.id, state=DONE, file='/x.ts')
@@ -198,18 +201,19 @@ def test_a_file_from_the_first_version_is_brought_up_to_date(world):
 
     world.read((1, 'One', 'a'))
     source = world.source.state_id
-    world.library.add_recording(source, world.channels[0], 'Old', 100, 200)
+    world.library.add_recording(source, world.channels[0], 'Old', 100, 200, catalog=world.open)
     with closing(sqlite3.connect(world.library.path)) as db:
         db.execute('ALTER TABLE recording DROP COLUMN early')
         db.execute('ALTER TABLE recording DROP COLUMN late')
         db.execute('ALTER TABLE channel DROP COLUMN own_name')
         db.execute('ALTER TABLE channel DROP COLUMN guide_shift')
+        db.execute('ALTER TABLE channel DROP COLUMN account')
         db.execute('ALTER TABLE channel DROP COLUMN own_number')
         db.execute('PRAGMA user_version=1')
         db.commit()
     old, = world.library.recordings()
     assert (old.title, old.begins, old.ends) == ('Old', 100, 200)
-    new = world.library.add_recording(source, world.channels[0], 'New', 1000, 2000, 1, 2)
+    new = world.library.add_recording(source, world.channels[0], 'New', 1000, 2000, 1, 2, catalog=world.open)
     assert (new.begins, new.ends) == (940, 2120)
 
 
@@ -223,8 +227,8 @@ def test_own_names_and_numbers_outlast_a_refresh(world):
     world.read(*feeds)
     source, library = world.source.state_id, world.library
     first, second, _third = world.channels
-    library.set_name(source, first, 'Zebra')
-    library.set_number(source, second, '7.2')
+    library.set_name(source, first, 'Zebra', world.open)
+    library.set_number(source, second, '7.2', world.open)
     for _ in range(2):
         world.read(*feeds)
         assert names(world) == [('Zebra', 0), ('Two', 7), ('Three', 0)]
@@ -237,8 +241,8 @@ def test_own_names_and_numbers_outlast_a_refresh(world):
             assert [ch.name for _, ch in db.page(revision, selected=True)] == ['Three', 'Two', 'Zebra']
     assert [(item.name, item.own_name, item.shown_name) for item in world.saved] == [
         ('One', 'Zebra', 'Zebra'), ('Two', '', 'Two')]
-    library.set_name(source, first, '')
-    library.set_number(source, second, '')
+    library.set_name(source, first, '', world.open)
+    library.set_number(source, second, '', world.open)
     assert world.saved == []
     world.read(*feeds)
     assert names(world) == [('One', 0), ('Two', 0), ('Three', 0)]
@@ -254,16 +258,16 @@ def test_own_names_are_changed_in_the_list_without_reading_it_again(world):
             return db.db.total_changes
 
     for name in ('Uno', 'Primero', 'Two', 'One'):
-        library.set_name(source, first, name)
+        library.set_name(source, first, name, world.open)
         reopen()
         # Only what the reopened list lacks is written.
         assert reopen() <= 2
         assert names(world, text=name.lower())[0][0] == name
-    library.set_name(source, second, 'Dos')
+    library.set_name(source, second, 'Dos', world.open)
     reopen()
     assert [name for name, _ in names(world)] == ['One', 'Dos']
-    library.set_name(source, first, '')
-    library.set_name(source, second, '')
+    library.set_name(source, first, '', world.open)
+    library.set_name(source, second, '', world.open)
     reopen()
     assert names(world) == [('One', 0), ('Two', 0)] and names(world, text='primero') == names(world, text='dos') == []
 
@@ -271,15 +275,15 @@ def test_own_names_are_changed_in_the_list_without_reading_it_again(world):
 def test_an_own_name_does_not_decide_which_channel_it_is(world):
     world.read((1, 'One', 'a'), (2, 'Two', 'b'))
     source = world.source.state_id
-    world.library.set_name(source, world.channels[0], 'Two')
-    world.library.set_guide(source, world.channels[0], 'x')
+    world.library.set_name(source, world.channels[0], 'Two', world.open)
+    world.library.set_guide(source, world.channels[0], 'x', world.open)
     world.read((1, 'One', 'z'), (2, 'Two', 'b'))
     assert [(item.name, item.state) for item in world.saved] == [('One', OK)]
     # Its id now leads to another channel: the name is not put on that one.
     world.read((1, 'Shopping', 'q'), (2, 'Two', 'b'))
     assert world.saved[0].state == CHANGED and names(world) == [('Shopping', 0), ('Two', 0)]
     # The user says what it is now, and the name goes along.
-    world.library.replace(world.saved[0].id, world.channels[1])
+    world.library.replace(world.saved[0].id, world.channels[1], world.open)
     world.read((1, 'Shopping', 'q'), (2, 'Zwei', 'b'))
     assert names(world) == [('Shopping', 0), ('Two', 0)] and world.saved[0].name == 'Zwei'
 
@@ -287,8 +291,8 @@ def test_an_own_name_does_not_decide_which_channel_it_is(world):
 def test_own_names_are_shown_with_recordings(world):
     world.read((1, 'One', 'a'))
     source = world.source.state_id
-    world.library.add_recording(source, world.channels[0], 'Film', 1, 2)
-    world.library.set_name(source, world.channels[0], 'Mine')
+    world.library.add_recording(source, world.channels[0], 'Film', 1, 2, catalog=world.open)
+    world.library.set_name(source, world.channels[0], 'Mine', world.open)
     assert world.library.recordings()[0].channel_name == 'Mine'
 
 
@@ -297,7 +301,7 @@ def test_own_names_without_the_search_index(world, monkeypatch):
     with closing(Catalog(world.folder, world.source)) as db:
         db.db.execute('UPDATE meta SET indexed=0')
         db.db.execute('DROP TABLE search')
-        world.library.set_name(world.source.state_id, world.channels[0], 'Mine')
+        world.library.set_name(world.source.state_id, world.channels[0], 'Mine', world.open)
         world.library.reconcile(world.source.state_id, db, db.info()[0])
     assert names(world, text='mine') == [('Mine', 0)]
 
@@ -305,11 +309,11 @@ def test_own_names_without_the_search_index(world, monkeypatch):
 def test_a_shift_of_the_guide_is_kept(world):
     world.read((1, 'One', 'a'), (2, 'Two', 'b'))
     source, library = world.source.state_id, world.library
-    library.set_guide(source, world.channels[0], '', 0)
+    library.set_guide(source, world.channels[0], '', world.open, 0)
     assert [(item.guide, item.guide_shift) for item in world.saved] == [('', 0)]
-    library.set_guide(source, world.channels[0], '', -60)
+    library.set_guide(source, world.channels[0], '', world.open, -60)
     world.read((2, 'Two', 'b'))
-    library.replace(world.saved[0].id, world.channels[0])
+    library.replace(world.saved[0].id, world.channels[0], world.open)
     assert [(item.name, item.guide_shift) for item in world.saved] == [('Two', -60)]
-    library.set_guide(source, world.channels[0], '')
+    library.set_guide(source, world.channels[0], '', world.open)
     assert world.saved == []

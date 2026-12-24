@@ -1,5 +1,6 @@
 """Native channel source. ChannelFetch owns the import and its cancellation."""
 
+import copy
 import threading
 import time
 import uuid
@@ -7,7 +8,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .catalog_import import run_import
-from .iptv_catalog import Catalog
+from .iptv_catalog import Catalog, StaleCatalog
 from .models import ChannelTag
 from .errors import PlaylistError
 from .playlist import fetch_source
@@ -20,7 +21,8 @@ STALE_SECONDS = 24 * 3600
 class DirectPlaylist:
     def __init__(self, directory, source, refresh, last_key=None, library=None, portals=None):
         self.directory = directory
-        self.source = source
+        # As it is now: an edit while the list is read must not put the old list under the new address.
+        self.source = copy.deepcopy(source)
         self.refresh = refresh
         self.last_key = last_key
         self.library = library
@@ -64,10 +66,12 @@ class DirectPlaylist:
                 if progress:
                     progress('Playlist saved. Opening channels…')
                 info = db.info()
+                if info is None:
+                    raise StaleCatalog('Playlist changed. Reload the channels.')
             self.revision, self.size, _ = info
             self.details = db.details()
             if self.library is not None:
-                self.library.reconcile(self.source.state_id, db, self.revision)
+                self.library.reconcile(self.source.state_id, db, self.revision, self.cancelled.is_set)
             self.last_channel = None
             if self.last_key:
                 row = db.locate(self.revision, self.last_key)

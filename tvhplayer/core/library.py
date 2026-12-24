@@ -17,8 +17,11 @@ from pathlib import Path
 from typing import Optional
 
 from .errors import PlaylistError
+from .iptv_catalog import fold
 
-SCHEMA = 4
+SCHEMA = 5
+# Times that channels are matched again because someone changed them meanwhile.
+MATCH_TRIES = 5
 OK, CHANGED, MISSING = '', 'changed', 'missing'
 SCHEDULED, RECORDING, DONE, FAILED, MISSED = 'scheduled', 'recording', 'done', 'failed', 'missed'
 PENDING = (SCHEDULED, RECORDING)
@@ -46,12 +49,18 @@ _ADDED = {
     3: ("ALTER TABLE channel ADD COLUMN own_name TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE channel ADD COLUMN own_number TEXT NOT NULL DEFAULT ''"),
     4: ('ALTER TABLE channel ADD COLUMN guide_shift INTEGER',),
+    # The provider's account the channel is from: ``Catalog.provider``.
+    5: ("ALTER TABLE channel ADD COLUMN account TEXT NOT NULL DEFAULT ''",),
 }
 
 
 @dataclass(frozen=True)
 class SavedChannel:
-    """``key`` is the part of a channel's uuid after the source. ``twins``: others then had its name and guide id."""
+    """``key`` is the part of a channel's uuid after the source. 
+
+    ``twins``: how many others had its name and guide id, at any time since the
+    user chose it. With one, or when that is not known, a new id is not followed.
+    """
 
     id: int
     source: str
@@ -69,6 +78,8 @@ class SavedChannel:
     own_number: str = ''
     # Minutes the guide's programmes are shown later; None for what goes with the guide.
     guide_shift: Optional[int] = None
+    # Its provider's account, or '' while that is not known.
+    account: str = ''
 
     @property
     def shown_name(self):
@@ -107,14 +118,14 @@ class Recording:
         return self.stop + 60 * self.late
 
 
-_CHANNEL = 'id,source,key,name,guide_id,number,twins,state,favorite,guide,own_name,own_number,guide_shift'
+_CHANNEL = 'id,source,key,name,guide_id,number,twins,state,favorite,guide,own_name,own_number,guide_shift,account'
 _RECORDING = '''SELECT r.id,r.source,r.channel,r.title,r.start,r.stop,r.state,r.file,r.message,
                 CASE WHEN c.own_name='' THEN c.name ELSE c.own_name END,c.source||'-'||c.key,c.state,r.early,r.late FROM recording r JOIN channel c ON c.id=r.channel'''
 
 
 def _saved(row):
     return SavedChannel(*row[:8], favorite=bool(row[8]), guide=row[9], own_name=row[10], own_number=row[11],
-                        guide_shift=row[12])
+                        guide_shift=row[12], account=row[13])
 
 
 class Library:
@@ -175,14 +186,31 @@ class Library:
             return [_saved(row) for row in db.execute(
                 f'SELECT {_CHANNEL} FROM channel WHERE source=? ORDER BY id', (source,))]
 
-    def _row(self, db, source, channel):
+    @staticmethod
+    def _known(channel, catalog):
+        """``(twins, account)`` of a channel being saved. ``catalog`` opens the list it is from.
+
+        Asked now, since the next list may lack what made it ambiguous. What
+        cannot be told counts as ambiguous. A long list takes a moment, so this
+        is not for inside a transaction.
+        """
+        try:
+            with catalog() as reader:
+                twins = reader.twins(channel)
+                return (1, '') if twins is None else (twins, reader.provider)
+        except (sqlite3.Error, OSError) as error:
+            print(f'Debug: Saved channels: {error}')
+            return 1, ''
+
+    def _row(self, db, source, channel, known):
         """The row for a listed channel, made when it has none."""
         prefix, _, key = channel.uuid.partition('-')
         if prefix != source or not key:
             raise PlaylistError('Channel belongs to another source.')
         raw = channel.raw or {}
-        db.execute('INSERT OR IGNORE INTO channel(source,key,name,guide_id,number) VALUES(?,?,?,?,?)',
-                   (source, key, channel.name, raw.get('tvg-id') or '', str(raw.get('number') or '')))
+        db.execute('INSERT OR IGNORE INTO channel(source,key,name,guide_id,number,twins,account) '
+                   'VALUES(?,?,?,?,?,?,?)',
+                   (source, key, channel.name, raw.get('tvg-id') or '', str(raw.get('number') or ''), *known))
         return db.execute('SELECT id FROM channel WHERE source=? AND key=?', (source, key)).fetchone()[0]
 
     @staticmethod
@@ -191,41 +219,48 @@ class Library:
                       AND guide_shift IS NULL
                       AND id NOT IN (SELECT channel FROM recording)""", (source,))
 
-    def set_favorite(self, source, channel, on):
+    # ``catalog`` opens the list the channel is from, as ``CatalogSnapshot.open`` does.
+
+    def set_favorite(self, source, channel, on, catalog):
+        known = self._known(channel, catalog)
         with self._open() as db:
-            db.execute('UPDATE channel SET favorite=? WHERE id=?', (int(on), self._row(db, source, channel)))
+            db.execute('UPDATE channel SET favorite=? WHERE id=?', (int(on), self._row(db, source, channel, known)))
             self._drop_unused(db, source)
 
-    def set_guide(self, source, channel, guide, shift=None):
+    def set_guide(self, source, channel, guide, catalog, shift=None):
         """Use another guide channel, or '' for the playlist's own, its programmes ``shift`` minutes later."""
+        known = self._known(channel, catalog)
         with self._open() as db:
             db.execute('UPDATE channel SET guide=?,guide_shift=? WHERE id=?',
-                       (guide, shift, self._row(db, source, channel)))
+                       (guide, shift, self._row(db, source, channel, known)))
             self._drop_unused(db, source)
 
-    def set_name(self, source, channel, name):
+    def set_name(self, source, channel, name, catalog):
         """Call a channel ``name``, or '' to go back to the provider's."""
-        self._set_own(source, channel, 'own_name', name)
+        self._set_own(source, channel, 'own_name', name, catalog)
 
-    def set_number(self, source, channel, number):
-        self._set_own(source, channel, 'own_number', number)
+    def set_number(self, source, channel, number, catalog):
+        self._set_own(source, channel, 'own_number', number, catalog)
 
-    def _set_own(self, source, channel, column, value):
+    def _set_own(self, source, channel, column, value, catalog):
+        known = self._known(channel, catalog)
         with self._open() as db:
-            db.execute(f'UPDATE channel SET {column}=? WHERE id=?', (value, self._row(db, source, channel)))
+            db.execute(f'UPDATE channel SET {column}=? WHERE id=?', (value, self._row(db, source, channel, known)))
             self._drop_unused(db, source)
 
-    def replace(self, saved_id, channel):
+    def replace(self, saved_id, channel, catalog):
         """The user chose what a channel is now, perhaps the one its id leads to.
 
         Its favourite, guide, own name and recordings go along.
         """
+        known = self._known(channel, catalog)
         with self._open() as db:
             row = db.execute(f'SELECT {_CHANNEL} FROM channel WHERE id=?', (saved_id,)).fetchone()
             if row is None:
                 return
             old = _saved(row)
-            new = self._row(db, old.source, channel)
+            new = self._row(db, old.source, channel, known)
+            db.execute('UPDATE channel SET twins=?,account=? WHERE id=?', (*known, new))
             if new == old.id:
                 raw = channel.raw or {}
                 db.execute('UPDATE channel SET state=?,name=?,guide_id=?,number=? WHERE id=?',
@@ -249,18 +284,34 @@ class Library:
             db.execute('DELETE FROM recording WHERE source=?', (source,))
             db.execute('DELETE FROM channel WHERE source=?', (source,))
 
-    def reconcile(self, source, catalog, revision):
+    def reconcile(self, source, catalog, revision, cancelled=lambda: False):
         """Find the saved channels in a list that was just read, and give it the user's names."""
-        saved = self.channels(source)
-        if saved:
-            self._settle(source, saved, catalog.match(revision, saved))
+        saved = left = self.channels(source)
+        for _ in range(MATCH_TRIES):
+            if not left:
+                break
+            # A long list takes a while, and the user may go on choosing meanwhile.
+            left = self._settle(source, left, catalog, revision, catalog.match(revision, left, cancelled))
         catalog.customize(revision, {
             item.key: (item.own_name, item.own_number) for item in (self.channels(source) if saved else ())
             if not item.state and (item.own_name or item.own_number)})
 
-    def _settle(self, source, saved, found):
+    def _settle(self, source, saved, catalog, revision, found):
+        """Write what was found. Returns the channels that are not what they were when they were looked for."""
+        changed = []
         with self._open() as db:
+            # Whoever reads a newer list writes after this, so what is right now stays right.
+            catalog.check(revision)
             for item in saved:
+                # Numbers are used again, perhaps by another source.
+                row = db.execute(f'SELECT {_CHANNEL} FROM channel WHERE id=? AND source=?', (item.id, source)).fetchone()
+                if row is None:
+                    continue
+                now = _saved(row)
+                if any(getattr(now, name) != getattr(item, name)
+                       for name in ('key', 'name', 'guide_id', 'twins', 'account', 'state')):
+                    changed.append(now)
+                    continue
                 match = found.get(item.id)
                 if match is None:
                     db.execute('UPDATE channel SET state=? WHERE id=?', (MISSING, item.id))
@@ -275,8 +326,12 @@ class Library:
                         'SELECT 1 FROM channel WHERE source=? AND key=?', (source, key)).fetchone():
                     db.execute('UPDATE channel SET state=? WHERE id=?', (MISSING, item.id))
                     continue
-                db.execute('UPDATE channel SET key=?,name=?,number=?,guide_id=?,twins=?,state=? WHERE id=?',
-                           (key, name, number, guide_id, twins, OK, item.id))
+                if (fold(name), guide_id) == (fold(item.name), item.guide_id):
+                    # A twin that is gone may come back when this one is gone.
+                    twins = max(twins, item.twins)
+                db.execute('UPDATE channel SET key=?,name=?,number=?,guide_id=?,twins=?,account=?,state=? WHERE id=?',
+                           (key, name, number, guide_id, twins, catalog.provider, OK, item.id))
+        return changed
 
     # Recordings
 
@@ -285,9 +340,10 @@ class Library:
         with self._open() as db:
             return [Recording(*row) for row in db.execute(f'{_RECORDING}{where} ORDER BY r.start,r.id', states)]
 
-    def add_recording(self, source, channel, title, start, stop, early=0, late=0):
+    def add_recording(self, source, channel, title, start, stop, early=0, late=0, *, catalog):
+        known = self._known(channel, catalog)
         with self._open() as db:
-            row = self._row(db, source, channel)
+            row = self._row(db, source, channel, known)
             number = db.execute('INSERT INTO recording(source,channel,title,start,stop,state,early,late) '
                                 'VALUES(?,?,?,?,?,?,?,?)',
                                 (source, row, title, int(start), int(stop), SCHEDULED, int(early), int(late))).lastrowid

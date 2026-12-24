@@ -120,7 +120,7 @@ class DirectFeatures(QObject):
         self._guide_stop = None
         self._guide_retry = {}
         self._dialogs = {}
-        # {state id: [session, what it is doing]} of playlists being read for TV Sources.
+        # {state id: [session, what it is doing, who waits for it]} of playlists being read for TV Sources.
         self._updates = {}
         self._visible_timer = QTimer(self)
         self._visible_timer.setSingleShot(True)
@@ -212,8 +212,8 @@ class DirectFeatures(QObject):
         return tuple(sorted(key for key, item in self.saved.items() if item.favorite and not item.state))
 
     def toggle_favorite(self, channel):
-        source_id, on = self.source.state_id, not self.is_favorite(channel)
-        self._change(lambda: self.library.set_favorite(source_id, channel, on))
+        source_id, catalog, on = self.source.state_id, self.catalog, not self.is_favorite(channel)
+        self._change(lambda: self.library.set_favorite(source_id, channel, on, catalog.open))
         self.host.statusbar.showMessage(
             f'{channel.name} is now a favorite.' if on else f'{channel.name} is no longer a favorite.')
 
@@ -223,19 +223,19 @@ class DirectFeatures(QObject):
         return (item.own_name, item.own_number) if item is not None else ('', '')
 
     def rename(self, channel, name):
-        source_id = self.source.state_id
-        self._relist(lambda: self.library.set_name(source_id, channel, name))
+        source_id, catalog = self.source.state_id, self.catalog
+        self._relist(lambda: self.library.set_name(source_id, channel, name, catalog.open))
 
     def renumber(self, channel, number):
-        source_id = self.source.state_id
-        self._relist(lambda: self.library.set_number(source_id, channel, number))
+        source_id, catalog = self.source.state_id, self.catalog
+        self._relist(lambda: self.library.set_number(source_id, channel, number, catalog.open))
 
     def use_providers(self, channel):
-        source_id = self.source.state_id
+        source_id, catalog = self.source.state_id, self.catalog
 
         def forget():
-            self.library.set_name(source_id, channel, '')
-            self.library.set_number(source_id, channel, '')
+            self.library.set_name(source_id, channel, '', catalog.open)
+            self.library.set_number(source_id, channel, '', catalog.open)
 
         self._relist(forget)
 
@@ -250,8 +250,9 @@ class DirectFeatures(QObject):
         self.workers.in_turn(work, self._for_source(changed))
 
     def replace_saved(self, item, channel):
-        if item is not None and channel is not None:
-            self._relist(lambda: self.library.replace(item.id, channel))
+        catalog = self.catalog
+        if item is not None and channel is not None and catalog is not None:
+            self._relist(lambda: self.library.replace(item.id, channel, catalog.open))
 
     def accept_changed(self, item):
         """The user says that the channel its id leads to is the one."""
@@ -263,7 +264,7 @@ class DirectFeatures(QObject):
             with catalog.open() as reader:
                 channel = reader.channel(catalog.revision, item.uuid)
             if channel is not None:
-                self.library.replace(item.id, channel)
+                self.library.replace(item.id, channel, catalog.open)
 
         self._relist(accept)
 
@@ -370,7 +371,8 @@ class DirectFeatures(QObject):
 
     def set_guide(self, channel, station, shift=None):
         source_id, guide, cache = self.source.state_id, self.guide, self.host.guide_cache().folder
-        self._change(lambda: self.library.set_guide(source_id, channel, station, shift))
+        catalog = self.catalog
+        self._change(lambda: self.library.set_guide(source_id, channel, station, catalog.open, shift))
 
         def added(_result, error):
             if error is not None:
@@ -506,7 +508,7 @@ class DirectFeatures(QObject):
         if self.updating(source):
             return
         session = DirectSession(self.directory, source, True, None, self.library, self.portals)
-        update = self._updates[source.state_id] = [session, '']
+        update = self._updates[source.state_id] = [session, '', done]
 
         def progress(message):
             update[1] = message
@@ -573,7 +575,14 @@ class DirectFeatures(QObject):
         moved = (new.location, new.request_headers) != (source.location, source.request_headers)
         for name in ('name', 'location', 'request_headers', 'update_every', 'max_streams'):
             setattr(source, name, getattr(new, name))
+        # What is being read is from the old address or with the old login.
+        update = self._updates.pop(source.state_id, None) if moved else None
+        if update is not None:
+            update[0].close()
         self.host.direct_source_edited(source, moved)
+        if update is not None:
+            # The main window reads the one it shows by itself.
+            self.update_source(source, update[2])
         if not moved:
             self._guide_edited(source, guide, searches_change, finds)
         # Reading it from its new address brings the guide along.
@@ -624,7 +633,7 @@ class DirectFeatures(QObject):
         self._minute.stop()
         self._visible_timer.stop()
         self.recordings.shutdown()
-        for session, _words in self._updates.values():
+        for session, _words, _done in self._updates.values():
             session.close()
         self.source_closed()
         for dialog in list(self._dialogs.values()):

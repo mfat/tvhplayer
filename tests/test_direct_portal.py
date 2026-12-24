@@ -105,7 +105,7 @@ def test_the_login_is_not_in_the_saved_list(portal):
 def test_a_portals_number_given_to_another_channel(portal, xmltv):
     world = portal(xmltv=xmltv)
     loaded = world.session().load()
-    world.library.set_favorite(world.source.state_id, loaded.first[0], True)
+    world.library.set_favorite(world.source.state_id, loaded.first[0], True, loaded.open)
     rows = world.fake.rows
     # Renamed, or replaced? Only a guide ID of the portal's own can tell.
     world.fake.rows = lambda: [dict(row, name='New name') if row['id'] == '1' else row for row in rows()]

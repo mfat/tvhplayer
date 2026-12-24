@@ -6,6 +6,7 @@ then. A stream that drops is recorded on in a new file until the end time, also
 after the app or the computer was off for a while.
 """
 
+import copy
 import os
 import shutil
 import time
@@ -14,11 +15,13 @@ from datetime import datetime
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 try:
+    from .core.direct_playlist import DirectPlaylist
     from .core.library import DONE, FAILED, MISSED, PENDING, RECORDING, SCHEDULED
     from .core.errors import PlaylistError
     from .core.recorder import free_path, parse_ffmpeg_options
     from .core.source_session import DirectSession
 except ImportError:
+    from core.direct_playlist import DirectPlaylist
     from core.library import DONE, FAILED, MISSED, PENDING, RECORDING, SCHEDULED
     from core.errors import PlaylistError
     from core.recorder import free_path, parse_ffmpeg_options
@@ -47,6 +50,7 @@ def open_stream(directory, library, source, channel_id, portals=None):
     """The stream of a saved channel, with the source's current login. Blocks."""
     session = DirectSession(directory, source, library=library, portals=portals)
     try:
+        # This also marks a channel that is no longer certain, also one of another account.
         catalog = session.load()
         saved = next((item for item in library.channels(source.state_id) if item.id == channel_id), None)
         if saved is None or saved.state:
@@ -160,8 +164,9 @@ class DirectRecordings(QObject):
             if done is not None:
                 done(item, error)
 
-        self.workers.in_turn(
-            lambda: self.library.add_recording(source.state_id, channel, title, start, stop, *padding), added)
+        listed = DirectPlaylist(self.directory, source, False)
+        self.workers.in_turn(lambda: self.library.add_recording(
+            source.state_id, channel, title, start, stop, *padding, catalog=listed.open), added)
 
     def _update(self, item, **fields):
         """Change an item here and in the file. Returns the new one."""
@@ -254,6 +259,8 @@ class DirectRecordings(QObject):
             # What was planned comes before what is being watched.
             self.host.stop_for_recording(item, limit)
         active.opening = True
+        # Its settings can be edited before the worker reads them.
+        source = copy.deepcopy(source)
 
         def opened(result, error):
             active.opening = False
