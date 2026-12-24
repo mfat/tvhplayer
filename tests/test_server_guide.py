@@ -177,6 +177,19 @@ ALL = {'UK: Channel 4': "Server's own", 'UK: BBC One HD': 'News at Ten', 'UK: Fi
        'UK: Dave': 'Taskmaster'}
 
 
+def toggle(window):
+    """As the check box on the server's page in TV Sources."""
+    from tvhplayer import sources_panel
+    panel = sources_panel.SourcesPanel(window)
+    panel.read_server = lambda: None
+    server = window.current_server()
+    panel.show_server(server)
+    assert not panel.fill_check.isHidden() and panel.guide_btn.isHidden()
+    assert panel.fill_check.isChecked() == window.server_guide.is_on(server)
+    panel.fill_check.click()
+    panel.close_down()
+
+
 def test_it_is_off_until_asked_for_and_can_be_turned_off(monkeypatch, tmp_path):
     tv = Window(monkeypatch, tmp_path)
     window = tv.window
@@ -185,13 +198,13 @@ def test_it_is_off_until_asked_for_and_can_be_turned_off(monkeypatch, tmp_path):
         window._start_now_next_fetch()
         tv.until(lambda: tv.on_now(), "the server's own guide")
         assert tv.on_now() == {'UK: Channel 4': "Server's own"} and not tv.sites.asked
-        assert window.fill_guide_action.isVisible() and not window.fill_guide_action.isChecked()
+        assert window.server_guide.offered(window.current_server()) and not window.server_guide.is_on(window.current_server())
         assert window.guide_opener() is None
-        window.fill_guide_action.trigger()
+        toggle(window)
         tv.until(lambda: tv.on_now() == ALL, 'the missing guides')
         assert window.config['filled_servers'] == ['http://192.0.2.1:9981'] and FILE in tv.sites.asked
         assert 'TV guides were found online for 3 channels.' in tv.shown
-        window.fill_guide_action.trigger()
+        toggle(window)
         tv.until(lambda: tv.on_now() == {'UK: Channel 4': "Server's own"}, 'only its own again')
         assert window.config['filled_servers'] == [] and window.server_guide.guide(REMOTE).info() is None
     finally:
@@ -203,7 +216,7 @@ def test_the_guide_window_records_them_by_time(monkeypatch, tmp_path):
     window = tv.window
     try:
         _wait_for_channels(tv.app, window)
-        assert window.fill_guide_action.isChecked()
+        assert window.server_guide.is_on(window.current_server())
         tv.until(lambda: tv.on_now() == ALL, 'the missing guides')
         window.show_guide(window.channel_from_row(2))
         guide = window._guide
@@ -230,8 +243,23 @@ def test_a_server_on_this_computer_has_its_own_way(monkeypatch, tmp_path, url):
     tv = Window(monkeypatch, tmp_path, servers=[dict(REMOTE, url=url)], filled_servers=[url])
     try:
         _wait_for_channels(tv.app, tv.window)
-        assert not tv.window.fill_guide_action.isVisible() and tv.window.guide_opener() is None
+        assert not tv.window.server_guide.offered(tv.window.current_server()) and tv.window.guide_opener() is None
         assert not tv.sites.asked
+    finally:
+        tv.close()
+
+
+def test_guides_of_a_server_that_is_not_shown_wait_until_it_is(monkeypatch, tmp_path):
+    other = dict(REMOTE, name='Other', url='http://192.0.2.9:9981')
+    tv = Window(monkeypatch, tmp_path, servers=[REMOTE, other], filled_servers=['http://192.0.2.1:9981'])
+    try:
+        _wait_for_channels(tv.app, tv.window)
+        tv.shown.clear()
+        tv.window.server_guide.set_on(other, True)
+        # Those of the server shown go on.
+        tv.until(lambda: tv.on_now() == ALL, 'the missing guides')
+        assert not any('Looking' in text or 'found online' in text for text in tv.shown)
+        assert tv.window.server_guide.is_on(other) and tv.window.server_guide.guide(other).info() is None
     finally:
         tv.close()
 
@@ -268,8 +296,8 @@ def test_it_says_when_there_is_nothing_to_find(monkeypatch, tmp_path):
     tv = Window(monkeypatch, tmp_path)
     try:
         _wait_for_channels(tv.app, tv.window)
-        tv.window.fill_guide_action.trigger()
+        toggle(tv.window)
         tv.until(lambda: 'No TV guides were found online for this server.' in tv.shown, 'the answer')
-        assert tv.window.fill_guide_action.isChecked()
+        assert tv.window.server_guide.is_on(tv.window.current_server())
     finally:
         tv.close()

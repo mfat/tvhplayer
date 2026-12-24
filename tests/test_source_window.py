@@ -165,7 +165,7 @@ def test_commands_follow_what_the_source_can_do(fake):
     window = t.window
     record, stop, record_local, stop_local = window._record_items
     bar = window.controls_bar
-    limited = [window.guide_btn, window.guide_action, window.server_status_action, window.dvr_status_action,
+    limited = [window.guide_btn, window.guide_action, window.dvr_status_action,
                record, stop, record_local, bar.record_btn, bar.record_server_action, bar.record_local_action]
     t.add('Huge')
     t.loaded()
@@ -183,7 +183,6 @@ def test_commands_follow_what_the_source_can_do(fake):
         shown.clear()
         command(channel)
         assert 'not available for this source' in shown[-1], command.__name__
-    window.show_server_status()
     window.show_dvr_status()
     assert not t.server_calls
     window.server_combo.setCurrentIndex(0)

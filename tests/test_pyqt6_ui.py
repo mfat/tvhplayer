@@ -1384,6 +1384,9 @@ def test_status_dialogs_fill_window_width(monkeypatch):
         def get_subscriptions(self):
             return []
 
+        def close(self):
+            pass
+
     backend = Backend()
     dvr = ui.DVRStatusDialog(backend, None)
     server = ui.ServerStatusDialog(backend, None)

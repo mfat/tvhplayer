@@ -615,6 +615,58 @@ def test_a_server_is_added_from_the_file_menu(tv, manager):
     assert opened == [{'add_server': True}] and tv.window._add_source is None
 
 
+def test_the_status_of_a_server_that_is_not_watched(tv, manager, monkeypatch):
+    import threading
+    tv.add(guide=False)
+    remote(tv, 'Remote', 'Second')
+    release, asked, closed = threading.Event(), [], threading.Event()
+
+    class Backend:
+        def __init__(self, server):
+            self.server = tv.ui.ServerConfig.from_dict(server) if hasattr(tv.ui, 'ServerConfig') else Config(server)
+
+        def ask(self):
+            asked.append(self.server.to_dict()['name'])
+            release.wait(10)
+            raise OSError('gone')
+
+        get_server_info = get_inputs = get_connections = get_subscriptions = ask
+
+        def close(self):
+            closed.set()
+
+    class Config:
+        def __init__(self, server):
+            self.to_dict = lambda: dict(server)
+
+    monkeypatch.setattr(tv.ui, 'create_backend', Backend)
+    windows = []
+
+    def use(status):
+        windows.append(status)
+        tv.until(lambda: asked, 'the question')
+        # The Close button, while the server has not answered.
+        status.accept()
+
+    monkeypatch.setattr(tv.ui.ServerStatusDialog, 'exec', use)
+    dialog = manager()
+    dialog.server_list.setCurrentRow(1)
+    assert dialog.status_btn.isEnabled()
+    dialog.status_btn.click()
+    assert asked == ['Second'] and not windows[0].update_timer.isActive()
+    assert not closed.wait(0.05)
+    release.set()
+    tv.until(closed.is_set, 'the end of its connection')
+    dialog.add_server()
+    assert not dialog.status_btn.isEnabled()
+    dialog.cancel_edit()
+
+
+def test_the_logo_is_seen_on_a_selected_row(tv):
+    from tvhplayer.add_source import LOGO_BLUE, SOURCE_ICONS
+    assert LOGO_BLUE in (tv.window.icons_dir / SOURCE_ICONS['server']).read_text()
+
+
 def test_languages_set_at_the_networks_are_not_undone_by_save(tv, manager):
     remote(tv, 'Remote')
     dialog = manager()

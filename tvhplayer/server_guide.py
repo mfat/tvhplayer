@@ -33,6 +33,8 @@ class ServerGuide(QObject):
         super().__init__(host)
         self.host, self.epg, self.workers = host, epg, workers
         self._stop = None
+        # The server whose guides are being looked for.
+        self._filling = ''
         self._retry = {}
         # The user just turned it on and is waiting to hear.
         self._asked = False
@@ -59,12 +61,17 @@ class ServerGuide(QObject):
         key = server_key(server)
         self.host.config['filled_servers'] = [item for item in self._keys() if item != key] + [key] * bool(on)
         self.host.save_config()
-        self.stop()
+        shown = server_key(self.host.current_server() or {}) == key
+        if shown or self._filling == key:
+            # What the server shown is getting goes on when this is another.
+            self.stop()
         if on:
             self._retry.clear()
-            self._asked = True
-            self.host.statusbar.showMessage('Looking for TV guides online…')
-            self.refresh()
+            # Those of a server that is not shown are looked for when it is.
+            if shown:
+                self._asked = True
+                self.host.statusbar.showMessage('Looking for TV guides online…')
+                self.refresh()
         else:
             self.workers.in_turn(self.guide(server).erase, lambda _result, _error: self._show())
 
@@ -89,6 +96,7 @@ class ServerGuide(QObject):
         if self._retry.get(key, 0) > time.monotonic() or host._channels_server != key:
             return
         stop = self._stop = threading.Event()
+        self._filling = key
         guide, channels, tags = self.guide(server), list(host._channels), list(host._channel_tags)
         cache, open_backend = str(host.guide_cache().folder), host._open_channel_backend
 

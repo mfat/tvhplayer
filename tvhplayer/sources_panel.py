@@ -35,7 +35,7 @@ from PyQt6.QtWidgets import (
 try:
     from .a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast, set_item_access
     from .add_source import (
-        ADD_WAIT_SECONDS, SOURCE_ICONS, AddSourceDialog, Calls, SourceIcon, _firewall_advice, _Section, _Title, card, clear_layout,
+        ADD_WAIT_SECONDS, LOGO_BLUE, SOURCE_ICONS, AddSourceDialog, Calls, SourceIcon, _firewall_advice, _Section, _Title, card, clear_layout,
         page_area, run_unwatched,
     )
     from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
@@ -60,7 +60,7 @@ try:
 except ImportError:
     from a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast, set_item_access
     from add_source import (
-        ADD_WAIT_SECONDS, SOURCE_ICONS, AddSourceDialog, Calls, SourceIcon, _firewall_advice, _Section, _Title, card, clear_layout,
+        ADD_WAIT_SECONDS, LOGO_BLUE, SOURCE_ICONS, AddSourceDialog, Calls, SourceIcon, _firewall_advice, _Section, _Title, card, clear_layout,
         page_area, run_unwatched,
     )
     from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
@@ -115,10 +115,11 @@ class SourceDelegate(QStyledItemDelegate):
         self._folder = folder
         self._icons = {}
 
-    def _icon(self, kind, ink):
-        key = (kind, ink.name())
+    def _icon(self, kind, ink, selected):
+        key = (kind, ink.name(), selected)
         if key not in self._icons:
-            self._icons[key] = file_icon(f'{self._folder}/{SOURCE_ICONS[kind]}', ink.name(), self.ICON)
+            self._icons[key] = file_icon(f'{self._folder}/{SOURCE_ICONS[kind]}', ink.name(), self.ICON,
+                                         recolor=LOGO_BLUE if selected else '')
         return self._icons[key]
 
     def sizeHint(self, option, index):
@@ -153,7 +154,7 @@ class SourceDelegate(QStyledItemDelegate):
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         middle = rect.center().y()
-        self._icon(index.data(KIND_ROLE) or 'iptv', ink).paint(
+        self._icon(index.data(KIND_ROLE) or 'iptv', ink, selected).paint(
             painter, QRect(rect.left(), middle - self.ICON // 2, self.ICON, self.ICON))
         self._draw_arrow(painter, ink, rect)
         painter.setPen(Qt.PenStyle.NoPen)
@@ -402,6 +403,11 @@ class SourcesPanel(QWidget):
         self.guide_btn = button_for('T&V Guide Settings…', 'See which channels have no TV guide, and choose one for them',
                                     self._guide_settings, 'TV guide settings')
         row.addWidget(self.guide_btn)
+        # A server on another computer cannot be given a guide, so this app shows one beside its own.
+        self.fill_check = QCheckBox('Find missing TV &guides online')
+        explain(self.fill_check, 'Shows free TV guides here for its channels that have none', 'Find missing TV guides online')
+        self.fill_check.clicked.connect(lambda on: self._host.server_guide.set_on(self._server, on))
+        row.addWidget(self.fill_check)
         layout.addWidget(self.bottom)
         return view
 
@@ -644,6 +650,10 @@ class SourcesPanel(QWidget):
         self.source_list.setVisible(listed)
         self.bottom.setVisible(self._server is not None)
         self.guide_btn.setVisible(self._local)
+        fills = getattr(self._host, 'server_guide', None)
+        self.fill_check.setVisible(fills is not None and fills.offered(self._server))
+        if fills is not None:
+            self.fill_check.setChecked(fills.is_on(self._server))
         self.add_btn.setVisible(self._server is not None and not self._message)
 
     def _state(self, source):

@@ -78,11 +78,12 @@ def svg_icon(markup, color, size):
     return QIcon(pixmap)
 
 
-def file_icon(path, color, size, pad=0):
+def file_icon(path, color, size, pad=0, recolor=''):
     """Draw an icon file in ``color``, which takes the place of its currentColor.
 
     ``pad`` widens the viewBox by that many units on each side, so the
-    picture sits smaller in its square.
+    picture sits smaller in its square. ``recolor`` is a color of the picture
+    itself that ``color`` replaces too.
     """
     try:
         markup = Path(path).read_text(encoding='utf-8')
@@ -93,6 +94,8 @@ def file_icon(path, color, size, pad=0):
             x, y, w, h = (float(n) for n in match.group(1).split())
             return f'viewBox="{x - pad} {y - pad} {w + 2 * pad} {h + 2 * pad}"'
         markup = re.sub(r'viewBox="([^"]+)"', padded, markup, count=1)
+    if recolor:
+        markup = markup.replace(recolor, color)
     return svg_icon(markup.replace('currentColor', '{c}'), color, size)
 
 

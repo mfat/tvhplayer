@@ -112,7 +112,7 @@ try:
         file_icon,
         svg_icon,
     )
-    from .add_source import SOURCE_ICONS, AddSourceDialog, _Section as section_title, card as source_card, page_area
+    from .add_source import LOGO_BLUE, SOURCE_ICONS, AddSourceDialog, _Section as section_title, card as source_card, page_area
     from .playlist_dialogs import PlaylistJob
     from .direct_source_page import DirectSourcePage
     from .sources_panel import (
@@ -236,7 +236,7 @@ except ImportError:
         file_icon,
         svg_icon,
     )
-    from add_source import SOURCE_ICONS, AddSourceDialog, _Section as section_title, card as source_card, page_area
+    from add_source import LOGO_BLUE, SOURCE_ICONS, AddSourceDialog, _Section as section_title, card as source_card, page_area
     from playlist_dialogs import PlaylistJob
     from direct_source_page import DirectSourcePage
     from sources_panel import (
@@ -498,7 +498,7 @@ class DVRStatusDialog(QDialog):
         self._fetching = False
         self._fetch_again = False
         self._sync_indicator = False
-        self.setWindowTitle("DVR Status")
+        self.setWindowTitle("Recordings")
         self.resize(800, 600)
         self.setup_ui()
         
@@ -514,7 +514,7 @@ class DVRStatusDialog(QDialog):
         layout = QVBoxLayout(self)
         
         # Create tab widget
-        self.setAccessibleName("DVR Status")
+        self.setAccessibleName("Recordings")
         self.setAccessibleDescription(
             "Scheduled, finished, and failed recordings. "
             "The Status column says whether a recording is in progress."
@@ -2529,6 +2529,11 @@ class TvSourcesDialog(QDialog):
         self.server_title = section_title("")
         self.server_title.setTextFormat(Qt.TextFormat.PlainText)
         header.addWidget(self.server_title, 1)
+        self.status_btn = QPushButton("Server Stat&us…")
+        explain(self.status_btn, "Show connections, signal quality and version", "Server status")
+        self.status_btn.clicked.connect(self._show_status)
+        self.status_btn.setVisible(self._host is not None)
+        header.addWidget(self.status_btn)
         header.addWidget(self.more_btn)
         self.connection, detail = source_card()
         detail.setContentsMargins(18, 16, 18, 16)
@@ -2758,6 +2763,7 @@ class TvSourcesDialog(QDialog):
             return
         self.pages.setCurrentWidget(self.server_page)
         self.more_btn.setVisible(server is not None)
+        self.status_btn.setVisible(server is not None and self._host is not None)
         if server is None:
             self.server_title.setText(REMOVED_SERVERS)
         connection = self.tabs.indexOf(self.connection_page)
@@ -2982,11 +2988,14 @@ class TvSourcesDialog(QDialog):
             self.autostart.setEnabled(self._supervisor is not None and not disabled)
             self.run_btn.setEnabled(self._supervisor is not None and state != 'stopping')
             self.open_web_action.setEnabled(state == 'running')
+            self.status_btn.setEnabled(state == 'running')
             self.log_action.setEnabled(self._supervisor is not None)
         else:
             if result and result['phase'] == 'done' and result['error']:
                 problem = result['error']
             self.open_web_action.setEnabled(not error)
+            # Of the server as it was saved.
+            self.status_btn.setEnabled(not self._new and not validate_server_url(server.get('url') or ''))
             self.log_action.setEnabled(not error)
             self.test_btn.setEnabled(not error and not testing)
         if self.problem_label.text() != problem:
@@ -3391,6 +3400,12 @@ class TvSourcesDialog(QDialog):
         else:
             self.parent().show_server_log(server, dialog_parent=self)
 
+    def _show_status(self):
+        # As the main window has it: the built-in server gets its address when it starts.
+        index = find_server(self._host.servers, self._selected_server())
+        if index is not None:
+            self._host.show_server_status(self._host.servers[index], dialog_parent=self)
+
     def _open_web(self):
         server = self._shown_server()
         if server is None:
@@ -3402,6 +3417,10 @@ class TvSourcesDialog(QDialog):
 
 
 class ServerStatusDialog(QDialog):
+    """What a server is doing. ``backend`` is a connection of its own, closed with the window."""
+
+    _closed = False
+
     def __init__(self, backend, parent=None):
         super().__init__(parent)
         self.backend = backend
@@ -3514,6 +3533,9 @@ class ServerStatusDialog(QDialog):
 
     def _status_arrived(self, answers, error):
         self._fetching = False
+        if self._closed:
+            self._release()
+            return
         if self._fetch_again:
             self.update_status()
             return
@@ -3706,9 +3728,21 @@ class ServerStatusDialog(QDialog):
         item.setBackground(background)
         item.setForeground(foreground)
     
-    def closeEvent(self, event):
-        self.update_timer.stop()
-        super().closeEvent(event)
+    def done(self, result):
+        # The Close button comes here too, and not to closeEvent.
+        if not self._closed:
+            self._closed = True
+            self.update_timer.stop()
+            if not self._fetching:
+                self._release()
+            # Otherwise when the answer is in: a request on a closed connection would open it again.
+        super().done(result)
+
+    def _release(self):
+        # Not in the GUI thread: a connection can wait for the network when it ends.
+        threading.Thread(target=self.backend.close, name='status-close', daemon=True).start()
+        self.deleteLater()
+
 
 # Dot colours for tuner reception; the words beside them say the same.
 SIGNAL_COLORS = {
@@ -3983,7 +4017,7 @@ class ServerPicker(QComboBox):
         path, palette = str(self._icons_dir / SOURCE_ICONS[name]), self.palette()
         icon = file_icon(path, palette.color(QPalette.ColorRole.Text).name(), 16)
         # On the row under the pointer, whose text changes color too.
-        chosen = file_icon(path, palette.color(QPalette.ColorRole.HighlightedText).name(), 16)
+        chosen = file_icon(path, palette.color(QPalette.ColorRole.HighlightedText).name(), 16, recolor=LOGO_BLUE)
         for mode in (QIcon.Mode.Selected, QIcon.Mode.Active):
             icon.addPixmap(chosen.pixmap(QSize(16, 16)), mode)
         return icon
@@ -5532,12 +5566,6 @@ class TVHeadendClient(QMainWindow):
         guide_action.setStatusTip("Show what is on every channel, now and later")
         guide_action.triggered.connect(lambda: self.show_guide())
         view_menu.addAction(guide_action)
-        self.fill_guide_action = QAction("&Find Missing TV Guides Online", self)
-        self.fill_guide_action.setCheckable(True)
-        self.fill_guide_action.setStatusTip("Show free TV guides for this server's channels that have none")
-        self.fill_guide_action.triggered.connect(
-            lambda on: self.server_guide.set_on(self.current_server(), on))
-        view_menu.addAction(self.fill_guide_action)
         
         # Set initial sizes (optional)
         self.splitter.setSizes(self.config.get('pane_widths') or [300, 640, 260])
@@ -5617,13 +5645,8 @@ class TVHeadendClient(QMainWindow):
             announce_label(self.status_label, message)
         self.statusbar.showMessage = custom_show_message
         
-        # Add Server Status to View menu
-        self.server_status_action = server_status_action = view_menu.addAction("Server &Status")
-        server_status_action.setStatusTip("Show connections, signal quality, and server information")
-        server_status_action.triggered.connect(self.show_server_status)
-        
-        # Add DVR Status to View menu
-        self.dvr_status_action = dvr_status_action = view_menu.addAction("&DVR Status")
+        # The recordings of the source
+        self.dvr_status_action = dvr_status_action = view_menu.addAction("Recor&dings")
         dvr_status_action.setStatusTip("Show scheduled, finished, and failed recordings")
         dvr_status_action.triggered.connect(self.show_dvr_status)
 
@@ -5769,11 +5792,6 @@ class TVHeadendClient(QMainWindow):
     def _sync_source_actions(self):
         self.guide_btn.setEnabled(self._supports(Capability.GUIDE))
         self.guide_action.setEnabled(self._supports(Capability.GUIDE))
-        server = self.current_server()
-        # A server on this computer finds them by itself, see TV Guides in its sources.
-        self.fill_guide_action.setVisible(self.server_guide.offered(server))
-        self.fill_guide_action.setChecked(self.server_guide.is_on(server))
-        self.server_status_action.setEnabled(self._supports(Capability.ADMINISTRATION))
         self.dvr_status_action.setEnabled(
             self._supports(Capability.SERVER_RECORDING) or self._supports(Capability.LOCAL_RECORDING))
         record, stop, record_local, _stop_local = self._record_items
@@ -9517,7 +9535,7 @@ class TVHeadendClient(QMainWindow):
         except Exception as e:
             print(f"Debug: Error showing DVR status: {str(e)}")
             print(f"Debug: Traceback: {traceback.format_exc()}")
-            self.statusbar.showMessage("Error showing DVR status")
+            self.statusbar.showMessage("The recordings could not be shown.")
 
     def play_url(self, url):
         """Play media from URL"""
@@ -11842,18 +11860,11 @@ class TVHeadendClient(QMainWindow):
         # Over the player as well, where it is seen in fullscreen.
         self._show_playback_problem(f"Playback error: {error}")
 
-    def show_server_status(self):
-        """Show server status dialog"""
-        if not self._supports(Capability.ADMINISTRATION):
-            self.statusbar.showMessage("Server status is not available for this source.")
-            return
-        try:
-            dialog = ServerStatusDialog(self.get_backend(), self)
-            dialog.show()
-        except Exception as e:
-            print(f"Debug: Error showing server status: {str(e)}")
-            self.statusbar.showMessage("Error showing server status")
-
+    def show_server_status(self, server, *, dialog_parent=None):
+        """Show the connections, signal and version of ``server``, over a connection of its own."""
+        dialog = ServerStatusDialog(create_backend(server), dialog_parent if dialog_parent is not None else self)
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        dialog.exec()
 
 
 class EPGDialog(QDialog):
