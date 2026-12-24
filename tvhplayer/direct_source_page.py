@@ -12,7 +12,9 @@ try:
     from .a11y import announce_label, describe
     from .add_source import clear_layout, page_area
     from .core.playlist_sync import UPDATE_LABELS, account_state
+    from .guide_dialogs import guide_line
     from .playlist_dialogs import channel_count
+    from .playlist_guide import PlaylistGuideDialog
     from .settings_widgets import SettingRow, SettingsGroup, SlidingStack
     from .source_pages import (
         BUSY_COLOR, IDLE_COLOR, OK_COLOR, ChooseStep, ConfirmBar, address_words, button_for, color_button,
@@ -24,7 +26,9 @@ except ImportError:
     from a11y import announce_label, describe
     from add_source import clear_layout, page_area
     from core.playlist_sync import UPDATE_LABELS, account_state
+    from guide_dialogs import guide_line
     from playlist_dialogs import channel_count
+    from playlist_guide import PlaylistGuideDialog
     from settings_widgets import SettingRow, SettingsGroup, SlidingStack
     from source_pages import (
         BUSY_COLOR, IDLE_COLOR, OK_COLOR, ChooseStep, ConfirmBar, address_words, button_for, color_button,
@@ -59,6 +63,8 @@ class DirectSourcePage(QWidget):
         # {state id: what its saved list says}, and when the list read for it was new.
         self._found, self._stamps = {}, {}
         self._opened = None
+        # (channels without a guide, all) of the source shown, the last question for it, and whether it is being updated.
+        self._guide_line, self._guide_asked, self._guiding = None, None, False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         # The page, and in its place the choice of channels.
@@ -80,6 +86,7 @@ class DirectSourcePage(QWidget):
         self._choosing = None
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._follow)
+        self._features.guide_ended.connect(self._guide_ended)
 
     def _make_page(self):
         body = QWidget()
@@ -117,6 +124,8 @@ class DirectSourcePage(QWidget):
     _closed = False
 
     def stop(self):
+        if not self._closed:
+            self._features.guide_ended.disconnect(self._guide_ended)
         self._closed = True
         self._choosing = None
         self._timer.stop()
@@ -133,6 +142,9 @@ class DirectSourcePage(QWidget):
         try:
             self._found[state_id] = found
             self._sync()
+            if self._opened is not None and self._opened.state_id == state_id:
+                # Another list has other channels.
+                self._read_guide()
         except RuntimeError:
             # The window was closed meanwhile.
             pass
@@ -165,11 +177,51 @@ class DirectSourcePage(QWidget):
         self.header.show_state(source.name, IPTV_TYPES.get(source.source_type, 'IPTV'), color, words)
         self.refresh_btn.setVisible(not busy)
         self.stop_btn.setVisible(busy)
+        guiding = self._features.guide_updating(source)
+        self._guiding = guiding
+        self._show_guide_line()
         found = self._found.get(source.state_id) or {}
         shown, every = found.get('channels', 0), found.get('all', 0)
         self.choose_btn.setEnabled(bool(every) and not busy and self._choosing is None)
         self.channels_row.description.setText(
             'No channels yet' if not every else f'All {every:,}' if shown == every else f'{shown:,} of {every:,} selected')
+
+    def _guide_ended(self, state_id):
+        if not self._closed and self._opened is not None and self._opened.state_id == state_id:
+            self._read_guide()
+
+    def _read_guide(self):
+        """Count the channels without a guide, for the line that says so."""
+        source, asked = self._opened, object()
+        self._guide_asked = asked
+
+        def known(state, problem):
+            if self._closed or self._guide_asked is not asked:
+                return
+            self._guide_line = None if problem else state.line()
+            self._show_guide_line()
+
+        self._features.guide_state(source, known)
+
+    def _show_guide_line(self):
+        if self._guiding:
+            text = 'Getting the TV guide…'
+        elif self._guide_line is None:
+            text = 'Reading…'
+        else:
+            missing, total = self._guide_line
+            text = guide_line(total, total - missing)
+        self.guide_row.description.setText(text)
+        solve = not self._guiding and bool(self._guide_line) and self._guide_line[0] > 0
+        self.guide_btn.setText('Find &Guides…' if solve else 'TV &Guide Settings…')
+
+    def _guide_settings(self):
+        source = self._opened
+        dialog = PlaylistGuideDialog(self._features, source, self.window())
+        dialog.exec()
+        dialog.deleteLater()
+        if self._opened is source:
+            self._read_guide()
 
     def _follow(self):
         """An update ended, started or got further; the main window can start one too."""
@@ -188,6 +240,7 @@ class DirectSourcePage(QWidget):
         if source is self._opened:
             return
         self._opened = source
+        self._guide_line, self._guide_asked, self._guiding = None, None, False
         self._choosing = None
         self._drop_step()
         self.stack.setCurrentWidget(self._page)
@@ -198,6 +251,7 @@ class DirectSourcePage(QWidget):
             return
         self.header.set_icon('playlist', KIND_WORDS['playlist'])
         self._fill_page()
+        self._read_guide()
         self._sync()
 
     def _fill_page(self):
@@ -215,7 +269,9 @@ class DirectSourcePage(QWidget):
         every = source.update_every or self._host.playlist_updates()
         label = next((label for value, label, _words in UPDATE_LABELS if value == every), 'Never')
         group.add_row(SettingRow('Updated automatically', label, None))
-        group.add_row(SettingRow('TV guide', self._features.guide_words(source), None))
+        self.guide_btn = button_for('TV &Guide Settings…', 'See which channels have no TV guide, and choose one for them',
+                                    self._guide_settings, 'TV guide settings')
+        self.guide_row = group.add_row(SettingRow('TV guide', 'Reading…', self.guide_btn))
         if source.max_streams:
             group.add_row(SettingRow('Streams at a time', str(source.max_streams), None))
         shown = self._host._direct_source() is source

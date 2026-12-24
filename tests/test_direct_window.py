@@ -47,6 +47,9 @@ class Window:
         self.window.channel_options['tag_filter'] = True
         # Never the guide sites themselves; the tests of online guides bring their own.
         self.window.config['find_guides'] = self.finds
+        # Nor the guides this computer has downloaded.
+        from tvhplayer.core.guide_feeds import GuideCache
+        self.window.guide_cache = lambda: GuideCache(self.folder / 'cache')
         self.shown = []
         self.window.statusbar.showMessage = lambda text, *_args: self.shown.append(text)
 
@@ -730,6 +733,9 @@ def test_servers_say_how_many_channels_they_have(tv, manager, monkeypatch):
                 raise answer
             return answer
 
+        def channels_on_now(self):
+            return 30
+
         def close(self):
             closed.append(self.server['name'])
 
@@ -742,6 +748,8 @@ def test_servers_say_how_many_channels_they_have(tv, manager, monkeypatch):
     tv.until(lambda: len(closed) == 2, 'the answers')
     tv.until(lambda: lines(dialog)[0][1] == '42 channels, connected', 'the count')
     assert dialog.header.state_label.text() == '42 channels, connected'
+    assert dialog.guide_row.isVisible() and dialog.networks.panel.fill_check.isVisible()
+    assert dialog.guide_row.description.text() == '12 of 42 channels have no programmes on the server'
     # One that does not say is connected all the same.
     assert lines(dialog)[1][1] == 'Connected' and ('Remote', 'http') in asked
     # A scan or an import changed them. Of two answers the last one counts.

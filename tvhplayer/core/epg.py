@@ -343,6 +343,14 @@ class SourceGuide:
         with open_catalog() as catalog:
             return catalog.with_guide(revision, self.epg.path, own, group, assigned or {}, anchor, limit)
 
+    def coverage(self, open_catalog, revision, assigned=None, now=None):
+        """``(key, name, station's name or None)`` for each channel the source shows, None where there is no guide."""
+        with self.epg.reading() as db:
+            own = self._own(db) if db else None
+        picked = {key: station if '|' in station else f'{own}|{station}' for key, station in (assigned or {}).items()}
+        with open_catalog() as catalog:
+            return catalog.guides(revision, None if own is None else self.epg.path, own, picked, now or time.time())
+
     def _events(self, db, wanted, start, stop, extra='', params=(), limit=100000):
         question, wanted = wanted, wanted.newer or wanted
         if wanted.state != self._state(db):

@@ -2436,7 +2436,7 @@ class ConnectionTest(QObject):
 class ChannelCount(QObject):
     """Ask one server how many channels it has, off the UI thread."""
 
-    # What was asked for, and the count, or None when the server did not say.
+    # What was asked for, and ``(channels, those with a programme on now)``, None for what the server did not say.
     done = pyqtSignal(object, object)
 
     def __init__(self, server, key):
@@ -2452,7 +2452,8 @@ class ChannelCount(QObject):
         count = backend = None
         try:
             backend = create_backend(self._server)
-            count = backend.channel_count()
+            count = backend.channel_count(), None
+            count = count[0], backend.channels_on_now()
         except Exception as exc:
             print(f"Debug: Channels not counted: {type(exc).__name__}: {exc}")
         finally:
@@ -2575,6 +2576,11 @@ class TvSourcesDialog(QDialog):
         self.edit_btn = button_for("&Edit…", "Change its name, address or login", self._open_connection)
         self.connection_group = SettingsGroup('')
         self.address_row = self.connection_group.add_row(SettingRow("Address", " ", self.edit_btn))
+        # Filled with what the networks know: either opens the guides or has them looked for here.
+        self._guide_controls = QWidget()
+        controls = QHBoxLayout(self._guide_controls)
+        controls.setContentsMargins(0, 0, 0, 0)
+        self.guide_row = self.connection_group.add_row(SettingRow("TV guide", " ", self._guide_controls))
         self.remove_btn = button_for("Re&move Source", "Remove this server from TVHplayer", self.remove_server)
         color_button(self.remove_btn)
         self.confirm = ConfirmBar(self.remove_btn)
@@ -2637,6 +2643,9 @@ class TvSourcesDialog(QDialog):
             self.networks.languages_changed.connect(self._take_languages)
             self.networks.panel.networks_read.connect(lambda: self._count_channels(self._selected_server()))
             self.networks.frame_list(self.header, self.connection_group, below=(remove,))
+            for control in (self.networks.panel.guide_btn, self.networks.panel.fill_check):
+                controls.addWidget(control)
+            self.networks.panel.guide_said.connect(self._show_guide_line)
             self.parts.addWidget(self.networks)
         else:
             # Only the connection can be shown.
@@ -2835,6 +2844,8 @@ class TvSourcesDialog(QDialog):
         # There is nothing to go back to from an address that must be put right first.
         self.back_btn.setVisible(usable or self._new)
         self.networks.show_server(dict(server) if server is not None and usable else None, orphans=server is None)
+        self._show_guide_line()
+        self._show_guide_count()
 
     def show_network(self, source):
         """Open the page of one of the networks of the selected server."""
@@ -2936,9 +2947,10 @@ class TvSourcesDialog(QDialog):
     def _status(self, server):
         """Dot colour and words for a server's state, with its channels once it answered."""
         color, words = self._state(server)
-        count = self._channel_counts.get(server_connection_key(server)) if color == STATUS_CONNECTED else None
-        if count is None:
+        counted = self._channel_counts.get(server_connection_key(server)) if color == STATUS_CONNECTED else None
+        if counted is None:
             return color, words
+        count = counted[0]
         return color, f"{channel_count(count) if count else 'No channels yet'}, {words.lower()}"
 
     def _count_channels(self, server):
@@ -2959,13 +2971,26 @@ class TvSourcesDialog(QDialog):
         if self._closed or self._counting.get(key) is not question:
             return
         del self._counting[key]
-        if count is None or self._channel_counts.get(key) == count:
+        if count is None:
             return
         self._channel_counts[key] = count
+        self._show_guide_count()
         for row, server in enumerate(self.servers):
             if server_connection_key(server) == key:
                 self._sync_item(row)
         self._refresh_selected()
+
+    def _show_guide_count(self):
+        """A server on another computer says itself how many channels have a programme."""
+        server = self._selected_server()
+        counted = self._channel_counts.get(server_connection_key(server)) if server is not None else None
+        if self.networks is not None and counted and counted[1] is not None and not is_local_server(server):
+            self.networks.panel.guide_counted(*counted)
+
+    def _show_guide_line(self):
+        panel = self.networks.panel
+        self.guide_row.description.setText(panel.guide_text)
+        self.connection_group.set_row_visible(self.guide_row, bool(panel.guide_text))
 
     def _state(self, server):
         if server.get('builtin'):

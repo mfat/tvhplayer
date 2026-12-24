@@ -119,6 +119,10 @@ class HttpBackend(TvhBackend):
         # The grid says how many there are beside however few it is asked for.
         return int(self._request('GET', 'api/channel/grid', params={'limit': 1, 'list': 'uuid'}).get('total') or 0)
 
+    def channels_on_now(self) -> int:
+        # As channel_count. A channel has one programme at a time.
+        return int(self._request('GET', 'api/epg/events/grid', params={'mode': 'now', 'limit': 1}).get('totalCount') or 0)
+
     def list_channel_tags(self) -> List[ChannelTag]:
         tags = [parse_channel_tag(row) for row in self._grid('api/channeltag/grid') if isinstance(row, dict)]
         return sort_channel_tags(tags)

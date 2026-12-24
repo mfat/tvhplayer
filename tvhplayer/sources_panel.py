@@ -48,7 +48,7 @@ try:
         OtherSource, ServerSources, TunerSource, change_source, drop_empty_channels, read_sources, remove_networks, unused_streams,
     )
     from .core.xmltv import is_local_server
-    from .guide_dialogs import ChannelGuides, GuideDialog
+    from .guide_dialogs import ChannelGuides, GuideDialog, guide_line
     from .player_bar import file_icon
     from .playlist_dialogs import BUSY, CHECK_HINT, PlaylistJob, channel_count, save_edit, waits_for_server
     from .settings_widgets import SettingRow, SettingsGroup, SlidingStack
@@ -73,7 +73,7 @@ except ImportError:
         OtherSource, ServerSources, TunerSource, change_source, drop_empty_channels, read_sources, remove_networks, unused_streams,
     )
     from core.xmltv import is_local_server
-    from guide_dialogs import ChannelGuides, GuideDialog
+    from guide_dialogs import ChannelGuides, GuideDialog, guide_line
     from player_bar import file_icon
     from playlist_dialogs import BUSY, CHECK_HINT, PlaylistJob, channel_count, save_edit, waits_for_server
     from settings_widgets import SettingRow, SettingsGroup, SlidingStack
@@ -348,6 +348,8 @@ class SourcesPanel(QWidget):
     languages_changed = pyqtSignal()
     # The server said what it has now.
     networks_read = pyqtSignal()
+    # The words of the line about the TV guide are new.
+    guide_said = pyqtSignal()
 
     def __init__(self, host, parent=None):
         super().__init__(parent)
@@ -374,6 +376,8 @@ class SourcesPanel(QWidget):
         self._leave_step = lambda: None
         # The name being saved, shown until the server has it.
         self._new_name = ''
+        # What the line about the guide says, and whether the server is asked how many have a programme on now.
+        self.guide_text = ''
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.stack = SlidingStack()
@@ -458,7 +462,7 @@ class SourcesPanel(QWidget):
         # A server on another computer cannot be given a guide, so this app shows one beside its own.
         self.fill_check = QCheckBox('Find missing TV &guides online')
         explain(self.fill_check, 'Shows free TV guides here for its channels that have none', 'Find missing TV guides online')
-        self.fill_check.clicked.connect(lambda on: self._host.server_guide.set_on(self._server, on))
+        self.fill_check.clicked.connect(self._fill_toggled)
         row.addWidget(self.fill_check)
         layout.addWidget(self.bottom)
         return view
@@ -580,6 +584,8 @@ class SourcesPanel(QWidget):
         self._server, self._orphans, self._message, self._action = server, orphans, message, action
         self._calls.drop()
         self._read, self._reading, self._read_error = ServerSources(), False, ''
+        self._counted_guide = None
+        self._say_guide('Reading…' if server is not None and not message else '')
         self.source_list.clear()
         if server is not None and not message:
             self.read_server()
@@ -1150,13 +1156,31 @@ class SourcesPanel(QWidget):
         self.languages_changed.emit()
 
     def _guides_read(self, channels, guides):
-        """How many channels have a guide, when pointing at the button. ``guides`` is None when that is not known."""
-        total = len(channels)
-        text = 'See which channels have no TV guide, and choose one for them' if guides is None else \
-            'TV guide: no channels yet' if not total else \
-            'TV guide: all channels have one' if total == len(guides) else \
-            f'TV guide: {len(guides):,} of {total:,} channels have one'
-        explain(self.guide_btn, text, 'TV guide settings')
+        """How many channels have no guide. ``guides`` is None when that is not known."""
+        missing = guides is not None and len(guides) < len(channels)
+        self.guide_btn.setText('Find &Guides…' if missing else 'T&V Guide Settings…')
+        self._say_guide('Reading…' if guides is None else guide_line(len(channels), len(guides)))
+
+    def _say_guide(self, text):
+        self.guide_text = text
+        self.guide_said.emit()
+
+    def guide_counted(self, total, on_now):
+        """What a server on another computer says of its own guide."""
+        missing = max(total - on_now, 0)
+        text = 'No channels yet' if not total else 'All channels have programmes' if not missing else \
+            f'{missing:,} of {total:,} channels {"has" if missing == 1 else "have"} no programmes on the server'
+        if missing and self.fill_check.isChecked():
+            text += '. Free guides found online are shown for them here'
+        self._counted_guide = total, on_now
+        self._say_guide(text)
+
+    _counted_guide = None
+
+    def _fill_toggled(self, on):
+        self._host.server_guide.set_on(self._server, on)
+        if self._counted_guide is not None:
+            self.guide_counted(*self._counted_guide)
 
     def _guide_settings(self):
         GuideDialog(self._host, self.window(), server=self._server).exec()

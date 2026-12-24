@@ -8,6 +8,7 @@ longer selected is dropped.
 
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
@@ -93,9 +94,99 @@ class GuideView:
                                  padding=self.features.host.recording_padding())
 
 
+@dataclass
+class GuideState:
+    """``channels`` as ``SourceGuide.coverage`` gives them; ``location`` is the guide that comes with the source."""
+
+    channels: list
+    never_read: bool
+    location: str
+
+    def line(self):
+        """``(how many channels have no guide, all channels)``."""
+        return sum(1 for _key, _name, station in self.channels if station is None), len(self.channels)
+
+
+class PlaylistGuide:
+    """The guide of one playlist, shown or not, for ``ChooseStationDialog``. The choices are those last read."""
+
+    def __init__(self, features, source):
+        self._features, self._source = features, source
+        self._guide = features.epg.source(source.state_id)
+        self._assigned, self._shifts = {}, {}
+        # Called after a choice was saved.
+        self.changed = None
+
+    def _open(self):
+        return DirectPlaylist(self._features.directory, self._source, False).open()
+
+    def assigned(self):
+        return self._assigned
+
+    def shifts(self):
+        return self._shifts
+
+    def find_channel(self, key, done):
+        """``done(channel, problem)``, with the user's choices known. None when the playlist does not have it now."""
+        library, source_id = self._features.library, self._source.state_id
+
+        def find():
+            with self._open() as db:
+                info = db.info()
+                return library.channels(source_id), db.channel(info[0], f'{source_id}-{key}') if info else None
+
+        def found(result, error):
+            if error is not None:
+                done(None, str(error))
+                return
+            saved, channel = result
+            self._assigned, self._shifts = assigned_in(saved), shifts_in(saved)
+            done(channel, '')
+
+        self._features.workers.in_turn(find, found)
+
+    def find_stations(self, text, done):
+        self._features.workers.apart(lambda: self._guide.stations(text), done)
+
+    def current_guide(self, channel, done):
+        assigned, shifts = self._assigned, self._shifts
+        self._features.workers.apart(lambda: self._guide.current(channel, assigned, shifts), done)
+
+    def set_shift(self, channel, shift):
+        self.set_guide(channel, self._assigned.get(channel.uuid.partition('-')[2], ''), shift)
+
+    def set_guide(self, channel, station, shift=None):
+        features, source_id = self._features, self._source.state_id
+        cache = features.host.guide_cache().folder
+
+        def choose():
+            features.library.set_guide(source_id, channel, station, self._open, shift)
+            self._guide.add_station(station, cache)
+
+        def chosen(_result, error):
+            if error is not None:
+                features.host.statusbar.showMessage(str(error))
+            features.guide_changed(self._source)
+            features.guide_ended.emit(source_id)
+            if self.changed is not None:
+                self.changed()
+
+        features.workers.in_turn(choose, chosen)
+
+
+def assigned_in(saved):
+    return {item.key: item.guide for item in saved if item.guide and not item.state}
+
+
+def shifts_in(saved):
+    return {item.key: item.guide_shift for item in saved if item.guide_shift is not None and not item.state}
+
+
 class DirectFeatures(QObject):
     # What the user saved for the selected playlist is different now.
     changed = pyqtSignal()
+    # The guide of the playlist with this state id may be another one now.
+    guide_ended = pyqtSignal(str)
 
     def __init__(self, host):
         super().__init__(host)
@@ -119,6 +210,9 @@ class DirectFeatures(QObject):
         self._show_at = None
         self._guide_stop = None
         self._guide_retry = {}
+        # {state id: [who waits]} of guides being updated because the user asked, and the stop of those not shown.
+        self._guide_waiting = {}
+        self._guide_stops = {}
         self._dialogs = {}
         # {state id: [session, what it is doing, who waits for it]} of playlists being read for TV Sources.
         self._updates = {}
@@ -157,6 +251,7 @@ class DirectFeatures(QObject):
         if self._guide_stop is not None:
             self._guide_stop.set()
             self._guide_stop = None
+            self._guide_updated(self.source, '')
         self.source = self.catalog = self.guide = self.view = None
         self.saved = {}
         for name in ('saved', 'station'):
@@ -280,11 +375,10 @@ class DirectFeatures(QObject):
     # Guide
 
     def assigned(self):
-        return {key: item.guide for key, item in self.saved.items() if item.guide and not item.state}
+        return assigned_in(self.saved.values())
 
     def shifts(self):
-        return {key: item.guide_shift for key, item in self.saved.items()
-                if item.guide_shift is not None and not item.state}
+        return shifts_in(self.saved.values())
 
     def guide_location(self):
         if self.source is None:
@@ -330,8 +424,110 @@ class DirectFeatures(QObject):
             elif new:
                 self._visible_timer.start(0)
                 self.reload_guide_view()
+            self._guide_updated(source, str(error) if error is not None else '')
 
         self.workers.apart(refresh, refreshed)
+
+    # The guide of any playlist, for its page in TV Sources
+
+    def guide_of(self, source):
+        return PlaylistGuide(self, source)
+
+    def guide_state(self, source, done):
+        """``done(GuideState, problem)``: which of the channels shown have a guide."""
+        directory, library, guide = self.directory, self.library, self.epg.source(source.state_id)
+
+        def read():
+            playlist = DirectPlaylist(directory, source, False)
+            with playlist.open() as db:
+                info, details = db.info(), db.details()
+            channels = guide.coverage(playlist.open, info[0], assigned_in(library.channels(source.state_id))) if info else []
+            return GuideState(channels, guide.info() is None, details.get('guide', ''))
+
+        self.workers.apart(read, lambda state, error: done(state, str(error) if error is not None else ''))
+
+    def own_address(self, source):
+        """The guide the user chose in place of the provider's, or ''."""
+        return (self.host.config.get('direct_guides') or {}).get(source.state_id, '')
+
+    def set_own_address(self, source, location):
+        guides = self.host.config.setdefault('direct_guides', {})
+        if location:
+            guides[source.state_id] = location
+        else:
+            guides.pop(source.state_id, None)
+        self.host.save_config()
+
+    def can_find(self, source, state):
+        """Whether an update has anywhere to look."""
+        return bool(self.own_address(source) or state.location or self.host.finds_guides())
+
+    def set_finds(self, source, on):
+        """Look for free guides or not, for every source. Those found go at once when it is turned off."""
+        self.host.set_finds_guides(on)
+        if not on:
+            self.workers.in_turn(self.epg.source(source.state_id).erase, lambda _result, _error: self.guide_changed(source))
+
+    def guide_updating(self, source):
+        shown = self.source is not None and self.source.state_id == source.state_id
+        return source.state_id in self._guide_stops or shown and self._guide_stop is not None
+
+    def update_guide(self, source, done):
+        """Read a playlist's guide again, whichever is shown. ``done`` gets what went wrong, or ''."""
+        self._guide_waiting.setdefault(source.state_id, []).append(done)
+        if self.guide_updating(source):
+            return
+        if self.source is not None and self.source.state_id == source.state_id:
+            # After what was asked before it, such as forgetting the old one.
+            self.workers.in_turn(lambda: None, self._for_source(lambda _result, _error: self._update_shown_guide()))
+            return
+        stop = self._guide_stops[source.state_id] = threading.Event()
+        own, directory, library, guide = self.own_address(source), self.directory, self.library, self.epg.source(source.state_id)
+        finds, cache, portals = self.host.finds_guides(), str(self.host.guide_cache().folder), self.portals
+
+        def update():
+            with DirectPlaylist(directory, source, False).open() as db:
+                provided = db.details().get('guide', '')
+            location = own or provided
+            if not (location or finds):
+                # What an earlier guide said is no longer wanted.
+                guide.erase()
+                return
+            online = {'channels': CatalogChannels(directory, source), 'cache': cache,
+                      'assigned': sorted(assigned_in(library.channels(source.state_id)).values())} if finds else None
+            guide.refresh(location, {} if own else source.request_headers, stop.is_set,
+                          portal_guide=portals.write_guide, online=online)
+
+        def updated(_result, error):
+            if self._guide_stops.get(source.state_id) is stop:
+                del self._guide_stops[source.state_id]
+            self._guide_updated(source, str(error) if error is not None and not stop.is_set() else '')
+            self.guide_changed(source)
+
+        self.workers.in_turn(lambda: None, lambda _result, _error: self.workers.apart(update, updated))
+
+    def _update_shown_guide(self):
+        source = self.source
+        if not self.has_guide():
+            def erased(_result, _error):
+                self.guide_changed(source)
+                self._guide_updated(source, '')
+
+            self.workers.in_turn(self.guide.erase, erased)
+            return
+        self._refresh_guide(force=True)
+
+    def _guide_updated(self, source, problem):
+        for done in self._guide_waiting.pop(source.state_id, ()):
+            done(problem)
+        self.guide_ended.emit(source.state_id)
+
+    def guide_changed(self, source):
+        """Show what a playlist's channels have now, if it is the one shown."""
+        if self.source is not None and self.source.state_id == source.state_id:
+            self._read_saved()
+            self._visible_timer.start(0)
+            self.reload_guide_view()
 
     def _every_minute(self):
         if self.source is None:
@@ -522,8 +718,7 @@ class DirectFeatures(QObject):
 
     def guide_words(self, source):
         chosen = (self.host.config.get('direct_guides') or {}).get(source.state_id)
-        own = 'From the address you entered' if chosen else 'From your provider'
-        return f'{own}, and free guides online where that has nothing' if self.host.finds_guides() else own
+        return 'This source uses a guide of your own.' if chosen else 'This source uses the guide of its provider, if there is one.'
 
     def updating(self, source):
         """What an update of the playlist is doing, or ''."""
@@ -642,6 +837,10 @@ class DirectFeatures(QObject):
         update = self._updates.pop(source.state_id, None)
         if update is not None:
             update[0].close()
+        stop = self._guide_stops.pop(source.state_id, None)
+        if stop is not None:
+            stop.set()
+        self._guide_waiting.pop(source.state_id, None)
         self.recordings.remove_source(source.state_id)
         (self.host.config.get('direct_guides') or {}).pop(source.state_id, None)
         if self.source is not None and self.source.state_id == source.state_id:
@@ -665,6 +864,9 @@ class DirectFeatures(QObject):
         self.recordings.shutdown()
         for session, _words, _done in self._updates.values():
             session.close()
+        for stop in self._guide_stops.values():
+            stop.set()
+        self._guide_waiting.clear()
         self.source_closed()
         for dialog in list(self._dialogs.values()):
             dialog.close()

@@ -579,6 +579,43 @@ class Catalog:
             db.execute('DETACH guide')
         return [self._channel(*row[1:]) for row in rows]
 
+    def guides(self, revision, path, own, assigned, now):
+        """``(key, name, station's name or None)`` for each channel shown: what it takes from the ``Epg`` file at ``path``.
+
+        Only a station with programmes still to come counts. ``own`` is the key
+        of this source's own guide there and ``assigned`` the full key of the
+        station the user picked, by channel key. Without a file none has any.
+        """
+        db = self.db
+        if path is None:
+            with self._transaction(lambda: False):
+                self._revision(revision)
+                shown = ' WHERE ' + _SHOWN if self._hides() else ''
+                return [(key.hex(), name, None) for key, name in
+                        db.execute(f'SELECT c.identity,c.name FROM channel c{shown} ORDER BY c.id')]
+        db.execute('ATTACH ? AS guide', (str(path),))
+        try:
+            with self._transaction(lambda: False):
+                self._revision(revision)
+                db.execute('CREATE TEMP TABLE picked(identity BLOB PRIMARY KEY, station TEXT)')
+                db.executemany('INSERT INTO picked VALUES(?,?)',
+                               [(bytes.fromhex(key), station) for key, station in assigned.items()])
+                shown = ' WHERE ' + _SHOWN if self._hides() else ''
+                named = "SELECT CASE s.name WHEN '' THEN substr(s.key,14) ELSE s.name END FROM"
+                rows = db.execute(f"""SELECT c.identity,c.name,CASE WHEN p.station IS NOT NULL THEN
+                        ({named} guide.station s WHERE s.key=p.station AND s.last>:now)
+                    ELSE coalesce(
+                        ({named} guide.station s WHERE :own<>'' AND c.guide_id<>'' AND s.last>:now
+                         AND s.key=:own || '|' || lower(c.guide_id)),
+                        ({named} guide.binding b CROSS JOIN guide.station s ON s.key=b.station
+                         WHERE b.source=:source AND b.channel=c.identity AND s.last>:now ORDER BY b.rank LIMIT 1)) END
+                    FROM channel c LEFT JOIN temp.picked p ON p.identity=c.identity{shown} ORDER BY c.id""",
+                                  {'now': int(now), 'own': own, 'source': self.source_id}).fetchall()
+                db.execute('DROP TABLE temp.picked')
+        finally:
+            db.execute('DETACH guide')
+        return [(key.hex(), name, station) for key, name, station in rows]
+
     def _key(self, uuid):
         source, _, key = str(uuid).partition('-')
         if source != self.source_id:

@@ -293,6 +293,25 @@ class ChannelGuides:
         self._loader.close()
 
 
+def guide_line(total, have):
+    """How many channels have no guide, for the line that says so."""
+    missing = total - have
+    if not total:
+        return 'No channels yet'
+    if not missing:
+        return 'All channels have a guide' if total > 1 else 'The channel has a guide'
+    return f'{missing:,} of {total:,} channels {"has" if missing == 1 else "have"} no guide'
+
+
+class GuidedChannel:
+    """One row of ``_ChannelModel``: a list can have tens of thousands."""
+
+    __slots__ = ('uuid', 'name')
+
+    def __init__(self, uuid, name):
+        self.uuid, self.name = uuid, name
+
+
 class _ChannelModel(QAbstractListModel):
     """Channels with the guide each one uses. No item objects: a server can have tens of thousands."""
 
@@ -466,12 +485,7 @@ class GuideDialog(QDialog):
         choices = self._host.guide_choices(self._server())
         self._guides = channel_guides(self._channels, self._index, choices)
         total, have = len(self._channels), len(self._guides)
-        if not total:
-            text = 'This server has no channels yet.'
-        elif have == total:
-            text = 'All channels have a guide.' if total > 1 else 'The channel has a guide.'
-        else:
-            text = f'{have:,} of {total:,} channels have a guide.'
+        text = guide_line(total, have) + '.' if total else 'This server has no channels yet.'
         announce_label(self.count_label, text)
         if total and have == total and self.show_combo.currentIndex() == self.MISSING:
             self.show_combo.setCurrentIndex(self.ALL)

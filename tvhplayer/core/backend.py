@@ -456,6 +456,10 @@ class TvhBackend(ABC):
         """How many channels the server has for this login."""
         return len(self.get_channels())
 
+    def channels_on_now(self) -> int:
+        """How many channels the server's guide has a programme on now for."""
+        return len({event.channel_uuid for event in self.query_epg(EpgQuery(mode='now'))})
+
     def ping(self) -> None:
         """Cheap connectivity check; default is get_server_info()."""
         self.get_server_info()

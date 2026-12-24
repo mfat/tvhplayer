@@ -177,7 +177,7 @@ def test_the_window_lists_channels_without_a_guide(app, tmp_path):
     host, _location = _host(tmp_path, CHANNELS)
     dialog = dialogs.GuideDialog(host)
     assert _until(app, lambda: dialog.model.rowCount())
-    assert dialog.count_label.text() == '1 of 3 channels have a guide.'
+    assert dialog.count_label.text() == '2 of 3 channels have no guide.'
     assert _shown(dialog) == ['E4 Extra\nNo guide', 'Something else\nNo guide']
     dialog.show_combo.setCurrentIndex(dialog.ALL)
     assert _shown(dialog)[0] == 'BBC ONE HD\nBBC One'
