@@ -57,7 +57,7 @@ Channels of direct playlists can be cast to a Chromecast as well. Existing serve
 
 **TV guide**
 - Browse EPG
-- Fetch missing program guides from online sources
+- Fetch missing program guides from online sources, also for Tvheadend servers on other computers
 
 **Record**
 - Instant and scheduled recordings

@@ -63,6 +63,7 @@ try:
         timing_text,
         when_text,
     )
+    from .core.filled_guide import entry_of, is_filled, record_programme
     from .core.guide import literal
     from .core.models import EpgQuery
     from .core.playlist_sync import server_key
@@ -98,6 +99,7 @@ except ImportError:
         timing_text,
         when_text,
     )
+    from core.filled_guide import entry_of, is_filled, record_programme
     from core.guide import literal
     from core.models import EpgQuery
     from core.playlist_sync import server_key
@@ -297,6 +299,7 @@ class GuideGrid(QAbstractScrollArea):
         self.origin = slot_start(int(time.time()))
         self.end = self.origin + GUIDE_DAYS * 86400
         self.recordings = None
+        self._entries = []
         self.logo = lambda channel: None
         self.playing = lambda: None
         self.message = ''
@@ -424,6 +427,7 @@ class GuideGrid(QAbstractScrollArea):
 
     def set_recordings(self, entries):
         self.recordings = None if entries is None else entries_by_event(entries)
+        self._entries = list(entries or [])
         self.viewport().update()
 
     def add_events(self, span, events):
@@ -440,7 +444,16 @@ class GuideGrid(QAbstractScrollArea):
         self.focus_changed.emit()
 
     def state_of(self, event):
+        if is_filled(event):
+            entry = self.entry_of(event)
+            return '' if entry is None else RECORDING if entry.category() == RECORDING else SCHEDULED
         return recording_state(event, self.recordings) if event is not None else ''
+
+    def entry_of(self, event):
+        """The server's recording of a programme that is not from its own guide."""
+        key = self.data.key_for(event)
+        channel = next((item for item in self.channels if channel_key(item) == key), None)
+        return entry_of(event, channel, self._entries) if channel is not None else None
 
     # ------------------------------------------------------------ focus
 
@@ -1110,7 +1123,10 @@ class GuideWindow(QDialog):
 
     def _open_backend(self):
         native = self._native()
-        return native.open_backend if native is not None else None
+        if native is not None:
+            return native.open_backend
+        opener = getattr(self.host, 'guide_opener', None)
+        return opener() if callable(opener) else None
 
     def _host_channels(self):
         native = self._native()
@@ -1516,6 +1532,8 @@ class GuideWindow(QDialog):
         self.grid.viewport().update()
 
     def _entry_for(self, event):
+        if is_filled(event):
+            return self.grid.entry_of(event)
         recordings = self.grid.recordings or {}
         entry = recordings.get(event.event_id)
         if entry is not None:
@@ -1558,7 +1576,7 @@ class GuideWindow(QDialog):
                 return
             if not self.host.server_recordings_ready():
                 return
-            change = lambda backend: backend.create_dvr_entry_by_event(event.event_id)
+            change = lambda backend: record_programme(backend, channel, event)
             on_now = event.start <= int(time.time())
             after = RECORDING if on_now else SCHEDULED
             message = f"Recording {title} on {channel.name}." if on_now else (

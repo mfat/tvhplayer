@@ -43,6 +43,8 @@ try:
     from .catalog_view import FAVORITES, CatalogGroups
     from .direct_features import DirectFeatures
     from .direct_recordings import busy_message
+    from .server_guide import ServerGuide
+    from .core.filled_guide import is_filled, record_programme
     from .core.builtin_server import (
         apply_builtin_endpoint,
         builtin_config_dir,
@@ -162,6 +164,8 @@ except ImportError:
     from catalog_view import FAVORITES, CatalogGroups
     from direct_features import DirectFeatures
     from direct_recordings import busy_message
+    from server_guide import ServerGuide
+    from core.filled_guide import is_filled, record_programme
     from core.builtin_server import (
         apply_builtin_endpoint,
         builtin_config_dir,
@@ -4595,6 +4599,7 @@ class TVHeadendClient(QMainWindow):
         self._refresh_direct = False
         self.direct = DirectFeatures(self)
         self.direct.accounts_changed(self._direct_sources)
+        self.server_guide = ServerGuide(self, self.direct.epg, self.direct.workers)
         self._builtin_binary = find_bundled_binary() if platform_supports_builtin() and not windows_backend_enabled() else None
         self.servers = ensure_builtin_server(
             self.config_store.servers,
@@ -5297,6 +5302,12 @@ class TVHeadendClient(QMainWindow):
         guide_action.setStatusTip("Show what is on every channel, now and later")
         guide_action.triggered.connect(lambda: self.show_guide())
         view_menu.addAction(guide_action)
+        self.fill_guide_action = QAction("&Find Missing TV Guides Online", self)
+        self.fill_guide_action.setCheckable(True)
+        self.fill_guide_action.setStatusTip("Show free TV guides for this server's channels that have none")
+        self.fill_guide_action.triggered.connect(
+            lambda on: self.server_guide.set_on(self.current_server(), on))
+        view_menu.addAction(self.fill_guide_action)
         
         # Set initial sizes (optional)
         self.splitter.setSizes(self.config.get('pane_widths') or [300, 640, 260])
@@ -5528,6 +5539,10 @@ class TVHeadendClient(QMainWindow):
     def _sync_source_actions(self):
         self.guide_btn.setEnabled(self._supports(Capability.GUIDE))
         self.guide_action.setEnabled(self._supports(Capability.GUIDE))
+        server = self.current_server()
+        # A server on this computer finds them by itself, see TV Guides in its sources.
+        self.fill_guide_action.setVisible(self.server_guide.offered(server))
+        self.fill_guide_action.setChecked(self.server_guide.is_on(server))
         self.server_status_action.setEnabled(self._supports(Capability.ADMINISTRATION))
         self.dvr_status_action.setEnabled(
             self._supports(Capability.SERVER_RECORDING) or self._supports(Capability.LOCAL_RECORDING))
@@ -5601,6 +5616,11 @@ class TVHeadendClient(QMainWindow):
             self.fetch_channels(keep_place=True)
 
     # What direct_features and direct_recordings ask of the window.
+
+    def guide_opener(self):
+        """How the guide window connects to a server, or None for as always."""
+        server = self.current_server()
+        return self.server_guide.opener(server) if server else None
 
     def native_guide(self):
         return self.direct.view if self._direct_source() is not None else None
@@ -6007,7 +6027,8 @@ class TVHeadendClient(QMainWindow):
         server = self.current_server()
         if self._now_next_fetch is not None or not server or not self._server_requests_ready():
             return
-        fetch = NowNextFetch(server, self._channels, open_backend=self._open_channel_backend, parent=self)
+        fetch = NowNextFetch(server, self._channels, parent=self,
+                             open_backend=self.guide_opener() or self._open_channel_backend)
         fetch.done.connect(lambda key, result, fetch=fetch: self._on_now_next_fetched(fetch, key, result))
         self._now_next_fetch = fetch
         fetch.start()
@@ -6902,6 +6923,7 @@ class TVHeadendClient(QMainWindow):
             self.statusbar.showMessage("Channels loaded successfully")
         self._guide_channels_changed()
         self._channel_list_settled()
+        self.server_guide.refresh()
         # It waited for this connection instead of opening its own.
         self.tasks_pane.refresh()
         if self._show_playing_on_load:
@@ -7105,7 +7127,9 @@ class TVHeadendClient(QMainWindow):
                 print(f"Debug: No programme information for {channel.name}: {error}")
             then(self._event_on_now(result))
 
-        self.call_server(lambda backend: backend.get_now_next([channel]).get(key), answered)
+        server = self.current_server()
+        self.call_server(
+            lambda backend: self.server_guide.fill(server, backend).get_now_next([channel]).get(key), answered)
 
     def start_recording(self, channel=None):
         """Record on the server: the selected channel, or ``channel``.
@@ -7170,7 +7194,7 @@ class TVHeadendClient(QMainWindow):
             if event is not None:
                 # The server records the programme and stops when it ends.
                 until = datetime.fromtimestamp(event.stop).strftime('%H:%M')
-                request = lambda backend: backend.create_dvr_entry_by_event(event.event_id)
+                request = lambda backend: record_programme(backend, channel, event)
                 status = f"Recording started for: {channel.name} ({event.title}, until {until})"
                 picture = f"Recording {event.title} (until {until})"
             else:
@@ -8672,6 +8696,8 @@ class TVHeadendClient(QMainWindow):
             available=self.builtin is not None,
         )
         self.config_store.servers = self.servers
+        if hasattr(self, 'server_guide'):
+            self.server_guide.servers_changed(self.servers)
         selected = next((index for index, server in enumerate(self.servers)
                          if server_connection_key(server) == previous_key),
                         min(max(previous, 0), len(self.servers) - 1))
@@ -9556,6 +9582,7 @@ class TVHeadendClient(QMainWindow):
         """Release remaining resources once the built-in backend is stopped."""
         if getattr(self, '_close_resources_done', False):
             return
+        self.server_guide.shutdown()
         self._shutdown_step('direct playlists', self.direct.shutdown)
         workers_started = time.monotonic()
         # With the server gone, a running stream test notices within seconds.
@@ -11284,7 +11311,8 @@ class TVHeadendClient(QMainWindow):
                     print(f"Debug: Error showing EPG: {e}")
                     self.statusbar.showMessage(f"Error fetching EPG: {e}")
 
-            self.call_server(lambda backend: backend.get_epg(channel, limit=24), answered)
+            server = self.current_server()
+            self.call_server(lambda backend: self.server_guide.fill(server, backend).get_epg(channel, limit=24), answered)
         except Exception as e:
             print(f"Debug: Error fetching EPG: {str(e)}")
             self.statusbar.showMessage(f"Error fetching EPG: {str(e)}")
@@ -11565,7 +11593,7 @@ class EPGDialog(QDialog):
                 title=entry.title or 'Scheduled Recording',
                 description=entry.description or '',
                 comment='Scheduled via TVHplayer',
-                event_id=entry.event_id,
+                event_id=None if is_filled(entry) else entry.event_id,
             )
 
         def answered(_result, error):

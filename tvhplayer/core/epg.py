@@ -126,8 +126,9 @@ class Epg:
     def __init__(self, path):
         self.path = Path(path)
 
-    def source(self, source_id):
-        return SourceGuide(self, source_id)
+    def source(self, source_id, key=None):
+        """``key`` gives a channel's key, as hexadecimal, where that is not the end of its uuid."""
+        return SourceGuide(self, source_id, key or (lambda channel: channel.uuid.partition('-')[2]))
 
     @contextmanager
     def reading(self):
@@ -159,8 +160,8 @@ class Wanted:
 class SourceGuide:
     """The guide of one source's channels, whichever guides it is made of."""
 
-    def __init__(self, epg, source_id):
-        self.epg, self.source_id = epg, source_id
+    def __init__(self, epg, source_id, key):
+        self.epg, self.source_id, self._key = epg, source_id, key
 
     def info(self):
         """``(location, revision, updated)``, or None when it was never read."""
@@ -260,7 +261,7 @@ class SourceGuide:
         ``assigned``, station keys, and ``shifts``, in minutes, are the user's
         own choices by channel key. A station the user picked is taken alone.
         """
-        channels = list(channels)
+        channels = [channel for channel in channels if self._key(channel)]
         assigned, shifts = assigned or {}, shifts or {}
         result = Wanted()
         with self.epg.reading() as db:
@@ -272,7 +273,7 @@ class SourceGuide:
         return result
 
     def _bind(self, db, own, channels, assigned, shifts, result):
-        keys = [channel.uuid.partition('-')[2] for channel in channels]
+        keys = [self._key(channel) for channel in channels]
         marks = ','.join('?' * len(keys))
         bound = {}
         for channel, station, shift in db.execute(

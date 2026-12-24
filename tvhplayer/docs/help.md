@@ -151,7 +151,7 @@ The server keeps the channels, so TVHplayer does not read the playlist again by 
 
 ### TV guide for internet channels
 
-After you import channels, TVHplayer looks for free TV guides for them by itself and keeps them up to date while it runs. The first time takes a few minutes, because a country's guide is a large download. This works for the built-in server and any other server running on this computer.
+After you import channels, TVHplayer looks for free TV guides for them by itself and keeps them up to date while it runs. The first time takes a few minutes, because a country's guide is a large download. This works for the built-in server and any other server running on this computer. For a server on another computer, turn on **View → Find Missing TV Guides Online** while it is selected. TVHplayer then shows programmes for its channels that have none, on this computer only. It says how many it found: broadcasters of some countries are in no free guide. You can record them, but not as a series, and if the times change the recording does not follow.
 
 A channel gets a guide by itself when a guide has the same channel for its country. TVHplayer reads the country from the channel's group or name, such as "UK SPORT" or "UK: BBC One". When no country is given it does not guess, because channels in different countries often share a name.
 
