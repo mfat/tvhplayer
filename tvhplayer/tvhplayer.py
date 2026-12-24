@@ -6599,7 +6599,9 @@ class TVHeadendClient(QMainWindow):
         directory = Path(self.config_dir) / 'iptv'
         refresh = keep_place or self._refresh_direct
         self._refresh_direct = False
-        last_key = self.config['last_channel'].get('key') if self._play_on_start else None
+        # Keep the saved selection available during offline Xtream cache upgrades.
+        need_key = self._play_on_start or (source is not None and source.source_type == 'xc')
+        last_key = self.config['last_channel'].get('key') if need_key else None
 
         def open_direct(_server):
             return DirectPlaylist(directory, source, refresh, last_key)

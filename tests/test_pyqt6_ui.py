@@ -7624,3 +7624,59 @@ def test_direct_playback_stopped_before_address_arrives(monkeypatch, tmp_path):
         release.set()
         window.close()
         app.processEvents()
+
+
+def test_direct_sources_and_server_keep_separate_channel_lists(monkeypatch, tmp_path):
+    from tvhplayer.core.models import Channel
+    from tvhplayer.core.playlist_sync import PlaylistSource
+
+    class Server:
+        def get_channels(self):
+            return [Channel(uuid='server-news', name='News', number=1, raw={'tvg-id': 'news'})]
+
+        def list_channel_tags(self):
+            return []
+
+        def close(self):
+            pass
+
+    def prepare(ui):
+        monkeypatch.setattr(ui, 'create_backend', lambda server: Server())
+
+    (tmp_path / 'tvhplayer.conf').write_text(json.dumps({
+        'servers': [{'name': 'Remote', 'url': 'http://test.invalid:9981'}], 'last_server': 0,
+    }), encoding='utf-8')
+    app, ui, window, player = _make_player(monkeypatch, tmp_path, prepare)
+    try:
+        _wait_for_channels(app, window)
+        assert window.channel_from_row(0).uuid == 'server-news'
+        keys = []
+        for name in ('East', 'West'):
+            path = tmp_path / f'{name}.m3u'
+            path.write_text(f'#EXTM3U\n#EXTINF:-1 tvg-id="news" group-title="{name}",News\n'
+                            f'https://test.invalid/{name}\n')
+            window.open_direct_playlist(PlaylistSource(name, str(path), 'direct'))
+            _wait_for_channels(app, window)
+            assert window.channel_model.rowCount() == 1
+            assert window.current_server() is None
+            assert [tag.name for tag in window._channel_tags] == [name]
+            keys.append(window.channel_from_row(0).uuid)
+        assert keys[0] != keys[1]
+        window.server_combo.setCurrentIndex(0)
+        _wait_for_channels(app, window)
+        assert window._direct_catalog is None
+        assert window.channel_model.rowCount() == 1
+        assert window.channel_from_row(0).uuid == 'server-news'
+        assert not window._channel_tags
+        window.server_combo.setCurrentIndex(len(window.servers))
+        _wait_for_channels(app, window)
+        assert window.channel_from_row(0).uuid == keys[0]
+        assert [tag.name for tag in window._channel_tags] == ['East']
+        played = []
+        player.play = played.append
+        window.play_channel_by_data(window.channel_from_row(0))
+        _wait_until(app, lambda: bool(played), 'selected source playback')
+        assert played == ['https://test.invalid/East']
+    finally:
+        window.close()
+        app.processEvents()

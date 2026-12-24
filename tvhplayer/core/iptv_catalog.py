@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import sqlite3
 import unicodedata
 import uuid
@@ -12,11 +13,13 @@ from urllib.parse import urlsplit
 
 from .errors import PlaylistError
 from .models import Channel
-from .playlist import STOPPED, _channel_number, _icon
+from .playlist import STOPPED, _channel_number, _icon, xtream_identity, xtream_live_prefix
 from .playlist_sync import normalize_request_headers, valid_state_id
 
 PAGE_SIZE = 100
 SCHEMA = 1
+XC_SCHEMA = 2  # stream.address holds the encoded provider ID and extension.
+_XC_FILENAME = re.compile(r'([A-Za-z0-9_.~%-]+)\.[A-Za-z0-9]+')
 _TABLES = (
     'CREATE TABLE IF NOT EXISTS meta(revision TEXT, fingerprint BLOB, size INTEGER, indexed INTEGER)',
     '''CREATE TABLE IF NOT EXISTS channel(
@@ -34,8 +37,8 @@ def fold(text):
     return unicodedata.normalize('NFC', text.casefold())
 
 
-def fingerprint(source):
-    data = [SCHEMA, source.source_type, source.location, source.request_headers]
+def fingerprint(source, version=SCHEMA):
+    data = [version, source.source_type, source.location, source.request_headers]
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).digest()
 
 
@@ -55,13 +58,20 @@ class Catalog:
         if not valid_state_id(source.state_id) or len(source.state_id) != 32:
             raise ValueError('Invalid source ID')
         self.source_id = source.state_id
-        self.fingerprint = fingerprint(source)
+        self.xc = source.source_type == 'xc'
+        self.version = XC_SCHEMA if self.xc else SCHEMA
+        self.fingerprint = fingerprint(source, self.version)
+        if self.xc:
+            self.location = source.location
+            self.legacy_fingerprint = fingerprint(source)
+            self.account = json.dumps(xtream_identity(source.location)).encode() + b'\0'
+            self.headers = normalize_request_headers(source.request_headers)
         root = Path(directory)
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path = root / (source.state_id + '.sqlite3')
         self.db = sqlite3.connect(self.path, timeout=1, isolation_level=None)
         try:
-            if self.db.execute('PRAGMA user_version').fetchone()[0] not in (0, SCHEMA):
+            if self.db.execute('PRAGMA user_version').fetchone()[0] not in (0, SCHEMA, XC_SCHEMA):
                 raise PlaylistError('Unsupported playlist cache version.')
             if self.db.execute('PRAGMA journal_mode=WAL').fetchone()[0] != 'wal':
                 raise PlaylistError('Playlist cache needs a local disk.')
@@ -95,7 +105,7 @@ class Catalog:
         """Clear credentials without unlinking a file that a reader may still hold."""
         self.db.execute('PRAGMA secure_delete=ON')
         with self._transaction(lambda: False, write=True):
-            for table in ('search', 'member', 'category', 'stream', 'channel', 'meta'):
+            for table in ('legacy_selection', 'search', 'member', 'category', 'stream', 'channel', 'meta'):
                 self.db.execute('DROP TABLE IF EXISTS ' + table)
             self.db.execute('PRAGMA user_version=0')
         self.db.execute('VACUUM')
@@ -118,9 +128,108 @@ class Catalog:
             return False
         return True
 
-    def replace(self, entries, cancelled=lambda: False, progress=None):
+    def _index_identities(self, cancelled):
+        self.db.execute('CREATE INDEX channel_identity ON channel(identity)')
+        # Expand only repeated IDs with a digest of the stream address.
+        # The suffix distinguishes exact copies without an in-memory set.
+        self.db.execute("""CREATE TEMP TABLE repeated AS
+            SELECT identity FROM channel GROUP BY identity HAVING count(*) > 1""")
+        self.db.execute("""CREATE TEMP TABLE copies AS SELECT c.id,c.identity,s.address
+            FROM repeated r CROSS JOIN channel c ON r.identity=c.identity
+            CROSS JOIN stream s ON c.id=s.id ORDER BY c.identity,s.address,c.id""")
+        duplicates = self.db.execute('SELECT id,identity,address FROM copies ORDER BY rowid')
+        previous = None
+        occurrence = 0
+        while True:
+            _check(cancelled)
+            batch = duplicates.fetchmany(1000)
+            if not batch:
+                break
+            updates = []
+            for row, identity, address in batch:
+                item = (identity, address)
+                occurrence = occurrence + 1 if previous == item else 1
+                previous = item
+                digest = hashlib.sha256(address.encode()).digest()
+                updates.append((identity + digest + occurrence.to_bytes(8, 'big'), row))
+            self.db.executemany('UPDATE channel SET identity=? WHERE id=?', updates)
+        self.db.execute('DROP TABLE copies')
+        self.db.execute('DROP TABLE repeated')
+
+    def _xc_identity(self, filename):
+        match = _XC_FILENAME.fullmatch(filename)
+        if not match:
+            raise PlaylistError('Invalid Xtream stream filename.')
+        return hashlib.sha256(self.account + match[1].encode()).digest()
+
+    def _save_legacy_selection(self, last_key):
+        """Only the previously played channel has a durable key in v1."""
+        self.db.execute('CREATE TABLE IF NOT EXISTS legacy_selection(old BLOB PRIMARY KEY, current BLOB)')
+        if self.db.execute('PRAGMA user_version').fetchone()[0] != SCHEMA:
+            return
+        self.db.execute('DELETE FROM legacy_selection')
+        old = self._key(last_key)
+        if not old:
+            return
+        row = self.db.execute("""SELECT address FROM channel JOIN stream USING(id)
+                                 WHERE identity=?""", (old,)).fetchone()
+        # A refresh can coincide with a password change. Require the same
+        # base path and user, and ignore only the encoded password segment.
+        prefix = xtream_live_prefix(self.location).rsplit('/', 2)[0] + '/'
+        if not row or not row[0].startswith(prefix):
+            return
+        password, _, filename = row[0][len(prefix):].partition('/')
+        if not password or not _XC_FILENAME.fullmatch(filename):
+            return
+        # V1 has no provider ID index. Check the one saved ID once, including
+        # alternate extensions, before allowing it to follow a refresh.
+        stem = row[0].rsplit('.', 1)[0] + '.'
+        matches = self.db.execute("""SELECT 1 FROM stream WHERE substr(address,1,?)=?
+                                     AND instr(substr(address,?),'.')=0 LIMIT 2""",
+                                  (len(stem), stem, len(stem) + 1)).fetchall()
+        if len(matches) == 1:
+            self.db.execute('INSERT INTO legacy_selection VALUES(?,?)', (old, self._xc_identity(filename)))
+
+    def upgrade_xc(self, last_key, cancelled, progress):
+        """Upgrade a matching v1 catalog offline. Keep its ranks, groups and FTS."""
+        if not self.xc or self.db.execute('PRAGMA user_version').fetchone()[0] != SCHEMA:
+            return
+        with self._transaction(cancelled, write=True):
+            if self.db.execute('PRAGMA user_version').fetchone()[0] != SCHEMA:
+                return
+            if not self.db.execute('SELECT 1 FROM meta WHERE fingerprint=?',
+                                   (self.legacy_fingerprint,)).fetchone():
+                return
+            prefix = xtream_live_prefix(self.location)
+            self._save_legacy_selection(last_key)
+            self.db.execute('DROP INDEX channel_identity')
+            after = 0
+            while True:
+                _check(cancelled)
+                batch = self.db.execute('SELECT id,address FROM stream WHERE id>? ORDER BY id LIMIT 1000',
+                                        (after,)).fetchall()
+                if not batch:
+                    break
+                addresses, keys = [], []
+                for row, address in batch:
+                    if not address.startswith(prefix):
+                        raise PlaylistError('Unexpected Xtream account in cached playlist.')
+                    filename = address[len(prefix):]
+                    keys.append((self._xc_identity(filename), row))
+                    addresses.append((filename, row))
+                self.db.executemany('UPDATE channel SET identity=? WHERE id=?', keys)
+                self.db.executemany("UPDATE stream SET address=?,headers='' WHERE id=?", addresses)
+                after = batch[-1][0]
+                progress(after)
+            self._index_identities(cancelled)
+            self.db.execute('UPDATE meta SET revision=?,fingerprint=?', (uuid.uuid4().hex, self.fingerprint))
+            self.db.execute(f'PRAGMA user_version={XC_SCHEMA}')
+
+    def replace(self, entries, cancelled=lambda: False, progress=None, last_key=None):
         """Publish all playable entries together. Progress counts staged channels."""
         with self._transaction(cancelled, write=True):
+            if self.xc:
+                self._save_legacy_selection(last_key)
             indexed = self._reset()
             groups = {}
             size = 0
@@ -132,20 +241,22 @@ class Catalog:
                     break
                 rows, streams, members = [], [], []
                 for entry in batch:
-                    try:
-                        address = urlsplit(entry.url)
-                        if address.scheme not in ('http', 'https') or not address.hostname:
-                            continue
-                    except ValueError:
-                        continue
-                    size += 1
                     guide = entry.attrs.get('tvg-id', '').strip()
-                    # A guide ID can describe several feeds. Disambiguate them
-                    # before publication, even when they are in different batches.
-                    identity = hashlib.sha256((guide or entry.url).encode()).digest()
+                    if self.xc:
+                        identity = self._xc_identity(entry.url)
+                        headers = None  # These belong to the account.
+                    else:
+                        try:
+                            address = urlsplit(entry.url)
+                            if address.scheme not in ('http', 'https') or not address.hostname:
+                                continue
+                        except ValueError:
+                            continue
+                        identity = hashlib.sha256((guide or entry.url).encode()).digest()
+                        headers = normalize_request_headers(entry.headers)
+                    size += 1
                     rows.append((size, identity, entry.name, _channel_number(entry.attrs),
                                  _icon(entry.attrs), guide, fold(entry.name)))
-                    headers = normalize_request_headers(entry.headers)
                     streams.append((size, entry.url, json.dumps(headers) if headers else ''))
                     for group in dict.fromkeys(entry.groups):
                         if group not in groups:
@@ -162,36 +273,12 @@ class Catalog:
                 raise PlaylistError('This playlist has no playable HTTP or HTTPS channels.')
             self.db.executemany('INSERT INTO category VALUES(?,?,?)',
                                 ((key, name, count) for name, (key, count) in groups.items()))
-            self.db.execute('CREATE INDEX channel_identity ON channel(identity)')
-            # Expand only repeated IDs with a digest of the stream address.
-            # The suffix distinguishes exact copies without an in-memory set.
-            self.db.execute("""CREATE TEMP TABLE repeated AS
-                SELECT identity FROM channel GROUP BY identity HAVING count(*) > 1""")
-            self.db.execute("""CREATE TEMP TABLE copies AS SELECT c.id,c.identity,s.address
-                FROM repeated r CROSS JOIN channel c ON r.identity=c.identity
-                CROSS JOIN stream s ON c.id=s.id ORDER BY c.identity,s.address,c.id""")
-            duplicates = self.db.execute('SELECT id,identity,address FROM copies ORDER BY rowid')
-            previous = None
-            occurrence = 0
-            while True:
-                batch = duplicates.fetchmany(1000)
-                if not batch:
-                    break
-                updates = []
-                for row, identity, address in batch:
-                    item = (identity, address)
-                    occurrence = occurrence + 1 if previous == item else 1
-                    previous = item
-                    digest = hashlib.sha256(address.encode()).digest()
-                    updates.append((identity + digest + occurrence.to_bytes(8, 'big'), row))
-                self.db.executemany('UPDATE channel SET identity=? WHERE id=?', updates)
-            self.db.execute('DROP TABLE copies')
-            self.db.execute('DROP TABLE repeated')
+            self._index_identities(cancelled)
             if indexed:
                 self.db.execute('INSERT INTO search(rowid,folded,number) SELECT id,folded,number FROM channel')
             revision = uuid.uuid4().hex
             self.db.execute('INSERT INTO meta VALUES(?,?,?,?)', (revision, self.fingerprint, size, indexed))
-            self.db.execute(f'PRAGMA user_version={SCHEMA}')
+            self.db.execute(f'PRAGMA user_version={self.version}')
         return revision
 
     def info(self):
@@ -245,17 +332,30 @@ class Catalog:
                                          'number': number, 'icon': logo, 'tvg-id': guide}))
                 for rank, key, name, number, logo, guide in rows]
 
-    def locate(self, revision, uuid):
-        """Return the playlist position for a saved key without reading earlier pages."""
+    def _key(self, uuid):
         source, _, key = str(uuid).partition('-')
         if source != self.source_id:
             return None
         try:
-            identity = bytes.fromhex(key)
+            return bytes.fromhex(key)
         except ValueError:
+            return None
+
+    def locate(self, revision, uuid):
+        """Return the playlist position for a saved key without reading earlier pages."""
+        identity = self._key(uuid)
+        if not identity:
             return None
         with self._transaction(lambda: False):
             self._revision(revision)
+            if self.xc:
+                legacy = self.db.execute('SELECT current FROM legacy_selection WHERE old=?',
+                                         (identity,)).fetchone()
+                if legacy:
+                    identity = legacy[0]
+                # Occurrence numbers identify duplicates only within this revision.
+                if len(identity) != 32:
+                    return None
             row = self.db.execute('SELECT id FROM channel WHERE identity=?', (identity,)).fetchone()
             return row[0] - 1 if row else None
 
@@ -269,6 +369,10 @@ class Catalog:
                                      WHERE identity=?''', (bytes.fromhex(key),)).fetchone()
             if not row:
                 raise StaleCatalog('Channel has been removed.')
+            if self.xc:
+                if not _XC_FILENAME.fullmatch(row[0]):
+                    raise PlaylistError('Invalid Xtream stream filename.')
+                return xtream_live_prefix(self.location) + row[0], self.headers.copy()
             return row[0], json.loads(row[1]) if row[1] else {}
 
     def select(self, revision, text, group, order, descending, cancelled):

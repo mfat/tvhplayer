@@ -28,7 +28,9 @@ You can watch an M3U playlist or Xtream Codes live channels without Tvheadend. O
 2. Choose **IPTV**. Enter a playlist address, choose an M3U file, or enter your Xtream Codes details.
 3. Choose **Open Playlist**. Use the **Source** menu above the channel list to switch between saved playlists and servers.
 
-Direct playback accepts HTTP and HTTPS streams. TVHplayer saves provider settings and caches channel details, including stream addresses and request headers, in your local profile. Keep that directory private. Use **F5** to refresh a playlist, particularly if the provider rotates stream links. **File → Remove Direct Playlist…** removes the selected source and clears its cached channels. The original playlist file stays in place.
+The channel list shows only the playlist or server you select. Direct playback accepts HTTP and HTTPS streams. Use **F5** to refresh a playlist, particularly if the provider rotates stream links. **File → Remove Direct Playlist…** removes the selected source and clears its cached channels. The original playlist file stays in place.
+
+Keep your local TVHplayer profile private. It contains provider settings, and the M3U cache includes stream addresses and headers. For direct Xtream playback, TVHplayer builds the URL from your account and the cached stream ID when you play a channel.
 
 Select a Tvheadend destination when adding channels for recording, programme guides or casting. Existing server imports stay on their servers. Stalker portals require the built-in server.
 
@@ -123,6 +125,9 @@ TVHPLAYER_DEBUG_SPINNER=1 python3 tvhplayer/tvhplayer.py
 ```
 
 ## Technical information
+
+See the [backend design and contributor plan](docs/proposals/native-iptv-catalog.md) for source ownership, implementation details, milestones and test commands.
+
 - Talks to Tvheadend over HTSP or its HTTP JSON API
 - Plays with libmpv (OpenGL into the window on Wayland and X11)
 - Records and converts with ffmpeg

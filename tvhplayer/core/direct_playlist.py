@@ -6,7 +6,7 @@ from contextlib import closing
 
 from .iptv_catalog import Catalog
 from .models import ChannelTag
-from .playlist import iter_channels, load_xtream
+from .playlist import iter_channels, iter_xtream
 
 
 class DirectPlaylist:
@@ -39,16 +39,19 @@ class DirectPlaylist:
                 reported = now
 
         with self.open() as db:
+            if not self.refresh:
+                db.upgrade_xc(self.last_key, self.cancelled.is_set, staged)
             info = db.info()
             if self.refresh or not info:
                 args = self.source.location, self.cancelled.is_set, self.source.request_headers
-                entries = (load_xtream(*args).entries if self.source.source_type == 'xc'
-                           else iter_channels(*args))
-                db.replace(entries, self.cancelled.is_set, staged)
+                read = iter_xtream if self.source.source_type == 'xc' else iter_channels
+                entries = read(*args)
+                db.replace(entries, self.cancelled.is_set, staged, self.last_key)
                 if progress:
                     progress('Playlist saved. Opening channels…')
                 info = db.info()
             self.revision, self.size, _ = info
+            self.last_channel = None
             if self.last_key:
                 row = db.locate(self.revision, self.last_key)
                 if row is not None:

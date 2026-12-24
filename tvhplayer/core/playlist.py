@@ -237,16 +237,39 @@ def _iter_channel_bytes(data, cancelled, headers):
         yield entry
 
 
+def xtream_live_prefix(location: str) -> str:
+    """Shared by direct playback and the TVHeadend playlist importer."""
+    base, user, password = xtream_account(location)
+    if not base or not user or not password:
+        raise PlaylistError('Enter a valid Xtream Codes server, username, and password.')
+    return f'{base}/live/{quote(user, safe="")}/{quote(password, safe="")}/'
+
+
 def load_xtream(
     location: str,
     cancelled: Optional[Callable[[], bool]] = None,
     headers: Optional[Dict[str, str]] = None,
 ) -> Playlist:
-    """Read live channels from an Xtream Codes ``player_api.php`` endpoint."""
+    """Read live channels with full stream addresses for TVHeadend imports."""
+    cancelled = cancelled or (lambda: False)
+    info, streams, categories = _xtream_data(location, cancelled, headers)
+    entries = list(_xtream_entries(streams, categories, cancelled, xtream_live_prefix(location), headers))
+    if not entries:
+        raise PlaylistError(NO_CHANNELS)
+    return Playlist(entries, guide_url=xtream_guide_url(location),
+                    max_connections=info.max_connections if info is not None else 0, account=info)
+
+
+def iter_xtream(location, cancelled, headers):
+    """Download before taking a writer lock. Convert rows as the catalog needs them."""
+    _, streams, categories = _xtream_data(location, cancelled, headers)
+    return _xtream_entries(streams, categories, cancelled)
+
+
+def _xtream_data(location, cancelled, headers):
     base, username, password = xtream_account(location)
     if not base or not username or not password:
         raise PlaylistError('Enter a valid Xtream Codes server, username, and password.')
-    cancelled = cancelled or (lambda: False)
     auth = {'username': username, 'password': password}
     api_url = f'{base}/player_api.php'
     with requests.Session() as session:
@@ -270,7 +293,11 @@ def load_xtream(
         str(row.get('category_id')): str(row.get('category_name') or '').strip()
         for row in category_rows if isinstance(row, dict)
     }
-    entries = []
+    return info, streams, category_names
+
+
+def _xtream_entries(streams, category_names, cancelled, prefix='', headers=None):
+    """Direct catalogs need only a filename. Playback supplies the account and headers."""
     for row in streams:
         if cancelled():
             raise PlaylistError(STOPPED)
@@ -279,18 +306,14 @@ def load_xtream(
         stream_id = str(row['stream_id'])
         name = str(row.get('name') or stream_id).strip()
         extension = re.sub(r'[^A-Za-z0-9]', '', str(row.get('container_extension') or 'ts')) or 'ts'
-        url = f'{base}/live/{quote(username, safe="")}/{quote(password, safe="")}/{quote(stream_id, safe="")}.{extension}'
+        url = f'{prefix}{quote(stream_id, safe="")}.{extension}'
         attrs = {
             'tvg-id': str(row.get('epg_channel_id') or '').strip(),
             'tvg-logo': str(row.get('stream_icon') or '').strip(),
             'tvg-chno': str(row.get('num') or '').strip(),
         }
         group = category_names.get(str(row.get('category_id')), '')
-        entries.append(PlaylistEntry(name, url, dict(headers or {}), [group] if group else [], attrs))
-    if not entries:
-        raise PlaylistError(NO_CHANNELS)
-    return Playlist(entries, guide_url=xtream_guide_url(location),
-                    max_connections=info.max_connections if info is not None else 0, account=info)
+        yield PlaylistEntry(name, url, dict(headers or {}), [group] if group else [], attrs)
 
 
 def xtream_guide_url(location: str) -> str:

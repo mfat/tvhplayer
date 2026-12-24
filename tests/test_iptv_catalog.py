@@ -109,18 +109,17 @@ def test_reader_during_slow_replacement(tmp_path, source):
         assert len(db.page(results[0], text='ورزش')) == 100
 
 
-def test_catalog_reopen_without_provider_and_cache_erasure(tmp_path, source, monkeypatch):
+def test_catalog_reopen_without_provider_and_cache_erasure(tmp_path, monkeypatch):
     from tvhplayer.core import direct_playlist
-    from tvhplayer.core.playlist import Playlist
 
-    source.source_type = 'xc'
+    source = xc_source()
     reads = []
 
     def load(location, cancelled, headers):
         reads.append(location)
-        return Playlist(list(rows(500)))
+        return (PlaylistEntry(str(i), f'{i}.ts') for i in range(500))
 
-    monkeypatch.setattr(direct_playlist, 'load_xtream', load)
+    monkeypatch.setattr(direct_playlist, 'iter_xtream', load)
     playlist = direct_playlist.DirectPlaylist(tmp_path, source, True)
     playlist.get_channels()
     with playlist.open() as db:
@@ -186,3 +185,183 @@ def test_superseded_download_does_not_hold_writer_lock(tmp_path, source, monkeyp
         worker.join(5)
     assert failures == [playlist.STOPPED]
     assert current.stream(channel)[0] == 'https://test.invalid/current'
+
+
+def xc_source(password='before', user='a@b', state_id='a' * 32):
+    from tvhplayer.core.playlist import xtream_playlist_url
+
+    location = xtream_playlist_url('https://test.invalid/base', user, password)
+    return PlaylistSource('Demo', location, 'direct', state_id=state_id, source_type='xc',
+                          request_headers={'User-Agent': 'demo'})
+
+
+def import_xc(monkeypatch, directory, source, streams, last_key=None):
+    from tvhplayer.core import playlist
+    from tvhplayer.core.direct_playlist import DirectPlaylist
+
+    replies = iter([{'user_info': {'auth': 1}}, [], streams])
+    direct = DirectPlaylist(directory, source, True, last_key)
+    with monkeypatch.context() as patch:
+        patch.setattr(playlist, '_xtream_json', lambda *args: next(replies))
+        return direct, {ch.name: ch for ch in direct.get_channels()}
+
+
+def test_direct_xc_password_guide_and_format_changes(monkeypatch, tmp_path):
+    streams = [dict(name=name, stream_id=i, epg_channel_id=guide) for i, (name, guide) in
+               enumerate([('A', ''), ('B', 'shared'), ('C', 'shared'), ('D', 'unique')], 1)]
+    first, old = import_xc(monkeypatch, tmp_path, xc_source(), streams)
+    changed = xc_source('new/ pass')
+    with closing(Catalog(tmp_path, changed)) as db:
+        assert db.info() is None
+        with pytest.raises(StaleCatalog):
+            db.stream(first.revision, old['A'])
+    streams[0].update(container_extension='m3u8')
+    streams[-1].update(epg_channel_id='corrected')
+    fresh, new = import_xc(monkeypatch, tmp_path, changed, streams[::-1], old['A'].uuid)
+    assert {n: c.uuid for n, c in old.items()} == {n: c.uuid for n, c in new.items()}
+    assert fresh.last_channel == new['A']
+    assert fresh.stream(new['A']) == ('https://test.invalid/base/live/a%40b/new%2F%20pass/1.m3u8',
+                                        {'User-Agent': 'demo'})
+    with fresh.open() as db:
+        assert db.db.execute('SELECT address FROM stream ORDER BY id').fetchall() == [
+            ('4.ts',), ('3.ts',), ('2.ts',), ('1.m3u8',)]
+    with pytest.raises(StaleCatalog):
+        first.stream(old['A'])
+    for source in (xc_source(user='different'), xc_source(state_id='b' * 32)):
+        other, channels = import_xc(monkeypatch, tmp_path, source, streams, new['A'].uuid)
+        assert other.last_channel is None
+        assert channels['A'].uuid != new['A'].uuid
+
+
+def test_direct_xc_duplicate_and_missing_stream_ids(monkeypatch, tmp_path):
+    streams = [dict(name='A', stream_id='a/b.42'), dict(name='Skip'), dict(name='B', stream_id='a/b.42')]
+    direct, channels = import_xc(monkeypatch, tmp_path, xc_source(), streams)
+    assert set(channels) == {'A', 'B'}
+    assert channels['A'].uuid != channels['B'].uuid
+    assert direct.stream(channels['A'])[0].endswith('/a%2Fb.42.ts')
+    again, _ = import_xc(monkeypatch, tmp_path, xc_source(), streams[::-1], channels['A'].uuid)
+    assert again.last_channel is None
+    with pytest.raises(PlaylistError):
+        import_xc(monkeypatch, tmp_path, xc_source(), [dict(name='Skip')])
+    with again.open() as db:
+        assert db.info()[0] == again.revision
+
+
+def legacy_xc(directory):
+    """Build the v1 layout with the same address and guide keys as M3U."""
+    from dataclasses import replace
+    from tvhplayer.core.iptv_catalog import fingerprint
+
+    source = xc_source()
+    entries = list(rows(1100))
+    for i, entry in enumerate(entries):
+        entry.url = f'https://test.invalid/base/live/a%40b/before/{i}.ts'
+        entry.headers = source.request_headers
+        entry.attrs['tvg-id'] = 'shared'
+    with closing(Catalog(directory, replace(source, source_type='m3u'))) as db:
+        revision = db.replace(entries)
+        channel = db.page(revision, after=1050)[0][1]
+        db.db.execute('UPDATE meta SET fingerprint=?', (fingerprint(source),))
+    return source, revision, channel
+
+
+def test_offline_xc_upgrade_can_be_cancelled_and_retried(tmp_path, monkeypatch):
+    from tvhplayer.core import direct_playlist
+
+    source, revision, previous = legacy_xc(tmp_path)
+    monkeypatch.setattr(direct_playlist, 'iter_xtream', lambda *a, **kw: pytest.fail('network'))
+    direct = direct_playlist.DirectPlaylist(tmp_path, source, False, previous.uuid)
+    with pytest.raises(PlaylistError, match='stopped'):
+        direct.get_channels(lambda message: direct.close())
+    with direct.open() as db:
+        assert db.db.execute('PRAGMA user_version').fetchone() == (1,)
+        assert db.db.execute('SELECT revision FROM meta').fetchone() == (revision,)
+        assert db.db.execute("SELECT count(*) FROM stream WHERE address LIKE 'https%'").fetchone() == (1100,)
+    for _ in range(2):
+        direct = direct_playlist.DirectPlaylist(tmp_path, source, False, previous.uuid)
+        direct.get_channels()
+        assert direct.last_channel.name == previous.name
+        assert direct.last_channel.uuid != previous.uuid
+        assert direct.stream(direct.last_channel) == ('https://test.invalid/base/live/a%40b/before/1050.ts',
+                                                       source.request_headers)
+        with direct.open() as db:
+            assert db.db.execute('PRAGMA user_version').fetchone() == (2,)
+            assert db.db.execute("SELECT count(*) FROM stream WHERE address LIKE 'https%'").fetchone() == (0,)
+            assert db.page(direct.revision, group=2, text='TV 1050')[0][1] == direct.last_channel
+            assert db.page(direct.revision, text='TV 1050')[0][1] == direct.last_channel
+            with pytest.raises(StaleCatalog):
+                db.stream(revision, previous)
+
+
+@pytest.mark.parametrize('user,duplicate,restore', [('a@b', False, True), ('a@b', True, False),
+                                                    ('different', False, False)])
+def test_xc_refresh_upgrades_only_unambiguous_saved_keys(tmp_path, monkeypatch, user, duplicate, restore):
+    _, _, previous = legacy_xc(tmp_path)
+    streams = [dict(name='A', stream_id=1050)]
+    if duplicate:
+        streams.append(dict(name='B', stream_id=1050))
+    direct, channels = import_xc(monkeypatch, tmp_path, xc_source('new', user), streams, previous.uuid)
+    assert direct.last_channel == (channels['A'] if restore else None)
+
+
+def test_ambiguous_legacy_xc_id_cannot_resume_after_one_copy_disappears(tmp_path, monkeypatch):
+    source, _, previous = legacy_xc(tmp_path)
+    with closing(Catalog(tmp_path, source)) as db:
+        db.db.execute("UPDATE stream SET address='https://test.invalid/base/live/a%40b/before/1050.m3u8' WHERE id=1")
+    direct, _ = import_xc(monkeypatch, tmp_path, source, [dict(name='A', stream_id=1050)], previous.uuid)
+    assert direct.last_channel is None
+
+
+def test_direct_xc_download_precedes_write_and_conversion_is_batched(tmp_path, monkeypatch):
+    from tvhplayer.core import playlist
+    from tvhplayer.core.direct_playlist import DirectPlaylist
+
+    source = xc_source()
+    direct = DirectPlaylist(tmp_path, source, True)
+    visited = []
+
+    class Row(dict):
+        def get(self, key, default=None):
+            if key == 'name':
+                visited.append(self['stream_id'])
+            return super().get(key, default)
+
+    def reply(session, url, params, cancelled):
+        # Downloads never take a writer lock, even on a retry.
+        with direct.open() as other:
+            other.db.execute('BEGIN IMMEDIATE')
+            other.db.rollback()
+        if params.get('action') == 'get_live_streams':
+            return [Row(stream_id=i) for i in range(1, 3001)]
+        return []
+
+    monkeypatch.setattr(playlist, '_xtream_json', reply)
+    with pytest.raises(PlaylistError, match='stopped'):
+        direct.get_channels(lambda message: direct.close())
+    assert len(visited) == 1000
+    with direct.open() as db:
+        assert db.info() is None
+
+
+def test_xc_password_retry_cannot_reuse_previous_account_on_timeout(tmp_path, monkeypatch):
+    from tvhplayer.core import playlist
+    from tvhplayer.core.direct_playlist import DirectPlaylist
+
+    streams = [dict(name='Station', stream_id=12)]
+    original, channels = import_xc(monkeypatch, tmp_path, xc_source(), streams)
+    channel = channels['Station']
+    replacement = xc_source('changed')
+    retry = DirectPlaylist(tmp_path, replacement, False, channel.uuid)
+
+    def timeout(*args, **kwargs):
+        raise playlist.requests.Timeout()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(playlist.requests.Session, 'get', timeout)
+        with pytest.raises(PlaylistError):
+            retry.get_channels()
+    with retry.open() as db:
+        assert db.info() is None
+    assert original.stream(channel)[0].endswith('/before/12.ts')
+    updated, _ = import_xc(monkeypatch, tmp_path, replacement, streams, channel.uuid)
+    assert updated.stream(updated.last_channel)[0].endswith('/changed/12.ts')
