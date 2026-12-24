@@ -155,3 +155,15 @@ def test_removing_the_guide(world):
     world.guide.erase()
     assert world.guide.info() is None and world.guide.stations() == []
     assert world.titles(NOW, NOW + HOUR) == []
+
+
+def test_removing_the_guide_while_it_is_read(world):
+    world.load(programme('two', NOW, NOW + HOUR))
+    with world.guide._open() as db:
+        assert db.execute('SELECT count(*) FROM programme').fetchone() == (1,)
+        world.guide.erase()
+        # The reader keeps what it began with.
+        assert db.execute('SELECT count(*) FROM programme').fetchone() == (1,)
+    assert world.guide.info() is None
+    world.load(programme('two', NOW, NOW + HOUR, 'Again'))
+    assert world.titles(NOW, NOW + HOUR) == [('Two', 'Again')]

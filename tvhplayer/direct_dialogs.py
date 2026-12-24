@@ -6,7 +6,7 @@ from datetime import datetime
 
 from PyQt6.QtCore import QDateTime, Qt, QTimer
 from PyQt6.QtWidgets import (
-    QComboBox, QDateTimeEdit, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QCheckBox, QComboBox, QDateTimeEdit, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QVBoxLayout,
 )
 
@@ -42,7 +42,7 @@ def _buttons(layout, *buttons):
 class PlaylistSettingsDialog(QDialog):
     """Name, updates and guide of one direct playlist."""
 
-    def __init__(self, source, guide, own_guide, updates, parent=None):
+    def __init__(self, source, guide, own_guide, updates, finds, parent=None):
         super().__init__(parent)
         self.setWindowTitle('Playlist Settings')
         self.setMinimumWidth(460)
@@ -58,6 +58,9 @@ class PlaylistSettingsDialog(QDialog):
         self.guide_input.setPlaceholderText('From the playlist' if own_guide else 'Web address or file')
         describe(self.guide_input, 'TV guide', 'Web address or file of the TV guide for this playlist.')
         form.addRow(buddy_label('TV &guide:', self.guide_input), self.guide_input)
+        self.find_check = QCheckBox('&Find free TV guides online for channels without one')
+        self.find_check.setChecked(finds)
+        form.addRow('', self.find_check)
         self.streams_input = QSpinBox()
         self.streams_input.setRange(0, 99)
         self.streams_input.setSpecialValueText('No limit known')
@@ -91,7 +94,7 @@ class PlaylistSettingsDialog(QDialog):
 
     def values(self):
         return {'name': ' '.join(self.name_input.text().split()), 'update_every': self.update_combo.currentData(),
-                'guide': self.guide_input.text().strip(), 'max_streams': self.streams_input.value()}
+                'finds': self.find_check.isChecked(), 'guide': self.guide_input.text().strip(), 'max_streams': self.streams_input.value()}
 
 
 class SavedChannelsDialog(QDialog):

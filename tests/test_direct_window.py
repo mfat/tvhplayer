@@ -7,10 +7,13 @@ import pytest
 
 from tests.test_pyqt6_ui import _make_player, _wait_until
 from tvhplayer.core.library import DONE, MISSING, RECORDING, SCHEDULED
+from tvhplayer.core.native_guide import NativeGuide
 from tvhplayer.core.playlist_sync import PlaylistSource
 
 
 class Window:
+    finds = False
+
     def __init__(self, monkeypatch, tmp_path):
         self.monkeypatch, self.folder = monkeypatch, tmp_path
         self.server_calls = []
@@ -43,6 +46,8 @@ class Window:
         self.app, self.ui, self.window, self.player = _make_player(self.monkeypatch, self.folder, prepare)
         self.features = self.window.direct
         self.window.channel_options['tag_filter'] = True
+        # Never the guide sites themselves; the tests of online guides bring their own.
+        self.window.config['find_guides'] = self.finds
         self.shown = []
         self.window.statusbar.showMessage = lambda text, *_args: self.shown.append(text)
 
@@ -262,6 +267,7 @@ def test_settings_and_removal(tv, monkeypatch):
         dialog.guide_input.setText('')
         dialog.update_combo.setCurrentIndex(dialog.update_combo.findData('daily'))
         dialog.streams_input.setValue(2)
+        assert not dialog.find_check.isChecked()
         return dialog.DialogCode.Accepted
 
     monkeypatch.setattr('tvhplayer.direct_features.PlaylistSettingsDialog.exec', edit)
@@ -278,7 +284,7 @@ def test_settings_and_removal(tv, monkeypatch):
     tv.settle()
     assert 'planned recordings are cancelled' in questions[0] and tv.file.exists()
     assert not tv.features.library.recordings() and not tv.features.library.channels(tv.source.state_id)
-    assert not (tv.features.directory / f'{tv.source.state_id}-guide.sqlite3').exists()
+    assert NativeGuide(tv.features.directory, tv.source.state_id).info() is None
     assert not tv.window.saved_channels_action.isVisible() or tv.window.saved_channels_action not in \
         tv.window._file_menu.actions()
 

@@ -385,6 +385,21 @@ class Catalog:
                                   (self._key(uuid) or b'',)).fetchone()
         return self._channel(*row) if row else None
 
+    def all_channels(self, revision, batch=10000):
+        """Lists of (key, name, guide id, first group), without one long transaction."""
+        after = 0
+        while True:
+            with self._transaction(lambda: False):
+                self._revision(revision)
+                rows = self.db.execute("""SELECT c.id,c.identity,c.name,c.guide_id FROM channel c
+                                          WHERE c.id>? ORDER BY c.id LIMIT ?""", (after, batch)).fetchall()
+                if not rows:
+                    return
+                groups = dict(self.db.execute("""SELECT m.channel,g.name FROM category g JOIN member m ON m.category=g.id
+                    WHERE m.channel>? AND m.channel<=? ORDER BY g.id DESC""", (after, rows[-1][0])))
+            after = rows[-1][0]
+            yield [(key, name, guide, groups.get(row, '')) for row, key, name, guide in rows]
+
     def with_guide(self, revision, guide, group, assigned, anchor, limit):
         """The first ``limit`` channels of a group found in the guide file, and ``anchor`` if it is one."""
         db = self.db
@@ -405,7 +420,8 @@ class Catalog:
                     params.append(group)
                 sql = f"""SELECT c.id,c.identity,c.name,c.number,c.logo,c.guide_id FROM {table}
                           (lower(c.guide_id) IN (SELECT key FROM guide.station)
-                           OR c.identity IN (SELECT identity FROM temp.assigned))"""
+                           OR c.identity IN (SELECT identity FROM temp.assigned)
+                           OR c.identity IN (SELECT channel FROM guide.link))"""
                 rows = db.execute(sql + ' ORDER BY c.id LIMIT ?', (*params, limit)).fetchall()
                 key = self._key(anchor) if anchor else None
                 if key and all(row[1] != key for row in rows):

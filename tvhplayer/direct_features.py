@@ -17,7 +17,7 @@ try:
     from .core.direct_playlist import DirectPlaylist
     from .core.guide_grid import RECORDING, SCHEDULED
     from .core.library import Library
-    from .core.native_guide import MAX_CHANNELS, NativeGuide, by_station
+    from .core.native_guide import GUIDE_SECONDS, MAX_CHANNELS, NativeGuide
     from .core.stalker_helper import PortalHelper
     from .direct_dialogs import (
         ChooseStationDialog, PlanRecordingDialog, PlaylistSettingsDialog, RecordingsDialog, SavedChannelsDialog,
@@ -29,7 +29,7 @@ except ImportError:
     from core.direct_playlist import DirectPlaylist
     from core.guide_grid import RECORDING, SCHEDULED
     from core.library import Library
-    from core.native_guide import MAX_CHANNELS, NativeGuide, by_station
+    from core.native_guide import GUIDE_SECONDS, MAX_CHANNELS, NativeGuide
     from core.stalker_helper import PortalHelper
     from direct_dialogs import (
         ChooseStationDialog, PlanRecordingDialog, PlaylistSettingsDialog, RecordingsDialog, SavedChannelsDialog,
@@ -39,7 +39,6 @@ except ImportError:
     from workers import Workers
 
 FAVORITES = 'favorites'
-GUIDE_SECONDS = 12 * 3600
 # After a guide could not be downloaded.
 GUIDE_RETRY_SECONDS = 1800
 MINUTE_MS = 60 * 1000
@@ -276,10 +275,14 @@ class DirectFeatures(QObject):
         chosen = (self.host.config.get('direct_guides') or {}).get(self.source.state_id)
         return chosen or self.catalog.details.get('guide', '')
 
+    def has_guide(self):
+        """Whether there is a guide to look at, or one may be found."""
+        return self.source is not None and bool(self.guide_location() or self.host.finds_guides())
+
     def _refresh_guide(self, force=False):
         """Download the guide when it is old or its address changed."""
         location, guide, source = self.guide_location(), self.guide, self.source
-        if not location or self._guide_stop is not None or self.workers.closed:
+        if not self.has_guide() or self._guide_stop is not None or self.workers.closed:
             return
         if not force and self._guide_retry.get((source.state_id, location), 0) > time.monotonic():
             return
@@ -287,11 +290,18 @@ class DirectFeatures(QObject):
         # Only the playlist's own address is the provider's; its headers are no one else's business.
         headers = source.request_headers if location == self.catalog.details.get('guide') else {}
 
+        online = None
+        if self.host.finds_guides():
+            online = {'directory': str(self.directory), 'source': source, 'cache': str(self.host.guide_cache().folder),
+                      'assigned': sorted(self.assigned().values())}
+
         def refresh():
             info = guide.info()
             if not force and info and info[0] == location and 0 <= time.time() - info[2] < GUIDE_SECONDS:
                 return False
-            guide.refresh(location, headers, stop.is_set, portal_guide=self.portals.write_guide)
+            problem = guide.refresh(location, headers, stop.is_set, portal_guide=self.portals.write_guide, online=online)
+            if problem:
+                print(f"Debug: The playlist's own guide could not be read: {problem}")
             return True
 
         def refreshed(new, error):
@@ -323,7 +333,7 @@ class DirectFeatures(QObject):
         if self.guide is None or not self.host._wants_now_next():
             return
         guide, channels, assigned = self.guide, self.host.channel_model.cached_channels(), self.assigned()
-        self.workers.apart(lambda: guide.now_next(by_station(channels, assigned)), self._for_source(self._now_next_read))
+        self.workers.apart(lambda: guide.now_next(guide.wanted(channels, assigned)), self._for_source(self._now_next_read))
 
     def _now_next_read(self, result, error):
         if error is None:
@@ -334,12 +344,19 @@ class DirectFeatures(QObject):
         self.workers.apart(lambda: guide.stations(text) if guide else [], self._for_source(done))
 
     def set_guide(self, channel, station):
-        source_id = self.source.state_id
+        source_id, guide, cache = self.source.state_id, self.guide, self.host.guide_cache().folder
         self._change(lambda: self.library.set_guide(source_id, channel, station))
-        self.reload_guide_view()
+
+        def added(_result, error):
+            if error is not None:
+                self.host.statusbar.showMessage(str(error))
+            self._visible_timer.start(0)
+            self.reload_guide_view()
+
+        self.workers.apart(lambda: guide.add_station(station, cache), self._for_source(added))
 
     def choose_guide(self, channel):
-        if not self.guide_location():
+        if not self.has_guide():
             self.host.statusbar.showMessage('This playlist has no TV guide. Add one in File > Playlist Settings.')
             return
         self._show('station', ChooseStationDialog(self, channel, self.host))
@@ -349,7 +366,7 @@ class DirectFeatures(QObject):
         if self.catalog is None:
             self.host.statusbar.showMessage('Waiting for the playlist to open.')
             return
-        if not self.guide_location():
+        if not self.has_guide():
             self.host.statusbar.showMessage('This playlist has no TV guide. Add one in File > Playlist Settings.')
             return
         self._show_at = channel
@@ -368,7 +385,7 @@ class DirectFeatures(QObject):
 
         def read():
             channels = guide.channels(catalog.open, catalog.revision, group, assigned, anchor, MAX_CHANNELS)
-            return channels, by_station(channels, assigned)
+            return channels, guide.wanted(channels, assigned)
 
         def shown(result, error):
             if number != self._view_number:
@@ -459,11 +476,14 @@ class DirectFeatures(QObject):
         guides = self.host.config.setdefault('direct_guides', {})
         own = self.catalog.details.get('guide', '') if self.catalog is not None else ''
         dialog = PlaylistSettingsDialog(source, guides.get(source.state_id, ''), bool(own),
-                                        self.host.playlist_updates(), self.host)
+                                        self.host.playlist_updates(), self.host.finds_guides(), self.host)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         values = dialog.values()
-        guide = values.pop('guide')
+        guide, finds = values.pop('guide'), values.pop('finds')
+        searches_change = finds != self.host.finds_guides()
+        if searches_change:
+            self.host.set_finds_guides(finds)
         if guide:
             guides[source.state_id] = guide
         else:
@@ -475,7 +495,17 @@ class DirectFeatures(QObject):
             if self._guide_stop is not None:
                 self._guide_stop.set()
                 self._guide_stop = None
-            self._refresh_guide(force=bool(guide))
+            if not searches_change or finds:
+                self._refresh_guide(force=bool(guide) or searches_change)
+                return
+
+            def erased(_result, _error):
+                self.host.show_direct_programmes({})
+                self._refresh_guide(force=True)
+                self.reload_guide_view()
+
+            # What came from the internet goes at once, also when nothing takes its place.
+            self.workers.in_turn(self.guide.erase, self._for_source(erased))
 
     # The end
 
