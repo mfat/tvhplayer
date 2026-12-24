@@ -41,7 +41,7 @@ Direct playlists also have:
 
 If your provider removes a channel you saved or gives its place to another, TVHplayer asks you in **File → Saved Channels…** and does not guess.
 
-Casting needs a Tvheadend destination. Existing server imports stay on their servers.
+Channels of direct playlists can be cast to a Chromecast as well. Existing server imports stay on their servers.
 
 ## Features
 

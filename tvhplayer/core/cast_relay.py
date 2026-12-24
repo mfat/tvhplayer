@@ -44,6 +44,19 @@ def media_type(value, url):
 
 # Always the same few, so that a firewall can be told to let them through.
 RELAY_PORTS = range(47210, 47220)
+_HLS = 'application/vnd.apple.mpegurl'
+# A provider may still count the stream looked at a moment ago.
+PROVIDER_TRIES = 3
+PROVIDER_WAIT = 1.0
+
+
+class _ProviderSession(requests.Session):
+    """Sends a stream's headers wherever the provider redirects, as mpv and ffmpeg do. Requests drops the cookie."""
+
+    def rebuild_auth(self, prepared_request, response):
+        super().rebuild_auth(prepared_request, response)
+        if self.headers.get('Cookie'):
+            prepared_request.headers['Cookie'] = self.headers['Cookie']
 
 
 class CastRelay:
@@ -52,10 +65,16 @@ class CastRelay:
     No file browsing or arbitrary URL parameter is exposed. Each playback has
     an unguessable path, a selected LAN interface, and its own HTTP server.
     HLS playlists register their referenced segments, keys and sub-playlists.
+
+    ``headers`` are given, perhaps empty, for a provider's stream. They are
+    sent to the provider and never to the receiver.
     """
 
-    def __init__(self, source, receiver, bind_address=None):
+    def __init__(self, source, receiver, bind_address=None, headers=None):
         self.source = source
+        self._headers = headers
+        # A provider's stream list, whatever type the provider calls it.
+        self._list = ''
         self.address = bind_address or local_address(receiver)
         self._paths = {}
         self._lock = threading.Lock()
@@ -136,8 +155,10 @@ class CastRelay:
         return self.origin + path
 
     def _session(self, url):
-        session = requests.Session()
+        session = requests.Session() if self._headers is None else _ProviderSession()
         configure_session(session, url)
+        # After it, since it names this app.
+        session.headers.update(self._headers or {})
         parsed = urlsplit(url)
         if parsed.username is not None:
             session.auth = TvhHttpAuth(unquote(parsed.username), unquote(parsed.password or ''))
@@ -153,6 +174,8 @@ class CastRelay:
 
     def inspect(self):
         """Use HEAD for metadata without opening a second live subscription."""
+        if self._headers is not None:
+            return self._look()
         session, url = self._session(self.source)
         try:
             with session.head(url, timeout=(3, 3), allow_redirects=True) as response:
@@ -166,6 +189,37 @@ class CastRelay:
         finally:
             session.close()
         return self.content_type
+
+    def _look(self):
+        """Tell a provider's stream by how it begins. Few of them answer HEAD, and their types are often wrong."""
+        session, url = self._session(self.source)
+        try:
+            with self._open(session, url) as response:
+                kind = response.headers.get('Content-Type', '').split(';', 1)[0].strip().lower()
+                begins = next(response.iter_content(188), b'')
+                if begins.lstrip(b'\xef\xbb\xbf \r\n').startswith(b'#EXTM3U'):
+                    kind = _HLS
+                    # Each time a portal's own address is opened it begins another stream, so the
+                    # list the receiver asks for every few seconds is the one that was found.
+                    self.source = self._list = response.url
+                    self.url = self._register(response.url)
+                elif begins.startswith(b'G'):
+                    kind = 'video/mp2t'
+                self.content_type = self.detected_content_type = media_type(kind, response.url)
+        finally:
+            session.close()
+        return self.content_type
+
+    def _open(self, session, url):
+        """Open a provider's stream, a few times when it is refused."""
+        tries = PROVIDER_TRIES if self._headers is not None else 1
+        while True:
+            response = session.get(url, headers={'Accept-Encoding': 'identity'}, stream=True, timeout=(5, 10))
+            tries -= 1
+            if response.ok or not tries or self._closed.wait(PROVIDER_WAIT):
+                response.raise_for_status()
+                return response
+            response.close()
 
     def _playlist(self, body, base):
         text = body.decode('utf-8-sig')
@@ -203,6 +257,8 @@ class CastRelay:
                     return
                 self._responses.add(response)
             kind = (response.headers.get('Content-Type') or media_type('', response.url)).split(';', 1)[0].lower()
+            if source == self._list:
+                kind = _HLS
             playlist = kind in ('application/vnd.apple.mpegurl', 'application/x-mpegurl',
                                 'audio/mpegurl', 'audio/x-mpegurl')
             body = None
@@ -269,8 +325,7 @@ class CastRelay:
             if head:
                 self._send_converted_headers(handler)
                 return
-            response = session.get(url, headers={'Accept-Encoding': 'identity'}, stream=True, timeout=(5, 10))
-            response.raise_for_status()
+            response = self._open(session, url)
             with self._lock:
                 self._responses.add(response)
             convert(response.iter_content(8192), write, self._closed.is_set, started)

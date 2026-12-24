@@ -11363,7 +11363,12 @@ class TVHeadendClient(QMainWindow):
                 self._show_playback_wait(watch=False)
                 self._mark_playing_channel(scroll=True)
                 self.player.stop()
-                if not self.cast_manager.play_channel(server, channel, profile):
+                session = self._session
+                if session is not None:
+                    started = self.cast_manager.play_stream(lambda: session.resolve(channel), channel.name)
+                else:
+                    started = self.cast_manager.play_channel(server, channel, profile)
+                if not started:
                     return
                 self.statusbar.showMessage(
                     f"Starting {channel.name} on {self.cast_manager.connected_name}"

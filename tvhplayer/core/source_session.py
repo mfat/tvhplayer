@@ -207,7 +207,7 @@ def direct_key(source) -> str:
 
 
 # The guide and recording are this app's own, see native_guide and direct_recordings.
-DIRECT_CAPABILITIES = frozenset((Capability.GUIDE, Capability.LOCAL_RECORDING))
+DIRECT_CAPABILITIES = frozenset((Capability.GUIDE, Capability.LOCAL_RECORDING, Capability.CAST))
 
 
 def direct_info(source) -> SourceInfo:

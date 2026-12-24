@@ -172,6 +172,8 @@ class CastManager(QObject):
         self._sent = set()
         self._discovering = self._playing = self._muted = self._closed = False
         self._connection = self._request = 0
+        # Whether what plays comes from a server, with stream profiles.
+        self._profiles = True
         self._expected_url = ''
         self._session_id = None
         self._volume = 50
@@ -429,6 +431,33 @@ class CastManager(QObject):
                      self._cast, self._device, dict(server), channel, profile, worker=self._streams)
         return True
 
+    def play_stream(self, resolve, title):
+        """Play a provider's stream. ``resolve()`` gives its address and headers, on a worker."""
+        if self._cast is None:
+            self.failed.emit('Choose a Chromecast first.')
+            return False
+        self._cancel_load()
+        self._profiles = False
+        self._expected_url = 'pending'
+        self._watchdog.start(self.START_TIMEOUT_MS)
+        self._submit(self._prepare_stream, self._connection, self._request, self._cast, self._device, resolve, title,
+                     worker=self._streams)
+        return True
+
+    def _prepare_stream(self, connection, request, cast, device, resolve, title):
+        try:
+            if not self._current(connection, request):
+                return
+            stream = resolve()
+        except Exception:
+            self._post(lambda: self._load_failed(connection, request, 'Could not open this channel.'))
+            return
+        self._prepare(connection, request, cast, device, stream.url, title, headers=stream.headers)
+
+    def _advice(self, problem, advice):
+        """Only a server has stream profiles to choose from."""
+        return f'{problem} {advice}' if self._profiles else problem
+
     def _prepare_channel(self, connection, request, cast, device, server, channel, profile, candidates=None):
         from .backend import create_backend
         from .playlist_sync import server_key
@@ -489,12 +518,12 @@ class CastManager(QObject):
     def _current(self, connection, request):
         return not self._closed and connection == self._connection and request == self._request
 
-    def _prepare(self, connection, request, cast, device, url, title, content_hint=None):
+    def _prepare(self, connection, request, cast, device, url, title, content_hint=None, headers=None):
         relay = None
         try:
             if not self._current(connection, request):
                 return
-            relay = self._relay_factory(url, device.host)
+            relay = self._relay_factory(url, device.host, **({} if headers is None else {'headers': headers}))
             with self._resource_lock:
                 self._pending_resources.add(('relay', relay))
             kind = relay.inspect()
@@ -585,7 +614,8 @@ class CastManager(QObject):
         def loaded(sent, response):
             if not sent or (response or {}).get('type') in ('LOAD_FAILED', 'INVALID_REQUEST'):
                 self._post(lambda: self._load_failed(connection, request,
-                           'The Chromecast could not load this stream. Try a compatible stream profile.'))
+                           self._advice('The Chromecast could not load this stream.',
+                                        'Try a compatible stream profile.')))
 
         try:
             player = self._default_media_player(cast, connection)
@@ -626,7 +656,8 @@ class CastManager(QObject):
         elif state == 'IDLE':
             if (status.idle_reason or '').upper() == 'ERROR':
                 self._load_failed(connection, self._request,
-                                  'The Chromecast could not decode this stream. Try another stream profile.')
+                                  self._advice('The Chromecast could not decode this stream.',
+                                               'Try another stream profile.'))
             elif self._playing:
                 self._cancel_load()
                 self.stopped.emit()
@@ -642,7 +673,8 @@ class CastManager(QObject):
 
     def _load_timeout(self):
         self._load_failed(self._connection, self._request,
-                          'Chromecast playback did not start. Check connectivity and the stream profile.')
+                          self._advice('Chromecast playback did not start.',
+                                       'Check connectivity and the stream profile.'))
 
     def _load_failed(self, connection, request, message):
         if self._current(connection, request) and self._expected_url:
@@ -663,6 +695,7 @@ class CastManager(QObject):
 
     def _cancel_load(self):
         self._request += 1
+        self._profiles = True
         self._watchdog.stop()
         self._reach.stop()
         self._playing = False
