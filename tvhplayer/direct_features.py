@@ -86,7 +86,8 @@ class GuideView:
         if item is not None:
             self.features.recordings.cancel(item.id)
         else:
-            self.features.record(channel, event.title or channel.name, event.start, event.stop)
+            self.features.record(channel, event.title or channel.name, event.start, event.stop,
+                                 padding=self.features.host.recording_padding())
 
 
 class DirectFeatures(QObject):
@@ -369,7 +370,7 @@ class DirectFeatures(QObject):
     def file_name(self, item, channel, when):
         return recording_file_name(item.title, channel.name, when, self.host.recording_format())
 
-    def record(self, channel, title, start, stop, source=None):
+    def record(self, channel, title, start, stop, source=None, padding=(0, 0)):
         """Plan a recording, once the user knows of others at that time."""
         source = source or self.source
         beside = self.recordings.busiest(source.state_id, start, stop)
@@ -388,7 +389,7 @@ class DirectFeatures(QObject):
             if error is None and self.source is not None and self.source.state_id == source.state_id:
                 self._read_saved()
 
-        self.recordings.add(source, channel, title, int(start), int(stop), added)
+        self.recordings.add(source, channel, title, int(start), int(stop), added, padding)
 
     def plan_recording(self):
         channel = self.host.selected_channel()

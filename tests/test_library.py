@@ -191,3 +191,20 @@ def test_favourites_can_be_listed_searched_and_sorted(world):
         assert names(order='name', descending=True) == ['TV 8', 'TV 51', 'TV 4']
         assert names('tv 5') == ['TV 51']
         assert names(group=()) == []
+
+
+def test_a_file_from_before_extra_time_is_brought_up_to_date(world):
+    import sqlite3
+
+    world.read((1, 'One', 'a'))
+    source = world.source.state_id
+    world.library.add_recording(source, world.channels[0], 'Old', 100, 200)
+    with closing(sqlite3.connect(world.library.path)) as db:
+        db.execute('ALTER TABLE recording DROP COLUMN early')
+        db.execute('ALTER TABLE recording DROP COLUMN late')
+        db.execute('PRAGMA user_version=1')
+        db.commit()
+    old, = world.library.recordings()
+    assert (old.title, old.begins, old.ends) == ('Old', 100, 200)
+    new = world.library.add_recording(source, world.channels[0], 'New', 1000, 2000, 1, 2)
+    assert (new.begins, new.ends) == (940, 2120)

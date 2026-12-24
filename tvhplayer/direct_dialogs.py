@@ -278,6 +278,8 @@ class RecordingsDialog(QDialog):
             state = {RECORDING: 'recording now', DONE: 'recorded', FAILED: 'failed', MISSED: 'missed'}.get(
                 item.state, 'planned')
             text = f'{item.title} — {item.channel_name}\n{when_words(item.start, item.stop)}, {state}'
+            if item.early or item.late:
+                text += f', with extra time from {clock(item.begins)} to {clock(item.ends)}'
             if item.message:
                 text += f'. {item.message}'
             row = QListWidgetItem(text)

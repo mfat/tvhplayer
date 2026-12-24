@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .errors import PlaylistError
 
-SCHEMA = 1
+SCHEMA = 2
 OK, CHANGED, MISSING = '', 'changed', 'missing'
 SCHEDULED, RECORDING, DONE, FAILED, MISSED = 'scheduled', 'recording', 'done', 'failed', 'missed'
 PENDING = (SCHEDULED, RECORDING)
@@ -37,6 +37,12 @@ _TABLES = (
         file TEXT NOT NULL DEFAULT '', message TEXT NOT NULL DEFAULT '')''',
     'CREATE INDEX recording_state ON recording(state,start)',
 )
+# What each version added to the one before it. A new file goes through them all.
+_ADDED = {
+    # Minutes recorded before and after the programme.
+    2: ('ALTER TABLE recording ADD COLUMN early INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE recording ADD COLUMN late INTEGER NOT NULL DEFAULT 0'),
+}
 
 
 @dataclass(frozen=True)
@@ -75,11 +81,22 @@ class Recording:
     channel_name: str = ''
     channel_uuid: str = ''
     channel_state: str = OK
+    # Minutes recorded beyond ``start`` and ``stop``, which stay the programme's own.
+    early: int = 0
+    late: int = 0
+
+    @property
+    def begins(self):
+        return self.start - 60 * self.early
+
+    @property
+    def ends(self):
+        return self.stop + 60 * self.late
 
 
 _CHANNEL = 'id,source,key,name,guide_id,number,twins,state,favorite,guide'
 _RECORDING = '''SELECT r.id,r.source,r.channel,r.title,r.start,r.stop,r.state,r.file,r.message,
-                c.name,c.source||'-'||c.key,c.state FROM recording r JOIN channel c ON c.id=r.channel'''
+                c.name,c.source||'-'||c.key,c.state,r.early,r.late FROM recording r JOIN channel c ON c.id=r.channel'''
 
 
 def _saved(row):
@@ -116,13 +133,16 @@ class Library:
                 version = db.execute('PRAGMA user_version').fetchone()[0]
                 if version > SCHEMA:
                     raise PlaylistError(NEWER)
-                if not version:
+                if version < SCHEMA:
                     db.execute('BEGIN IMMEDIATE')
                     # Another worker may have been first.
-                    if not db.execute('PRAGMA user_version').fetchone()[0]:
-                        for statement in _TABLES:
+                    version = db.execute('PRAGMA user_version').fetchone()[0]
+                    for statement in _TABLES if not version else ():
+                        db.execute(statement)
+                    for number in range(max(version, 1) + 1, SCHEMA + 1):
+                        for statement in _ADDED[number]:
                             db.execute(statement)
-                        db.execute(f'PRAGMA user_version={SCHEMA}')
+                    db.execute(f'PRAGMA user_version={SCHEMA}')
                     db.commit()
                 return db
             except BaseException as error:
@@ -231,11 +251,12 @@ class Library:
         with self._open() as db:
             return [Recording(*row) for row in db.execute(f'{_RECORDING}{where} ORDER BY r.start,r.id', states)]
 
-    def add_recording(self, source, channel, title, start, stop):
+    def add_recording(self, source, channel, title, start, stop, early=0, late=0):
         with self._open() as db:
             row = self._row(db, source, channel)
-            number = db.execute('INSERT INTO recording(source,channel,title,start,stop,state) VALUES(?,?,?,?,?,?)',
-                                (source, row, title, int(start), int(stop), SCHEDULED)).lastrowid
+            number = db.execute('INSERT INTO recording(source,channel,title,start,stop,state,early,late) '
+                                'VALUES(?,?,?,?,?,?,?,?)',
+                                (source, row, title, int(start), int(stop), SCHEDULED, int(early), int(late))).lastrowid
             old = db.execute('SELECT id FROM recording WHERE state NOT IN (?,?) ORDER BY stop DESC LIMIT -1 OFFSET ?',
                              (*PENDING, KEEP_FINISHED)).fetchall()
             db.executemany('DELETE FROM recording WHERE id=?', old)

@@ -132,10 +132,10 @@ class World:
                                            open_stream=lambda *args: self.answer(), clock=lambda: self.now)
         self.recordings.load()
 
-    def add(self, title='Film', start=0, stop=600):
+    def add(self, title='Film', start=0, stop=600, padding=(0, 0)):
         added = []
         self.recordings.add(self.source, self.channel, title, T0 + start, T0 + stop,
-                            lambda item, error: added.append(item))
+                            lambda item, error: added.append(item), padding)
         return added[0].id
 
     def at(self, seconds, step=None):
@@ -279,6 +279,46 @@ def test_after_a_restart(world):
     assert recorder.file_path.endswith('Running_2.ts') and world.item(running).state == RECORDING
     assert world.item(over).state == DONE and 'closed' in world.item(over).message
     assert world.item(missed).state == MISSED and world.item(later).state == SCHEDULED
+
+
+def test_extra_time_around_a_programme(world):
+    number = world.add(start=600, stop=1200, padding=(2, 5))
+    world.at(479)
+    assert not world.host.recorders
+    world.at(480)
+    recorder, = world.host.recorders
+    recorder.grow()
+    world.at(1499)
+    assert recorder.running
+    # The programme beside it, short enough to fit in the extra time, is not the one recorded.
+    uuid = world.channel.uuid
+    assert world.recordings.for_programme(uuid, T0 + 1200, T0 + 1500) is None
+    assert world.recordings.for_programme(uuid, T0 + 600, T0 + 1200).id == number
+    assert world.recordings.busiest(world.source.state_id, T0 + 1200, T0 + 1800) == []
+    world.at(1500)
+    item = world.item(number)
+    assert item.state == DONE and (item.start, item.stop) == (T0 + 600, T0 + 1200)
+
+
+def test_extra_time_gives_way_to_the_next_programme(world):
+    world.source.max_streams = 1
+    first, second = world.add('First', 0, 600, (2, 5)), world.add('Second', 600, 1200, (2, 5))
+    for seconds in range(0, 600, 20):
+        world.host.recorders[0].grow()
+        world.at(seconds)
+    # Its own extra time does not cut the first one short.
+    assert world.host.recorders[0].running and len(world.host.recorders) == 1
+    world.at(610, step=2)
+    assert world.item(first).state == DONE and world.item(second).state == RECORDING
+
+
+def test_a_restart_within_the_extra_time_goes_on(world):
+    number = world.add(start=0, stop=100, padding=(0, 5))
+    world.host.recorders[0].grow()
+    world.recordings.shutdown()
+    world.now = T0 + 200
+    world.start()
+    assert len(world.host.recorders) == 2 and world.item(number).state == RECORDING
 
 
 def test_waking_up_late(world):

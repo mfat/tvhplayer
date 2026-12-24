@@ -165,6 +165,8 @@ def test_planning_from_the_guide(tv):
     item, = tv.features.recordings.items
     assert (item.title, item.channel_name, item.state, item.stop - item.start) == ('a2', 'TV A', SCHEDULED, 3600)
     assert guide._state(later) == 'scheduled'
+    assert (item.early, item.late) == tuple(tv.window.recording_padding()) == (2, 5)
+    assert [guide._state(event) for event in guide.grid.data.events(channel.uuid)].count('scheduled') == 1
     assert tv.window.sleep_inhibitor is not None
     guide.toggle_recording(channel, later)
     tv.settle()

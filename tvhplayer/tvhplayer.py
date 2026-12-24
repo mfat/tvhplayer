@@ -5645,7 +5645,7 @@ class TVHeadendClient(QMainWindow):
     def begin_managed_job(self, manager, recorder, channel, item):
         job = LocalJob(recorder, channel)
         job.managed = manager
-        job.end = item.stop
+        job.end = item.ends
         self.local_jobs.append(job)
         self.start_recording_indicator()
         self.statusbar.showMessage(f'Recording {item.title}.')
@@ -10433,7 +10433,7 @@ class TVHeadendClient(QMainWindow):
         return self.config['wslc_extra_dns']
 
     def recording_padding(self):
-        """Minutes the built-in server starts recordings early and ends them late."""
+        """Minutes that recordings of the built-in server and direct playlists start early and end late."""
         return self.config['builtin_padding_early'], self.config['builtin_padding_late']
 
     def set_recording_padding(self, early, late):

@@ -116,7 +116,7 @@ class DirectRecordings(QObject):
         """Settle what the app was busy with when it last closed."""
         now = self._clock()
         for item in self.pending():
-            if item.stop > now:
+            if item.ends > now:
                 continue
             recorded = item.state == RECORDING and _has_content(item.file)
             self._update(item, state=DONE if recorded else MISSED, message=CUT_SHORT if recorded else NOT_RUNNING)
@@ -149,7 +149,8 @@ class DirectRecordings(QObject):
         moments = [start] + [item.start for item in beside if item.start > start]
         return max(([item for item in beside if item.start <= at < item.stop] for at in moments), key=len)
 
-    def add(self, source, channel, title, start, stop, done=None):
+    def add(self, source, channel, title, start, stop, done=None, padding=(0, 0)):
+        """``padding`` is the minutes to record before and after."""
         def added(item, error):
             if error is None:
                 self.items = sorted([*self.items, item], key=lambda other: (other.start, other.id))
@@ -160,7 +161,7 @@ class DirectRecordings(QObject):
                 done(item, error)
 
         self.workers.in_turn(
-            lambda: self.library.add_recording(source.state_id, channel, title, start, stop), added)
+            lambda: self.library.add_recording(source.state_id, channel, title, start, stop, *padding), added)
 
     def _update(self, item, **fields):
         """Change an item here and in the file. Returns the new one."""
@@ -216,10 +217,10 @@ class DirectRecordings(QObject):
         now = self._clock()
         for item in self.pending():
             active = self.active.get(item.id)
-            if now >= item.stop:
+            if now >= item.ends:
                 self._finish(item)
             elif active is None:
-                if item.start <= now:
+                if item.begins <= now:
                     self._begin(item)
             elif active.job is not None:
                 self._check(item, active, now)
@@ -244,6 +245,8 @@ class DirectRecordings(QObject):
             self._wait(item, active, NO_ROOM)
             return
         limit = source.max_streams
+        if limit and self.recording_count(source.state_id) >= limit and self._clock() >= item.start:
+            self._end_extra_time(source.state_id)
         if limit and self.recording_count(source.state_id) >= limit:
             self._wait(item, active, busy_message(limit))
             return
@@ -262,11 +265,18 @@ class DirectRecordings(QObject):
             elif error is not None:
                 self._again(item_now, active, str(error) if isinstance(error, PlaylistError)
                             else 'The stream could not be opened.')
-            elif self._clock() < item_now.stop:
+            elif self._clock() < item_now.ends:
                 self._start(item_now, active, folder, *result)
 
         self.workers.apart(lambda: self._open_stream(
             self.directory, self.library, source, item.channel, self._portals), opened)
+
+    def _end_extra_time(self, source_id):
+        """A programme that begins matters more than the minutes after another one."""
+        for other in self.pending(source_id):
+            if other.id in self.active and self.active[other.id].job is not None and self._clock() >= other.stop:
+                self._finish(other)
+                return
 
     def _start(self, item, active, folder, channel, stream):
         host = self.host

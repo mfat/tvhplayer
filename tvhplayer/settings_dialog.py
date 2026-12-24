@@ -112,8 +112,8 @@ AWAKE_HELP = (
     'recording is not missed. TVHplayer has to be running for the built-in server to record.'
 )
 PADDING_HELP = (
-    'The built-in server starts each recording this many minutes before the programme and '
-    'keeps recording this long after it, in case the broadcast runs early or late.'
+    'A recording planned from the TV guide starts this many minutes before the programme and '
+    'ends this long after it, in case the broadcast runs early or late.'
 )
 SPACE_HELP = 'The status bar warns when the recordings folder has less space than this. 0 turns the warning off.'
 PICON_HELP = (
@@ -427,9 +427,10 @@ class SettingsDialog(QDialog):
         fmt.add_row(SettingRow('Extra ffmpeg &options', OPTIONS_HELP, self.options_edit, stacked=True))
 
         self.early_spin = self.late_spin = None
-        if has_builtin:
+        if has_builtin or hasattr(host, 'direct_sources'):
+            # For the built-in server and for direct playlists.
             early, late = host.recording_padding()
-            padding = page.add(SettingsGroup('Built-in server'))
+            padding = page.add(SettingsGroup('Programmes from the TV guide'))
             early_label = QLabel('Start &early by')
             self.early_spin = self._minutes_spin(early, 'Start recordings early by', early_label)
             padding.add_row(SettingRow(early_label, '', self.early_spin))
