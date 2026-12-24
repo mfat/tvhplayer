@@ -267,6 +267,11 @@ def test_settings_and_removal(tv, monkeypatch):
         dialog.update_combo.setCurrentIndex(dialog.update_combo.findData('daily'))
         dialog.streams_input.setValue(2)
         assert not dialog.find_check.isChecked()
+        # Every setting can be seen, not only set from here.
+        dialog.show()
+        for field in (dialog.name_input, dialog.update_combo, dialog.guide_input, dialog.streams_input,
+                      dialog.find_check, dialog.source_form.location_input):
+            assert field.isVisible()
         return dialog.DialogCode.Accepted
 
     monkeypatch.setattr('tvhplayer.direct_features.PlaylistSettingsDialog.exec', edit)
@@ -415,3 +420,161 @@ def test_moving_the_guide_of_a_channel(tv):
     tv.settle()
     assert not tv.features.shifts() and not tv.features.assigned()
     tv.until(lambda: tv.window._now_next[uuid].now and tv.window._now_next[uuid].now.title == 'a0', 'its own guide')
+
+
+@pytest.fixture
+def manager(tv):
+    """Manage TV Sources, without waiting for someone to close it."""
+    dialogs = []
+
+    def open_it(**options):
+        dialogs.append(tv.ui.SourcesDialog(tv.window, tv.window, **options))
+        dialogs[-1].show()
+        tv.settle()
+        return dialogs[-1]
+
+    yield open_it
+    for dialog in dialogs:
+        dialog.done(0)
+
+
+def lines(panel):
+    from tvhplayer.two_line_list import STATUS_ROLE
+    return [(panel.source_list.item(row).text(), panel.source_list.item(row).data(STATUS_ROLE))
+            for row in range(panel.source_list.count())]
+
+
+def second(tv, name='Other', names='XY'):
+    path = tv.folder / f'{name}.m3u'
+    path.write_text('#EXTM3U\n' + ''.join(f'#EXTINF:-1,{n}\nhttps://o.invalid/{n}\n' for n in names))
+    source = PlaylistSource(name, str(path), 'direct')
+    tv.window.open_direct_playlist(source)
+    tv.settle()
+    return source
+
+
+def test_manage_sources_lists_direct_playlists(tv, manager):
+    tv.add(guide=False)
+    second(tv)
+    dialog = manager()
+    panel = dialog.direct_panel
+    assert dialog.windowTitle() == 'Sources Played Directly' and panel.isVisible() and not dialog.panel.isVisible()
+    tv.until(lambda: len(lines(panel)) == 2 and all('channels' in (words or '') for _name, words in lines(panel)), 'lists')
+    (home, first), (other, last) = lines(panel)
+    assert not panel.source_list.selectedItems() and panel.source_list.currentRow() == 0
+    assert (home, other) == ('Home', 'Other') and first.startswith('5 channels, updated today at')
+    assert last.startswith('2 channels')
+    panel.source_list.setCurrentRow(0)
+    panel.open_source()
+    assert panel.page_title.text() == 'Home' and panel.type_label.text() == 'Playlist'
+    assert panel.refresh_btn.isVisible() and not panel.stop_btn.isVisible()
+    panel._show_channels()
+    tv.settle()
+    assert tv.window._direct_source().name == 'Home' and dialog._closed
+
+
+def test_manage_sources_beside_servers(tv, manager):
+    tv.window.servers = [{'name': 'Remote', 'url': 'http://192.0.2.1:9981'}]
+    tv.window.import_targets = lambda: list(tv.window.servers)
+    tv.add(guide=False)
+    dialog = manager()
+    combo = dialog.server_combo
+    assert [combo.itemText(row) for row in range(combo.count())] == ['Played directly', 'Remote']
+    assert dialog.direct_panel.isVisible() and combo.isVisible()
+    dialog.panel.show_server = lambda server, **_options: tv.shown.append(server['name'])
+    combo.setCurrentIndex(1)
+    assert tv.shown[-1] == 'Remote' and dialog.panel.isVisible() and combo.isVisible()
+    combo.setCurrentIndex(0)
+    assert dialog.direct_panel.isVisible() and combo.isVisible()
+
+
+def test_a_playlist_that_is_not_shown_is_updated_and_removed(tv, manager, monkeypatch):
+    tv.add(guide=False)
+    source = second(tv)
+    tv.window.select_direct_source(tv.window.direct_sources()[0])
+    tv.settle()
+    panel = manager().direct_panel
+    (tv.folder / 'Other.m3u').write_text('#EXTM3U\n#EXTINF:-1,Z\nhttps://o.invalid/Z\n')
+    panel.source_list.setCurrentRow(1)
+    panel.open_source()
+    panel.refresh_btn.click()
+    assert tv.features.updating(source) and panel.stop_btn.isVisible()
+    tv.settle()
+    tv.until(lambda: panel.state_label.text().startswith('1 channel, '), 'the update')
+    assert tv.window._direct_source().name == 'Home' and len(tv.names()) == 5
+    # One that fails says why and keeps the list.
+    (tv.folder / 'Other.m3u').unlink()
+    panel.refresh_btn.click()
+    tv.until(lambda: panel.page_status.text(), 'the reason')
+    assert 'playlist file' in panel.page_status.text()
+    tv.until(lambda: panel.state_label.text().startswith('1 channel, '), 'its list')
+    panel._ask_remove()
+    panel.confirm.confirmed.emit()
+    tv.settle()
+    assert [name for name, _words in lines(panel)] == ['Home'] and len(tv.names()) == 5
+    assert [item['name'] for item in tv.window.config['direct_playlists']] == ['Home']
+    assert tv.window.server_combo.currentText() == 'Home (direct)'
+    # The one shown.
+    panel.open_source()
+    panel._ask_remove()
+    panel.confirm.confirmed.emit()
+    tv.settle()
+    assert not tv.window.direct_sources() and 'Nothing is played directly yet' in panel.list_status.text()
+    assert tv.window.channel_model.rowCount() == 0
+
+
+def test_stopping_an_update(tv, manager, monkeypatch):
+    import threading
+    tv.add(guide=False)
+    panel = manager().direct_panel
+    panel.open_source()
+    waiting = threading.Event()
+
+    def slow(_source, _part, cancelled, _portals=None):
+        while not cancelled():
+            waiting.wait(0.01)
+        from tvhplayer.core.errors import PlaylistError
+        raise PlaylistError('Stopped.')
+
+    monkeypatch.setattr('tvhplayer.core.direct_playlist.fetch_source', slow)
+    panel.refresh_btn.click()
+    panel.stop_btn.click()
+    tv.settle()
+    tv.until(lambda: panel.refresh_btn.isVisible(), 'the end')
+    assert not panel.page_status.text() and len(tv.names()) == 5
+
+
+def test_editing_where_a_playlist_is_read_from(tv, manager, monkeypatch):
+    tv.add(guide=False)
+    tv.features.toggle_favorite(tv.channel(0))
+    tv.settle()
+    panel = manager().direct_panel
+    panel.open_source()
+    moved = tv.folder / 'moved.m3u'
+    moved.write_text(tv.file.read_text() + '#EXTINF:-1 tvg-id="F",TV F\nhttps://t.invalid/F\n')
+
+    def edit(dialog):
+        assert not dialog.source_form.kinds_row.isVisible() and dialog.source_form.location_input.text() == str(tv.file)
+        dialog.source_form.location_input.setText('')
+        dialog._save()
+        assert not dialog.result() and 'address' in dialog.source_form.status_label.text()
+        dialog.source_form.location_input.setText(str(moved))
+        dialog.name_input.setText('Moved')
+        return dialog.DialogCode.Accepted
+
+    monkeypatch.setattr('tvhplayer.direct_features.PlaylistSettingsDialog.exec', edit)
+    state_id = tv.source.state_id
+    panel._edit()
+    tv.settle()
+    assert len(tv.names()) == 6 and panel.page_title.text() == 'Moved'
+    source, = tv.window.direct_sources()
+    # The same playlist to the user: its favorites stay.
+    assert source.state_id == state_id and tv.features.is_favorite(tv.channel(0))
+    assert tv.window.config['direct_playlists'][0]['location'] == str(moved)
+
+
+def test_an_account_that_ended_is_named(tv, manager):
+    tv.add(guide=False)
+    panel = manager().direct_panel
+    panel._found[tv.source.state_id] = {'channels': 5, 'expires': time.time() - 90000}
+    assert 'xpired' in panel._state(tv.window.direct_sources()[0])[1]

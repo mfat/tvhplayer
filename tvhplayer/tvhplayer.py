@@ -5581,13 +5581,42 @@ class TVHeadendClient(QMainWindow):
         text = f'Remove {source.name} from TVHplayer? The playlist file will be kept.'
         if self.direct.recordings.pending(source.state_id):
             text += ' Its planned recordings are cancelled. What was recorded is kept.'
-        if QMessageBox.question(self, 'Remove Direct Playlist', text) != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, 'Remove Direct Playlist', text) == QMessageBox.StandardButton.Yes:
+            self.remove_direct_source(source)
+
+    def remove_direct_source(self, source):
+        """Forget a playlist, shown or not. The one shown stays unless it is this one."""
+        shown = self._direct_source()
+        index = self.server_combo.currentIndex()
+        if source not in self._direct_sources:
             return
-        if source is self._direct_source():
-            self._direct_sources.remove(source)
-            self.config.get('direct_groups', {}).pop(source.state_id, None)
+        self._direct_sources.remove(source)
+        self.config.get('direct_groups', {}).pop(source.state_id, None)
+        if source is shown:
             self._save_direct_selection(None)
-            self.direct.remove_source(source)
+        else:
+            self._store_direct_sources()
+            self._fill_source_picker(index if shown is None else -1, shown.state_id if shown else None)
+            self.save_config()
+        self.direct.remove_source(source)
+
+    def select_direct_source(self, source):
+        """Show a playlist's channels."""
+        if source in self._direct_sources:
+            self.server_combo.setCurrentIndex(len(self.servers) + self._direct_sources.index(source))
+
+    def direct_source_updated(self, source):
+        """Its saved list is new: show it, when it is the one shown."""
+        self._store_direct_sources()
+        self.save_config()
+        if source is self._direct_source():
+            self.fetch_channels(keep_place=True, refresh=False)
+
+    def stop_direct_update(self):
+        """Stop reading the playlist shown. Its last list stays."""
+        fetch = self._channel_fetch
+        if fetch is not None and self._direct_source() is not None:
+            fetch.cancel()
 
     def _store_direct_sources(self):
         fields = ('state_id', 'name', 'location', 'source_type', 'request_headers', 'server', 'update_every',
@@ -5597,11 +5626,13 @@ class TVHeadendClient(QMainWindow):
         ]
         self.direct.accounts_changed(self._direct_sources)
 
-    def direct_source_edited(self, source):
-        """Its settings changed, not where it reads from."""
+    def direct_source_edited(self, source, moved=False):
+        """Its settings changed, and with ``moved`` where it is read from."""
         self._store_direct_sources()
         self.server_combo.setItemText(len(self.servers) + self._direct_sources.index(source), f'{source.name} (direct)')
         self.save_config()
+        if moved and source is self._direct_source():
+            self.fetch_channels(keep_place=True)
 
     def update_direct_when_due(self):
         """Read the shown playlist again when its automatic update is due. The list stays while it is read."""
@@ -8666,7 +8697,7 @@ class TVHeadendClient(QMainWindow):
         dialog.deleteLater()
 
     def manage_sources(self, server=None, source=None):
-        """Open Manage TV Sources at ``server``, or the one in use, and at ``source`` when given."""
+        """Open Manage TV Sources at ``server``, or what is in use, and at ``source`` when given."""
         dialog = SourcesDialog(self, self, server=server, source=source)
         dialog.exec()
         dialog.deleteLater()

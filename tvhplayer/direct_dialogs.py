@@ -15,13 +15,13 @@ try:
     from .core.library import CHANGED, DONE, FAILED, MISSED, MISSING, PENDING, RECORDING
     from .core.guide_grid import clock, day_label
     from .file_manager import show_in_file_manager
-    from .source_form import fill_updates
+    from .source_form import SourceForm, fill_updates
 except ImportError:
     from a11y import announce_label, buddy_label, describe, set_item_access
     from core.library import CHANGED, DONE, FAILED, MISSED, MISSING, PENDING, RECORDING
     from core.guide_grid import clock, day_label
     from file_manager import show_in_file_manager
-    from source_form import fill_updates
+    from source_form import SourceForm, fill_updates
 
 _ID = Qt.ItemDataRole.UserRole
 
@@ -40,19 +40,26 @@ def _buttons(layout, *buttons):
 
 
 class PlaylistSettingsDialog(QDialog):
-    """Name, updates and guide of one direct playlist."""
+    """Everything about one direct playlist: where it is read from, its name, updates and guide."""
 
-    def __init__(self, source, guide, own_guide, updates, finds, parent=None):
+    def __init__(self, host, source, guide, own_guide, finds, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('Playlist Settings')
-        self.setMinimumWidth(460)
+        self.setWindowTitle(f'Edit {source.name}')
+        self.setMinimumWidth(520)
         layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+        self.source_form = SourceForm(host, source, server={'name': 'TVHplayer', 'url': 'direct', 'direct': True},
+                                      parent=self)
+        # It stays what it is; another kind is another source.
+        self.source_form.kinds_row.hide()
+        self.name_input = self.source_form.name_input
+        layout.addWidget(self.source_form)
         form = QFormLayout()
-        self.name_input = QLineEdit(source.name)
-        form.addRow(buddy_label('&Name:', self.name_input), self.name_input)
+        # The form has one too, but shows it only for a new source.
         self.update_combo = QComboBox()
-        fill_updates(self.update_combo, updates)
+        fill_updates(self.update_combo, host.playlist_updates())
         self.update_combo.setCurrentIndex(max(self.update_combo.findData(source.update_every), 0))
+        describe(self.update_combo, description='When the playlist is read again to add new channels and remove old ones.')
         form.addRow(buddy_label('&Update automatically:', self.update_combo), self.update_combo)
         self.guide_input = QLineEdit(guide)
         self.guide_input.setPlaceholderText('From the playlist' if own_guide else 'Web address or file')
@@ -81,20 +88,22 @@ class PlaylistSettingsDialog(QDialog):
 
     def _save(self):
         guide = self.guide_input.text().strip()
-        if not self.name_input.text().strip():
-            problem, field = 'Enter a name.', self.name_input
-        elif guide and not guide.lower().startswith(('http://', 'https://')) and not os.path.isfile(guide):
-            problem, field = 'Enter a web address or an existing file for the guide.', self.guide_input
-        else:
+        if guide and not guide.lower().startswith(('http://', 'https://')) and not os.path.isfile(guide):
+            self.status.show()
+            announce_label(self.status, 'Enter a web address or an existing file for the guide.')
+            self.guide_input.setFocus()
+        elif self.source_form.read() is not None:
+            # Otherwise the form said what is wrong.
             self.accept()
-            return
-        self.status.show()
-        announce_label(self.status, problem)
-        field.setFocus()
 
     def values(self):
-        return {'name': ' '.join(self.name_input.text().split()), 'update_every': self.update_combo.currentData(),
-                'finds': self.find_check.isChecked(), 'guide': self.guide_input.text().strip(), 'max_streams': self.streams_input.value()}
+        """The source as it is to be, a copy, and the rest."""
+        request = self.source_form.read()
+        source = request.source
+        source.update_every = self.update_combo.currentData()
+        if source.source_type == 'm3u':
+            source.max_streams = self.streams_input.value()
+        return {'source': source, 'finds': self.find_check.isChecked(), 'guide': self.guide_input.text().strip()}
 
 
 class SavedChannelsDialog(QDialog):

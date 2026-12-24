@@ -38,7 +38,7 @@ Direct playlists also have:
 - **Your own names and numbers.** Right-click a channel and choose **Rename…** or **Change Number…**.
 - **A TV guide**, from the playlist or your provider, and from free guides online for channels without one. **File → Playlist Settings…** takes another address. **Choose Guide…** on a channel gives it another channel of that guide, or moves its times.
 - **Recordings** on this computer, now, from the guide, or at a time you set under **View → DVR Status**. Programmes from the guide start a little early and end late, as set under **Settings → Recordings**. TVHplayer has to be open for a planned recording.
-- **Automatic updates**, under **File → Playlist Settings…**.
+- **Automatic updates**, under **File → Playlist Settings…**. **File → Manage TV Sources…** lists all your playlists, to refresh, edit or remove them.
 
 If your provider removes a channel you saved or gives its place to another, TVHplayer asks you in **File → Saved Channels…** and does not guess.
 

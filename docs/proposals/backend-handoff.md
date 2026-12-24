@@ -40,10 +40,12 @@ Direct playback now shows the starting state and stops the previous channel befo
 - **Fetch.** `core/playlist.py` → `fetch_source` saves the reply to a private `.part` file beside the catalog, then `read_source` yields entries from it. `iter_json_array` decodes the Xtream list item by item. `load_xtream` for TVHeadend imports is unchanged.
 - **Import.** `core/catalog_import.py` reads files over 4 MiB in a spawned process, smaller ones on the fetch thread. Cancelling stops the process within about a second. The last committed list survives cancellation, a crash, a cut reply and a full disk.
 - **Details.** The catalog's `detail` table holds the guide address, connection limit and expiry the provider gave.
-- **Updates.** `update_every` and `last_updated` are saved for direct sources and checked each minute for the selected one. A failed update keeps the list and is tried again later. Playlists that are not selected are not updated.
+- **Updates.** `update_every` and `last_updated` are saved for direct sources and checked each minute for the selected one. A failed update keeps the list and is tried again later. Playlists that are not selected are not updated by themselves.
 - `python -m benchmarks.iptv_import [streams]` serves JSON from another process and measures the whole path.
 
-Open: a changed password is entered by adding the account again. There is no editor for the address, and the expiry date is stored but not shown. Competitor applications were not timed.
+- **Manage TV Sources** shows them in `direct_sources_panel.py`, beside `SourcesPanel` for servers. `DirectFeatures.update_source` reads any playlist again, shown or not. Editing keeps the source's id, so its favorites and recordings stay.
+
+Open: competitor applications were not timed.
 
 ## 3. Finished — durable channel choices
 

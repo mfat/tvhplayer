@@ -124,7 +124,7 @@ These need a login that may change the server's settings. The built-in server al
 - **Recording:** use **Record**, or press Record on a programme in the guide. **View → DVR Status** lists your recordings, and **Plan a Recording…** there records the selected channel at a time you set. TVHplayer has to be open and the computer awake. If a stream stops, the recording goes on in a second file. A programme from the guide is recorded with extra minutes before and after, as set under **Settings → Recordings**. When your provider has no stream left for the next programme, the extra minutes end when it begins.
 - **Several streams:** if your provider allows only some streams at a time, a planned recording comes before the channel you are watching.
 - **Saved Channels:** when a channel you saved has changed or is gone, **File → Saved Channels…** lets you keep it, replace it with the channel selected in the main window, or remove it. Nothing is recorded from a channel that is not certain.
-- **Updates:** **File → Playlist Settings…** says how often the playlist is read again. To change its password, add it again with the same server and user name; your favorites and recordings stay.
+- **Managing them:** **File → Manage TV Sources…** lists your playlists under **Played directly**, with the number of channels and when each was updated. Click one to refresh it, show its channels, or remove it. **Edit…** changes its name, address, password, updates and TV guide; your favorites and recordings stay. **File → Playlist Settings…** opens the same for the playlist you are watching.
 
 ### Adding IPTV channels
 

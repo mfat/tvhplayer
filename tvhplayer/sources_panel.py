@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSizePolicy,
+    QStackedWidget,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -1456,6 +1457,19 @@ class LanguagesDialog(QDialog):
             combo.setEnabled(not self.same_check.isChecked())
 
 
+# The place of a server for playlists that have none.
+DIRECT = {'name': 'Played directly', 'url': 'direct', 'direct': True}
+
+
+def _direct_panel_class():
+    # It is built from the parts of this module.
+    try:
+        from .direct_sources_panel import DirectSourcesPanel
+    except ImportError:
+        from direct_sources_panel import DirectSourcesPanel
+    return DirectSourcesPanel
+
+
 class SourcesDialog(QDialog):
     """Manage Sources: where the channels of a server come from.
 
@@ -1486,9 +1500,13 @@ class SourcesDialog(QDialog):
         row.addWidget(buddy_label('Ser&ver:', self.server_combo))
         row.addWidget(self.server_combo)
         self.panel = SourcesPanel(host)
+        # Playlists that belong to no server. Made when first shown.
+        self.direct_panel = None
+        self._panels = QStackedWidget()
+        self._panels.addWidget(self.panel)
         # Beside the button at the top of the list, so the two take one row.
         self.panel.top_row.insertWidget(0, self.server_row)
-        inner.addWidget(self.panel, 1)
+        inner.addWidget(self._panels, 1)
         self._area = page_area(body)
         layout.addWidget(self._area, 1)
         footer = QFrame()
@@ -1505,7 +1523,8 @@ class SourcesDialog(QDialog):
             button.setAutoDefault(False)
 
         self.servers = []
-        self._fill(server if server is not None else host.current_server(),
+        direct = getattr(host, '_direct_source', lambda: None)() if server is None and source is None else None
+        self._fill(DIRECT if direct is not None else server if server is not None else host.current_server(),
                    orphans=source is not None and host.server_for_playlist(source) is None)
         if source is not None:
             self.panel.reload(source)
@@ -1531,6 +1550,8 @@ class SourcesDialog(QDialog):
     def _fill(self, server, orphans=False):
         """Offer the servers, and those of removed ones that still have sources."""
         self.servers = list(self._host.import_targets())
+        if hasattr(self._host, 'direct_sources') and (self._host.direct_sources() or not self.servers):
+            self.servers.insert(0, DIRECT)
         index = find_server(self.servers, server)
         if self._has_orphans():
             self.servers.append(None)
@@ -1560,6 +1581,12 @@ class SourcesDialog(QDialog):
 
     def _show_server(self):
         server = self.server()
+        direct = bool(server) and bool(server.get('direct'))
+        self._use_panel(direct)
+        if direct:
+            self.setWindowTitle('Sources Played Directly')
+            self.setAccessibleName('Sources Played Directly')
+            return
         name = (server.get('name') or 'Server') if server is not None else REMOVED_SERVERS
         title = f'Sources on {name}' if server is not None else 'Sources of Removed Servers' if self.servers else 'Sources'
         self.setWindowTitle(title)
@@ -1577,6 +1604,19 @@ class SourcesDialog(QDialog):
             self.panel.show_server(
                 server, message=f'The sources appear here once {name} is running.',
                 action=('&Start Server', 'Start the server that runs on this computer', self._start))
+
+    def _use_panel(self, direct):
+        if direct and self.direct_panel is None:
+            self.direct_panel = _direct_panel_class()(self._host, self.reject)
+            self._panels.addWidget(self.direct_panel)
+        panel = self.direct_panel if direct else self.panel
+        if self._panels.currentWidget() is not panel:
+            panel.top_row.insertWidget(0, self.server_row)
+            self._panels.setCurrentWidget(panel)
+        if direct:
+            panel.start()
+        elif self.direct_panel is not None:
+            self.direct_panel.stop()
 
     def _start(self):
         server = self.server()
@@ -1609,6 +1649,8 @@ class SourcesDialog(QDialog):
 
     def done(self, result):
         self._closed = True
+        if self.direct_panel is not None:
+            self.direct_panel.stop()
         self.panel.close_down()
         if self._supervisor is not None:
             try:

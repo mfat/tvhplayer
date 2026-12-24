@@ -19,6 +19,7 @@ try:
     from .core.iptv_catalog import CatalogChannels
     from .core.library import Library
     from .core.epg import GUIDE_SECONDS, MAX_CHANNELS, Epg, remove_old_files
+    from .core.source_session import DirectSession, SourceClosed
     from .core.stalker_helper import PortalHelper
     from .direct_dialogs import (
         ChooseStationDialog, PlanRecordingDialog, PlaylistSettingsDialog, RecordingsDialog, SavedChannelsDialog,
@@ -32,6 +33,7 @@ except ImportError:
     from core.iptv_catalog import CatalogChannels
     from core.library import Library
     from core.epg import GUIDE_SECONDS, MAX_CHANNELS, Epg, remove_old_files
+    from core.source_session import DirectSession, SourceClosed
     from core.stalker_helper import PortalHelper
     from direct_dialogs import (
         ChooseStationDialog, PlanRecordingDialog, PlaylistSettingsDialog, RecordingsDialog, SavedChannelsDialog,
@@ -118,6 +120,8 @@ class DirectFeatures(QObject):
         self._guide_stop = None
         self._guide_retry = {}
         self._dialogs = {}
+        # {state id: [session, what it is doing]} of playlists being read for Manage TV Sources.
+        self._updates = {}
         self._visible_timer = QTimer(self)
         self._visible_timer.setSingleShot(True)
         self._visible_timer.timeout.connect(self._read_now_next)
@@ -472,6 +476,61 @@ class DirectFeatures(QObject):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.record(channel, *dialog.values(), source=source)
 
+    # Manage TV Sources, for any playlist
+
+    def summary(self, source, done):
+        """``done({'channels': …, 'expires': …})`` from the saved list, without asking the provider."""
+        directory = self.directory
+
+        def read():
+            with DirectPlaylist(directory, source, False).open() as db:
+                info = db.info()
+                return {'channels': info[1] if info else 0, 'expires': float(db.details().get('expires') or 0)}
+
+        self.workers.apart(read, lambda found, error: done(found if error is None else {'channels': 0}))
+
+    def guide_words(self, source):
+        chosen = (self.host.config.get('direct_guides') or {}).get(source.state_id)
+        own = 'From the address you entered' if chosen else 'From your provider'
+        return f'{own}, and free guides online where that has nothing' if self.host.finds_guides() else own
+
+    def updating(self, source):
+        """What an update of the playlist is doing, or ''."""
+        if source.state_id in self._updates:
+            return self._updates[source.state_id][1] or 'Updating…'
+        shown = self.host._direct_source()
+        reading = shown is not None and shown.state_id == source.state_id and self.host._channel_fetch is not None
+        return 'Updating…' if reading else ''
+
+    def update_source(self, source, done):
+        """Read a playlist again, whichever is shown. ``done`` gets what went wrong, or ''."""
+        if self.updating(source):
+            return
+        session = DirectSession(self.directory, source, True, None, self.library, self.portals)
+        update = self._updates[source.state_id] = [session, '']
+
+        def progress(message):
+            update[1] = message
+
+        def updated(_loaded, error):
+            if self._updates.get(source.state_id) is not update:
+                return
+            del self._updates[source.state_id]
+            session.close()
+            if error is None:
+                source.last_updated = time.time()
+                self.host.direct_source_updated(source)
+            done('' if error is None or isinstance(error, SourceClosed) else str(error))
+
+        self.workers.apart(lambda: session.load(progress), updated)
+
+    def stop_update(self, source):
+        update = self._updates.get(source.state_id)
+        if update is not None:
+            update[0].close()
+        elif self.updating(source):
+            self.host.stop_direct_update()
+
     # Windows
 
     def _show(self, name, dialog):
@@ -491,18 +550,20 @@ class DirectFeatures(QObject):
         if self.source is not None:
             self._show('saved', SavedChannelsDialog(self, self.host))
 
-    def show_settings(self):
-        source = self.host._direct_source()
+    def show_settings(self, source=None, parent=None):
+        """Edit a playlist, or the one shown. Returns whether it was."""
+        source = source or self.host._direct_source()
         if source is None:
-            return
+            return False
+        shown = self.source is not None and self.source.state_id == source.state_id
         guides = self.host.config.setdefault('direct_guides', {})
-        own = self.catalog.details.get('guide', '') if self.catalog is not None else ''
-        dialog = PlaylistSettingsDialog(source, guides.get(source.state_id, ''), bool(own),
-                                        self.host.playlist_updates(), self.host.finds_guides(), self.host)
+        own = self.catalog.details.get('guide', '') if shown else source.source_type != 'm3u'
+        dialog = PlaylistSettingsDialog(self.host, source, guides.get(source.state_id, ''), bool(own),
+                                        self.host.finds_guides(), parent or self.host)
         if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
+            return False
         values = dialog.values()
-        guide, finds = values.pop('guide'), values.pop('finds')
+        guide, finds, new = values['guide'], values['finds'], values['source']
         searches_change = finds != self.host.finds_guides()
         if searches_change:
             self.host.set_finds_guides(finds)
@@ -510,9 +571,16 @@ class DirectFeatures(QObject):
             guides[source.state_id] = guide
         else:
             guides.pop(source.state_id, None)
-        for name, value in values.items():
-            setattr(source, name, value)
-        self.host.direct_source_edited(source)
+        moved = (new.location, new.request_headers) != (source.location, source.request_headers)
+        for name in ('name', 'location', 'request_headers', 'update_every', 'max_streams'):
+            setattr(source, name, getattr(new, name))
+        self.host.direct_source_edited(source, moved)
+        if not moved:
+            self._guide_edited(source, guide, searches_change, finds)
+        # Reading it from its new address brings the guide along.
+        return True
+
+    def _guide_edited(self, source, guide, searches_change, finds):
         if self.source is not None and self.source.state_id == source.state_id:
             if self._guide_stop is not None:
                 self._guide_stop.set()
@@ -533,6 +601,9 @@ class DirectFeatures(QObject):
 
     def remove_source(self, source):
         """Forget a playlist, its choices and its guide. Recorded files stay."""
+        update = self._updates.pop(source.state_id, None)
+        if update is not None:
+            update[0].close()
         self.recordings.remove_source(source.state_id)
         (self.host.config.get('direct_guides') or {}).pop(source.state_id, None)
         if self.source is not None and self.source.state_id == source.state_id:
@@ -554,6 +625,8 @@ class DirectFeatures(QObject):
         self._minute.stop()
         self._visible_timer.stop()
         self.recordings.shutdown()
+        for session, _words in self._updates.values():
+            session.close()
         self.source_closed()
         for dialog in list(self._dialogs.values()):
             dialog.close()
