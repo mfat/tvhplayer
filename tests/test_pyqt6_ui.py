@@ -6991,10 +6991,11 @@ def test_settings_choose_when_playlists_are_updated(monkeypatch, tmp_path):
 def _cast_window(monkeypatch, tmp_path):
     from tvhplayer.core.chromecast import CastDevice
 
+    # Before the window is made: without the library it turns the button off.
+    monkeypatch.setattr('tvhplayer.core.chromecast._pychromecast', types.SimpleNamespace())
     app, ui, window, player = _make_player(monkeypatch, tmp_path)
     _use_remote_server(window)
     manager = window.cast_manager
-    manager._backend = types.SimpleNamespace()
     searches = []
 
     def discover(force=False):

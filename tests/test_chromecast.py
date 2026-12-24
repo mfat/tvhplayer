@@ -637,8 +637,12 @@ def test_closing_does_not_wait_for_a_connection_attempt(qapp):
     gate.set()
 
 
-def test_a_search_shows_devices_as_they_answer_and_keeps_the_one_in_use(qapp):
+def test_a_search_shows_devices_as_they_answer_and_keeps_the_one_in_use(qapp, monkeypatch):
+    import sys
     import time
+
+    # The real one would open sockets on the network, and may not be installed.
+    monkeypatch.setitem(sys.modules, 'zeroconf', SimpleNamespace(Zeroconf=lambda: None))
 
     client = FakeCast(str(UUID(int=1)), 'TV')
     other = FakeCast(str(UUID(int=2)), 'Bedroom')
