@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 try:
     from .a11y import announce_label, describe
     from .add_source import clear_layout, page_area
+    from .core.languages import SUBTITLES_OFF, language_name
     from .core.playlist_sync import UPDATE_LABELS, account_state
     from .guide_dialogs import guide_line
     from .playlist_dialogs import channel_count
@@ -25,6 +26,7 @@ try:
 except ImportError:
     from a11y import announce_label, describe
     from add_source import clear_layout, page_area
+    from core.languages import SUBTITLES_OFF, language_name
     from core.playlist_sync import UPDATE_LABELS, account_state
     from guide_dialogs import guide_line
     from playlist_dialogs import channel_count
@@ -275,6 +277,9 @@ class DirectSourcePage(QWidget):
         self.guide_row = group.add_row(SettingRow('TV guide', 'Reading…', self.guide_btn))
         if source.max_streams:
             group.add_row(SettingRow('Streams at a time', str(source.max_streams), None))
+        self.languages_btn = button_for('A&udio/Subtitle settings', 'Set preferred language for audio/subtitle for all its channels',
+                                        self._choose_languages)
+        self.languages_row = group.add_row(SettingRow('Languages', self._languages_words(source), self.languages_btn))
         shown = self._host._direct_source() is source
         self.saved_btn = button_for('&Open…', 'Your favorites, and channels that changed or are gone' if shown
                                     else 'Choose this source in the Source menu first', self._show_saved, 'Saved channels')
@@ -282,6 +287,21 @@ class DirectSourcePage(QWidget):
         self.saved_btn.setEnabled(shown)
         group.add_row(SettingRow('Saved channels', '', self.saved_btn))
         self._body.addWidget(group)
+
+    def _languages_words(self, source):
+        chosen = self._host.playlist_languages(source)
+        words = []
+        for key, kind in (('audio_language', 'sound'), ('subtitle_language', 'subtitles')):
+            code = chosen.get(key)
+            if code is not None:
+                name = 'off' if code == SUBTITLES_OFF else language_name(code) or 'automatic'
+                words.append(f'{kind}: {name}')
+        return ', '.join(words)[:1].upper() + ', '.join(words)[1:] if words else 'As in Settings'
+
+    def _choose_languages(self):
+        source = self._opened
+        self._host.show_server_languages(self._host.playlist_languages(source))
+        self.languages_row.description.setText(self._languages_words(source))
 
     # What can be done -------------------------------------------------------
 

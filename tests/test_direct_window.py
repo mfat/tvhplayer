@@ -1222,3 +1222,41 @@ def test_the_status_bar_warns_of_a_subscription_that_ends(tv, manager, monkeypat
     tv.window.remove_direct_source(source)
     assert tv.window.playlist_warning.isHidden()
     tv.settle()
+
+
+def test_a_playlist_has_languages_of_its_own(tv, manager, monkeypatch):
+    tv.add(guide=False)
+    source = second(tv)
+    window = tv.window
+    window.config.update(audio_language='de', subtitle_language='off')
+    chosen = []
+    monkeypatch.setattr(tv.player, 'set_languages', lambda *codes: chosen.append(codes), raising=False)
+
+    def use(dialog):
+        assert dialog.windowTitle() == 'Audio/Subtitle settings for Other' and dialog.same_check.isChecked()
+        dialog.same_check.click()
+        dialog.audio_combo.setCurrentIndex(dialog.audio_combo.findData('fr'))
+
+    monkeypatch.setattr(tv.ui.LanguagesDialog, 'exec', use)
+    page = manager().direct_page
+    assert page.languages_row.description.text() == 'As in Settings'
+    page.languages_btn.click()
+    assert page.languages_row.description.text() == 'Sound: French, subtitles: off'
+    assert window.config['playlist_languages'] == {source.state_id: {'audio_language': 'fr', 'subtitle_language': 'off'}}
+    # Settings changes the other playlist only.
+    window.config['audio_language'] = 'it'
+    window.play_channel_by_data(tv.channel(0))
+    tv.until(lambda: chosen, 'playback')
+    assert chosen[-1] == ('fr', 'off')
+    menu = tv.ui.QMenu()
+    window._fill_playback_menu(menu)
+    assert any(action.text() == 'Lan&guages for Other…' for action in menu.actions())
+    chosen.clear()
+    window.server_combo.setCurrentIndex(0)
+    tv.settle()
+    window.play_channel_by_data(tv.channel(0))
+    tv.until(lambda: chosen, 'playback of the other')
+    assert chosen[-1] == ('it', 'off')
+    window.remove_direct_source(source)
+    tv.settle()
+    assert window.config['playlist_languages'] == {}

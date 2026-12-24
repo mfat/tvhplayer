@@ -1503,7 +1503,10 @@ class SourcesPanel(QWidget):
 
 
 class LanguagesDialog(QDialog):
-    """The languages of sound and subtitles for the channels of one server. Taken at once."""
+    """The languages of sound and subtitles for the channels of one source. Taken at once.
+
+    ``server`` is a server's settings, or those of a playlist from the main window's ``playlist_languages``.
+    """
 
     def __init__(self, host, server, parent=None):
         super().__init__(parent)
@@ -1517,7 +1520,7 @@ class LanguagesDialog(QDialog):
         layout.setSpacing(16)
         self._host, self._server = host, server
         self.same_check = QCheckBox('&Use the languages from Settings')
-        explain(self.same_check, 'Clear it to choose other ones for this server', 'Use the languages from Settings')
+        explain(self.same_check, 'Clear it to choose other ones for this source', 'Use the languages from Settings')
         layout.addWidget(self.same_check)
         form = QFormLayout()
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -1529,7 +1532,7 @@ class LanguagesDialog(QDialog):
             for code, name in [(LANGUAGE_AUTO, 'Automatic'), *extra, *language_choices()]:
                 combo.addItem(name, code)
             self._show(key, server.get(key))
-            describe(combo, description="For this server's channels, from the next one you start.")
+            describe(combo, description="For the channels of this source, from the next one you start.")
             combo.currentIndexChanged.connect(lambda _index, key=key: self._keep(key))
             form.addRow(buddy_label(label, combo), combo)
         self.same_check.setChecked(all(server.get(key) is None for key in self._combos))

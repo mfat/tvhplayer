@@ -5982,7 +5982,8 @@ class TVHeadendClient(QMainWindow):
         if source not in self._direct_sources:
             return
         self._direct_sources.remove(source)
-        self.config.get('direct_groups', {}).pop(source.state_id, None)
+        for kept in ('direct_groups', 'playlist_languages'):
+            (self.config.get(kept) or {}).pop(source.state_id, None)
         if source is shown:
             self._save_direct_selection(None)
         else:
@@ -9000,7 +9001,7 @@ class TVHeadendClient(QMainWindow):
         if player is not None:
             self._add_subtitle_adjustments(subtitles, player, bool(tracks), generation)
 
-        server = self.current_server()
+        server = self._watched_languages()
         if server is not None:
             name = (server.get('name') or UNTITLED_SERVER).replace('&', '&&')
             languages = menu.addAction(f"Lan&guages for {name}…")
@@ -9102,7 +9103,7 @@ class TVHeadendClient(QMainWindow):
         self.player.set_subtitle_look(self.config['subtitle_scale'], self.config['subtitle_position'])
 
     def _languages_for(self, server):
-        """``(audio, subtitles)`` to play this server's channels with: its own, or those in Settings."""
+        """``(audio, subtitles)`` to play this source's channels with: its own, or those in Settings."""
         return tuple(
             own if own is not None else self.config[key]
             for key, own in ((key, (server or {}).get(key)) for key in ('audio_language', 'subtitle_language'))
@@ -9169,8 +9170,29 @@ class TVHeadendClient(QMainWindow):
         dialog.exec()
         dialog.deleteLater()
 
+    def playlist_languages(self, source):
+        """The languages of one of this app's own playlists, as a server has them among its settings."""
+        return dict((self.config.get('playlist_languages') or {}).get(source.state_id) or {},
+                    name=source.name, playlist=source.state_id)
+
+    def _watched_languages(self):
+        """The settings with the languages of the source chosen in the Source menu, or None."""
+        # The Playback menu is made before the Source menu.
+        source = self._direct_source() if hasattr(self, 'server_combo') else None
+        return self.playlist_languages(source) if source is not None else self.current_server()
+
     def set_server_language(self, server, key, value):
-        """Keep the language of sound or subtitles for a server's channels. None follows Settings."""
+        """Keep the language of sound or subtitles for a source's channels. None follows Settings."""
+        playlist = server.get('playlist')
+        if playlist:
+            every = self.config.setdefault('playlist_languages', {})
+            kept = {name: code for name, code in {**every.get(playlist, {}), key: value}.items() if code is not None}
+            if kept:
+                every[playlist] = kept
+            else:
+                every.pop(playlist, None)
+            self.save_config()
+            return
         index = find_server(self.servers, server)
         if index is not None and self.servers[index].get(key) != value:
             self.servers[index][key] = value
@@ -12003,7 +12025,7 @@ class TVHeadendClient(QMainWindow):
                         'scrambled': '', 'dns': [], 'failed_at': None}
         self._show_playback_wait()
         self._mark_playing_channel(scroll=scroll)
-        self.player.set_languages(*self._languages_for(self.current_server()))
+        self.player.set_languages(*self._languages_for(self._watched_languages()))
         if headers:
             self.player.play(stream_url, headers=headers)
         else:
