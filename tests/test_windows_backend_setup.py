@@ -8,6 +8,14 @@ from tvhplayer.windows_setup_checks import SETUP_STEPS
 from tvhplayer.wslc_builtin_supervisor import WslcBuiltinSupervisor
 
 
+def _resume(host):
+    from tvhplayer.tvhplayer import TVHeadendClient
+    host.save_config = lambda: None
+    host._offer_windows_backend_setup = lambda restarted=0: (
+        TVHeadendClient._offer_windows_backend_setup(host, restarted))
+    TVHeadendClient._resume_windows_backend_setup(host)
+
+
 def test_success_without_reboot_prompt_still_requires_windows_restart(tmp_path, qapp):
     supervisor = WslcBuiltinSupervisor(tmp_path / 'config', tmp_path / 'bundle')
     supervisor.setup_issue = WslcPrerequisiteError('WSL missing', 'install')
@@ -67,10 +75,10 @@ def test_reopening_app_resumes_saved_setup_even_without_autostart(tmp_path, qapp
     host = SimpleNamespace(builtin=supervisor, background=SimpleNamespace(hidden=False),
                            current_server=lambda: {'builtin': True}, config={},
                            show_windows_backend_setup=lambda: calls.append('show_setup'))
-    TVHeadendClient._resume_windows_backend_setup(host)
+    _resume(host)
     assert calls == []
     save_setup(supervisor.config_dir, 'restart_required', 'repair')
-    TVHeadendClient._resume_windows_backend_setup(host)
+    _resume(host)
     assert calls == ['show_setup', 'verify_and_start']
 
 
@@ -84,7 +92,7 @@ def test_disabled_backend_never_resumes_setup_on_launch(tmp_path, qapp):
     host = SimpleNamespace(builtin=supervisor, background=SimpleNamespace(hidden=False),
                            show_windows_backend_setup=lambda: calls.append('dialog'))
     save_setup(supervisor.config_dir, 'disabled', 'bios')
-    TVHeadendClient._resume_windows_backend_setup(host)
+    _resume(host)
     assert calls == []
 
 
@@ -142,11 +150,11 @@ def test_login_launch_defers_pending_backend_setup_until_window_is_open(tmp_path
                            current_server=lambda: {'builtin': True}, config={},
                            show_windows_backend_setup=lambda: calls.append('dialog'))
     save_setup(supervisor.config_dir, 'restart_required', 'repair')
-    TVHeadendClient._resume_windows_backend_setup(host)
+    _resume(host)
     assert background.deferred_backend_setup
     assert not calls
     background.hidden = False
-    TVHeadendClient._resume_windows_backend_setup(host)
+    _resume(host)
     assert calls == ['dialog', 'start']
 
 
@@ -162,11 +170,11 @@ def test_unfinished_setup_does_not_nag_someone_who_uses_another_server(tmp_path,
                            current_server=lambda: {'name': 'Remote', 'url': 'http://tv:9981'}, config={},
                            show_windows_backend_setup=lambda: calls.append('dialog'))
     save_setup(supervisor.config_dir, 'check_required', 'install')
-    TVHeadendClient._resume_windows_backend_setup(host)
+    _resume(host)
     assert calls == []
     # Asked to start with the app, the built-in server is in use.
     host.config = {'builtin_autostart': True}
-    TVHeadendClient._resume_windows_backend_setup(host)
+    _resume(host)
     assert calls == ['dialog', 'start']
 
 
@@ -231,7 +239,8 @@ def test_channel_list_shows_the_setup_step_in_place_of_a_problem(tmp_path, qapp)
         current_server=lambda: {'builtin': True}, statusbar=SimpleNamespace(showMessage=status.append),
         _show_channel_state=state.show_state, _builtin_setup_step=TVHeadendClient._builtin_setup_step,
         _show_builtin_problem=lambda: TVHeadendClient._show_builtin_problem(host),
-        show_windows_backend_setup=lambda: opened.append(True))
+        save_config=lambda: None, show_windows_backend_setup=lambda: opened.append(True))
+    host._offer_windows_backend_setup = lambda: TVHeadendClient._offer_windows_backend_setup(host)
     TVHeadendClient._on_builtin_failed(host, str(issue))
     assert status == ['Install WSL to use the built-in server']
     assert opened == [True]
@@ -244,3 +253,71 @@ def test_channel_list_shows_the_setup_step_in_place_of_a_problem(tmp_path, qapp)
     TVHeadendClient._on_builtin_failed(host, 'WSL could not start')
     assert status[-1] == 'The built-in server needs attention.'
     assert 'Technical details' in _shown_text(state)
+
+
+def _windows_host(tmp_path, config):
+    """A window whose built-in server is selected and lacks WSL."""
+    from types import SimpleNamespace
+    from tvhplayer.tvhplayer import TVHeadendClient
+    opened, saved = [], []
+    issue = WslcPrerequisiteError('WSL is missing', 'install')
+    host = SimpleNamespace(
+        _channels=[], config=config, background=SimpleNamespace(hidden=False),
+        builtin=SimpleNamespace(setup_issue=issue, setup_checks=[], config_dir=tmp_path / 'config',
+                                is_running=lambda: False, start=lambda: None),
+        current_server=lambda: {'builtin': True}, statusbar=SimpleNamespace(showMessage=lambda _text: None),
+        _builtin_setup_step=TVHeadendClient._builtin_setup_step, _show_builtin_problem=lambda: None,
+        save_config=lambda: saved.append(dict(config)), show_windows_backend_setup=lambda: opened.append(True))
+    host._offer_windows_backend_setup = lambda restarted=0: (
+        TVHeadendClient._offer_windows_backend_setup(host, restarted))
+    host.fail = lambda: TVHeadendClient._on_builtin_failed(host, str(issue))
+    return host, opened, saved
+
+
+def test_the_setup_window_opens_by_itself_only_once(tmp_path, qapp):
+    from tvhplayer.core.windows_prerequisites import save_setup
+    config = {}
+    host, opened, saved = _windows_host(tmp_path, config)
+    for _ in range(3):
+        host.fail()
+    assert opened == [True] and saved[-1]['setup_window_shown']
+    # Nor at the next start of the app, though setup is unfinished.
+    save_setup(host.builtin.config_dir, 'check_required', 'install')
+    host, opened, _saved = _windows_host(tmp_path, dict(saved[-1]))
+    _resume(host)
+    host.fail()
+    assert opened == []
+
+
+def test_the_setup_window_returns_once_after_the_restart_it_asked_for(tmp_path, qapp, monkeypatch):
+    from tvhplayer.core import windows_prerequisites as prerequisites
+    boot = [1000.0]
+    monkeypatch.setattr(prerequisites, 'windows_boot_time', lambda: boot[0])
+    config = {'setup_window_shown': 1}
+    host, opened, _saved = _windows_host(tmp_path, config)
+    prerequisites.save_setup(host.builtin.config_dir, 'restart_required', 'install')
+    # Only the app was restarted.
+    _resume(host)
+    assert opened == []
+    boot[0] = 5000.0
+    _resume(host)
+    host.fail()
+    _resume(host)
+    assert opened == [True]
+    # Another install and restart is another reason.
+    prerequisites.save_setup(host.builtin.config_dir, 'restart_required', 'install')
+    boot[0] = 9000.0
+    _resume(host)
+    assert opened == [True, True]
+
+
+def test_a_server_that_worked_may_ask_for_setup_again(tmp_path, qapp):
+    from types import SimpleNamespace
+    from tvhplayer.tvhplayer import TVHeadendClient
+    config = {'setup_window_shown': 1, 'portal_port': 0}
+    host, opened, _saved = _windows_host(tmp_path, config)
+    ready = SimpleNamespace(servers=[], config=config, builtin=None, _builtin_credentials=lambda: ('', ''),
+                            current_server=lambda: {'name': 'Remote'}, _load_guides_after_start=lambda _server: None)
+    TVHeadendClient._on_builtin_ready(ready, 9981, 9982)
+    host.fail()
+    assert opened == [True]

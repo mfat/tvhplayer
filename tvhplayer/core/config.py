@@ -158,6 +158,9 @@ def default_config():
         'setup_started': False,
         'setup_completed': False,
         'setup_dismissed': False,
+        # When the Windows setup window last opened by itself: 0 for never, else
+        # the start of Windows that a finished install waited to end, or 1.
+        'setup_window_shown': 0,
         # Programme guides for servers on this computer, and each channel's guide
         # chosen by hand: {server key: {channel uuid: choice}}.
         'guide_sources': [],

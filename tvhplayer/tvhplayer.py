@@ -9371,6 +9371,8 @@ class TVHeadendClient(QMainWindow):
         )
         self.config['builtin_http_port'] = http_port
         self.config['builtin_htsp_port'] = htsp_port
+        # Setup is over; should the server need it again, that is news.
+        self.config['setup_window_shown'] = 0
         self.config['portal_port'] = getattr(self.builtin, 'portal_port', 0) or self.config['portal_port']
         # Only the built-in server's connection is out of date. Another server's
         # holds its channel list: dropped, the next request opened a new one
@@ -9406,7 +9408,20 @@ class TVHeadendClient(QMainWindow):
                 self._show_channel_state(message, retry=True)
         if (getattr(self.builtin, 'setup_issue', None) is not None
                 and not getattr(self.builtin, 'disabled', False) and is_builtin_server(self.current_server())):
-            self.show_windows_backend_setup()
+            self._offer_windows_backend_setup()
+
+    def _offer_windows_backend_setup(self, restarted=0):
+        """Open the setup window without being asked: once, and once more after the restart an install needs.
+
+        The channel list and Add Source show the same step with a button, so a
+        window that was closed does not come back until it is asked for.
+        """
+        shown = self.config.get('setup_window_shown') or 0
+        if shown and (not restarted or restarted == shown):
+            return
+        self.config['setup_window_shown'] = restarted or 1
+        self.save_config()
+        self.show_windows_backend_setup()
 
     @staticmethod
     def _builtin_setup_step(action):
@@ -9471,15 +9486,18 @@ class TVHeadendClient(QMainWindow):
         if getattr(self.builtin, 'disabled', False):
             return
         try:
-            from .core.windows_prerequisites import pending_setup
+            from .core.windows_prerequisites import pending_setup, restart_still_required
         except ImportError:
-            from core.windows_prerequisites import pending_setup
+            from core.windows_prerequisites import pending_setup, restart_still_required
         # An unfinished setup is remembered. Someone who uses another server was
         # asked to install WSL at every start, with no way to say no.
         if not is_builtin_server(self.current_server()) and not self.config.get('builtin_autostart'):
             return
-        if not self.builtin.is_running() and pending_setup(self.builtin.config_dir):
-            self.show_windows_backend_setup()
+        pending = None if self.builtin.is_running() else pending_setup(self.builtin.config_dir)
+        if pending:
+            restarted = (pending.get('stage') == 'restart_required'
+                         and not restart_still_required(self.builtin.config_dir))
+            self._offer_windows_backend_setup((pending.get('boot_time') or 1) if restarted else 0)
             self.builtin.start()
 
     def show_windows_backend_setup(self, parent=None):
