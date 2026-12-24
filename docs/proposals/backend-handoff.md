@@ -1,6 +1,6 @@
 # TVHplayer backend migration handoff
 
-**Resume at step 2 or 3.** Step 1 is finished on `main`: `48eb597` adds the contract and the next commit routes the window through it. Read [AGENTS.md](../../AGENTS.md) and the [design, code map and measurements](native-iptv-catalog.md) first. Check `git status --short` and recent commits before editing. Other sessions may have moved the work forward. Keep this checklist current by recording the commit, tests, open issues and next step for each completed item.
+**Steps 1 to 5 are finished on `main`. What remains is step 6**, the checks on real desktops, and the open points listed under each step. Read [AGENTS.md](../../AGENTS.md) and the [design, code map and measurements](native-iptv-catalog.md) first. Check `git status --short` and recent commits before editing. Other sessions may have moved the work forward. Keep this checklist current by recording the commit, tests, open issues and next step for each completed item.
 
 ## Product decisions
 
@@ -35,27 +35,38 @@ Tests: `tests/test_source_session.py` (contract) and `tests/test_source_window.p
 
 Direct playback now shows the starting state and stops the previous channel before the address arrives, as server playback did already.
 
-## 2. Import performance and source lifecycle
+## 2. Finished — imports and source lifecycle
 
-This work can proceed independently of step 1. Coordinate any edits to the shared window.
+- **Fetch.** `core/playlist.py` → `fetch_source` saves the reply to a private `.part` file beside the catalog, then `read_source` yields entries from it. `iter_json_array` decodes the Xtream list item by item. `load_xtream` for TVHeadend imports is unchanged.
+- **Import.** `core/catalog_import.py` reads files over 4 MiB in a spawned process, smaller ones on the fetch thread. Cancelling stops the process within about a second. The last committed list survives cancellation, a crash, a cut reply and a full disk.
+- **Details.** The catalog's `detail` table holds the guide address, connection limit and expiry the provider gave.
+- **Updates.** `update_every` and `last_updated` are saved for direct sources and checked each minute for the selected one. A failed update keeps the list and is tried again later. Playlists that are not selected are not updated.
+- `python -m benchmarks.iptv_import [streams]` serves JSON from another process and measures the whole path.
 
-- [ ] Add a benchmark using local serialized Xtream responses. The current `--xc` probe starts from decoded Python objects and excludes network and JSON costs. Measure fetch, decode, conversion, index build, commit, first paint and reopen separately. Record peak RSS, database plus WAL and scratch space, timer p95/max and cancellation latency.
-- [ ] Investigate `core/playlist.py` → `_xtream_json` and `_xtream_data`. The full decoded response remains in memory. Direct M3U retains input bytes up to 256 MiB. Compare incremental decoding with a worker process using the same fixtures. Choose based on measured stalls and memory. Keep slow network waits outside the writer transaction. Preserve the full URL behavior of `load_xtream` for TVHeadend imports.
-- [ ] Stress `Catalog.replace`, `page`, `select`, `locate` and `stream` with concurrent readers, burst searches, short terms, multilingual names, sparse groups, deep jumps, custom sorts and duplicate IDs spanning batches. Test failed authentication, disk full, interrupted migration, source removal with an open reader and restart. Keep the last committed revision recoverable.
-- [ ] Verify source editing and refresh behavior from the picker through restart. Preserve source IDs on password rotation, reject stale credentials and keep the original playlist file on removal. Audit refresh scheduling, account status and per-source settings before exposing new controls.
-- [ ] Reproduce at 60,000, 400,000 and 1,000,000 channels. Current warm p95 targets are under 10 ms for 100 random rows and under 50 ms for the first 100 indexed hits. Compare actual competitor applications only with matching hardware, input, filters, ordering and duplicate semantics. The current SQLite comparison is an isolated query benchmark.
+Open: a changed password is entered by adding the account again. There is no editor for the address, and the expiry date is stored but not shown. Competitor applications were not timed.
 
-**Known limit.** A separate Linux offscreen million-stream run took 49.78 s to import, reached the last burst search result in 6.70 ms and used 521 MiB peak RSS including the fixture. The longest timer gap was 132 ms, reaching 445 ms during a concurrent test run. Python garbage collections reached 119 ms. Keep these figures separate from end-to-end provider performance.
+## 3. Finished — durable channel choices
 
-## 3–5. Remaining feature work
+`core/library.py` keeps `iptv-library.sqlite3` beside the settings, with rows only for channels the user chose. After every load `Library.reconcile` uses `Catalog.match`:
 
-These are proposed milestones. Enable a feature by adding its `Capability` to the source. The product decisions above apply to all of them.
+| After a refresh | Result |
+|---|---|
+| Same key, and the same name or guide ID | Kept |
+| Same key, other name and other guide ID | `changed`: the user decides |
+| Key gone, exactly one channel with the same name and guide ID, and it never had a twin | Followed |
+| Anything else | `missing`: the user decides |
 
-- [ ] **3. Durable channel choices.** Keep favorites, overrides, guide assignments and future schedules outside the disposable catalog. Scope records by backend and source. Allocate records only for saved or customized channels. Specify migration, removal and recovery before writing the store. Test rotating M3U links, duplicate or reused IDs, missing feeds and cache rebuilds. Require explicit resolution of ambiguous matches. Any future alternate feeds stay within the chosen source.
-- [ ] **4. Native guide.** Build on capabilities and durable overrides. Import XMLTV in a cancellable worker, publish a complete revision, index by source, guide ID and time, and request bounded windows. Test time zones, repeated IDs, broken downloads, missing events and switching sources mid-refresh. Keep the server guide independent.
-- [ ] **5. Native recording.** Build on capabilities and durable bindings. Define connection limits, conflict handling, sleep/restart behavior, output recovery, deletion and shutdown policy before enabling controls. Resolve current credentials at start. Test immediate and scheduled recordings, interrupted output, disk exhaustion and source removal. Never redirect a scheduled job to another provider. Preserve server DVR and local recording behavior.
+An M3U channel without a guide ID may be followed by its unique name. A damaged file is set aside and kept. Open: renaming and renumbering channels are not offered, and there is no backup or export.
 
-Direct casting, additional providers and migrating Stalker away from the built-in server need separate scope decisions. Keep unsupported operations unavailable until implemented and verified. No automatic backend substitution.
+## 4. Finished — native guide
+
+`core/native_guide.py` keeps one SQLite file per source, replaced whole by a process. The address is the playlist's, the account's `xmltv.php` or the user's. It is read again after 12 hours. Programmes from one day back to 14 days ahead are kept. `direct_features.py` → `GuideView` gives the guide window up to 500 channels of the group shown in the main window. The server guide code is separate. Open: programme types, images and series are not read, and an XMLTV time without a zone is taken as UTC.
+
+## 5. Finished — native recording
+
+`direct_recordings.py` runs planned and immediate recordings with FFmpeg through `LocalRecorder`. `open_stream` finds the saved channel and builds its address at the start time, so a new password is used and an uncertain channel is refused. A stream that ends or stays silent for 45 s is opened again and recorded into another file. After a restart, the rest of a running programme is recorded. A planned recording stops playback when the provider's limit is reached; other recordings wait for a free stream. Open: the computer is not woken for a recording, padding before and after a programme is not offered, and the stream address is visible in the process list while FFmpeg runs, as for server recordings.
+
+Direct casting, additional providers and migrating Stalker away from the built-in server need separate scope decisions. No automatic backend substitution.
 
 ## 6. Verification and release
 
@@ -73,10 +84,21 @@ python -m benchmarks.iptv_catalog 60000 400000 1000000
 python -m benchmarks.iptv_qt 400000
 python -m benchmarks.iptv_qt 1000000 --xc
 python -m benchmarks.iptv_search 60000
+python -m benchmarks.iptv_import 400000
+python -m benchmarks.native_guide 200000 3000
 git diff --check
 ```
 
-**Last verification, step 1.** Linux, offscreen Qt, system Python 3.14. All 1,743 tests that apply here passed, run in parallel parts. Four were skipped: three slow ones and one for Windows only. The three slow tests with a real TVHeadend passed separately, including `test_import_plays_refreshes_and_removes`, which failed during `3320a36`. It passed once and its earlier failure is unexplained. The 400,000-stream Xtream probe before and after: import 19.88 s and 17.86 s, last search result 5.70 ms and 7.33 ms, longest timer gap 63.87 ms and 66.34 ms, one run each. Windows, macOS, a visible desktop and real playback were not checked.
+**Last verification, steps 1 to 5.** Linux, offscreen Qt, system Python 3.14, tests run in parallel parts: 1,833 passed and four were skipped (three slow, one for Windows only). The three slow tests with a real TVHeadend passed separately. `test_import_plays_refreshes_and_removes` failed during `3320a36` and has passed twice since; its failure is unexplained. FFmpeg recorded a local test stream that dropped. No real provider, visible desktop, Windows or macOS was used.
+
+| Measured once, on Linux | Result |
+|---|---|
+| 1,000,000 Xtream streams, 275 MiB of JSON | 68.0 s, timer p95 10.6 ms, longest gap 11.9 ms |
+| Memory during that import | app 80 MiB, import process 85 MiB |
+| Largest disk use during that import | 731 MiB |
+| Cancelling it | 222 ms |
+| 300,000 programmes, 72 MiB of XML | 16.1 s to import |
+| Choosing 500 guide channels out of 200,000 | 10 ms |
 
 - [ ] Linux — exercise X11 and Wayland, real playback, keyboard focus, resizing, DPI and packaged startup. The offscreen tests do not cover these.
 - [ ] Windows — test installer and portable ZIP on a clean machine without WSL. Verify direct and remote use without setup, UAC or reboot prompts. Explicitly opt into the built-in server in a separate test. Verify cancellation, restart, upgrade and cache removal with open readers. See [first run](../builtin-first-run.md) and [packaging](../../windows/backend/README.md).
@@ -85,4 +107,4 @@ git diff --check
 
 ## Starting a new session
 
-> Read AGENTS.md, docs/proposals/backend-handoff.md and docs/proposals/native-iptv-catalog.md. Check the current branch and other contributors' changes. Continue with the first unfinished step, starting with the source session contract and adapter tests if still pending. Keep source lists separate and TVHeadend optional. Verify the change, update the checklist and commit only files belonging to the task. Do not push.
+> Read AGENTS.md, docs/proposals/backend-handoff.md and docs/proposals/native-iptv-catalog.md. Check the current branch and other contributors' changes. Continue with step 6 or an open point listed under the finished steps. Keep source lists separate and TVHeadend optional. Verify the change, update the checklist and commit only files belonging to the task. Do not push.

@@ -32,7 +32,16 @@ The channel list shows only the playlist or server you select. Direct playback a
 
 Keep your local TVHplayer profile private. It contains provider settings, and the M3U cache includes stream addresses and headers. For direct Xtream playback, TVHplayer builds the URL from your account and the cached stream ID when you play a channel.
 
-Select a Tvheadend destination when adding channels for recording, programme guides or casting. Existing server imports stay on their servers. Stalker portals require the built-in server.
+Direct playlists also have:
+
+- **Favorites.** Right-click a channel and choose **Add to Favorites**, then choose **Favorites** in the **Group** menu.
+- **A TV guide**, from the playlist or your provider. **File → Playlist Settings…** takes another address. **Choose Guide…** on a channel gives it another channel of that guide.
+- **Recordings** on this computer, now, from the guide, or at a time you set under **View → DVR Status**. TVHplayer has to be open for a planned recording.
+- **Automatic updates**, under **File → Playlist Settings…**.
+
+If your provider removes a channel you saved or gives its place to another, TVHplayer asks you in **File → Saved Channels…** and does not guess.
+
+Casting needs a Tvheadend destination. Existing server imports stay on their servers. Stalker portals require the built-in server.
 
 ## Features
 
