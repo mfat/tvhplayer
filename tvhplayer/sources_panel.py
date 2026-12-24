@@ -243,6 +243,58 @@ class _PageTitle(_Title):
         painter.drawText(room, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
 
 
+class SourceHeader(QWidget):
+    """The top of a source's page in TV Sources: its icon, name, type and state, and what can be done with it."""
+
+    def __init__(self, folder, parent=None):
+        super().__init__(parent)
+        self._folder = folder
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(14)
+        tile, self._icon_box = card()
+        tile.setFixedSize(46, 46)
+        self._icon_box.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(tile)
+        words = QVBoxLayout()
+        words.setSpacing(0)
+        line = QHBoxLayout()
+        line.setSpacing(10)
+        self.title = _PageTitle('')
+        self.title.set_can_rename(False)
+        self.type_label = QLabel('')
+        self.type_label.setObjectName('rowDesc')
+        line.addWidget(self.title)
+        line.addWidget(self.type_label)
+        line.addStretch(1)
+        words.addLayout(line)
+        line = QHBoxLayout()
+        line.setSpacing(8)
+        self.dot_label, self.state_label = QLabel(), QLabel('')
+        self.state_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.state_label.setMinimumWidth(1)
+        line.addWidget(self.dot_label)
+        line.addWidget(self.state_label, 1)
+        words.addLayout(line)
+        row.addLayout(words, 1)
+
+    def add_buttons(self, *buttons):
+        for button in buttons:
+            self.layout().addWidget(button)
+
+    def set_icon(self, name, words):
+        clear_layout(self._icon_box)
+        self._icon_box.addWidget(SourceIcon(self._folder, name, words), 0, Qt.AlignmentFlag.AlignCenter)
+
+    def show_state(self, name, kind, color, words):
+        self.title.setText(name)
+        self.title.setAccessibleName(name)
+        self.type_label.setText(kind)
+        self.dot_label.setPixmap(status_dot(color))
+        if self.state_label.text() != words:
+            announce_label(self.state_label, words)
+
+
 class _TitleEdit(QLineEdit):
     """The name while it is changed, in the place of the title. ``ended`` says whether to keep it."""
 
@@ -1542,7 +1594,7 @@ class NetworksView(QWidget):
         if not server.get('builtin') or supervisor is None or supervisor.is_running():
             self.panel.show_server(server)
         elif getattr(supervisor, 'disabled', False):
-            self.panel.show_server(server, message='This computer cannot run it now. Connection has Check Again.')
+            self.panel.show_server(server, message='This computer cannot run it now.')
         elif supervisor.status in ('starting', 'installing'):
             self.panel.show_server(server, message=f'{name} is starting…')
         else:
@@ -1568,6 +1620,17 @@ class NetworksView(QWidget):
         if server is not None and server.get('builtin') and self._supervisor.status != 'failed':
             # Later: the main window takes the new address on the same signal.
             QTimer.singleShot(0, lambda: None if self._closed else self._show())
+
+    def frame_list(self, *above, below=()):
+        """Put the rest of the server's page around the list, so that it leaves with it when a network is opened."""
+        layout = self.panel._list_view.layout()
+        layout.setSpacing(14)
+        layout.setContentsMargins(0, 0, 4, 0)
+        for place, widget in enumerate(above):
+            layout.insertWidget(place, widget)
+        self.panel.top_row.insertWidget(0, _Section('Networks'))
+        for widget in below:
+            layout.addWidget(widget)
 
     def take_focus(self):
         """Give the keyboard to the first thing there is to do."""

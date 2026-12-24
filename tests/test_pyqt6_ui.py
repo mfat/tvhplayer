@@ -6940,7 +6940,7 @@ def test_server_management_leaves_every_field_its_whole_height(monkeypatch, tmp_
         font.setStretch(stretch)
         dialog.setFont(font)
         dialog.load_servers([{'name': 'tv', 'url': 'http://tv:9981', 'protocol': 'http'}])
-        dialog.tabs.setCurrentWidget(dialog.connection_page)
+        dialog.parts.setCurrentWidget(dialog.connection_page)
         dialog.edit_server()
         dialog.url_input.setText('ftp://tv')
         dialog.show()
@@ -7289,8 +7289,8 @@ def test_enter_in_the_list_of_servers_goes_to_the_fields(monkeypatch, tmp_path):
         dialog, _tests = _servers_window(ui, window, monkeypatch, {'name': 'one', 'url': 'http://one:9981', 'protocol': 'http'})
         dialog.server_list.setFocus()
         QTest.keyClick(dialog.server_list, Qt.Key.Key_Return)
-        assert dialog.focusWidget() is not dialog.server_list and dialog.tabs.currentWidget() is dialog.networks
-        dialog.tabs.setCurrentWidget(dialog.connection_page)
+        assert dialog.focusWidget() is not dialog.server_list and dialog.parts.currentWidget() is dialog.networks
+        dialog.parts.setCurrentWidget(dialog.connection_page)
         for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             dialog.server_list.setFocus()
             QTest.keyClick(dialog.server_list, key)
@@ -7309,7 +7309,7 @@ def test_a_server_says_why_it_does_not_answer_and_keeps_its_languages(monkeypatc
         dialog, tests = _servers_window(ui, window, monkeypatch, first, second)
         saved = []
         dialog.applied.connect(saved.append)
-        dialog.tabs.setCurrentWidget(dialog.connection_page)
+        dialog.parts.setCurrentWidget(dialog.connection_page)
         assert dialog.connection.isVisible()
         by_name = {test._server['name']: test for test in tests}
         by_name['one'].done.emit(by_name['one']._token, False, 5, 'Nothing answers.')

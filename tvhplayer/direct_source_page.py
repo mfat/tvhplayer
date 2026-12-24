@@ -6,11 +6,11 @@ What it says comes from the saved lists, so nothing here waits for a provider.
 import time
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 try:
     from .a11y import announce_label, describe
-    from .add_source import SourceIcon, card, clear_layout, page_area
+    from .add_source import clear_layout, page_area
     from .core.playlist_sync import UPDATE_LABELS, account_state
     from .playlist_dialogs import channel_count
     from .settings_widgets import SettingRow, SettingsGroup
@@ -18,12 +18,11 @@ try:
         BUSY_COLOR, IDLE_COLOR, OK_COLOR, ConfirmBar, address_words, button_for, color_button,
     )
     from .sources_panel import (
-        ACCOUNT_COLORS, IPTV_TYPES, KIND_WORDS, _PageTitle,
+        ACCOUNT_COLORS, IPTV_TYPES, KIND_WORDS, SourceHeader,
     )
-    from .two_line_list import status_dot
 except ImportError:
     from a11y import announce_label, describe
-    from add_source import SourceIcon, card, clear_layout, page_area
+    from add_source import clear_layout, page_area
     from core.playlist_sync import UPDATE_LABELS, account_state
     from playlist_dialogs import channel_count
     from settings_widgets import SettingRow, SettingsGroup
@@ -31,9 +30,8 @@ except ImportError:
         BUSY_COLOR, IDLE_COLOR, OK_COLOR, ConfirmBar, address_words, button_for, color_button,
     )
     from sources_panel import (
-        ACCOUNT_COLORS, IPTV_TYPES, KIND_WORDS, _PageTitle,
+        ACCOUNT_COLORS, IPTV_TYPES, KIND_WORDS, SourceHeader,
     )
-    from two_line_list import status_dot
 
 POLL_MS = 500
 
@@ -72,39 +70,13 @@ class DirectSourcePage(QWidget):
         layout = QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 4, 0)
         layout.setSpacing(14)
-        head = QHBoxLayout()
-        head.setSpacing(14)
-        tile, self._icon_box = card()
-        tile.setFixedSize(46, 46)
-        self._icon_box.setContentsMargins(0, 0, 0, 0)
-        head.addWidget(tile)
-        words = QVBoxLayout()
-        words.setSpacing(0)
-        line = QHBoxLayout()
-        line.setSpacing(10)
-        self.page_title = _PageTitle('')
-        self.page_title.set_can_rename(False)
-        self.type_label = QLabel('')
-        self.type_label.setObjectName('rowDesc')
-        line.addWidget(self.page_title)
-        line.addWidget(self.type_label)
-        line.addStretch(1)
-        words.addLayout(line)
-        line = QHBoxLayout()
-        line.setSpacing(8)
-        self.dot_label, self.state_label = QLabel(), QLabel('')
-        self.state_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.state_label.setMinimumWidth(1)
-        line.addWidget(self.dot_label)
-        line.addWidget(self.state_label, 1)
-        words.addLayout(line)
-        head.addLayout(words, 1)
+        head = self.header = SourceHeader(getattr(self._host, 'icons_dir', ''))
+        self.page_title, self.type_label, self.state_label = head.title, head.type_label, head.state_label
         self.refresh_btn = button_for('&Refresh', 'Get the latest channels from your provider', self._refresh)
         self.stop_btn = button_for('S&top', 'Stop the update', lambda: self._features.stop_update(self._opened))
         self.show_btn = button_for('S&how Channels', 'Close this window and show these channels', self.show_channels)
-        for button in (self.refresh_btn, self.stop_btn, self.show_btn):
-            head.addWidget(button)
-        layout.addLayout(head)
+        head.add_buttons(self.refresh_btn, self.stop_btn, self.show_btn)
+        layout.addWidget(head)
         self.page_status = QLabel('')
         self.page_status.setWordWrap(True)
         layout.addWidget(self.page_status)
@@ -171,11 +143,7 @@ class DirectSourcePage(QWidget):
             return
         color, words = self.state(source)
         busy = bool(self._features.updating(source))
-        self.page_title.setText(source.name)
-        self.type_label.setText(IPTV_TYPES.get(source.source_type, 'IPTV'))
-        self.dot_label.setPixmap(status_dot(color))
-        if self.state_label.text() != words:
-            announce_label(self.state_label, words)
+        self.header.show_state(source.name, IPTV_TYPES.get(source.source_type, 'IPTV'), color, words)
         self.refresh_btn.setVisible(not busy)
         self.stop_btn.setVisible(busy)
 
@@ -198,13 +166,10 @@ class DirectSourcePage(QWidget):
         self._opened = source
         self._say('')
         self.confirm.dismiss()
-        clear_layout(self._icon_box)
         clear_layout(self._body)
         if source is None:
             return
-        self._icon_box.addWidget(SourceIcon(
-            getattr(self._host, 'icons_dir', ''), 'playlist', KIND_WORDS['playlist']), 0,
-                                 Qt.AlignmentFlag.AlignCenter)
+        self.header.set_icon('playlist', KIND_WORDS['playlist'])
         self._fill_page()
         self._sync()
 

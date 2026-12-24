@@ -12,11 +12,11 @@ Install TVHplayer from [Flathub](https://flathub.org/apps/io.github.mfat.tvhplay
 
 On Linux, TVHplayer runs its own Tvheadend. It starts when TVHplayer starts and stops when TVHplayer quits, and it is kept apart from any Tvheadend already installed on the computer. Its channels, recordings and settings stay between sessions. It is listed as **Built-in server** in the **Source** menu above the channel list.
 
-Choose **File → TV Sources…** and click it to see its status, and to start or stop it under **Connection**. **⋯** has its web interface (**Open Web Interface**) and its log (**Server Log**).
+Choose **File → TV Sources…** and click it to see its status, and to start or stop it. **⋯** has its web interface (**Open Web Interface**) and its log (**Server Log**).
 
 ### TV sources
 
-A TV source is anything that has channels: a playlist, an Xtream Codes account, a Stalker portal or a Tvheadend server. **File → TV Sources…**, or the button beside the **Source** menu, lists them all with their type. Click one to see its page. A server has two parts: **Networks**, where its channels come from, and **Connection**.
+A TV source is anything that has channels: a playlist, an Xtream Codes account, a Stalker portal or a Tvheadend server. **File → TV Sources…**, or the button beside the **Source** menu, lists them all with their type. Click one to see its page. On the page of a server, **Networks** lists where its channels come from, and **Edit…** changes its name, address and login.
 
 ### Connecting to your own Tvheadend server
 
@@ -27,7 +27,7 @@ A TV source is anything that has channels: a playlist, an Xtream Codes account, 
 5. Enter your Tvheadend username and password, if the server asks for one.
 6. Click **Save and Connect**. A server that is off can be saved too.
 
-Servers are checked when this window opens. Where a server's channels come from, and its languages for sound and subtitles, are under **Networks**. **Connected** means the connection checks passed; it does not guarantee playback. **Partly connected** means live TV works but the server address does not answer. When a server **cannot be reached**, its connection is shown so you can correct it. **⋯** duplicates or removes a server. Pick a server in the **Source** menu above the channel list to load its channels; TVHplayer starts on the server you used last.
+Servers are checked when this window opens. Where a server's channels come from, and its languages for sound and subtitles, are under **Networks**. **Connected** means the connection checks passed; it does not guarantee playback. **Partly connected** means live TV works but the server address does not answer. When a server **cannot be reached**, **Edit…** on its page says why, and lets you correct it. **⋯** duplicates a server, and **Remove Source** removes it from TVHplayer. Pick a server in the **Source** menu above the channel list to load its channels; TVHplayer starts on the server you used last.
 
 ### Setting up channels
 
@@ -202,7 +202,7 @@ To schedule a programme, open the TV guide or **Show EPG** and record it from th
 
 **View → Tasks** shows the recordings on the server and on this computer, with their state, channel, time and size. It opens by itself when a recording starts or is scheduled. Choose **Active** (recording and scheduled), **All**, **Recording**, **Scheduled** or **Completed** to filter the list. Right-click a task to stop it, convert it, show a local recording in the file manager, or go to its channel.
 
-**View → Recordings** lists the recordings of the source you are watching. **Server Status…**, on the page of a server in **File → TV Sources…**, shows its connections, tuners and signal.
+**View → Recordings** lists the recordings of the source you are watching. **⋯ → Server Status…**, on the page of a server in **File → TV Sources…**, shows its connections, tuners and signal.
 
 ### Overlapping recordings
 
@@ -256,8 +256,8 @@ Press F1 (**Help → Keyboard Shortcuts**) for the full list. The most used ones
 ## Troubleshooting
 
 - **A channel will not start**: read the reason on the picture or in the status bar. **No free adapter** means every tuner is busy; a weak signal shows while the channel starts.
-- **Cannot connect to a server**: check that Tvheadend is running and reachable, and that the address includes `http://` and the port. **Test Connection** in the **Servers** window says what went wrong.
-- **Built-in server problems**: open its log from the **Servers** window, under **⋯ → Server Log**.
+- **Cannot connect to a server**: check that Tvheadend is running and reachable, and that the address includes `http://` and the port. **Edit…** on its page in **File → TV Sources…** says what went wrong, and **Test Connection** tries again.
+- **Built-in server problems**: open its log on its page in **File → TV Sources…**, under **⋯ → Server Log**.
 - **Imported channels are missing**: when **Settings → Channels → Hide channels that do not work** is on (it is off by default), channels that fail the stream test are hidden. Turn it off to see them all, or **Check channels now** to test them again.
 - **A channel is faded and says Not working**: its stream failed the server's last test after an import or **Check channels now**. Right-click it and choose **Test Stream Again** to have the server try it now; the mark goes away when it works. To stop marking channels, turn off **Settings → Channels → Mark channels that do not work**.
 

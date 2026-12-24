@@ -483,9 +483,10 @@ def test_the_window_lists_servers_and_direct_playlists(tv, manager):
     assert first.startswith('5 channels, updated today at') and last.startswith('2 channels')
     dialog.server_list.setCurrentRow(0)
     assert dialog.pages.currentWidget() is dialog.server_page and dialog.server_title.text() == 'Remote'
-    assert dialog.tabs.currentWidget() is dialog.networks and dialog.networks.panel._server['name'] == 'Remote'
-    dialog.tabs.setCurrentWidget(dialog.connection_page)
-    assert dialog.url_input.text() == 'http://remote.invalid:9981'
+    assert dialog.parts.currentWidget() is dialog.networks and dialog.networks.panel._server['name'] == 'Remote'
+    assert dialog.address_row.description.text() == 'http://remote.invalid:9981'
+    dialog.edit_btn.click()
+    assert dialog.parts.currentWidget() is dialog.connection_page and dialog.url_input.text() == 'http://remote.invalid:9981'
     dialog.server_list.setCurrentRow(1)
     page = dialog.direct_page
     assert page.isVisible() and page.page_title.text() == 'Home' and page.type_label.text() == 'Playlist'
@@ -544,7 +545,7 @@ def test_a_playlist_cannot_be_reached_past_unsaved_changes(tv, manager, monkeypa
     tv.add(guide=False)
     remote(tv, 'Remote')
     dialog = manager(server=tv.window.servers[0])
-    dialog.tabs.setCurrentWidget(dialog.connection_page)
+    dialog.edit_btn.click()
     dialog.name_input.setText('Changed')
     answers = [tv.ui.QMessageBox.StandardButton.Cancel, tv.ui.QMessageBox.StandardButton.Save]
     monkeypatch.setattr(tv.ui.QMessageBox, 'exec', lambda _box: answers.pop(0))
@@ -561,16 +562,16 @@ def test_a_new_server_has_no_networks_until_it_is_saved(tv, manager):
     remote(tv, 'Remote')
     dialog = manager()
     dialog.add_server()
-    networks = dialog.tabs.indexOf(dialog.networks)
     # Before the playlists, as in the picker.
     assert [name for name, _words in lines(dialog)] == ['Remote', 'New server', 'Home']
-    assert dialog.tabs.currentWidget() is dialog.connection_page and not dialog.tabs.isTabEnabled(networks)
+    assert dialog.parts.currentWidget() is dialog.connection_page and not dialog.show_btn.isEnabled()
     dialog.cancel_edit()
     assert [name for name, _words in lines(dialog)] == ['Remote', 'Home'] and dialog.direct_page.isVisible()
     dialog.add_server()
     dialog.url_input.setText('http://new.invalid:9981')
-    dialog.save_edit()
-    assert dialog.tabs.isTabEnabled(networks) and dialog.networks.panel._server['url'] == 'http://new.invalid:9981'
+    dialog.save_btn.click()
+    assert dialog.parts.currentWidget() is dialog.networks and dialog.show_btn.isEnabled()
+    assert dialog.networks.panel._server['url'] == 'http://new.invalid:9981'
     assert [server['name'] for server in tv.window.servers] == ['Remote', 'New server']
     assert tv.window._direct_source() is tv.source
 
@@ -599,7 +600,7 @@ def test_what_is_added_from_the_window_is_shown_in_it(tv, manager, monkeypatch):
 
     monkeypatch.setattr(tv.ui.AddSourceDialog, 'exec', server)
     dialog.add_btn.click()
-    assert dialog.server_list.currentItem().text() == 'New server' and dialog.tabs.currentWidget() is dialog.connection_page
+    assert dialog.server_list.currentItem().text() == 'New server' and dialog.parts.currentWidget() is dialog.connection_page
     dialog.cancel_edit()
 
 
@@ -652,20 +653,96 @@ def test_the_status_of_a_server_that_is_not_watched(tv, manager, monkeypatch):
     monkeypatch.setattr(tv.ui.ServerStatusDialog, 'exec', use)
     dialog = manager()
     dialog.server_list.setCurrentRow(1)
-    assert dialog.status_btn.isEnabled()
-    dialog.status_btn.click()
+    assert dialog.status_action.isEnabled()
+    dialog.status_action.trigger()
     assert asked == ['Second'] and not windows[0].update_timer.isActive()
     assert not closed.wait(0.05)
     release.set()
     tv.until(closed.is_set, 'the end of its connection')
     dialog.add_server()
-    assert not dialog.status_btn.isEnabled()
+    assert not dialog.status_action.isEnabled()
     dialog.cancel_edit()
 
 
 def test_the_logo_is_seen_on_a_selected_row(tv):
     from tvhplayer.add_source import LOGO_BLUE, SOURCE_ICONS
     assert LOGO_BLUE in (tv.window.icons_dir / SOURCE_ICONS['server']).read_text()
+
+
+def test_a_server_and_a_playlist_have_the_same_kind_of_page(tv, manager):
+    tv.add(guide=False)
+    remote(tv, 'Remote', 'Second')
+    dialog = manager(server=tv.window.servers[1])
+    page = dialog.direct_page
+    assert type(dialog.header) is type(page.header) and dialog.header.isVisible()
+    assert (dialog.header.title.text(), dialog.header.type_label.text(), dialog.header.state_label.text()) == (
+        'Second', 'TVHeadend', 'Connecting…')
+    assert dialog.header.mapTo(dialog, dialog.header.rect().topLeft()).x() == dialog.remove_btn.mapTo(
+        dialog, dialog.remove_btn.rect().topLeft()).x()
+    place = dialog.header.geometry().size(), dialog.header.mapTo(dialog, dialog.header.rect().topLeft())
+    dialog.server_list.setCurrentRow(2)
+    tv.app.processEvents()
+    assert (page.header.geometry().size(), page.header.mapTo(dialog, page.header.rect().topLeft())) == place
+    dialog.server_list.setCurrentRow(1)
+    fetched = []
+    tv.window.fetch_channels = lambda *args, **options: fetched.append(tv.window.current_server()['name'])
+    dialog.show_btn.click()
+    assert dialog._closed and tv.window.current_server()['name'] == 'Second' and fetched == ['Second']
+    tv.server_calls.clear()
+
+
+def test_the_built_in_server_has_one_button_to_start_it(tv, manager, monkeypatch):
+    from PyQt6.QtCore import QObject, pyqtSignal
+
+    class Supervisor(QObject):
+        status_changed = pyqtSignal(str)
+        status, http_port, available, startup_warnings = 'stopped', 1, True, []
+
+        def is_running(self):
+            return False
+
+    monkeypatch.setattr(tv.window, 'builtin', Supervisor())
+    tv.window.servers = [{'name': 'Built-in Server', 'url': '', 'builtin': True, 'protocol': 'htsp'}]
+    tv.window._fill_source_picker(0)
+    dialog = manager()
+    panel = dialog.networks.panel
+    assert panel.note_btn.isVisible() and dialog.run_btn.isHidden() and dialog.remove_btn.isHidden()
+    # One that failed can be started from the top, also when the app itself had started it.
+    for status in ('starting', 'failed'):
+        tv.window.builtin.status = status
+        tv.window.builtin.status_changed.emit(status)
+        tv.app.processEvents()
+    assert dialog.run_btn.isVisible() and dialog.run_btn.text() == 'S&tart Server'
+    dialog.done(0)
+    monkeypatch.undo()
+    tv.server_calls.clear()
+
+
+def test_leaving_the_connection_of_a_server(tv, manager, monkeypatch):
+    remote(tv, 'Remote')
+    dialog = manager()
+    dialog.edit_btn.click()
+    dialog.back_btn.click()
+    assert dialog.parts.currentWidget() is dialog.networks
+    dialog.edit_btn.click()
+    dialog.name_input.setText('Changed')
+    dialog.cancel_btn.click()
+    assert dialog.parts.currentWidget() is dialog.networks and dialog.server_title.text() == 'Remote'
+    dialog.edit_btn.click()
+    dialog.name_input.setText('Changed')
+    answers = [tv.ui.QMessageBox.StandardButton.Cancel, tv.ui.QMessageBox.StandardButton.Save]
+    monkeypatch.setattr(tv.ui.QMessageBox, 'exec', lambda _box: answers.pop(0))
+    dialog.back_btn.click()
+    assert dialog.parts.currentWidget() is dialog.connection_page and dialog.name_input.text() == 'Changed'
+    dialog.back_btn.click()
+    assert dialog.parts.currentWidget() is dialog.networks and dialog.server_title.text() == 'Changed'
+    # Back from one that was never saved leaves nothing behind.
+    answers.append(tv.ui.QMessageBox.StandardButton.Discard)
+    dialog.add_server()
+    dialog.back_btn.click()
+    assert [name for name, _words in lines(dialog)] == ['Changed'] and dialog.parts.currentWidget() is dialog.networks
+    tv.settle()
+    tv.server_calls.clear()
 
 
 def test_languages_set_at_the_networks_are_not_undone_by_save(tv, manager):
@@ -688,11 +765,10 @@ def test_the_window_waits_for_a_job_on_a_server(tv, manager, monkeypatch):
     busy = [True]
     monkeypatch.setattr(dialog.networks.panel, 'is_running', lambda: busy[0])
     dialog.networks.busy_changed.emit()
-    connection = dialog.tabs.indexOf(dialog.connection_page)
-    assert not dialog.server_list.isEnabled() and not dialog.add_btn.isEnabled() and not dialog.tabs.isTabEnabled(connection)
+    assert not dialog.server_list.isEnabled() and not dialog.add_btn.isEnabled() and not dialog.edit_btn.isEnabled()
     busy[0] = False
     dialog.networks.busy_changed.emit()
-    assert dialog.server_list.isEnabled() and dialog.add_btn.isEnabled() and dialog.tabs.isTabEnabled(connection)
+    assert dialog.server_list.isEnabled() and dialog.add_btn.isEnabled() and dialog.edit_btn.isEnabled()
 
 
 def test_networks_of_a_removed_server_stay_listed_until_they_are_gone(tv, manager, monkeypatch):
@@ -704,14 +780,15 @@ def test_networks_of_a_removed_server_stay_listed_until_they_are_gone(tv, manage
     dialog = manager()
     assert [name for name, _words in lines(dialog)] == ['Remote', 'Gone', 'Home']
     dialog.server_list.setCurrentRow(1)
-    monkeypatch.setattr(tv.ui.QMessageBox, 'exec', lambda _box: tv.ui.QMessageBox.StandardButton.Yes)
-    dialog.remove_server()
+    dialog.remove_btn.click()
+    assert dialog.confirm.isVisible() and len(lines(dialog)) == 3
+    dialog.confirm.remove_btn.click()
     assert [name for name, _words in lines(dialog)] == ['Remote', 'Home', 'Removed servers']
     dialog.done(0)
     dialog = manager(source=left)
     assert dialog.server_list.currentItem().text() == 'Removed servers' and dialog.server_title.text() == 'Removed servers'
     assert dialog.networks.panel.page_title.text() == 'Old'
-    assert not dialog.tabs.isTabVisible(dialog.tabs.indexOf(dialog.connection_page))
+    assert dialog.connection_group.isHidden() and dialog.remove_btn.isHidden() and dialog.show_btn.isHidden()
     dialog.networks.panel.remove_btn.click()
     assert [name for name, _words in lines(dialog)] == ['Remote', 'Home'] and dialog.direct_page.isVisible()
 

@@ -260,14 +260,21 @@ def test_add_duplicate_and_remove(ui, monkeypatch):
     assert dialog.servers[1] is not dialog.servers[0]
 
     dialog.server_list.setCurrentRow(3)
-    asked = _answer(monkeypatch, ui, 'No', 'Yes', 'Yes')
     dialog.remove_server()
-    assert len(dialog.servers) == 4
+    assert dialog.confirm.findChild(ui.QLabel).text() == 'Remove New server from TVHplayer? The server itself is not changed.'
+    dialog.confirm.keep_btn.click()
+    assert len(dialog.servers) == 4 and dialog.confirm.isHidden()
+    # The question is not answered for another server.
     dialog.remove_server()
-    assert asked == ['Remove New server from the list?'] * 2
+    dialog.server_list.setCurrentRow(2)
+    assert dialog.confirm.isHidden()
+    dialog.server_list.setCurrentRow(3)
+    dialog.remove_server()
+    dialog.confirm.remove_btn.click()
     assert saved[-1] == ['A', 'A (copy)', 'B'] and dialog.server_list.currentRow() == 2
     dialog.server_list.setCurrentRow(0)
     dialog.remove_server()
+    dialog.confirm.remove_btn.click()
     assert dialog.server_list.currentRow() == 0 and dialog.name_input.text() == 'A (copy)'
     dialog.reject()
 
@@ -643,7 +650,7 @@ def test_builtin_server_page(ui):
     assert not dialog.htsp_port_input.isHidden() and not dialog.port_label.isHidden()
     dialog.server_list.setCurrentRow(0)
     assert dialog.htsp_port_input.isHidden() and dialog.port_label.isHidden()
-    assert not dialog.duplicate_action.isVisible() and not dialog.remove_action.isVisible()
+    assert not dialog.duplicate_action.isVisible() and dialog.remove_btn.isHidden()
     assert dialog.test_btn.isHidden() and not dialog.run_btn.isHidden()
     assert _status(ui, dialog) == "Stopped"
     assert not dialog.open_web_action.isEnabled()
