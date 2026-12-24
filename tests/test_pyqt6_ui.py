@@ -7535,6 +7535,8 @@ def test_first_run_direct_playlist_does_not_start_packaged_server(monkeypatch, t
         wizard.next()
         wizard.form.location_input.setText(str(playlist))
         wizard.next()
+        _wait_until(app, lambda: wizard.page is wizard.channels_page, 'the channels')
+        wizard.next()
         _wait_for_channels(app, window)
         channel, = window._channels
         assert (channel.name, channel.number, channel.number_minor) == ('News', 3, 2)

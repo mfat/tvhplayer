@@ -908,6 +908,11 @@ def channel_count(count):
     return '1 channel' if count == 1 else f'{count:,} channels'
 
 
+def skipped_words(count):
+    """That a playlist has channels only a server may play."""
+    return f'{channel_count(count)} {"is" if count == 1 else "are"} of a kind TVHplayer cannot play without a server'
+
+
 def group_count(count):
     return '1 group' if count == 1 else f'{count:,} groups'
 
@@ -919,8 +924,11 @@ def found_text(name, plans):
     return f'{text} in {group_count(groups)}.' if groups > 1 else f'{text}.'
 
 
-def show_skipped(parent, skipped):
+def show_skipped(parent, skipped, more=0):
+    """``more`` is how many there are beside those listed."""
     lines = '\n'.join(f'{entry.name or "(no name)"}: {entry.reason}' for entry in skipped)
+    if more:
+        lines += f'\nand {more:,} more'
     box = QMessageBox(parent)
     box.setWindowTitle('Channels not added')
     box.setText('These playlist entries could not be added or are not working right now.')

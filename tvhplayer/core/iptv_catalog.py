@@ -50,6 +50,23 @@ _HIDDEN = ('CREATE TABLE IF NOT EXISTS hidden(channel INTEGER PRIMARY KEY)',
 _SHOWN = 'c.id NOT IN (SELECT channel FROM hidden)'
 
 
+# How many of the entries that cannot be played are kept by name.
+SKIPPED_NAMES = 200
+NOT_PLAYED = 'TVHplayer cannot play this kind of stream by itself. A TVHeadend server may be able to.'
+
+
+def why_not_played(address):
+    """Why an entry of a playlist cannot be played without a server, or ''. Only streams over HTTP can."""
+    try:
+        parts = urlsplit(address or '')
+        if parts.scheme in ('http', 'https') and parts.hostname:
+            return ''
+        scheme = parts.scheme
+    except ValueError:
+        scheme = ''
+    return NOT_PLAYED if scheme and scheme != 'file' and '://' in address else 'It has no stream address.'
+
+
 def fold(text):
     return unicodedata.normalize('NFC', text.casefold())
 
@@ -324,6 +341,7 @@ class Catalog:
             indexed = self._reset()
             groups = {}
             size = 0
+            skipped, reasons = 0, []
             iterator = iter(entries)
             while True:
                 _check(cancelled)
@@ -337,12 +355,11 @@ class Catalog:
                         identity = self._xc_identity(entry.url)
                         headers = None  # These belong to the account.
                     else:
-                        try:
-                            address = urlsplit(entry.url)
-                            if not (self.portal and entry.url.startswith(PORTAL_LINK)) and (
-                                    address.scheme not in ('http', 'https') or not address.hostname):
-                                continue
-                        except ValueError:
+                        reason = '' if self.portal and entry.url.startswith(PORTAL_LINK) else why_not_played(entry.url)
+                        if reason:
+                            skipped += 1
+                            if len(reasons) < SKIPPED_NAMES:
+                                reasons.append((entry.name, reason))
                             continue
                         if self.portal:
                             # The portal's number for the channel, as an Xtream account's stream ID.
@@ -367,7 +384,8 @@ class Catalog:
                 if progress:
                     progress(size)
             if not size:
-                raise PlaylistError('This playlist has no playable HTTP or HTTPS channels.')
+                raise PlaylistError('TVHplayer cannot play any of these channels by itself. A TVHeadend server may be able to.'
+                                    if skipped else 'This playlist has no channels.')
             self.db.executemany('INSERT INTO category VALUES(?,?,?)',
                                 ((key, name, count) for name, (key, count) in groups.items()))
             self._index_identities(cancelled)
@@ -375,7 +393,8 @@ class Catalog:
                 self.db.execute('INSERT INTO search(rowid,folded,number) SELECT id,folded,number FROM channel')
             revision = uuid.uuid4().hex
             self.db.execute('INSERT INTO meta VALUES(?,?,?,?)', (revision, self.fingerprint, size, indexed))
-            self.db.executemany('INSERT INTO detail VALUES(?,?)', [(k, str(v)) for k, v in details().items() if v])
+            said = dict(details(), skipped=skipped, skipped_names=json.dumps(reasons) if reasons else '')
+            self.db.executemany('INSERT INTO detail VALUES(?,?)', [(k, str(v)) for k, v in said.items() if v])
             self.db.execute(f'PRAGMA user_version={self.version}')
         return revision
 
@@ -391,6 +410,11 @@ class Catalog:
             return dict(self.db.execute('SELECT name,value FROM detail'))
         except sqlite3.OperationalError:
             return {}
+
+    def skipped(self):
+        """``(how many entries cannot be played, [(name, why)] of the first)``."""
+        said = self.details()
+        return int(said.get('skipped') or 0), [tuple(item) for item in json.loads(said.get('skipped_names') or '[]')]
 
     def _revision(self, revision):
         info = self.info()

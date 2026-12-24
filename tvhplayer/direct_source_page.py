@@ -12,9 +12,10 @@ try:
     from .a11y import announce_label, describe
     from .add_source import clear_layout, page_area
     from .core.languages import SUBTITLES_OFF, language_name
+    from .core.playlist import SkippedEntry
     from .core.playlist_sync import UPDATE_LABELS, account_state
     from .guide_dialogs import guide_line
-    from .playlist_dialogs import channel_count
+    from .playlist_dialogs import channel_count, show_skipped, skipped_words
     from .playlist_guide import PlaylistGuideDialog
     from .settings_widgets import SettingRow, SettingsGroup, SlidingStack
     from .source_pages import (
@@ -27,9 +28,10 @@ except ImportError:
     from a11y import announce_label, describe
     from add_source import clear_layout, page_area
     from core.languages import SUBTITLES_OFF, language_name
+    from core.playlist import SkippedEntry
     from core.playlist_sync import UPDATE_LABELS, account_state
     from guide_dialogs import guide_line
-    from playlist_dialogs import channel_count
+    from playlist_dialogs import channel_count, show_skipped, skipped_words
     from playlist_guide import PlaylistGuideDialog
     from settings_widgets import SettingRow, SettingsGroup, SlidingStack
     from source_pages import (
@@ -185,6 +187,9 @@ class DirectSourcePage(QWidget):
         self._show_guide_line()
         found = self._found.get(source.state_id) or {}
         shown, every = found.get('channels', 0), found.get('all', 0)
+        skipped = found.get('skipped', (0, []))[0]
+        self._group.set_row_visible(self.skipped_row, bool(skipped))
+        self.skipped_row.description.setText(skipped_words(skipped))
         self.choose_btn.setEnabled(bool(every) and not busy and self._choosing is None)
         self.channels_row.description.setText(
             'No channels yet' if not every else f'All {every:,}' if shown == every else f'{shown:,} of {every:,} selected')
@@ -272,6 +277,9 @@ class DirectSourcePage(QWidget):
         every = source.update_every or self._host.playlist_updates()
         label = next((label for value, label, _words in UPDATE_LABELS if value == every), 'Never')
         group.add_row(SettingRow('Updated automatically', label, None))
+        self.skipped_btn = button_for('&Details…', 'See which channels were left out, and why', self._show_skipped)
+        self.skipped_row = group.add_row(SettingRow('Not played', ' ', self.skipped_btn))
+        self._group = group
         self.guide_btn = button_for('TV &Guide Settings…', 'See which channels have no TV guide, and choose one for them',
                                     self._guide_settings, 'TV guide settings')
         self.guide_row = group.add_row(SettingRow('TV guide', 'Reading…', self.guide_btn))
@@ -297,6 +305,10 @@ class DirectSourcePage(QWidget):
                 name = 'off' if code == SUBTITLES_OFF else language_name(code) or 'automatic'
                 words.append(f'{kind}: {name}')
         return ', '.join(words)[:1].upper() + ', '.join(words)[1:] if words else 'As in Settings'
+
+    def _show_skipped(self):
+        count, named = (self._found.get(self._opened.state_id) or {}).get('skipped', (0, []))
+        show_skipped(self.window(), [SkippedEntry(*item) for item in named], count - len(named))
 
     def _choose_languages(self):
         source = self._opened

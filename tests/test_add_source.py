@@ -592,14 +592,15 @@ def test_iptv_is_played_directly_unless_a_server_is_chosen(tvh, monkeypatch):
     host.ensure_server_ready = lambda *_args: asked.append(True)
     host.direct_sources = lambda: []
     opened = []
-    host.open_direct_playlist = opened.append
+    host.direct = SimpleNamespace(prepare=lambda source, _done: opened.append(source) or SimpleNamespace(words=''),
+                                  drop_prepared=lambda _prepared: None)
     window = add_source.AddSourceDialog(host, server=OTHER)
     page = window.iptv_page
     assert window.source_page.iptv_radio.isChecked() and window.windowTitle() == 'Add TV Source'
     window.next()
     assert not page.server_row.isHidden() and page.destination.isHidden()
     assert [page.server_combo.itemText(row) for row in range(3)] == ['TVHplayer', 'Living Room', 'Office']
-    assert page.server_combo.currentIndex() == 0 and window.next_btn.text() == '&Add'
+    assert page.server_combo.currentIndex() == 0 and window.next_btn.text() == '&Next'
     page.server_combo.setCurrentIndex(2)
     assert window.form.server() == OTHER and window.next_btn.text() == '&Next'
     # The choice stays when going back and forth.
@@ -612,7 +613,8 @@ def test_iptv_is_played_directly_unless_a_server_is_chosen(tvh, monkeypatch):
     [source] = opened
     assert source.location == 'http://x.invalid/a.m3u' and source.server == 'direct'
     # No server was needed, so none was started.
-    assert not asked and window.closed
+    assert not asked and window.page is window.wait_page
+    window.reject()
 
 
 @pytest.mark.parametrize('here', [False, True])

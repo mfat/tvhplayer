@@ -182,6 +182,16 @@ def shifts_in(saved):
     return {item.key: item.guide_shift for item in saved if item.guide_shift is not None and not item.state}
 
 
+class Prepared:
+    """A playlist read before it is added."""
+
+    def __init__(self, source, session):
+        self.source, self.session = source, session
+        # What is being done, for who looks.
+        self.words = ''
+        self.reading, self.dropped = True, False
+
+
 class DirectFeatures(QObject):
     # What the user saved for the selected playlist is different now.
     changed = pyqtSignal()
@@ -216,6 +226,8 @@ class DirectFeatures(QObject):
         self._dialogs = {}
         # {state id: [session, what it is doing, who waits for it]} of playlists being read for TV Sources.
         self._updates = {}
+        # {state id: Prepared} of playlists being added.
+        self._prepared = {}
         self._visible_timer = QTimer(self)
         self._visible_timer.setSingleShot(True)
         self._visible_timer.timeout.connect(self._read_now_next)
@@ -692,7 +704,7 @@ class DirectFeatures(QObject):
             with DirectPlaylist(directory, source, False).open() as db:
                 info = db.info()
                 shown = db.shown_size(info[0]) if info else 0
-                return {'channels': shown, 'all': info[1] if info else 0, 'expires': float(db.details().get('expires') or 0)}
+                return {'channels': shown, 'skipped': db.skipped(), 'all': info[1] if info else 0, 'expires': float(db.details().get('expires') or 0)}
 
         self.workers.apart(read, lambda found, error: done(found if error is None else {'channels': 0}))
 
@@ -759,6 +771,75 @@ class DirectFeatures(QObject):
             done('' if error is None or isinstance(error, SourceClosed) else str(error))
 
         self.workers.apart(lambda: session.load(progress), updated)
+
+    # A playlist that is being added
+
+    def prepare(self, source, done):
+        """Read a new playlist, to choose its channels before it is added. ``done(listed, skipped, problem)``.
+
+        Returns a ``Prepared``. ``add_prepared`` or ``drop_prepared`` follows.
+        """
+        session = DirectSession(self.directory, source, True, None, self.library, self.portals)
+        prepared = self._prepared[source.state_id] = Prepared(source, session)
+        directory = self.directory
+
+        def progress(words):
+            prepared.words = words
+
+        def read():
+            loaded = session.load(progress)
+            with DirectPlaylist(directory, source, False).open() as db:
+                return loaded, db.listing(loaded.revision, lambda: session.closed), db.skipped()
+
+        def ready(result, error):
+            prepared.reading = False
+            if prepared.dropped:
+                self._forget_prepared(prepared)
+                return
+            if error is not None:
+                done([], (0, []), str(error))
+                return
+            loaded, listed, skipped = result
+            source.last_updated = time.time()
+            self._take_account(source, loaded.details)
+            done(listed, skipped, '')
+
+        self.workers.apart(read, ready)
+        return prepared
+
+    def add_prepared(self, prepared, listed, kept, done):
+        """Add the playlist with only the channels ``kept``. ``done`` gets what went wrong, or ''."""
+        source = prepared.source
+
+        def chosen(problem):
+            if not problem:
+                self._prepared.pop(source.state_id, None)
+                prepared.session.close()
+                self.host.open_direct_playlist(source, read=True)
+            done(problem)
+
+        if len(kept) == len(listed):
+            chosen('')
+        else:
+            self.choose_channels(source, listed, kept, chosen)
+
+    def drop_prepared(self, prepared):
+        """The playlist is not added after all: nothing of it stays."""
+        if self._prepared.pop(prepared.source.state_id, None) is None:
+            return
+        prepared.dropped = True
+        prepared.session.close()
+        if not prepared.reading:
+            self._forget_prepared(prepared)
+
+    def _forget_prepared(self, prepared):
+        directory, library, source = self.directory, self.library, prepared.source
+
+        def forget():
+            library.forget(source.state_id)
+            DirectPlaylist(directory, source, False).forget()
+
+        self.workers.in_turn(forget)
 
     def stop_update(self, source):
         update = self._updates.get(source.state_id)
@@ -874,6 +955,8 @@ class DirectFeatures(QObject):
         self.recordings.shutdown()
         for session, _words, _done in self._updates.values():
             session.close()
+        for prepared in self._prepared.values():
+            prepared.session.close()
         for stop in self._guide_stops.values():
             stop.set()
         self._guide_waiting.clear()

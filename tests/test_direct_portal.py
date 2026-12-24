@@ -163,6 +163,8 @@ def test_a_portal_in_the_window(monkeypatch, tmp_path):
         wizard.form.location_input.setText(fake.address)
         wizard.form.mac_input.setText(MAC)
         wizard.next()
+        tv.until(lambda: wizard.page is wizard.channels_page, 'the channels')
+        wizard.next()
         tv.settle()
         assert tv.names() == ['Channel 1', 'Channel 2', 'Channel 3'] and tv.window.current_server() is None
         tv.window.play_channel_by_data(tv.channel(0))

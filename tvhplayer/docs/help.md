@@ -139,7 +139,7 @@ You can add internet TV channels from a playlist, an Xtream Codes provider or a 
 2. Choose **Playlist** and paste its web address or pick a file, or choose **Xtream Codes** and enter the server address, user name and password.
 3. For a Stalker portal, choose **Stalker portal** and enter the portal address and MAC address your provider gave you. Under **More Options**, fill in the serial number and device IDs only if this account already uses them in another app. A portal can be added to TVHplayer itself or to the built-in server, not to a server elsewhere. Its channels play while TVHplayer is open.
 4. If the provider requires them, add its user agent and other headers under **More Options**. These are used both to fetch the channel list and to open its streams; headers attached to an individual playlist entry take precedence. If a provider accepts only well-known players, pick VLC or Chrome from the **User agent** list.
-5. Click **Add**. For a server, click **Next**, choose the groups and channels you want, and click **Add Channels**.
+5. Click **Next**, choose the groups and channels you want, and click **Add Channels**. Some playlists have channels that only a Tvheadend server may be able to play, such as multicast streams. TVHplayer says how many it left out, and **Details…** names them.
 
 The rest of this section is about channels on a server; see [Playlists, accounts and portals](#playlists-accounts-and-portals) for the others. The channels appear in the channel list when they are added. Their streams are not tested. To find channels that do not work, choose **Settings → Channels → Check channels now**.
 

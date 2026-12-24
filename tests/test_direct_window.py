@@ -587,6 +587,8 @@ def test_what_is_added_from_the_window_is_shown_in_it(tv, manager, monkeypatch):
         window.next()
         window.form.location_input.setText(str(path))
         window.next()
+        tv.until(lambda: window.page is window.channels_page, 'the channels')
+        window.next()
 
     monkeypatch.setattr(tv.ui.AddSourceDialog, 'exec', playlist)
     dialog.add_btn.click()
@@ -1303,3 +1305,117 @@ def test_playlists_that_are_not_watched_are_updated_when_due(tv, monkeypatch):
     tv.features._every_minute()
     assert read[2:] == ['Two']
     tv.settle()
+
+
+MIXED = """#EXTM3U
+#EXTINF:-1 group-title="A",One
+https://m.invalid/1
+#EXTINF:-1 group-title="A",Multicast
+udp://@239.0.0.1:1234
+#EXTINF:-1 group-title="B",Two
+http://m.invalid/2
+#EXTINF:-1 group-title="B",Camera
+rtsp://m.invalid/3
+"""
+
+
+def adding(tv, path):
+    tv.window.show_add_source()
+    wizard = tv.window._add_source
+    wizard.next()
+    wizard.form.location_input.setText(str(path))
+    wizard.next()
+    return wizard
+
+
+def test_channels_are_picked_while_a_playlist_is_added(tv, manager):
+    path = tv.folder / 'Mixed.m3u'
+    path.write_text(MIXED)
+    wizard = adding(tv, path)
+    assert wizard.page is wizard.wait_page and not tv.window.direct_sources()
+    tv.until(lambda: wizard.page is wizard.channels_page, 'the channels')
+    page = wizard.channels_page
+    # All are ticked. Those that need a server are not among them, and it is said.
+    assert page.chooser.model.checked_total == 2 and not page.skipped_row.isHidden()
+    assert page.skipped_label.text() == '2 channels are of a kind TVHplayer cannot play without a server.'
+    page.chooser.none_btn.click()
+    assert not wizard.next_btn.isEnabled()
+    page.chooser.search_input.setText('One')
+    tv.until(lambda: page.chooser.model.needle == 'one', 'the search')
+    page.chooser.all_btn.click()
+    wizard.next()
+    tv.settle()
+    tv.until(lambda: tv.names() == ['One'], 'the channel list')
+    assert wizard.closed and [source.name for source in tv.window.direct_sources()] == ['Mixed'] and not tv.features._prepared
+    # The page of the playlist says the same, and names them.
+    page = manager().direct_page
+    tv.until(lambda: page.channels_row.description.text() == '1 of 2 selected', 'the count')
+    assert page.skipped_row.isVisible() and page.skipped_row.description.text().startswith('2 channels are of a kind')
+
+
+def test_the_details_name_the_channels_that_cannot_be_played(tv, manager, monkeypatch):
+    path = tv.folder / 'Mixed.m3u'
+    path.write_text(MIXED)
+    tv.window.open_direct_playlist(PlaylistSource('Mixed', str(path), 'direct'))
+    tv.settle()
+    shown = []
+    monkeypatch.setattr('tvhplayer.direct_source_page.show_skipped', lambda _parent, entries, more: shown.append((
+        [entry.name for entry in entries], more, entries[0].reason)))
+    page = manager().direct_page
+    tv.until(lambda: page.skipped_row.isVisible(), 'the line')
+    page.skipped_btn.click()
+    [(names, more, reason)] = shown
+    assert (names, more) == (['Multicast', 'Camera'], 0) and 'TVHeadend server' in reason
+    # When the provider changes them, the line goes.
+    path.write_text('#EXTM3U\n#EXTINF:-1,One\nhttps://m.invalid/1\n')
+    page.refresh_btn.click()
+    tv.settle()
+    tv.until(lambda: page.skipped_row.isHidden(), 'no line')
+
+
+def test_a_playlist_that_is_not_added_after_all_leaves_nothing(tv, monkeypatch):
+    import threading
+    path = tv.folder / 'Mixed.m3u'
+    path.write_text(MIXED)
+    wizard = adding(tv, path)
+    tv.until(lambda: wizard.page is wizard.channels_page, 'the channels')
+    before = wizard._prepared.source
+    wizard.back()
+    assert wizard.page is wizard.iptv_page and wizard._prepared is None
+    tv.settle()
+    from contextlib import closing
+    from tvhplayer.core.iptv_catalog import Catalog
+
+    def saved(source):
+        with closing(Catalog(tv.features.directory, source)) as db:
+            return db.info()
+
+    assert saved(before) is None and not tv.window.direct_sources()
+    # One that cannot be read says so, and can be tried again.
+    path.unlink()
+    wizard.next()
+    tv.until(lambda: wizard.page is wizard.failed_page, 'the reason')
+    assert 'playlist file' in wizard.failed_page.message.text()
+    path.write_text('#EXTM3U\n#EXTINF:-1,Multicast\nudp://@239.0.0.1:1234\n')
+    wizard.next()
+    tv.until(lambda: wizard.page is wizard.failed_page and 'TVHeadend server' in wizard.failed_page.message.text(), 'only others')
+    # Closed while it is read, the late answer changes nothing.
+    path.write_text(MIXED)
+    release, begun = threading.Event(), threading.Event()
+    from tvhplayer.core import direct_playlist
+    real = direct_playlist.fetch_source
+
+    def slow(*args):
+        begun.set()
+        release.wait(10)
+        return real(*args)
+
+    monkeypatch.setattr(direct_playlist, 'fetch_source', slow)
+    wizard.next()
+    tv.until(begun.is_set, 'the download')
+    source = wizard._prepared.source
+    wizard.reject()
+    assert wizard.closed
+    release.set()
+    tv.settle()
+    assert not tv.window.direct_sources() and not tv.features._prepared and saved(source) is None

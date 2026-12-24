@@ -26,7 +26,7 @@ You can watch an M3U playlist, Xtream Codes live channels or a Stalker portal wi
 
 1. Choose **File → Add TV Source…**, then **IPTV**.
 2. Enter a playlist address, choose an M3U file, or enter your Xtream Codes or Stalker portal details.
-3. Choose **Add**. The channels are added to TVHplayer itself, unless you choose a server under **Add channels to**. Use the **Source** menu above the channel list to switch between saved playlists and servers.
+3. Choose **Next**, pick your channels and choose **Add Channels**. They are added to TVHplayer itself, unless you choose a server under **Add channels to**. Use the **Source** menu above the channel list to switch between saved playlists and servers.
 
 The channel list shows only the playlist or server you select. Without a server, TVHplayer plays HTTP and HTTPS streams. Use **F5** to refresh a playlist, particularly if the provider rotates stream links. **Remove Source** on its page in **File → TV Sources…** removes it and clears its cached channels. The original playlist file stays in place.
 

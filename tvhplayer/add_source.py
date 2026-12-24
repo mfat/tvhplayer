@@ -52,7 +52,7 @@ try:
         hdhomerun_address,
         read_windows_builtin_tuners,
     )
-    from .core.playlist import XTREAM_AUTH_FAILED, AccountError
+    from .core.playlist import XTREAM_AUTH_FAILED, AccountError, SkippedEntry
     from .core.playlist_sync import choose_channels, find_server
     from .core.signal import SignalReadings
     from .core.stalker import PortalRefused
@@ -99,6 +99,7 @@ try:
         ask_to_run_commands,
         found_text,
         show_skipped,
+        skipped_words,
     )
     from .signal_meter import SignalMeter
     from .source_form import PLAYLIST, PORTAL, XTREAM, SourceForm
@@ -113,7 +114,7 @@ except ImportError:
         hdhomerun_address,
         read_windows_builtin_tuners,
     )
-    from core.playlist import XTREAM_AUTH_FAILED, AccountError
+    from core.playlist import XTREAM_AUTH_FAILED, AccountError, SkippedEntry
     from core.playlist_sync import choose_channels, find_server
     from core.signal import SignalReadings
     from core.stalker import PortalRefused
@@ -160,6 +161,7 @@ except ImportError:
         ask_to_run_commands,
         found_text,
         show_skipped,
+        skipped_words,
     )
     from signal_meter import SignalMeter
     from source_form import PLAYLIST, PORTAL, XTREAM, SourceForm
@@ -182,6 +184,8 @@ SOURCE_ICONS = {
 }
 # The blue of Tvheadend's logo, which is not seen on a selected row.
 LOGO_BLUE = '#00bcfb'
+# How often to look what is being done with a playlist.
+PREPARE_MS = 250
 SIGN_IN_FAILED = 'Could not sign in'
 # Where IPTV goes that no server is needed for.
 DIRECT = {'name': 'TVHplayer', 'url': 'direct', 'direct': True}
@@ -1810,14 +1814,36 @@ class ChannelsPage(_Page):
         self.intro = QLabel('')
         self.intro.setWordWrap(True)
         self.layout_.addWidget(self.intro)
+        self._skipped = 0, ()
+        self.skipped_row = QWidget()
+        row = QHBoxLayout(self.skipped_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.skipped_label = QLabel('')
+        self.skipped_label.setWordWrap(True)
+        self.skipped_btn = QPushButton('&Details…')
+        self.skipped_btn.setAutoDefault(False)
+        explain(self.skipped_btn, 'See which channels were left out, and why', 'Details')
+        self.skipped_btn.clicked.connect(self._show_skipped)
+        row.addWidget(self.skipped_label, 1)
+        row.addWidget(self.skipped_btn)
+        self.skipped_row.hide()
+        self.layout_.addWidget(self.skipped_row)
         self.chooser = None
 
-    def load(self, plans, source):
+    def _show_skipped(self):
+        count, named = self._skipped
+        show_skipped(self, [SkippedEntry(*item) for item in named], count - len(named))
+
+    def load(self, plans, source, chosen=None, skipped=(0, ())):
+        """``skipped`` is how many entries were left out already, and the first of them with why."""
         if self.chooser is not None:
             self.chooser.setParent(None)
             self.chooser.deleteLater()
         self.intro.setText(f'{found_text(source.name, plans)} You can change this later.')
-        self.chooser = ChannelChooser(plans, source, self)
+        self._skipped = skipped
+        self.skipped_row.setVisible(bool(skipped[0]))
+        self.skipped_label.setText(f'{skipped_words(skipped[0])}.')
+        self.chooser = ChannelChooser(plans, source, self, chosen)
         self.chooser.changed.connect(self.changed)
         self.layout_.addWidget(self.chooser, 1)
 
@@ -1855,6 +1881,11 @@ class AddSourceDialog(QDialog):
         self._queued = None
         self._request = None
         self._skipped = []
+        # A playlist of this app's own that is being read, and then its channels to choose from.
+        self._prepared = None
+        self._listed = []
+        self._prepare_timer = QTimer(self)
+        self._prepare_timer.timeout.connect(self._show_preparing)
         # What was added, for the window that opened this one.
         self.message = ''
         self.scanned = False
@@ -1941,12 +1972,12 @@ class AddSourceDialog(QDialog):
         if page is None:
             return
         wait, scan = page is self.wait_page, page is self.scan_page
-        over = scan and self.scan_page.finished or wait and self._job is None and self._queued is None
+        over = scan and self.scan_page.finished or wait and self._job is None and self._queued is None and self._prepared is None
         self.back_btn.setVisible(page in (self.tuner_page, self.iptv_page, self.failed_page, self.channels_page)
                                  or (wait and self._reading()) or (scan and over and not self.scan_page.added))
         self.next_btn.setVisible(not scan and not (wait and not self._reading()))
         self.next_btn.setText({
-            self.iptv_page: '&Add' if self.server().get('direct') else '&Next',
+            self.iptv_page: '&Next',
             self.tuner_page: '&Scan', self.failed_page: '&Try Again', self.channels_page: '&Add Channels',
         }.get(page, '&Next'))
         self.next_btn.setEnabled(page.ready() if not scan else False)
@@ -1957,7 +1988,7 @@ class AddSourceDialog(QDialog):
 
     def _reading(self):
         """Reading a source, before anything on the server changed."""
-        return self._queued is not None or (self._job is not None and not self._job.wrote
+        return self._prepared is not None or self._queued is not None or (self._job is not None and not self._job.wrote
                                             and self._request.existing is None)
 
     def back(self):
@@ -1998,11 +2029,18 @@ class AddSourceDialog(QDialog):
                 self.show_page(self.iptv_page)
                 return
             if request.server.get('direct'):
-                self.host.open_direct_playlist(request.source)
-                self.accept()
+                if request.existing is not None:
+                    # It keeps the channels chosen before, and is only read again.
+                    self.host.open_direct_playlist(request.source)
+                    self.accept()
+                    return
+                self._prepare(request)
                 return
             self._start_job(request)
         elif page is self.channels_page:
+            if self._prepared is not None:
+                self._add_prepared(page.chooser.chosen_keys())
+                return
             job, chooser = self._job, page.chooser
             choose_channels(job.source, chooser.plans, chooser.chosen_keys())
             self.wait_page.busy('Adding the channels…')
@@ -2042,6 +2080,58 @@ class AddSourceDialog(QDialog):
 
     # IPTV -------------------------------------------------------------------
 
+    def _prepare(self, request):
+        """Read a playlist this app plays by itself, so that its channels can be chosen."""
+        source = request.source
+        self.wait_page.busy('Reading the channels…', f'{source.name}. A large provider can take up to a minute.')
+
+        def ready(listed, skipped, problem):
+            if self._prepared is not prepared:
+                return
+            self._prepare_timer.stop()
+            if problem:
+                self._drop_prepared()
+                self.failed_page.show_problem(
+                    'Could not read the channels', problem, CHECKS[source.source_type], True, False)
+                self.show_page(self.failed_page)
+                return
+            self._listed = listed
+            self.channels_page.load(listed, source, {channel.key for channel in listed}, skipped)
+            self.show_page(self.channels_page)
+            self.channels_page.chooser.search_input.setFocus()
+
+        prepared = self._prepared = self.host.direct.prepare(source, ready)
+        self._prepare_timer.start(PREPARE_MS)
+        self.show_page(self.wait_page)
+
+    def _show_preparing(self):
+        if self._prepared is not None and self._prepared.words and self.page is self.wait_page:
+            announce_label(self.wait_page.status, self._prepared.words)
+
+    def _add_prepared(self, kept):
+        prepared = self._prepared
+        self.wait_page.busy('Adding the channels…')
+        self.show_page(self.wait_page)
+
+        def added(problem):
+            if self._prepared is not prepared:
+                return
+            if problem:
+                self._drop_prepared()
+                self.failed_page.show_problem('Could not add the channels', problem, (), True, False)
+                self.show_page(self.failed_page)
+                return
+            self._prepared = None
+            self.accept()
+
+        self.host.direct.add_prepared(prepared, self._listed, kept, added)
+
+    def _drop_prepared(self):
+        self._prepare_timer.stop()
+        prepared, self._prepared, self._listed = self._prepared, None, []
+        if prepared is not None:
+            self.host.direct.drop_prepared(prepared)
+
     def _start_job(self, request):
         self._request = request
         name = self.form.name_input.text().strip() or request.source.name
@@ -2069,6 +2159,7 @@ class AddSourceDialog(QDialog):
 
     def _leave_job(self):
         self._queued = None
+        self._drop_prepared()
         job, self._job = self._job, None
         if job is None:
             return
@@ -2160,6 +2251,7 @@ class AddSourceDialog(QDialog):
         self.closed = True
         self.calls.drop()
         self._queued = None
+        self._drop_prepared()
         if self.scan_page is not None:
             self.scan_page.view.stop()
         job, self._job = self._job, None

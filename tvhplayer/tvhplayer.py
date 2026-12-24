@@ -5969,10 +5969,11 @@ class TVHeadendClient(QMainWindow):
         combo.setCurrentIndex(selected)
         combo.blockSignals(blocked)
 
-    def open_direct_playlist(self, source):
+    def open_direct_playlist(self, source, read=False):
+        """Add a playlist and show it. ``read`` is whether its list was just read."""
         self._direct_sources = [item for item in self._direct_sources if item.state_id != source.state_id]
         self._direct_sources.append(source)
-        self._refresh_direct = True
+        self._refresh_direct = not read
         self._save_direct_selection(source.state_id)
 
     def remove_direct_source(self, source):
