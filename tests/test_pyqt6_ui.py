@@ -185,6 +185,7 @@ def test_legacy_offered_flag_does_not_suppress_incomplete_onboarding(monkeypatch
         server = {'name': 'Built-in Server', 'builtin': True, 'url': 'http://127.0.0.1:24111'}
         window.servers = [server]
         window.server_combo.addItem('Built-in Server')
+        window.server_combo.setCurrentIndex(0)
         window.config['setup_offered'] = True
         offers = []
         monkeypatch.setattr(window, 'show_add_source', lambda automatic: offers.append(automatic))
@@ -401,6 +402,7 @@ def _make_player(monkeypatch, tmp_path, prepare=None, start_hidden=False):
 
     # These stand-in player tests must not start a real backend just because
     # the developer checkout contains an offline Windows bundle.
+    monkeypatch.setattr(ui, 'find_bundled_binary', lambda: None)
     monkeypatch.setattr(ui, 'windows_backend_enabled', lambda: False)
     monkeypatch.setattr('tvhplayer.core.builtin_runtime.windows_backend_enabled', lambda: False)
     store = ConfigStore(tmp_path / 'tvhplayer.conf')
@@ -7494,5 +7496,131 @@ def test_the_server_picker_leads_to_the_servers(monkeypatch, tmp_path):
         click(0)
         assert rows() == [] and opened == [True] and changed == [1]
     finally:
+        window.close()
+        app.processEvents()
+
+
+def test_first_run_direct_playlist_does_not_start_packaged_server(monkeypatch, tmp_path):
+    calls = []
+
+    def prepare(ui):
+        monkeypatch.setattr(ui, 'windows_backend_enabled', lambda: True)
+        monkeypatch.setattr(ui, 'create_supervisor', ui.BuiltinSupervisor)
+        monkeypatch.setattr(ui.BuiltinSupervisor, 'start', lambda *args: calls.append('start'))
+        monkeypatch.setattr(ui.TVHeadendClient, 'ensure_server_ready', lambda *args: calls.append('setup'))
+        monkeypatch.setattr(ui, 'create_backend', lambda *args: calls.append('backend'))
+
+    playlist = tmp_path / 'news.m3u'
+    playlist.write_text('#EXTM3U\n#EXTINF:-1 group-title="Local" tvg-chno="3.2",News\nhttps://example.test/live\n')
+    app, ui, window, player = _make_player(monkeypatch, tmp_path, prepare)
+    try:
+        assert not calls
+        assert window.current_server() is None
+        window.show_add_source()
+        wizard = window._add_source
+        wizard.next()
+        wizard.form.location_input.setText(str(playlist))
+        wizard.next()
+        _wait_for_channels(app, window)
+        channel, = window._channels
+        assert (channel.name, channel.number, channel.number_minor) == ('News', 3, 2)
+        assert [tag.name for tag in window._channel_tags] == ['Local']
+        played = []
+        player.play = played.append
+        window.play_channel_by_data(channel)
+        _wait_until(app, lambda: bool(played), "direct playback")
+        assert played == ['https://example.test/live']
+        playlist.unlink()
+        window.fetch_channels(keep_place=True)
+        _wait_for_channels(app, window)
+        assert window._channels == [channel]
+        assert window.config['direct_playlists'][0]['location'] == str(playlist)
+        assert not window.config['playlists']
+        assert not calls
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_native_page_cache_search_restart_and_removal(monkeypatch, tmp_path):
+    from tvhplayer.core.playlist_sync import PlaylistSource
+
+    path = tmp_path / 'native.m3u'
+    path.write_text('#EXTM3U\n' + ''.join(
+        f'#EXTINF:-1 group-title="Region {n % 4}" tvg-chno="{n}",TV {n:05}\nhttps://test.invalid/{n}\n'
+        for n in range(4000)))
+    source = PlaylistSource('TV', str(path), 'direct')
+    app, ui, window, player = _make_player(monkeypatch, tmp_path, lambda ui: None)
+    try:
+        window.open_direct_playlist(source)
+        _wait_for_channels(app, window)
+        model = window.channel_model
+        assert model.rowCount() == 4000
+        for row in range(3999, 0, -200):
+            _wait_until(app, lambda: model.channel_at(row) is not None, 'deep page')
+            assert model.channel_at(row).name == f'TV {row:05}'
+        assert len(model._channels) <= 1200
+        window.search_box.setText('TV')
+        window.search_box.setText('tv 03999')
+        _wait_until(app, lambda: model.rowCount() == 1, 'latest search')
+        assert model.channel_at(0).name == 'TV 03999'
+        window.search_box.clear()
+        window.channel_options['tag_filter'] = True
+        window.tag_combo.setCurrentIndex(2)
+        _wait_until(app, lambda: model.rowCount() == 1000, 'group filter')
+        assert model.channel_at(0).name == 'TV 00001'
+        model.sort(ui.COL_NAME, ui.Qt.SortOrder.DescendingOrder)
+        _wait_until(app, lambda: model.rowCount() == 1000, 'group sort')
+        assert model.channel_at(0).name == 'TV 03997'
+        window.tag_combo.setCurrentIndex(0)
+    finally:
+        window.close()
+        app.processEvents()
+
+    path.unlink()
+    app, ui, window, player = _make_player(monkeypatch, tmp_path, lambda ui: None)
+    try:
+        _wait_for_channels(app, window)
+        assert window.channel_model.rowCount() == 4000
+        assert window.current_server() is None
+        assert window._direct_source().state_id == source.state_id
+        monkeypatch.setattr(ui.QMessageBox, 'question', lambda *args: ui.QMessageBox.StandardButton.Yes)
+        window.remove_direct_action.trigger()
+        assert not window.direct_sources()
+        assert window.channel_model.rowCount() == 0
+        assert window.current_server() is None
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_direct_playback_stopped_before_address_arrives(monkeypatch, tmp_path):
+    import threading
+    from tvhplayer.core.playlist_sync import PlaylistSource
+
+    path = tmp_path / 'tv.m3u'
+    path.write_text('#EXTM3U\nhttps://test.invalid/live\n')
+    app, ui, window, player = _make_player(monkeypatch, tmp_path, lambda ui: None)
+    ready, release = threading.Event(), threading.Event()
+    played = []
+    player.play = played.append
+
+    def slow(_channel):
+        ready.set()
+        assert release.wait(5)
+        return 'https://test.invalid/late', {}
+
+    try:
+        window.open_direct_playlist(PlaylistSource('TV', str(path), 'direct'))
+        _wait_for_channels(app, window)
+        window._direct_catalog.stream = slow
+        window.play_channel_by_data(window.channel_from_row(0))
+        _wait_until(app, ready.is_set, 'stream lookup')
+        window.stop_playback()
+        release.set()
+        _wait_until(app, lambda: not window._server_calls, 'late reply')
+        assert played == []
+    finally:
+        release.set()
         window.close()
         app.processEvents()

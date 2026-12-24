@@ -100,7 +100,7 @@ class Player(ABC):
         """Draw video into this native window id, or the video widget for libmpv."""
 
     @abstractmethod
-    def play(self, url: str):
+    def play(self, url: str, headers=None):
         """Open ``url`` and start playback."""
 
     @abstractmethod

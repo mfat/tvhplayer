@@ -174,6 +174,7 @@ class SourceForm(QWidget):
         describe(self.update_combo, description='When the playlist is read again to add new channels and remove old ones.')
         name_box = _field(buddy_label('Na&me:', self.name_input), self.name_input)
         update_box = _field(buddy_label('&Update automatically:', self.update_combo), self.update_combo)
+        self.update_box = update_box
         if source is None:
             layout.addWidget(_pair(name_box, update_box))
         else:
@@ -246,6 +247,8 @@ class SourceForm(QWidget):
     def set_server(self, server):
         """The server a new source is for. A portal needs the built-in one."""
         self._server = server
+        if self.source is None:
+            self.update_box.setVisible(not (server or {}).get('direct'))
         portal = self.kind_radios.get(PORTAL)
         if self.source is None and portal is not None:
             here = bool(server) and bool(server.get('builtin'))
@@ -377,7 +380,7 @@ class SourceForm(QWidget):
             return self.say('This playlist\'s server is no longer available.' if self.source is not None
                             else 'Add a server first.')
         key, where = server_key(server), server.get('name', 'this server')
-        sources = self._host.playlist_sources()
+        sources = self._host.direct_sources() if server.get('direct') else self._host.playlist_sources()
         if self.source is not None:
             # The saved copy, which a refresh may have changed while this window was open.
             existing = next((item for item in sources if same_source(item, self.source)), self.source)

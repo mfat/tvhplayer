@@ -8,6 +8,7 @@ docs/proposals/playlist-import.md.
 
 from __future__ import annotations
 
+import codecs
 import posixpath
 import re
 import shlex
@@ -181,6 +182,13 @@ def load_playlist(
     ``cancelled`` is asked between downloaded chunks; a large playlist can take
     minutes to download, and the app waits for this when it quits.
     """
+    data = _playlist_bytes(location, cancelled, headers)
+    playlist = parse_playlist(decode_playlist(data))
+    _apply_provider_headers(playlist, headers)
+    return playlist
+
+
+def _playlist_bytes(location, cancelled, headers):
     location = (location or '').strip()
     if is_web_address(location):
         data = _download(location, cancelled or (lambda: False), headers)
@@ -193,9 +201,40 @@ def load_playlist(
             raise PlaylistError(FILE_FAILED) from exc
         if len(data) > MAX_PLAYLIST_BYTES:
             raise PlaylistError(TOO_LARGE)
-    playlist = parse_playlist(decode_playlist(data))
-    _apply_provider_headers(playlist, headers)
-    return playlist
+    return data
+
+
+def iter_channels(location, cancelled, headers):
+    """Yield provider entries without building a second list alongside SQLite."""
+    # Acquire input before the catalog opens its write transaction. A superseded
+    # download can still be waiting for its next chunk when a retry starts.
+    data = _playlist_bytes(location, cancelled, headers)
+    return _iter_channel_bytes(data, cancelled or (lambda: False), headers)
+
+
+def _iter_channel_bytes(data, cancelled, headers):
+    if data.startswith(b'\xef\xbb\xbf'):
+        data = data[3:]
+    # Check the encoding in bounded chunks. The normal reader also falls
+    # back to Latin-1 for the entire file if even one line is invalid.
+    decoder = codecs.getincrementaldecoder('utf-8')()
+    encoding = 'utf-8'
+    try:
+        for start in range(0, len(data), 65536):
+            if cancelled():
+                raise PlaylistError(STOPPED)
+            decoder.decode(data[start:start + 65536], final=start + 65536 >= len(data))
+    except UnicodeDecodeError:
+        encoding = 'latin-1'
+    lines = (m.group().decode(encoding) for m in re.finditer(rb'[^\r\n]+', data))
+    header = next((line for line in lines if line.strip()), '')
+    if not header.strip().upper().startswith('#EXTM3U'):
+        raise PlaylistError(NOT_A_PLAYLIST)
+    playlist = Playlist([])
+    for entry in _entries(lines, playlist, cancelled):
+        if headers:
+            entry.headers = {**headers, **entry.headers}
+        yield entry
 
 
 def load_xtream(
@@ -391,11 +430,18 @@ def parse_playlist(text: str) -> Playlist:
         if guide_url:
             break
 
-    entries = []
-    films = 0
+    playlist = Playlist([], guide_url=guide_url)
+    playlist.entries = list(_entries(lines[1:], playlist))
+    return playlist
+
+
+def _entries(lines, playlist, cancelled=None):
+    found = False
     pending = None
     extgrp: List[str] = []
-    for raw in lines[1:]:
+    for raw in lines:
+        if cancelled and cancelled():
+            raise PlaylistError(STOPPED)
         line = raw.strip()
         if not line:
             continue
@@ -419,7 +465,7 @@ def parse_playlist(text: str) -> Playlist:
             pending = None
             url, url_headers = _split_url(line)
             if _is_vod(url):
-                films += 1
+                playlist.films += 1
                 continue
             headers = dict(info['headers'])
             headers.update(url_headers)
@@ -431,10 +477,10 @@ def parse_playlist(text: str) -> Playlist:
             else:
                 groups = list(extgrp)
             name = name or attrs.get('tvg-name', '').strip() or _name_from_url(url)
-            entries.append(PlaylistEntry(name=name, url=url, headers=headers, groups=groups, attrs=attrs))
-    if films and not entries:
+            found = True
+            yield PlaylistEntry(name=name, url=url, headers=headers, groups=groups, attrs=attrs)
+    if playlist.films and not found:
         raise PlaylistError(ONLY_FILMS)
-    return Playlist(entries=entries, guide_url=guide_url, films=films)
 
 
 def _is_vod(url: str) -> bool:

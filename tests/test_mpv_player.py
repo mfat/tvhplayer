@@ -806,3 +806,11 @@ def test_real_mpv_picks_the_chosen_languages(tmp_path):
         assert player.subtitle_delay() == -0.5
     finally:
         player.close()
+
+
+def test_playlist_headers_are_cleared_on_next_channel(engine):
+    player, mpv, _seen = engine
+    player.play('https://test.invalid/live', headers={'Cookie': 'first,second'})
+    assert mpv.props['http-header-fields'] == ['Cookie: first,second']
+    player.play('https://another.invalid/live')
+    assert mpv.props['http-header-fields'] == []

@@ -1220,7 +1220,8 @@ class SourcePage(_Page):
         if len(window.servers) == 1:
             # Nothing to choose; it is only said where the channels go.
             self.server_row.hide()
-            self.set_destination(window.servers[0].get('name') or 'the server')
+            if not window.servers[0].get('direct'):
+                self.set_destination(window.servers[0].get('name') or 'the server')
         self.group = QButtonGroup(self)
         self.tuner_radio = QRadioButton('&Antenna, cable or satellite')
         self.iptv_radio = QRadioButton('&IPTV')
@@ -1340,6 +1341,13 @@ class SourcePage(_Page):
         self.look_btn.setEnabled(False)
         chosen = window.servers[index]
         run = self._run = object()
+        direct = bool(chosen.get('direct'))
+        self.tuner_card.setVisible(not direct)
+        if direct:
+            self.iptv_radio.setChecked(True)
+            self._say('')
+            self.changed.emit()
+            return
         self._say(f'Looking for tuners on {chosen.get("name") or "the server"}…')
         self.changed.emit()
 
@@ -1749,13 +1757,15 @@ class AddSourceDialog(QDialog):
     this by itself, for a built-in server without channels.
     """
 
-    def __init__(self, host, parent=None, server=None, automatic=False, fixed=False):
+    def __init__(self, host, parent=None, server=None, automatic=False, fixed=False, direct=False):
         super().__init__(parent)
         self.host = host
         self.automatic = automatic
         self.closed = False
         self.calls = Calls(self)
         self.servers = [dict(server)] if fixed else [dict(target) for target in host.import_targets()]
+        if direct and not fixed:
+            self.servers.insert(0, {'name': 'Play directly in TVHplayer', 'url': 'direct', 'direct': True})
         self.server_index = find_server(self.servers, server) or 0
         self.devices = []
         self._job = None
@@ -1854,6 +1864,7 @@ class AddSourceDialog(QDialog):
                                  or (wait and self._reading()) or (scan and over and not self.scan_page.added))
         self.next_btn.setVisible(not scan and not (wait and not self._reading()))
         self.next_btn.setText({
+            self.iptv_page: '&Open Playlist' if self.server().get('direct') else '&Next',
             self.tuner_page: '&Scan', self.failed_page: '&Try Again', self.channels_page: '&Add Channels',
         }.get(page, '&Next'))
         self.next_btn.setEnabled(page.ready() if not scan else False)
@@ -1889,7 +1900,12 @@ class AddSourceDialog(QDialog):
                 self.tuner_page.load()
                 self.show_page(self.tuner_page)
             else:
-                self.iptv_page.set_destination(self.server().get('name') or 'the server')
+                if self.server().get('direct'):
+                    self.iptv_page.destination.setText(
+                        'Play HTTP and HTTPS channels directly. No TVHeadend server is needed.')
+                    self.iptv_page.destination.show()
+                else:
+                    self.iptv_page.set_destination(self.server().get('name') or 'the server')
                 self.form.set_server(self.server())
                 self.show_page(self.iptv_page)
                 self.form.location_input.setFocus()
@@ -1899,6 +1915,10 @@ class AddSourceDialog(QDialog):
             request = self.form.read()
             if request is None:
                 self.show_page(self.iptv_page)
+                return
+            if request.server.get('direct'):
+                self.host.open_direct_playlist(request.source)
+                self.accept()
                 return
             self._start_job(request)
         elif page is self.channels_page:

@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import QThread, Qt, QObject, pyqtSignal, QSize, QStandardPaths, QTimer, QEvent, QPoint, QPointF, QRect, QRectF, QUrl
 from PyQt6.QtGui import (
-    QIcon, QAction, QActionGroup, QShortcut, QPainter, QPen, QColor, QPixmap, QDesktopServices,
+    QIcon, QStandardItemModel, QAction, QActionGroup, QShortcut, QPainter, QPen, QColor, QPixmap, QDesktopServices,
     QFont, QFontDatabase, QFontMetrics, QKeySequence, QPalette, QValidator, QTextCursor,
 )
 import html
@@ -37,6 +37,8 @@ except ImportError:
     import resources_rc  # noqa: F401  # source-tree fallback; registers Qt icons
 try:
     from .core.backend import create_backend
+    from .core.direct_playlist import DirectPlaylist
+    from .catalog_view import CatalogGroups
     from .core.builtin_server import (
         apply_builtin_endpoint,
         builtin_config_dir,
@@ -150,6 +152,8 @@ try:
 except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from core.backend import create_backend
+    from core.direct_playlist import DirectPlaylist
+    from catalog_view import CatalogGroups
     from core.builtin_server import (
         apply_builtin_endpoint,
         builtin_config_dir,
@@ -3859,6 +3863,10 @@ class ChannelListState(QWidget):
         self.checklist.action_requested.connect(self.setup_action)
         self.checklist.hide()
         layout.addWidget(self.checklist)
+        self.add_btn = QPushButton("&Add TV Source…", self)
+        explain(self.add_btn, "Open a playlist or add channels to a TVHeadend server")
+        self.add_btn.hide()
+        layout.addWidget(self.add_btn, 0, Qt.AlignmentFlag.AlignHCenter)
         self.retry_btn = QPushButton("&Retry", self)
         self.retry_btn.clicked.connect(self.retry)
         explain(self.retry_btn, "Try to load the channel list again")
@@ -3867,6 +3875,7 @@ class ChannelListState(QWidget):
 
     def show_state(self, text, busy=False, retry=False):
         self.checklist.hide()
+        self.add_btn.hide()
         self.ring.setVisible(busy)
         self.retry_btn.setVisible(retry)
         announce_label(self.message, text)
@@ -3883,6 +3892,7 @@ class ChannelFetch(QObject):
 
     loaded = pyqtSignal(dict)
     failed = pyqtSignal(str)
+    progress = pyqtSignal(str)
 
     def __init__(self, server, kinds, now_next, open_backend=create_backend, parent=None):
         super().__init__(parent)
@@ -3913,7 +3923,10 @@ class ChannelFetch(QObject):
             self.backend = backend
             if self._cancelled.is_set():
                 raise TvhError('Channel fetch cancelled')
-            channels = backend.get_channels()
+            if isinstance(backend, DirectPlaylist):
+                channels = backend.get_channels(self.progress.emit)
+            else:
+                channels = backend.get_channels()
             if self._cancelled.is_set():
                 raise TvhError('Channel fetch cancelled')
             # Everything after the channels is optional. A server that refuses
@@ -4589,6 +4602,10 @@ class TVHeadendClient(QMainWindow):
         saved_placement = self.config.get('window_placement')
 
         # Initialize servers from config. Without a packaged Tvheadend there is no built-in entry.
+        self._direct_sources = [PlaylistSource.from_dict(raw) for raw in self.config.get('direct_playlists') or []
+                                if isinstance(raw, dict) and raw.get('location')]
+        self._direct_catalog = None
+        self._refresh_direct = False
         self._builtin_binary = find_bundled_binary() if platform_supports_builtin() and not windows_backend_enabled() else None
         self.servers = ensure_builtin_server(
             self.config_store.servers,
@@ -4605,6 +4622,7 @@ class TVHeadendClient(QMainWindow):
         # Counts channel changes, so a stream address that arrives late for
         # a channel no longer wanted is dropped.
         self._play_generation = 0
+        self._pending_play_row = None
         self._stopping_recording = False
         # A server recording being set up: the server is asked, or the length chosen.
         self._asking_to_record = False
@@ -4930,7 +4948,7 @@ class TVHeadendClient(QMainWindow):
 
         self.reload_channels_action = QAction("&Reload Channel List", self)
         self.reload_channels_action.setShortcut("F5")
-        self.reload_channels_action.setStatusTip("Read the channels from the server again")
+        self.reload_channels_action.setStatusTip("Read the channels from the selected source again")
         self.reload_channels_action.triggered.connect(lambda: self.fetch_channels(keep_place=True))
         view_menu.addAction(self.reload_channels_action)
 
@@ -4939,6 +4957,10 @@ class TVHeadendClient(QMainWindow):
         self.add_source_action.setStatusTip("Add channels from an antenna, cable, satellite or IPTV")
         self.add_source_action.triggered.connect(lambda: self.show_add_source())
         file_menu.addAction(self.add_source_action)
+
+        self.remove_direct_action = QAction("Remove Direct Playlist…", self)
+        self.remove_direct_action.triggered.connect(self._remove_direct_playlist)
+        self._file_menu = file_menu
 
         self.sources_action = QAction("&Manage TV Sources…", self)
         self.sources_action.setStatusTip("Your playlists, antennas, cables and satellites")
@@ -4991,22 +5013,17 @@ class TVHeadendClient(QMainWindow):
         self.server_combo.manage_requested.connect(lambda: self.manage_servers())
         self.server_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.server_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.server_combo.setMinimumContentsLength(8)
-        for server in self.servers:
-            self.server_combo.addItem(server['name'])
-        # The last server, chosen before the change signal is connected: the
-        # first channel load is for it, and the first server in the list is
-        # not loaded, or the built-in one started, on the way.
-        last_server = self.config.get('last_server', 0)
-        if 0 <= last_server < len(self.servers):
-            self.server_combo.setCurrentIndex(last_server)
+        self.server_combo.setMinimumContentsLength(7)
+        # A packaged server is an option, not consent to start it on first use.
+        last = self.config.get('last_server', 0) if self.config_store.servers else -1
+        self._fill_source_picker(last, self.config.get('last_direct'))
         self.server_combo.currentIndexChanged.connect(self.on_server_changed)
-        describe(self.server_combo, description="TVHeadend server used for the channel list")
+        describe(self.server_combo, description="Playlist or TVHeadend server used for the channel list")
         
         self.manage_sources_btn = IconToolButton(self.icons_dir / 'source_playlist.svg', 18)
         self.manage_sources_btn.clicked.connect(lambda: self.manage_sources())
         
-        server_layout.addWidget(buddy_label("&Server:", self.server_combo))
+        server_layout.addWidget(buddy_label("&Source:", self.server_combo))
         server_layout.addWidget(self.server_combo)
         describe(
             self.manage_sources_btn,
@@ -5020,7 +5037,7 @@ class TVHeadendClient(QMainWindow):
         describe(
             self.reload_channels_btn,
             "Reload channel list",
-            "Read the channels from the server again. Keyboard: F5.",
+            "Read the channels from the selected source again. Keyboard: F5.",
         )
         self.reload_channels_btn.setToolTip("Reload channel list (F5)")
         server_layout.addWidget(self.reload_channels_btn)
@@ -5044,6 +5061,8 @@ class TVHeadendClient(QMainWindow):
         # seconds to make, sort, and search for a list of tens of thousands.
         self.channel_model = ChannelTableModel(self)
         self.channel_model.describe = self._channel_description
+        self.channel_model.catalog_error.connect(lambda message: self.statusbar.showMessage(message))
+        self.channel_model.page_loaded.connect(self._catalog_page_loaded)
         self.channel_list = ChannelTableView()
         self.channel_list.setModel(self.channel_model)
         describe(
@@ -5126,7 +5145,8 @@ class TVHeadendClient(QMainWindow):
         self.channel_busy.hide()
         left_layout.addWidget(self.channel_busy)
         self.channel_state = ChannelListState()
-        self.channel_state.retry.connect(lambda: self.fetch_channels())
+        self.channel_state.add_btn.clicked.connect(lambda: self.show_add_source())
+        self.channel_state.retry.connect(lambda: self.fetch_channels(keep_place=bool(self._direct_source())))
         self.channel_state.setup_action.connect(self._fix_builtin_setup)
         self.channel_stack = QStackedWidget()
         self.channel_stack.addWidget(self.channel_list)
@@ -5412,6 +5432,7 @@ class TVHeadendClient(QMainWindow):
             self.manage_sources_btn,
             self.guide_btn,
             self.channel_list,
+            self.channel_state.add_btn,
             self.channel_state.retry_btn,
             self.search_box,
             self.tag_combo,
@@ -5475,6 +5496,68 @@ class TVHeadendClient(QMainWindow):
             return QPoint(0, 0)
         rect = self.channel_list.visualRect(self.channel_list.model().index(row, 1))
         return rect.center()
+
+    def direct_sources(self):
+        return list(self._direct_sources)
+
+    def _direct_source(self):
+        index = self.server_combo.currentIndex() - len(self.servers)
+        if 0 <= index < len(self._direct_sources):
+            return self._direct_sources[index]
+        return None
+
+    def _fill_source_picker(self, selected, direct_id=None):
+        combo = self.server_combo
+        blocked = combo.blockSignals(True)
+        combo.clear()
+        combo.setPlaceholderText("Choose a source" if self.servers or self._direct_sources else "")
+        for server in self.servers:
+            combo.addItem(server['name'])
+        if direct_id or not 0 <= selected < len(self.servers):
+            selected = -1
+        for source in self._direct_sources:
+            if source.state_id == direct_id:
+                selected = combo.count()
+            combo.addItem(f'{source.name} (direct)')
+        combo.setCurrentIndex(selected)
+        combo.blockSignals(blocked)
+
+    def open_direct_playlist(self, source):
+        self._direct_sources = [item for item in self._direct_sources if item.state_id != source.state_id]
+        self._direct_sources.append(source)
+        self._refresh_direct = True
+        self._save_direct_selection(source.state_id)
+
+    def _remove_direct_playlist(self):
+        source = self._direct_source()
+        if source is None or QMessageBox.question(
+                self, 'Remove Direct Playlist', f'Remove {source.name} from TVHplayer? The playlist file will be kept.'
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        if source is self._direct_source():
+            self._direct_sources.remove(source)
+            self.config.get('direct_groups', {}).pop(source.state_id, None)
+            self._save_direct_selection(None)
+            directory = Path(self.config_dir) / 'iptv'
+            job = ServerCall(None, lambda _: DirectPlaylist(directory, source, False).forget(), self)
+            self._server_calls.add(job)
+
+            def removed(_result, error):
+                self._server_calls.discard(job)
+                job.deleteLater()
+                if error and not self._closing:
+                    self.statusbar.showMessage(f'Could not clear the playlist cache: {error}')
+
+            job.done.connect(removed)
+            job.start()
+
+    def _save_direct_selection(self, selected):
+        fields = ('state_id', 'name', 'location', 'source_type', 'request_headers', 'server')
+        self.config['direct_playlists'] = [
+            {key: getattr(item, key) for key in fields} for item in self._direct_sources
+        ]
+        self._fill_source_picker(-1, selected)
+        self._source_changed()
 
     def current_server(self):
         combo = getattr(self, 'server_combo', None)
@@ -5715,8 +5798,10 @@ class TVHeadendClient(QMainWindow):
             self.show_channel_in_list(playing)
             return
         # It plays from another server: list that server's channels, then show it.
-        for index, server in enumerate(self.servers):
-            if server_key(server) == self._playback_server:
+        keys = [server_key(server) for server in self.servers]
+        keys.extend('direct:' + item.state_id for item in self._direct_sources)
+        for index, key in enumerate(keys):
+            if key == self._playback_server:
                 self._show_playing_on_load = True
                 if self.server_combo.currentIndex() != index:
                     self.server_combo.setCurrentIndex(index)
@@ -5831,6 +5916,16 @@ class TVHeadendClient(QMainWindow):
     def _fill_channel_rows(self):
         """Rebuild the table from the fetched channels and the current settings."""
         options = self.channel_options
+        if self._direct_catalog:
+            model = self.channel_model
+            model.set_logos(options['logos'], self._logo_pixmaps, None)
+            model.set_kinds({})
+            model.set_programmes({}, False)
+            tag = self._selected_channel_tag()
+            model.set_catalog(self._direct_catalog, self._channels, self.search_box.text(),
+                              int(tag.uuid) if tag else None)
+            self._visible_logo_timer.start()
+            return
         shown = self._channels
         if options['hide_disabled']:
             shown = [channel for channel in shown if channel.enabled]
@@ -5925,6 +6020,8 @@ class TVHeadendClient(QMainWindow):
         # The address is found by the loader, in the background, and only for
         # a logo not cached: over HTSP it can mean logging in to the server.
         url = (lambda: backend.image_url(reference)) if backend is not None else ''
+        if self._direct_catalog and reference.startswith(('http://', 'https://')):
+            url = reference
         self.logo_loader.request(self.current_server() or {}, reference, url)
         return None
 
@@ -6112,6 +6209,8 @@ class TVHeadendClient(QMainWindow):
         uuid = self.tag_combo.currentData() or ''
         if not uuid:
             return None
+        if self._direct_catalog:
+            return self._channel_tags[int(uuid) - 1]
         for tag in self._channel_tags:
             if tag.uuid == uuid:
                 return tag
@@ -6120,7 +6219,19 @@ class TVHeadendClient(QMainWindow):
     def _refresh_tag_combo(self):
         combo = self.tag_combo
         wanted = self.channel_options['tag']
+        if self._direct_catalog:
+            combo.blockSignals(True)
+            try:
+                combo.setModel(CatalogGroups(self._direct_catalog, combo))
+                group = self.config.get('direct_groups', {}).get(self._direct_catalog.source.state_id, '')
+                combo.setCurrentIndex(self._direct_catalog.group_ids.get(group, 0))
+            finally:
+                combo.blockSignals(False)
+            self.tag_row.setVisible(self.channel_options['tag_filter'] and combo.count() > 1)
+            return
         combo.blockSignals(True)
+        if isinstance(combo.model(), CatalogGroups):
+            combo.setModel(QStandardItemModel(combo))
         try:
             combo.clear()
             combo.addItem("All channels", "")
@@ -6139,7 +6250,11 @@ class TVHeadendClient(QMainWindow):
         self.tag_row.setVisible(self.channel_options['tag_filter'] and combo.count() > 1)
 
     def _on_channel_tag_changed(self, index):
-        self.channel_options['tag'] = self.tag_combo.itemData(index) or ''
+        if self._direct_catalog:
+            groups = self.config.setdefault('direct_groups', {})
+            groups[self._direct_catalog.source.state_id] = self._channel_tags[index-1].name if index > 0 else ''
+        else:
+            self.channel_options['tag'] = self.tag_combo.itemData(index) or ''
         self._save_channel_options()
         self._apply_channel_filter()
 
@@ -6151,6 +6266,9 @@ class TVHeadendClient(QMainWindow):
         """Hide rows that miss the search text or the selected group."""
         search_text = self.search_box.text() if hasattr(self, 'search_box') else ""
         tag = self._selected_channel_tag()
+        if self._direct_catalog:
+            self.channel_model.filter_catalog(search_text, int(tag.uuid) if tag else None)
+            return
         members = None
         if tag is not None:
             members = {channel_key(channel) for channel in channels_in_tag(self._channels, tag)}
@@ -6442,10 +6560,17 @@ class TVHeadendClient(QMainWindow):
         # The built-in server has one Record button; others a menu of two kinds.
         self._sync_record_controls()
         server = self.current_server()
+        source = self._direct_source()
+        self._file_menu.removeAction(self.remove_direct_action)
+        if source is not None:
+            self._file_menu.insertAction(self.sources_action, self.remove_direct_action)
+            server = {'url': 'direct:' + source.state_id, 'name': source.name}
+        self.guide_btn.setEnabled(source is None)
         if not server:
             self._clear_channels()
-            self._show_channel_state("No servers yet. Add one under File → Servers.")
-            self.statusbar.showMessage("No servers configured")
+            self._show_channel_state("Open a playlist directly or choose a TVHeadend server.")
+            self.channel_state.add_btn.show()
+            self.statusbar.showMessage("Choose a TV source")
             return
         if is_builtin_server(server) and not self._server_requests_ready():
             self._clear_channels()
@@ -6471,14 +6596,28 @@ class TVHeadendClient(QMainWindow):
             return
         print(f"Debug: Fetching channels from server: {server['url']}")
         self._watch_stream_log()
+        directory = Path(self.config_dir) / 'iptv'
+        refresh = keep_place or self._refresh_direct
+        self._refresh_direct = False
+        last_key = self.config['last_channel'].get('key') if self._play_on_start else None
+
+        def open_direct(_server):
+            return DirectPlaylist(directory, source, refresh, last_key)
+
         fetch = ChannelFetch(
             server,
-            kinds=self._visible_channel_column('type'),
-            now_next=self._wants_now_next(),
-            open_backend=self._open_channel_backend,
+            kinds=source is None and self._visible_channel_column('type'),
+            now_next=source is None and self._wants_now_next(),
+            open_backend=self._open_channel_backend if source is None else open_direct,
             parent=self,
         )
         fetch.keep_place = keep_place
+        if source:
+            def progress(message):
+                if fetch is self._channel_fetch and not self._closing:
+                    self.statusbar.showMessage(message)
+
+            fetch.progress.connect(progress)
         fetch.loaded.connect(lambda result, fetch=fetch: self._on_channels_loaded(fetch, result))
         fetch.failed.connect(lambda message, fetch=fetch: self._on_channels_failed(fetch, message))
         self._channel_fetch = fetch
@@ -6491,7 +6630,7 @@ class TVHeadendClient(QMainWindow):
             else:
                 caption = f"Loading channels from {server.get('name') or 'the server'}…"
             self._show_channel_state(caption, busy=True)
-        self.statusbar.showMessage("Connecting to server...")
+        self.statusbar.showMessage("Opening playlist…" if source else "Connecting to server...")
         fetch.start()
 
     def _open_channel_backend(self, server):
@@ -6530,6 +6669,10 @@ class TVHeadendClient(QMainWindow):
                 if snapshot is not None:
                     result['channels'], result['tags'] = snapshot
                     result['tags'] = [tag for tag in result['tags'] if tag.enabled]
+            if isinstance(backend, DirectPlaylist):
+                result['catalog'] = backend
+                result['kinds'] = {}
+                return result
             channels, tags = result['channels'], result['tags']
             result['kinds'] = channel_kinds(channels, result['services'], tags)
             result['tag_counts'] = (tags, tag_channel_counts(channels, tags))
@@ -6567,6 +6710,7 @@ class TVHeadendClient(QMainWindow):
             self.logo_loader.forget()
             self._logo_pixmaps.clear()
             self._logo_server = url
+        self._direct_catalog = result.get('catalog')
         self._channels = result['channels']
         self._live_channels = {channel.htsp_id: channel for channel in self._channels}
         self._channels_server = fetch.key
@@ -6631,6 +6775,10 @@ class TVHeadendClient(QMainWindow):
         last = self.config['last_channel']
         if last.get('server') != server or self._playback_channel is not None:
             return
+        if self._direct_catalog:
+            if self._direct_catalog.last_channel:
+                self.play_channel_by_data(self._direct_catalog.last_channel)
+            return
         for channel in self._channels:
             if channel_key(channel) == last.get('key'):
                 self.play_channel_by_data(channel)
@@ -6649,11 +6797,17 @@ class TVHeadendClient(QMainWindow):
             self.statusbar.showMessage(f"Could not refresh channels from {name}: {message}")
             return
         self._clear_channels()
+        if self._direct_source():
+            self._show_channel_state(f"Could not open {name}.\n{message}", retry=True)
+            self.statusbar.showMessage("Could not open playlist")
+            self._channel_list_settled()
+            return
         self._show_channel_state(f"Could not connect to {name}.\n{message}", retry=True)
         self.statusbar.showMessage(f"Could not connect to {name}")
         self._channel_list_settled()
 
     def _clear_channels(self):
+        self._direct_catalog = None
         self._channels = []
         self._live_channels = {}
         self._channels_server = None
@@ -6818,6 +6972,9 @@ class TVHeadendClient(QMainWindow):
         offers to start where the player is behind live, as recording to this
         computer does.
         """
+        if self._direct_source():
+            self.statusbar.showMessage("Recording requires a TVHeadend source.")
+            return
         print("Debug: Starting recording")
         if self._asking_to_record:
             self.statusbar.showMessage("Still waiting for the server")
@@ -7012,6 +7169,7 @@ class TVHeadendClient(QMainWindow):
         bar = getattr(self, 'controls_bar', None)
         if bar is None:
             return
+        bar.record_btn.setEnabled(self._direct_source() is None)
         bar.set_single_record(is_builtin_server(self.current_server()))
         channel = self.active_channel()
         local = bool(self._local_jobs_for(channel))
@@ -7054,6 +7212,8 @@ class TVHeadendClient(QMainWindow):
     def stop_playback(self):
         """Stop current playback"""
         print("Debug: Stopping playback")
+        self._play_generation += 1
+        self._pending_play_row = None
         self._stream = None
         self._stop_start_watch()
         self._awaiting_playback = False
@@ -8355,6 +8515,7 @@ class TVHeadendClient(QMainWindow):
         """Take the edited list of servers. The channels are loaded again only for another connection."""
         previous = self.server_combo.currentIndex()
         previous_key = server_connection_key(self.current_server())
+        direct = self._direct_source()
         self.servers = ensure_builtin_server(
             servers,
             self.config['builtin_http_port'],
@@ -8366,13 +8527,9 @@ class TVHeadendClient(QMainWindow):
         selected = next((index for index, server in enumerate(self.servers)
                          if server_connection_key(server) == previous_key),
                         min(max(previous, 0), len(self.servers) - 1))
-        self.server_combo.blockSignals(True)
-        self.server_combo.clear()
-        for server in self.servers:
-            self.server_combo.addItem(server['name'])
-        if self.servers:
-            self.server_combo.setCurrentIndex(selected)
-        self.server_combo.blockSignals(False)
+        if previous < 0:
+            selected = next((i for i, server in enumerate(self.servers) if not is_builtin_server(server)), -1)
+        self._fill_source_picker(selected, direct.state_id if direct else None)
         self.save_config()
         if server_connection_key(self.current_server()) != previous_key:
             self.close_backend()
@@ -8417,7 +8574,9 @@ class TVHeadendClient(QMainWindow):
             if not self.is_fullscreen:
                 window_frame.save_window_placement(self, self.config)
             self.config_store.servers = self.servers
-            self.config['last_server'] = self.server_combo.currentIndex()
+            direct = self._direct_source()
+            self.config['last_direct'] = direct.state_id if direct else ''
+            self.config['last_server'] = -1 if direct else self.server_combo.currentIndex()
             self.config_store.data = self.config
             # Written to disk on another thread: a save comes with every channel change.
             self.config_store.save(background=True)
@@ -8430,36 +8589,24 @@ class TVHeadendClient(QMainWindow):
             print(f"Debug: Traceback: {traceback.format_exc()}")
 
     def on_server_changed(self, index):
-        """
-        Handle when user switches to a different TVHeadend server in the dropdown.
-        Updates the config file with the newly selected server index and refreshes channel list.
-        
-        Args:
-            index (int): Index of the newly selected server in self.servers list
-        """
-        print(f"Debug: Server changed to index {index}")
-        if index >= len(self.servers):
-            # A list drawn by the system chose Manage Servers itself.
-            self.server_combo.blockSignals(True)
-            self.server_combo.setCurrentIndex(min(self.config.get('last_server', 0), len(self.servers) - 1))
-            self.server_combo.blockSignals(False)
+        if index >= len(self.servers) + len(self._direct_sources):
+            # A native popup chose Manage Servers itself.
+            self._fill_source_picker(self.config.get('last_server', -1), self.config.get('last_direct'))
             QTimer.singleShot(0, self.manage_servers)
-            return
-        if index >= 0:  # Valid index selected
-            print(f"Debug: Switching to server: {self.servers[index]['name']}")
-            
-            self.config['last_server'] = index
-            self.save_config()
-                
-            self.close_backend()
-            self._stop_stream_log()
-            self._dvr_entries = []
-            self._recording_keys = set()
-            self.fetch_channels()
-            pane = getattr(self, 'tasks_pane', None)
-            if pane is not None:
-                pane.clear_server_tasks()
-                pane.refresh()
+        elif index >= 0:
+            self._source_changed()
+
+    def _source_changed(self):
+        self.save_config()
+        self.close_backend()
+        self._stop_stream_log()
+        self._dvr_entries = []
+        self._recording_keys = set()
+        self.fetch_channels()
+        pane = getattr(self, 'tasks_pane', None)
+        if pane is not None:
+            pane.clear_server_tasks()
+            pane.refresh()
 
     def on_volume_changed(self, value):
         print(f"Debug: Volume changed to {value}")
@@ -8887,6 +9034,9 @@ class TVHeadendClient(QMainWindow):
 
     def start_local_recording(self, channel):
         """Record a live channel, or the playing channel's buffered position."""
+        if self._direct_source():
+            self.statusbar.showMessage("Recording requires a TVHeadend source.")
+            return
         try:
             if isinstance(channel, dict):
                 channel = Channel.from_raw(channel)
@@ -9172,6 +9322,7 @@ class TVHeadendClient(QMainWindow):
         # Stop foreground work before waiting for the backend. A queued stream
         # URL or playback-start callback must not revive it during shutdown.
         self._play_generation += 1
+        self._pending_play_row = None
         self._play_on_start = False
         self._playback_active = self._awaiting_playback = False
         for name in ('_playlist_update_timer', 'hw_check_timer', 'hw_check_late_timer', '_now_next_timer', '_conversion_timer'):
@@ -9188,6 +9339,7 @@ class TVHeadendClient(QMainWindow):
             media_info.close()
         self.background.shutdown()
         self._metadata_timer.stop()
+        self.channel_model.set_channels([])
         fetch, self._channel_fetch = self._channel_fetch, None
         if fetch is not None and hasattr(fetch, 'cancel'):
             fetch.cancel()
@@ -9539,11 +9691,8 @@ class TVHeadendClient(QMainWindow):
         if existing is not None and existing.isVisible():
             existing.raise_()
             return
-        if not self.import_targets():
-            self.statusbar.showMessage("Add a server first.")
-            self.manage_servers()
-            return
-        dialog = self._add_source = AddSourceDialog(self, self, server=self.current_server(), automatic=automatic)
+        dialog = self._add_source = AddSourceDialog(
+            self, self, server=self.current_server(), automatic=automatic, direct=True)
         dialog.dismiss_automatic.setChecked(bool(self.config.get('setup_dismissed')))
         self.config['setup_started'] = True
         self.save_config()
@@ -10748,6 +10897,9 @@ class TVHeadendClient(QMainWindow):
             # Add menu actions
             play_action = menu.addAction(with_keys("Play", "Enter"))
             play_action.triggered.connect(lambda: self.play_channel_by_data(channel_data))
+            if self._direct_catalog:
+                menu.exec(self.channel_list.viewport().mapToGlobal(position))
+                return
             record_action = menu.addAction(with_keys("Record", "Ctrl+R"))
             record_action.triggered.connect(lambda: self.start_recording())
             if not is_builtin_server(self.current_server()):
@@ -10887,6 +11039,9 @@ class TVHeadendClient(QMainWindow):
 
     def show_guide(self, channel=None):
         """Open the TV guide at ``channel``, or at the highlighted channel."""
+        if self._direct_source():
+            self.statusbar.showMessage("The guide requires a TVHeadend source.")
+            return
         if isinstance(channel, dict):
             channel = Channel.from_raw(channel)
         if channel is None:
@@ -10954,14 +11109,35 @@ class TVHeadendClient(QMainWindow):
             row = 0 if step > 0 else count - 1
         else:
             row = (row + step) % count
-        self.play_channel_by_data(self.channel_from_row(row))
+        self._play_row(row)
+
+    def _play_row(self, row):
+        channel = self.channel_from_row(row)
+        pages = self.channel_model.pages
+        if channel is None and pages and 0 <= row < self.channel_model.rowCount():
+            self._play_generation += 1
+            self._pending_play_row = (pages.cancel, row)
+            return
+        self.play_channel_by_data(channel)
+
+    def _catalog_page_loaded(self):
+        self._visible_logo_timer.start()
+        if self._pending_play_row:
+            token, row = self._pending_play_row
+            if token.is_set():
+                self._pending_play_row = None
+            else:
+                channel = self.channel_from_row(row)
+                if channel:
+                    self.play_channel_by_data(channel)
 
     def play_channel_from_table(self, index):
         """Play the channel of a double-clicked row."""
-        self.play_channel_by_data(self.channel_from_row(index.row()))
+        self._play_row(index.row())
 
     def play_channel_by_data(self, channel_data):
         """Play channel using channel data"""
+        self._pending_play_row = None
         try:
             if channel_data is None:
                 self.statusbar.showMessage("Please select a channel to play")
@@ -10973,8 +11149,21 @@ class TVHeadendClient(QMainWindow):
                 channel = channel_data
             else:
                 channel = Channel.from_raw(channel_data)
+            catalog = self._direct_catalog
+            if self._direct_source() and not catalog:
+                self.statusbar.showMessage("Waiting for the playlist to open.")
+                return
+            if catalog and not channel.uuid.startswith(catalog.source.state_id + '-'):
+                self.statusbar.showMessage("This channel is no longer in the playlist.")
+                return
+            if catalog and self.cast_manager.is_connected:
+                self.statusbar.showMessage("Disconnect Chromecast to play a direct playlist.")
+                return
             self._play_generation += 1
             generation = self._play_generation
+            if catalog:
+                self._play_direct_channel(catalog, channel, generation)
+                return
             self._playback_channel = channel
             self._playback_server = self._channels_server
             self._remember_channel(channel)
@@ -11031,7 +11220,30 @@ class TVHeadendClient(QMainWindow):
         except Exception as e:
             self._playback_start_failed(e)
 
-    def _play_stream(self, channel, stream_url, scroll=True):
+    def _play_direct_channel(self, catalog, channel, generation):
+        job = ServerCall(None, lambda _: catalog.stream(channel), self)
+        self._server_calls.add(job)
+
+        def resolved(stream, error):
+            self._server_calls.discard(job)
+            job.deleteLater()
+            if self._closing or generation != self._play_generation or catalog is not self._direct_catalog:
+                return
+            if error:
+                self._playback_start_failed(error)
+                return
+            self._playback_channel = channel
+            self._playback_server = self._channels_server
+            self._remember_channel(channel)
+            try:
+                self._play_stream(channel, stream[0], headers=stream[1])
+            except Exception as exc:
+                self._playback_start_failed(exc)
+
+        job.done.connect(resolved)
+        job.start()
+
+    def _play_stream(self, channel, stream_url, scroll=True, headers=None):
         """Hand the channel's stream address to the player."""
         self._watch_stream_log()
         self._stream = {'path': stream_path(stream_url), 'name': channel.name, 'started': False,
@@ -11039,7 +11251,10 @@ class TVHeadendClient(QMainWindow):
         self._show_playback_wait()
         self._mark_playing_channel(scroll=scroll)
         self.player.set_languages(*self._languages_for(self.current_server()))
-        self.player.play(stream_url)
+        if headers:
+            self.player.play(stream_url, headers=headers)
+        else:
+            self.player.play(stream_url)
         self.statusbar.showMessage(f"Starting: {channel.name}")
 
     def _playback_start_failed(self, error):

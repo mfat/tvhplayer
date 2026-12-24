@@ -45,6 +45,7 @@ try:
         progress,
     )
     from .core.backend import channel_sort_key
+    from .catalog_view import CatalogPages
     from .core.channel_edit import number_text
     from .core.config import default_cache_dir
     from .core.proxy import configure_session
@@ -66,6 +67,7 @@ except ImportError:
         progress,
     )
     from core.backend import channel_sort_key
+    from catalog_view import CatalogPages
     from core.channel_edit import number_text
     from core.config import default_cache_dir
     from core.proxy import configure_session
@@ -178,8 +180,12 @@ class ChannelTableModel(QAbstractTableModel):
     playing marks, programmes, and logos are looked up when a cell is drawn.
     """
 
+    catalog_error = pyqtSignal(str)
+    page_loaded = pyqtSignal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.pages = None
         self._channels = []
         self._keys = []
         self._logo_refs = []
@@ -223,7 +229,12 @@ class ChannelTableModel(QAbstractTableModel):
     def data(self, index, role=_DISPLAY):
         if not index.isValid():
             return None
+        if index.row() >= len(self._rows):
+            return None
         position = self._rows[index.row()]
+        if self.pages and position not in self._channels:
+            self.pages.request(position)
+            return None
         column = index.column()
         if role == _DISPLAY:
             return self._display(position, column)
@@ -249,6 +260,9 @@ class ChannelTableModel(QAbstractTableModel):
     def sort(self, column, order=Qt.SortOrder.AscendingOrder):
         self._sort_column = column
         self._sort_order = order
+        if self.pages:
+            self.filter_catalog(*self._catalog_filter)
+            return
         self._relayout(sort=True)
 
     def match(self, start, role, value, hits=1, flags=Qt.MatchFlag.MatchStartsWith | Qt.MatchFlag.MatchWrap):
@@ -257,6 +271,11 @@ class ChannelTableModel(QAbstractTableModel):
         if role != _DISPLAY or start.column() != COL_NAME or flags != plain or hits != 1:
             return super().match(start, role, value, hits, flags)
         text = str(value).casefold()
+        if self.pages:
+            for row, channel in self._channels.items():
+                if channel.name.casefold().startswith(text):
+                    return [self.index(row, COL_NAME)]
+            return []
         count = len(self._rows)
         first = max(start.row(), 0)
         for step in range(count):
@@ -267,7 +286,68 @@ class ChannelTableModel(QAbstractTableModel):
 
     # What the window changes
 
+    def close_catalog(self):
+        if self.pages:
+            self.pages.close()
+            self.pages = None
+
+    def set_catalog(self, playlist, first, text, group):
+        self.close_catalog()
+        self.pages = CatalogPages(playlist, first)
+        self.pages.ready.connect(self._page_ready)
+        self.pages.failed.connect(self._page_failed)
+        self._search, self._members = '', None
+        self.filter_catalog(text, group)
+
+    def filter_catalog(self, text, group):
+        self._catalog_filter = text, group
+        order = {COL_NUMBER: 'number', COL_NAME: 'name'}.get(self._sort_column)
+        query = text, group, order, self._sort_order == Qt.SortOrder.DescendingOrder
+        if query == self.pages.query:
+            return
+        self.pages.select(query)
+        self.beginResetModel()
+        self._channels, self._keys, self._logo_refs = {}, {}, {}
+        self._natural, self._order, self._position_by_key, self._row_map = [], [], {}, None
+        self.pages.pages.clear()
+        self._rows = range(0)
+        if not any((text, group, order)):
+            self._rows = range(self.pages.playlist.size)
+            self._cache_page(0, self.pages.first)
+        self.endResetModel()
+
+    def _cache_page(self, start, channels):
+        cache = self.pages.pages
+        if start not in cache and len(cache) >= self.pages.capacity:
+            _, old = cache.popitem(last=False)
+            for row in old:
+                del self._channels[row], self._keys[row], self._logo_refs[row]
+        cache[start] = range(start, start + len(channels))
+        for row, channel in enumerate(channels, start):
+            self._channels[row] = channel
+            self._keys[row] = channel.uuid
+            self._logo_refs[row] = channel.icon
+
+    def _page_ready(self, token, start, count, channels):
+        if not self.pages or token is not self.pages.cancel or token.is_set():
+            return
+        reset = count is not None and count != len(self._rows)
+        if reset:
+            self.beginResetModel()
+            self._rows = range(count)
+        self._cache_page(start, channels)
+        if reset:
+            self.endResetModel()
+        elif channels:
+            self.dataChanged.emit(self.index(start, 0), self.index(start + len(channels) - 1, self.columnCount()-1))
+        self.page_loaded.emit()
+
+    def _page_failed(self, token, error):
+        if self.pages and token is self.pages.cancel and not token.is_set():
+            self.catalog_error.emit(error)
+
     def set_channels(self, channels, logo_refs=None):
+        self.close_catalog()
         self.beginResetModel()
         self._channels = list(channels)
         self._keys = [channel_key(channel) for channel in self._channels]
@@ -470,23 +550,33 @@ class ChannelTableModel(QAbstractTableModel):
 
     def channel_at(self, row):
         if 0 <= row < len(self._rows):
+            if self.pages and row not in self._channels:
+                self.pages.request(row)
+                return None
             return self._channels[self._rows[row]]
         return None
 
     def key_at(self, row):
+        if self.pages:
+            return self._keys.get(row, '')
         return self._keys[self._rows[row]] if 0 <= row < len(self._rows) else ''
 
     def logo_reference_at(self, row):
+        if self.pages:
+            return self._logo_refs.get(row, '')
         return self._logo_refs[self._rows[row]] if 0 <= row < len(self._rows) else ''
 
     def find_row(self, matches):
         """First shown row whose channel ``matches``, or -1."""
         channels = self._channels
+        if self.pages:
+            return next((row for row, channel in channels.items() if matches(channel)), -1)
         return next((row for row, position in enumerate(self._rows) if matches(channels[position])), -1)
 
     def is_listed(self, matches):
         """Whether any channel matches, shown or left out by the filter."""
-        return any(matches(channel) for channel in self._channels if channel is not None)
+        channels = self._channels.values() if self.pages else self._channels
+        return any(matches(channel) for channel in channels if channel is not None)
 
     def is_playing(self, channel):
         playing = self._playing

@@ -16,13 +16,21 @@ https://github.com/user-attachments/assets/81b82de6-d414-4de1-824e-5ae826cfe540
 
 
 ## About
-TVHplayer is a cross-platform desktop app for watching and recording live TV using [Tvheadend](https://tvheadend.org/), a mature and feature-rich streaming server and recorder for Linux. It supports IPTV, satellite receivers, USB tuners and HDHomerun. This application is a client for Tvheadend.
+TVHplayer plays live IPTV directly on Linux, Windows and macOS. Connect to [Tvheadend](https://tvheadend.org/) for tuner channels, server programme guides and recording.
 
 <img width="1443" height="944" alt="image" src="https://github.com/user-attachments/assets/b5d95ff8-a524-46b6-9ce3-ac33c6af7db9" />
 
 
 ## Do I need a Tvheadend server to use this?
-No, TVHplayer is a standalone IPTV/HDHomerun player, as comes with its own built-in server (on Windows and Linux) and works out of the box. It can also connect to your existing Tvheadend servers too. You can add as many servers as you want.
+You can watch an M3U playlist or Xtream Codes live channels without Tvheadend. On Windows this also works without WSL.
+
+1. Choose **File → Add TV Source…** and select **Play directly in TVHplayer** if several destinations are available.
+2. Choose **IPTV**. Enter a playlist address, choose an M3U file, or enter your Xtream Codes details.
+3. Choose **Open Playlist**. Use the **Source** menu above the channel list to switch between saved playlists and servers.
+
+Direct playback accepts HTTP and HTTPS streams. TVHplayer saves provider settings and caches channel details, including stream addresses and request headers, in your local profile. Keep that directory private. Use **F5** to refresh a playlist, particularly if the provider rotates stream links. **File → Remove Direct Playlist…** removes the selected source and clears its cached channels. The original playlist file stays in place.
+
+Select a Tvheadend destination when adding channels for recording, programme guides or casting. Existing server imports stay on their servers. Stalker portals require the built-in server.
 
 ## Features
 
@@ -52,7 +60,7 @@ No, TVHplayer is a standalone IPTV/HDHomerun player, as comes with its own built
 - **macOS:** [Apple silicon](https://mfat.github.io/tvhplayer/download.html?format=macos-arm64). For Intel Macs, [4.7.6](https://github.com/mfat/tvhplayer/releases/tag/v4.7.6) is the last version.
 - **Windows:** [installer](https://mfat.github.io/tvhplayer/download.html?format=windows-setup) · [portable zip](https://mfat.github.io/tvhplayer/download.html?format=windows-zip)
 
-The download links automatically get the latest version. The Flatpak, AppImage, deb and rpm include the built-in server, mpv and ffmpeg, or pull them in as dependencies. Complete Windows installer and ZIP packages include the optional offline WSL Containers backend. macOS connects to an existing Tvheadend server.
+The download links automatically get the latest version. The Flatpak, AppImage, deb and rpm include the built-in server, mpv and ffmpeg, or pull them in as dependencies. Complete Windows installer and ZIP packages include the optional offline WSL Containers backend. macOS supports direct playlists and remote Tvheadend servers.
 
 Python requirements depend on the package format:
 
@@ -131,8 +139,8 @@ Windows packages can include an offline WSL Containers backend with native UI,
 automatic credentials and HDHomeRun discovery. Build/setup instructions and
 release qualification notes are in [windows/backend/README.md](windows/backend/README.md).
 
-On first use, TVHplayer checks WSL, Virtual Machine Platform, and hardware
-virtualization before starting the Windows built-in server. Setup offers the
+When you start the Windows built-in server, TVHplayer checks WSL, Virtual
+Machine Platform and hardware virtualization. Setup offers the
 required installation or repair with administrator permission. After installing
 WSL or enabling Virtual Machine Platform, restart **Windows**, even if Windows
 does not display a reboot prompt. Reopen TVHplayer to resume setup automatically.

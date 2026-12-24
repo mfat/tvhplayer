@@ -143,7 +143,7 @@ class MpvPlayer(Player):
 
         self._emit(report)
 
-    def play(self, url: str):
+    def play(self, url: str, headers=None):
         if self._shutting_down:
             return
         self._stop_buffer_recording()
@@ -151,6 +151,9 @@ class MpvPlayer(Player):
         self._configure_timeshift_store()
         self._waiting_for_picture = True
         self._mpv['http-proxy'] = stream_proxy(url)
+        # A native list preserves commas in values. Clear on every switch so a
+        # provider's cookies cannot follow the user to the next channel.
+        self._mpv['http-header-fields'] = [f'{key}: {value}' for key, value in (headers or {}).items()]
         # mpv keeps pause across files; a new channel always starts playing.
         self._mpv.pause = False
         self._last_buffered = None
