@@ -2,11 +2,17 @@
 
 import threading
 import time
+import uuid
 from contextlib import closing
+from pathlib import Path
 
+from .catalog_import import run_import
 from .iptv_catalog import Catalog
 from .models import ChannelTag
-from .playlist import iter_channels, iter_xtream
+from .playlist import fetch_source
+
+# A download left by a crash is removed after this long.
+STALE_SECONDS = 24 * 3600
 
 
 class DirectPlaylist:
@@ -43,14 +49,18 @@ class DirectPlaylist:
                 db.upgrade_xc(self.last_key, self.cancelled.is_set, staged)
             info = db.info()
             if self.refresh or not info:
-                args = self.source.location, self.cancelled.is_set, self.source.request_headers
-                read = iter_xtream if self.source.source_type == 'xc' else iter_channels
-                entries = read(*args)
-                db.replace(entries, self.cancelled.is_set, staged, self.last_key)
+                if progress:
+                    progress('Downloading playlist…')
+                saved = fetch_source(self.source, self._part(), self.cancelled.is_set)
+                try:
+                    run_import(self.directory, self.source, saved, self.last_key, self.cancelled.is_set, staged)
+                finally:
+                    saved.close()
                 if progress:
                     progress('Playlist saved. Opening channels…')
                 info = db.info()
             self.revision, self.size, _ = info
+            self.details = db.details()
             self.last_channel = None
             if self.last_key:
                 row = db.locate(self.revision, self.last_key)
@@ -61,6 +71,17 @@ class DirectPlaylist:
             self.group_ids = {name: key for key, name, _ in groups}
             self.counts = {key: count for key, _, count in groups}
             return [channel for _, channel in db.page(self.revision)]
+
+    def _part(self):
+        """Where to save a download, once those a crash left behind are gone."""
+        folder = Path(self.directory)
+        for old in folder.glob(self.source.state_id + '-*.part'):
+            try:
+                if time.time() - old.stat().st_mtime > STALE_SECONDS:
+                    old.unlink()
+            except OSError:
+                pass
+        return folder / f'{self.source.state_id}-{uuid.uuid4().hex}.part'
 
     def list_channel_tags(self):
         return self.tags

@@ -1,3 +1,4 @@
+import json
 import threading
 from contextlib import closing
 
@@ -114,12 +115,9 @@ def test_catalog_reopen_without_provider_and_cache_erasure(tmp_path, monkeypatch
 
     source = xc_source()
     reads = []
-
-    def load(location, cancelled, headers):
-        reads.append(location)
-        return (PlaylistEntry(str(i), f'{i}.ts') for i in range(500))
-
-    monkeypatch.setattr(direct_playlist, 'iter_xtream', load)
+    serve_xc(monkeypatch, [{'stream_id': i, 'name': str(i)} for i in range(1, 501)])
+    fetch = direct_playlist.fetch_source
+    monkeypatch.setattr(direct_playlist, 'fetch_source', lambda *args: reads.append(source.location) or fetch(*args))
     playlist = direct_playlist.DirectPlaylist(tmp_path, source, True)
     playlist.get_channels()
     with playlist.open() as db:
@@ -160,12 +158,12 @@ def test_superseded_download_does_not_hold_writer_lock(tmp_path, source, monkeyp
     current = DirectPlaylist(tmp_path, source, True)
     failures = []
 
-    def download(url, cancelled, headers):
+    def download(*_args):
         if not waiting.is_set():
             waiting.set()
             assert resume.wait(5)
-            return b'#EXTM3U\nhttps://test.invalid/obsolete'
-        return b'#EXTM3U\nhttps://test.invalid/current'
+            return [b'#EXTM3U\nhttps://test.invalid/obsolete']
+        return [b'#EXTM3U\nhttps://test.invalid/current']
 
     def first_load():
         try:
@@ -173,7 +171,7 @@ def test_superseded_download_does_not_hold_writer_lock(tmp_path, source, monkeyp
         except PlaylistError as error:
             failures.append(str(error))
 
-    monkeypatch.setattr(playlist, '_download', download)
+    monkeypatch.setattr(playlist, '_chunks', download)
     worker = threading.Thread(target=first_load)
     worker.start()
     try:
@@ -195,14 +193,21 @@ def xc_source(password='before', user='a@b', state_id='a' * 32):
                           request_headers={'User-Agent': 'demo'})
 
 
-def import_xc(monkeypatch, directory, source, streams, last_key=None):
+def serve_xc(patch, streams):
+    """Answer an Xtream account's three requests."""
     from tvhplayer.core import playlist
+
+    replies = iter([{'user_info': {'auth': 1}}, []])
+    patch.setattr(playlist, '_xtream_json', lambda *args: next(replies))
+    patch.setattr(playlist, '_chunks', lambda *args: [json.dumps(streams).encode()])
+
+
+def import_xc(monkeypatch, directory, source, streams, last_key=None):
     from tvhplayer.core.direct_playlist import DirectPlaylist
 
-    replies = iter([{'user_info': {'auth': 1}}, [], streams])
     direct = DirectPlaylist(directory, source, True, last_key)
     with monkeypatch.context() as patch:
-        patch.setattr(playlist, '_xtream_json', lambda *args: next(replies))
+        serve_xc(patch, streams)
         return direct, {ch.name: ch for ch in direct.get_channels()}
 
 
@@ -269,7 +274,7 @@ def test_offline_xc_upgrade_can_be_cancelled_and_retried(tmp_path, monkeypatch):
     from tvhplayer.core import direct_playlist
 
     source, revision, previous = legacy_xc(tmp_path)
-    monkeypatch.setattr(direct_playlist, 'iter_xtream', lambda *a, **kw: pytest.fail('network'))
+    monkeypatch.setattr(direct_playlist, 'fetch_source', lambda *a, **kw: pytest.fail('network'))
     direct = direct_playlist.DirectPlaylist(tmp_path, source, False, previous.uuid)
     with pytest.raises(PlaylistError, match='stopped'):
         direct.get_channels(lambda message: direct.close())
@@ -320,25 +325,35 @@ def test_direct_xc_download_precedes_write_and_conversion_is_batched(tmp_path, m
     direct = DirectPlaylist(tmp_path, source, True)
     visited = []
 
-    class Row(dict):
-        def get(self, key, default=None):
-            if key == 'name':
-                visited.append(self['stream_id'])
-            return super().get(key, default)
-
-    def reply(session, url, params, cancelled):
+    def unlocked():
         # Downloads never take a writer lock, even on a retry.
         with direct.open() as other:
             other.db.execute('BEGIN IMMEDIATE')
             other.db.rollback()
-        if params.get('action') == 'get_live_streams':
-            return [Row(stream_id=i) for i in range(1, 3001)]
-        return []
 
-    monkeypatch.setattr(playlist, '_xtream_json', reply)
+    def chunks(*args):
+        unlocked()
+        yield b'['
+        yield json.dumps({'stream_id': 1}).encode() + b']'
+        unlocked()
+
+    def streams(_path, _cancelled):
+        for i in range(1, 3001):
+            visited.append(i)
+            yield {'stream_id': i}
+
+    monkeypatch.setattr(playlist, '_xtream_json', lambda *args: unlocked() or [])
+    monkeypatch.setattr(playlist, '_chunks', chunks)
+    monkeypatch.setattr(playlist, 'iter_json_array', streams)
+
+    def progress(message):
+        if 'processed' in message:
+            direct.close()
+
     with pytest.raises(PlaylistError, match='stopped'):
-        direct.get_channels(lambda message: direct.close())
+        direct.get_channels(progress)
     assert len(visited) == 1000
+    assert not list(tmp_path.glob('*.part'))
     with direct.open() as db:
         assert db.info() is None
 

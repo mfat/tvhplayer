@@ -9,6 +9,8 @@ docs/proposals/playlist-import.md.
 from __future__ import annotations
 
 import codecs
+import json
+import os
 import posixpath
 import re
 import shlex
@@ -38,6 +40,12 @@ STOPPED = 'Import stopped.'
 ONLY_FILMS = 'This playlist has only films and series, and TVHplayer imports only TV channels.'
 
 MAX_PLAYLIST_BYTES = 256 * 1024 * 1024
+# A direct source is read from disk a piece at a time. A million streams of an
+# Xtream account are some 300 MB of JSON.
+MAX_SOURCE_BYTES = 2 * 1024 * 1024 * 1024
+_JSON_CHUNK = 1024 * 1024
+# No channel is described in more than this; a broken reply is given up on here.
+_MAX_JSON_ITEM = 16 * _JSON_CHUNK
 DOWNLOAD_TIMEOUT = 30
 # File and path stems that say nothing about the playlist; the host names it instead.
 _GENERIC_STEMS = {'', 'playlist', 'index', 'get', 'channels', 'list', 'tv', 'iptv', 'live', 'm3u', 'm3u8', 'playlist_m3u'}
@@ -204,37 +212,162 @@ def _playlist_bytes(location, cancelled, headers):
     return data
 
 
-def iter_channels(location, cancelled, headers):
-    """Yield provider entries without building a second list alongside SQLite."""
-    # Acquire input before the catalog opens its write transaction. A superseded
-    # download can still be waiting for its next chunk when a retry starts.
-    data = _playlist_bytes(location, cancelled, headers)
-    return _iter_channel_bytes(data, cancelled or (lambda: False), headers)
+@dataclass
+class SourceFile:
+    """A direct source's list on disk, complete, so nothing waits for a network while a database is written."""
+
+    path: str
+    # The file is ours to delete.
+    temporary: bool = False
+    categories: Dict[str, str] = field(default_factory=dict)
+    account: Optional[AccountInfo] = None
+
+    def close(self):
+        if self.temporary:
+            try:
+                os.unlink(self.path)
+            except OSError:
+                pass
 
 
-def _iter_channel_bytes(data, cancelled, headers):
-    if data.startswith(b'\xef\xbb\xbf'):
-        data = data[3:]
-    # Check the encoding in bounded chunks. The normal reader also falls
-    # back to Latin-1 for the entire file if even one line is invalid.
-    decoder = codecs.getincrementaldecoder('utf-8')()
-    encoding = 'utf-8'
+def fetch_source(source, part, cancelled) -> SourceFile:
+    """Get a direct source's channel list. A download is saved as ``part``."""
+    if source.source_type == 'xc':
+        return _fetch_xtream(source, part, cancelled)
+    location = (source.location or '').strip()
+    if not is_web_address(location):
+        path = _file_path(location) if location.lower().startswith('file://') else location
+        try:
+            size = os.path.getsize(path)
+        except OSError as exc:
+            raise PlaylistError(FILE_FAILED) from exc
+        if size > MAX_SOURCE_BYTES:
+            raise PlaylistError(TOO_LARGE)
+        return SourceFile(path)
+    with requests.Session() as session:
+        configure_session(session, location)
+        session.headers.update(dict(source.request_headers or {}))
+        return _saved(session, location, None, part, cancelled)
+
+
+def _fetch_xtream(source, part, cancelled):
+    base, username, password = xtream_account(source.location)
+    if not base or not username or not password:
+        raise PlaylistError('Enter a valid Xtream Codes server, username, and password.')
+    auth = {'username': username, 'password': password}
+    api_url = f'{base}/player_api.php'
+    with requests.Session() as session:
+        configure_session(session, api_url)
+        session.headers.update(dict(source.request_headers or {}))
+        info = _xtream_login(session, api_url, auth, cancelled)
+        categories = _category_names(
+            _xtream_json(session, api_url, dict(auth, action='get_live_categories'), cancelled))
+        saved = _saved(session, api_url, dict(auth, action='get_live_streams'), part, cancelled)
+    saved.categories, saved.account = categories, info
+    return saved
+
+
+def _saved(session, url, params, part, cancelled):
+    saved = SourceFile(str(part), temporary=True)
     try:
-        for start in range(0, len(data), 65536):
+        # The list can hold passwords, so only this user may read it.
+        with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_BINARY', 0), 0o600),
+                       'wb') as out:
+            size = 0
+            for chunk in _chunks(session, url, params, cancelled):
+                size += len(chunk)
+                if size > MAX_SOURCE_BYTES:
+                    raise PlaylistError(TOO_LARGE)
+                out.write(chunk)
+    except BaseException:
+        saved.close()
+        raise
+    return saved
+
+
+def read_source(source, saved, playlist, cancelled):
+    """Yield the entries of a fetched source. ``playlist`` takes the guide address in its first line."""
+    try:
+        if source.source_type == 'xc':
+            yield from _xtream_entries(iter_json_array(saved.path, cancelled), saved.categories, cancelled)
+        else:
+            yield from _file_entries(saved.path, source.request_headers, playlist, cancelled)
+    except UnicodeDecodeError as exc:
+        # The file was changed by another program meanwhile.
+        raise PlaylistError(FILE_FAILED) from exc
+
+
+def _file_entries(path, headers, playlist, cancelled):
+    try:
+        with open(path, 'rb') as handle:
+            # Check the encoding first. The normal reader also falls back to
+            # Latin-1 for the entire file if even one line is invalid.
+            encoding = _encoding(handle, cancelled)
+        with open(path, encoding=encoding, newline=None) as lines:
+            header = next((line for line in lines if line.strip()), '').strip()
+            if not header.upper().startswith('#EXTM3U'):
+                raise PlaylistError(NOT_A_PLAYLIST)
+            playlist.guide_url = _header_guide(header)
+            for entry in _entries(lines, playlist, cancelled):
+                if headers:
+                    entry.headers = {**headers, **entry.headers}
+                yield entry
+    except OSError as exc:
+        raise PlaylistError(FILE_FAILED) from exc
+
+
+def _encoding(handle, cancelled):
+    decoder = codecs.getincrementaldecoder('utf-8')()
+    try:
+        while True:
             if cancelled():
                 raise PlaylistError(STOPPED)
-            decoder.decode(data[start:start + 65536], final=start + 65536 >= len(data))
+            chunk = handle.read(65536)
+            decoder.decode(chunk, final=not chunk)
+            if not chunk:
+                return 'utf-8-sig'
     except UnicodeDecodeError:
-        encoding = 'latin-1'
-    lines = (m.group().decode(encoding) for m in re.finditer(rb'[^\r\n]+', data))
-    header = next((line for line in lines if line.strip()), '')
-    if not header.strip().upper().startswith('#EXTM3U'):
-        raise PlaylistError(NOT_A_PLAYLIST)
-    playlist = Playlist([])
-    for entry in _entries(lines, playlist, cancelled):
-        if headers:
-            entry.headers = {**headers, **entry.headers}
-        yield entry
+        return 'latin-1'
+
+
+def iter_json_array(path, cancelled):
+    """Yield the items of the JSON list in a file, without holding the list."""
+    decode = json.JSONDecoder().raw_decode
+    space = re.compile(r'[ \t\r\n]*')
+    with open(path, encoding='utf-8-sig', errors='replace') as handle:
+        text, at, ended, opened, separated = '', 0, False, False, True
+        while True:
+            at = space.match(text, at).end()
+            item = None
+            if at < len(text):
+                if not opened:
+                    if text[at] != '[':
+                        raise PlaylistError(DOWNLOAD_FAILED)
+                    opened, at = True, at + 1
+                    continue
+                if text[at] == ']':
+                    return
+                if text[at] == ',' and not separated:
+                    separated, at = True, at + 1
+                    continue
+                if not separated:
+                    raise PlaylistError(DOWNLOAD_FAILED)
+                try:
+                    item, end = decode(text, at)
+                except ValueError:
+                    end = len(text)
+                # A number cut by the end of the piece reads as a shorter one.
+                if text[(at_next := space.match(text, end).end()):at_next + 1] in (',', ']'):
+                    separated, at = False, end
+                    yield item
+                    continue
+            if ended or len(text) - at > _MAX_JSON_ITEM:
+                raise PlaylistError(DOWNLOAD_FAILED)
+            if cancelled():
+                raise PlaylistError(STOPPED)
+            more = handle.read(_JSON_CHUNK)
+            ended = not more
+            text, at = text[at:] + more, 0
 
 
 def xtream_live_prefix(location: str) -> str:
@@ -260,12 +393,6 @@ def load_xtream(
                     max_connections=info.max_connections if info is not None else 0, account=info)
 
 
-def iter_xtream(location, cancelled, headers):
-    """Download before taking a writer lock. Convert rows as the catalog needs them."""
-    _, streams, categories = _xtream_data(location, cancelled, headers)
-    return _xtream_entries(streams, categories, cancelled)
-
-
 def _xtream_data(location, cancelled, headers):
     base, username, password = xtream_account(location)
     if not base or not username or not password:
@@ -275,25 +402,32 @@ def _xtream_data(location, cancelled, headers):
     with requests.Session() as session:
         configure_session(session, api_url)
         session.headers.update(dict(headers or {}))
-        account = _xtream_json(session, api_url, auth, cancelled)
-        user_info = account.get('user_info') if isinstance(account, dict) else None
-        if isinstance(user_info, dict) and 'auth' in user_info and str(user_info.get('auth')).lower() in ('0', 'false'):
-            raise PlaylistError(XTREAM_AUTH_FAILED)
-        info = account_info(account)
-        if info is not None and (info.ended() or info.blocked()):
-            # An ended account lists no channels, or one that says to renew.
-            raise AccountError(info)
+        info = _xtream_login(session, api_url, auth, cancelled)
         categories = _xtream_json(session, api_url, dict(auth, action='get_live_categories'), cancelled)
         streams = _xtream_json(session, api_url, dict(auth, action='get_live_streams'), cancelled)
 
     if not isinstance(streams, list):
         raise PlaylistError(DOWNLOAD_FAILED)
-    category_rows = categories if isinstance(categories, list) else []
-    category_names = {
+    return info, streams, _category_names(categories)
+
+
+def _xtream_login(session, api_url, auth, cancelled):
+    account = _xtream_json(session, api_url, auth, cancelled)
+    user_info = account.get('user_info') if isinstance(account, dict) else None
+    if isinstance(user_info, dict) and 'auth' in user_info and str(user_info.get('auth')).lower() in ('0', 'false'):
+        raise PlaylistError(XTREAM_AUTH_FAILED)
+    info = account_info(account)
+    if info is not None and (info.ended() or info.blocked()):
+        # An ended account lists no channels, or one that says to renew.
+        raise AccountError(info)
+    return info
+
+
+def _category_names(categories):
+    return {
         str(row.get('category_id')): str(row.get('category_name') or '').strip()
-        for row in category_rows if isinstance(row, dict)
+        for row in (categories if isinstance(categories, list) else []) if isinstance(row, dict)
     }
-    return info, streams, category_names
 
 
 def _xtream_entries(streams, category_names, cancelled, prefix='', headers=None):
@@ -442,20 +576,18 @@ def parse_playlist(text: str) -> Playlist:
         lines.pop(0)
     if not lines or not lines[0].strip().upper().startswith('#EXTM3U'):
         raise PlaylistError(NOT_A_PLAYLIST)
-    header = _attributes(lines[0].strip()[7:])
-    guide_url = ''
-    for value in (header.get('x-tvg-url', ''), header.get('url-tvg', '')):
-        for candidate in value.split(','):
-            candidate = candidate.strip()
-            if candidate.startswith(('http://', 'https://')):
-                guide_url = candidate
-                break
-        if guide_url:
-            break
-
-    playlist = Playlist([], guide_url=guide_url)
+    playlist = Playlist([], guide_url=_header_guide(lines[0].strip()))
     playlist.entries = list(_entries(lines[1:], playlist))
     return playlist
+
+
+def _header_guide(line):
+    header = _attributes(line[7:])
+    for value in (header.get('x-tvg-url', ''), header.get('url-tvg', '')):
+        for candidate in value.split(','):
+            if candidate.strip().startswith(('http://', 'https://')):
+                return candidate.strip()
+    return ''
 
 
 def _entries(lines, playlist, cancelled=None):
@@ -655,22 +787,29 @@ def _download(url: str, cancelled: Callable[[], bool], headers=None) -> bytes:
     with requests.Session() as session:
         configure_session(session, url)
         session.headers.update(dict(headers or {}))
-        try:
-            with session.get(url, timeout=DOWNLOAD_TIMEOUT, stream=True) as response:
-                if response.status_code >= 400:
-                    raise PlaylistError(DOWNLOAD_FAILED)
-                chunks = []
-                size = 0
-                for chunk in response.iter_content(64 * 1024):
-                    if cancelled():
-                        raise PlaylistError(STOPPED)
-                    size += len(chunk)
-                    if size > MAX_PLAYLIST_BYTES:
-                        raise PlaylistError(TOO_LARGE)
-                    chunks.append(chunk)
-        except requests.RequestException as exc:
-            raise PlaylistError(dns_problem(exc) or DOWNLOAD_FAILED) from exc
+        chunks = []
+        size = 0
+        for chunk in _chunks(session, url, None, cancelled):
+            size += len(chunk)
+            if size > MAX_PLAYLIST_BYTES:
+                raise PlaylistError(TOO_LARGE)
+            chunks.append(chunk)
     return b''.join(chunks)
+
+
+def _chunks(session, url, params, cancelled):
+    if cancelled():
+        raise PlaylistError(STOPPED)
+    try:
+        with session.get(url, params=params, timeout=DOWNLOAD_TIMEOUT, stream=True) as response:
+            if response.status_code >= 400:
+                raise PlaylistError(DOWNLOAD_FAILED)
+            for chunk in response.iter_content(64 * 1024):
+                if cancelled():
+                    raise PlaylistError(STOPPED)
+                yield chunk
+    except requests.RequestException as exc:
+        raise PlaylistError(dns_problem(exc) or DOWNLOAD_FAILED) from exc
 
 
 def _apply_provider_headers(playlist: Playlist, headers) -> None:

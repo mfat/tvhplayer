@@ -176,12 +176,12 @@ def test_direct_session_closed_during_import_keeps_the_last_list(tmp_path, playl
     first = DirectSession(tmp_path / 'iptv', playlist).load()
     session = DirectSession(tmp_path / 'iptv', playlist, refresh=True)
 
-    def entries(_location, cancelled, _headers):
+    def entries(_source, _saved, _playlist, cancelled):
         session.close()
         assert cancelled()
         yield
 
-    monkeypatch.setattr('tvhplayer.core.direct_playlist.iter_channels', entries)
+    monkeypatch.setattr('tvhplayer.core.catalog_import.read_source', entries)
     with pytest.raises(SourceClosed):
         session.load()
     again = DirectSession(tmp_path / 'iptv', playlist).load()

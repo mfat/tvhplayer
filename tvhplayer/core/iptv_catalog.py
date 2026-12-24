@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import time
 import unicodedata
 import uuid
 from contextlib import contextmanager
@@ -30,7 +31,11 @@ _TABLES = (
     '''CREATE TABLE IF NOT EXISTS member(
         category INTEGER, rank INTEGER, channel INTEGER, PRIMARY KEY(category,rank)
     ) WITHOUT ROWID''',
+    # What the provider said beside the channels: guide address, streams at once.
+    'CREATE TABLE IF NOT EXISTS detail(name TEXT PRIMARY KEY, value TEXT)',
 )
+# How long a writer waits for a worker that is being stopped.
+LOCK_SECONDS = 15
 
 
 def fold(text):
@@ -77,6 +82,8 @@ class Catalog:
                 raise PlaylistError('Playlist cache needs a local disk.')
             self.db.execute('PRAGMA cache_size=-8192')
             self.db.execute('PRAGMA temp_store=FILE')
+            # Safe with WAL: a power cut can lose the last import, never damage the list.
+            self.db.execute('PRAGMA synchronous=NORMAL')
         except BaseException:
             self.close()
             raise
@@ -87,7 +94,10 @@ class Catalog:
     @contextmanager
     def _transaction(self, cancelled, write=False):
         _check(cancelled)
-        self.db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
+        if write:
+            self._begin_writing(cancelled)
+        else:
+            self.db.execute('BEGIN')
         self.db.set_progress_handler(lambda: int(cancelled()), 5000)
         try:
             yield
@@ -101,11 +111,23 @@ class Catalog:
         finally:
             self.db.set_progress_handler(None, 0)
 
+    def _begin_writing(self, cancelled):
+        """A superseded import holds the lock until it notices it was cancelled."""
+        until = time.monotonic() + LOCK_SECONDS
+        while True:
+            try:
+                self.db.execute('BEGIN IMMEDIATE')
+                return
+            except sqlite3.OperationalError as error:
+                if 'locked' not in str(error) or time.monotonic() >= until:
+                    raise
+            _check(cancelled)
+
     def erase(self):
         """Clear credentials without unlinking a file that a reader may still hold."""
         self.db.execute('PRAGMA secure_delete=ON')
         with self._transaction(lambda: False, write=True):
-            for table in ('legacy_selection', 'search', 'member', 'category', 'stream', 'channel', 'meta'):
+            for table in ('legacy_selection', 'search', 'member', 'category', 'stream', 'channel', 'detail', 'meta'):
                 self.db.execute('DROP TABLE IF EXISTS ' + table)
             self.db.execute('PRAGMA user_version=0')
         self.db.execute('VACUUM')
@@ -115,7 +137,7 @@ class Catalog:
         db = self.db
         for statement in _TABLES:
             db.execute(statement)
-        for table in ('meta', 'channel', 'stream', 'category', 'member'):
+        for table in ('meta', 'channel', 'stream', 'category', 'member', 'detail'):
             db.execute('DELETE FROM ' + table)
         db.execute('DROP INDEX IF EXISTS channel_identity')
         db.execute('DROP TABLE IF EXISTS search')
@@ -225,7 +247,7 @@ class Catalog:
             self.db.execute('UPDATE meta SET revision=?,fingerprint=?', (uuid.uuid4().hex, self.fingerprint))
             self.db.execute(f'PRAGMA user_version={XC_SCHEMA}')
 
-    def replace(self, entries, cancelled=lambda: False, progress=None, last_key=None):
+    def replace(self, entries, cancelled=lambda: False, progress=None, last_key=None, details=dict):
         """Publish all playable entries together. Progress counts staged channels."""
         with self._transaction(cancelled, write=True):
             if self.xc:
@@ -278,6 +300,7 @@ class Catalog:
                 self.db.execute('INSERT INTO search(rowid,folded,number) SELECT id,folded,number FROM channel')
             revision = uuid.uuid4().hex
             self.db.execute('INSERT INTO meta VALUES(?,?,?,?)', (revision, self.fingerprint, size, indexed))
+            self.db.executemany('INSERT INTO detail VALUES(?,?)', [(k, str(v)) for k, v in details().items() if v])
             self.db.execute(f'PRAGMA user_version={self.version}')
         return revision
 
@@ -286,6 +309,13 @@ class Catalog:
             return None
         return self.db.execute('SELECT revision,size,indexed FROM meta WHERE fingerprint=?',
                                (self.fingerprint,)).fetchone()
+
+    def details(self):
+        """What the provider said beside the channels. Empty for a list saved before this was kept."""
+        try:
+            return dict(self.db.execute('SELECT name,value FROM detail'))
+        except sqlite3.OperationalError:
+            return {}
 
     def _revision(self, revision):
         info = self.info()
