@@ -1,6 +1,7 @@
 """Free guides from the internet for direct playlists. The sites are stand-ins."""
 
 import gzip
+import os
 import time
 from contextlib import closing
 
@@ -16,7 +17,6 @@ from tvhplayer.core.iptv_catalog import Catalog, CatalogChannels
 from tvhplayer.core.playlist import PlaylistEntry
 from tvhplayer.core.playlist_sync import PlaylistSource
 
-# Files of the cache are as old as their dates on the disk say.
 NOW = int(time.time())
 SITE = guide_feeds.EPGSHARE_FOLDER
 FILE = f'{SITE}epg_ripper_UK1.xml.gz'
@@ -32,6 +32,17 @@ class Sites:
         monkeypatch.setattr(guide_update, 'fetch_text', self.text)
         monkeypatch.setattr(guide_feeds, '_download', self.download)
         monkeypatch.setattr(epg, '_download', self.download)
+        # When a file was downloaded, as a test sees it, however long the tests before it took.
+        self.clock = None
+        real = guide_feeds.GuideCache.refresh
+
+        def refresh(cache, location, *args, **options):
+            summary = real(cache, location, *args, **options)
+            if self.clock is not None:
+                os.utime(cache.file(location), (self.clock, self.clock))
+            return summary
+
+        monkeypatch.setattr(guide_feeds.GuideCache, 'refresh', refresh)
         # In a process of its own the stand-ins would not be there.
         monkeypatch.setattr(epg, 'run_process',
                             lambda task, args, cancelled, progress, _failed: task(*args, cancelled, progress))
@@ -71,6 +82,7 @@ class World:
         return closing(Catalog(self.folder / 'iptv', self.source))
 
     def refresh(self, location='', now=NOW, assigned=()):
+        self.sites.clock = now
         return self.guide.refresh(location, now=now, online={
             'channels': CatalogChannels(self.folder / 'iptv', self.source), 'cache': str(self.folder / 'cache'),
             'assigned': list(assigned)})
