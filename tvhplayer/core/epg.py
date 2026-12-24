@@ -19,6 +19,7 @@ TVHeadend keeps its own guide, which is not in this file.
 """
 
 import hashlib
+import json
 import os
 import sqlite3
 import time
@@ -76,8 +77,12 @@ def station_key(guide_id):
     return ''.join(chr(ord(c) + 32) if 'A' <= c <= 'Z' else c for c in str(guide_id or '').strip())
 
 
-def feed_key(location):
-    return hashlib.sha256(location.encode()).hexdigest()[:12] if location else ''
+def feed_key(location, headers=None):
+    """What a guide is known by. ``headers`` can hold a login or a region, by which one address gives different guides."""
+    if not location:
+        return ''
+    asked = location + ('\0' + json.dumps(sorted(dict(headers).items())) if headers else '')
+    return hashlib.sha256(asked.encode()).hexdigest()[:12]
 
 
 def full_key(location, guide_id):
@@ -146,9 +151,16 @@ class Epg:
 
 
 class Wanted:
-    """The stations some channels take: ``{station's number: [(channel, seconds later, not before), …]}``."""
+    """The stations some channels take: ``{station's number: [(channel, seconds later, not before), …]}``.
 
-    def __init__(self):
+    Numbers hold only until a guide is read again, so programmes are asked for
+    with new ones, from what is kept here of the question.
+    """
+
+    def __init__(self, channels=(), assigned=None, shifts=None):
+        self.channels, self.assigned, self.shifts = channels, assigned or {}, shifts or {}
+        # Which state of the file the numbers are of, and the same question with newer ones.
+        self.state, self.newer = None, None
         self.stations = {}
         # {channel uuid: (name of its first station, seconds later)}
         self.first = {}
@@ -168,6 +180,13 @@ class SourceGuide:
         with self.epg.reading() as db:
             return db and db.execute('SELECT location,revision,updated FROM source WHERE id=?',
                                      (self.source_id,)).fetchone()
+
+    def is_fresh(self, location, headers=None, now=None):
+        """Whether the guide from there, asked for with these headers, need not be read again."""
+        with self.epg.reading() as db:
+            row = db and db.execute('SELECT location,feed,updated FROM source WHERE id=?', (self.source_id,)).fetchone()
+        return bool(row and row[:2] == (location, feed_key(location, headers))
+                    and 0 <= (now or time.time()) - row[2] < GUIDE_SECONDS)
 
     def _own(self, db):
         row = db.execute('SELECT feed FROM source WHERE id=?', (self.source_id,)).fetchone()
@@ -201,7 +220,7 @@ class SourceGuide:
                 problem = str(error)
                 part.unlink(missing_ok=True)
             run_process(update_source, (str(self.epg.path), {
-                'source': self.source_id, 'location': location, 'download': str(part) if part.exists() else '',
+                'source': self.source_id, 'location': location, 'own': feed_key(location, headers), 'download': str(part) if part.exists() else '',
                 'problem': problem, 'now': int(now or time.time()), 'online': online,
             }), cancelled, progress, FAILED)
             return problem
@@ -261,16 +280,22 @@ class SourceGuide:
         ``assigned``, station keys, and ``shifts``, in minutes, are the user's
         own choices by channel key. A station the user picked is taken alone.
         """
-        channels = [channel for channel in channels if self._key(channel)]
-        assigned, shifts = assigned or {}, shifts or {}
-        result = Wanted()
+        result = Wanted([channel for channel in channels if self._key(channel)], assigned, shifts)
         with self.epg.reading() as db:
-            if db is None:
-                return result
-            own = self._own(db)
-            for start in range(0, len(channels), 250):
-                self._bind(db, own, channels[start:start + 250], assigned, shifts, result)
+            return self._resolve(db, result) if db else result
+
+    def _resolve(self, db, wanted):
+        """``wanted`` with the stations there are in this snapshot."""
+        result, own = Wanted(wanted.channels, wanted.assigned, wanted.shifts), self._own(db)
+        result.state = self._state(db)
+        for start in range(0, len(result.channels), 250):
+            self._bind(db, own, result.channels[start:start + 250], result.assigned, result.shifts, result)
         return result
+
+    @staticmethod
+    def _state(db):
+        """Another value after any guide was read or dropped, or a station added."""
+        return db.execute('SELECT (SELECT group_concat(revision) FROM source),(SELECT max(id) FROM station)').fetchone()
 
     def _bind(self, db, own, channels, assigned, shifts, result):
         keys = [self._key(channel) for channel in channels]
@@ -319,6 +344,9 @@ class SourceGuide:
             return catalog.with_guide(revision, self.epg.path, own, group, assigned or {}, anchor, limit)
 
     def _events(self, db, wanted, start, stop, extra='', params=(), limit=100000):
+        question, wanted = wanted, wanted.newer or wanted
+        if wanted.state != self._state(db):
+            wanted = question.newer = self._resolve(db, question)
         shifts = [shift for places in wanted.stations.values() for _channel, shift, _since in places]
         latest, earliest = max([0, *shifts]), min([0, *shifts])
         # What a guide has before its turn is left out here, so that the limit counts only what is shown.
@@ -362,8 +390,7 @@ class SourceGuide:
         """``{channel key: NowNext}``, as the channel list shows them."""
         now = int(now or time.time())
         result = {}
-        keys = {channel.uuid: channel_key(channel) for places in wanted.stations.values()
-                for channel, _shift, _since in places}
+        keys = {channel.uuid: channel_key(channel) for channel in wanted.channels}
         for event in self.events(wanted, now, now + 12 * 3600):
             entry = result.setdefault(keys[event.channel_uuid], NowNext())
             if event.start <= now and entry.now is None:

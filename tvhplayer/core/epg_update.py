@@ -63,8 +63,10 @@ class _Fresh:
         db.execute('''CREATE TEMP TABLE fresh(id INTEGER PRIMARY KEY, station INTEGER, start INTEGER, stop INTEGER,
                                               title TEXT, subtitle TEXT, description TEXT)''')
 
-    def station(self, location, guide_id, name=''):
-        key = full_key(location, guide_id)
+    # ``feed`` is the key of the guide that is read.
+
+    def station(self, feed, guide_id, name=''):
+        key = f'{feed}|{station_key(guide_id)}'
         if key not in self._numbers:
             self._numbers[key] = len(self._numbers) + 1
             self._names[key] = name or guide_id
@@ -89,7 +91,7 @@ class _Fresh:
         self._count += len(self._rows)
         self._rows.clear()
 
-    def read_all(self, path, location):
+    def read_all(self, path, feed):
         """A whole guide file."""
         with open_guide(path) as handle:
             for number, element in enumerate(_elements(handle)):
@@ -99,20 +101,20 @@ class _Fresh:
                 if not guide_id:
                     continue
                 if element.tag == 'channel':
-                    self.station(location, guide_id, _text(element, 'display-name'))
+                    self.station(feed, guide_id, _text(element, 'display-name'))
                 else:
-                    self.programme(self.station(location, guide_id), element)
+                    self.programme(self.station(feed, guide_id), element)
 
-    def read_some(self, path, location, names):
+    def read_some(self, path, feed, names):
         """The stations in ``names``, ``{guide id: name}``, of a large file."""
         for element in wanted_programmes(path, names, self._cancelled):
             guide_id = element.get('channel')
-            self.programme(self.station(location, guide_id, names[guide_id]), element)
+            self.programme(self.station(feed, guide_id, names[guide_id]), element)
 
-    def settle(self, location):
+    def settle(self, feed):
         """End what has no end and drop copies. Returns ``{guide id: when its programmes end}`` for a guide."""
         self._write()
-        db, prefix = self.db, feed_key(location) + '|'
+        db, prefix = self.db, feed + '|'
         db.executemany('INSERT OR REPLACE INTO temp.fresh_station VALUES(?,?,?,?,0)', (
             (number, key, key[:12], self._names[key]) for key, number in self._numbers.items()))
         db.execute('CREATE INDEX IF NOT EXISTS temp.fresh_time ON fresh(station,start)')
@@ -229,14 +231,14 @@ class _Online:
 def update_source(path, job, cancelled, progress):
     """Bring one source's guide up to date. ``job`` is made by ``SourceGuide.refresh``."""
     source, location, now, problem = job['source'], job['location'], job['now'], job['problem']
-    options, own = job['online'], feed_key(job['location'])
+    options, own = job['online'], job['own']
     with closing(connect(path)) as db:
         fresh = _Fresh(db, now, cancelled, progress)
         ends = {}
         if job['download']:
             try:
-                fresh.read_all(job['download'], location)
-                ends = fresh.settle(location)
+                fresh.read_all(job['download'], own)
+                ends = fresh.settle(own)
             except GuideError as error:
                 if cancelled():
                     raise PlaylistError(STOPPED) from error
@@ -257,7 +259,7 @@ def update_source(path, job, cancelled, progress):
         versions, renewed = {}, []
         if online is not None:
             renewed = _read_online(db, source, online, picked, fresh, versions)
-        fresh.settle(location)
+        fresh.settle(own)
         if cancelled():
             raise PlaylistError(STOPPED)
         db.execute('BEGIN IMMEDIATE')
@@ -315,7 +317,7 @@ def _read_online(db, source, online, picked, fresh, versions):
             renewed.append(feed_key(item.location))
         versions[item.location] = version
         if names:
-            fresh.read_some(online.cache.file(item.location), item.location, names)
+            fresh.read_some(online.cache.file(item.location), feed_key(item.location), names)
     return renewed
 
 
@@ -330,10 +332,10 @@ def add_station(path, source, key, cache, now, cancelled, progress):
         fresh = _Fresh(db, now, cancelled, progress)
         if not db.execute('SELECT 1 FROM station WHERE key=?', (key,)).fetchone():
             try:
-                fresh.read_some(GuideCache(cache).file(location), location, {ident: name})
+                fresh.read_some(GuideCache(cache).file(location), feed_key(location), {ident: name})
             except (OSError, GuideError) as error:
                 raise PlaylistError(NO_PROGRAMMES) from error
-        fresh.settle(location)
+        fresh.settle(feed_key(location))
         db.execute('BEGIN IMMEDIATE')
         try:
             if not db.execute('SELECT 1 FROM station WHERE key=?', (key,)).fetchone():

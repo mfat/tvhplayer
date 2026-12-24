@@ -18,7 +18,7 @@ try:
     from .core.guide_grid import RECORDING, SCHEDULED
     from .core.iptv_catalog import CatalogChannels
     from .core.library import Library
-    from .core.epg import GUIDE_SECONDS, MAX_CHANNELS, Epg, remove_old_files
+    from .core.epg import MAX_CHANNELS, Epg, remove_old_files
     from .core.source_session import DirectSession, SourceClosed
     from .core.stalker_helper import PortalHelper
     from .direct_dialogs import (
@@ -32,7 +32,7 @@ except ImportError:
     from core.guide_grid import RECORDING, SCHEDULED
     from core.iptv_catalog import CatalogChannels
     from core.library import Library
-    from core.epg import GUIDE_SECONDS, MAX_CHANNELS, Epg, remove_old_files
+    from core.epg import MAX_CHANNELS, Epg, remove_old_files
     from core.source_session import DirectSession, SourceClosed
     from core.stalker_helper import PortalHelper
     from direct_dialogs import (
@@ -312,8 +312,7 @@ class DirectFeatures(QObject):
                       'assigned': sorted(self.assigned().values())}
 
         def refresh():
-            info = guide.info()
-            if not force and info and info[0] == location and 0 <= time.time() - info[2] < GUIDE_SECONDS:
+            if not force and guide.is_fresh(location, headers):
                 return False
             problem = guide.refresh(location, headers, stop.is_set, portal_guide=self.portals.write_guide, online=online)
             if problem:
