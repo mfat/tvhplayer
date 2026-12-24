@@ -37,11 +37,12 @@ except ImportError:
     import resources_rc  # noqa: F401  # source-tree fallback; registers Qt icons
 try:
     from .core.backend import create_backend
-    from .core.direct_playlist import DirectPlaylist
     from .core.source_session import (
         Capability, CatalogSnapshot, DirectSession, ServerSession, direct_info, server_info,
     )
-    from .catalog_view import CatalogGroups
+    from .catalog_view import FAVORITES, CatalogGroups
+    from .direct_features import DirectFeatures
+    from .direct_recordings import busy_message
     from .core.builtin_server import (
         apply_builtin_endpoint,
         builtin_config_dir,
@@ -118,7 +119,7 @@ try:
     from .settings_dialog import SettingsDialog
     from .two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, TwoLineDelegate, on_enter, smaller_font, status_dot
     from .sleep_inhibit import SleepInhibitor
-    from .core.sleep_guard import awake_reason, server_on_this_computer
+    from .core.sleep_guard import SCHEDULED_REASON, awake_reason, server_on_this_computer
     from .core.storage import free_bytes, low_space_message
     from .core.updates import UpdateCheckError, check_due, fetch_latest, installed_by_flatpak, is_newer
     from .core.channel_edit import ChannelEditor, check_number, is_favourite, number_text
@@ -155,11 +156,12 @@ try:
 except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from core.backend import create_backend
-    from core.direct_playlist import DirectPlaylist
     from core.source_session import (
         Capability, CatalogSnapshot, DirectSession, ServerSession, direct_info, server_info,
     )
-    from catalog_view import CatalogGroups
+    from catalog_view import FAVORITES, CatalogGroups
+    from direct_features import DirectFeatures
+    from direct_recordings import busy_message
     from core.builtin_server import (
         apply_builtin_endpoint,
         builtin_config_dir,
@@ -236,7 +238,7 @@ except ImportError:
     from settings_dialog import SettingsDialog
     from two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, TwoLineDelegate, on_enter, smaller_font, status_dot
     from sleep_inhibit import SleepInhibitor
-    from core.sleep_guard import awake_reason, server_on_this_computer
+    from core.sleep_guard import SCHEDULED_REASON, awake_reason, server_on_this_computer
     from core.storage import free_bytes, low_space_message
     from core.updates import UpdateCheckError, check_due, fetch_latest, installed_by_flatpak, is_newer
     from core.channel_edit import ChannelEditor, check_number, is_favourite, number_text
@@ -426,6 +428,8 @@ class LocalJob:
         # The thread that waits for the file to be finished, while there is one.
         self.finishing = None
         self.convert_when_finished = False
+        # The DirectRecordings that looks after it; None for one that ends with its stream.
+        self.managed = None
 
     @property
     def is_running(self):
@@ -4589,6 +4593,7 @@ class TVHeadendClient(QMainWindow):
         self._catalog = None
         self._session = None
         self._refresh_direct = False
+        self.direct = DirectFeatures(self)
         self._builtin_binary = find_bundled_binary() if platform_supports_builtin() and not windows_backend_enabled() else None
         self.servers = ensure_builtin_server(
             self.config_store.servers,
@@ -4946,6 +4951,13 @@ class TVHeadendClient(QMainWindow):
         self.remove_direct_action = QAction("Remove Direct Playlist…", self)
         self.remove_direct_action.triggered.connect(self._remove_direct_playlist)
         self._file_menu = file_menu
+        self.direct_settings_action = QAction("Playlist Se&ttings…", self)
+        self.direct_settings_action.setStatusTip("Name, updates and TV guide of this playlist")
+        self.direct_settings_action.triggered.connect(lambda: self.direct.show_settings())
+        self.saved_channels_action = QAction("Sa&ved Channels…", self)
+        self.saved_channels_action.setStatusTip("Your favorites, and channels that changed or are gone")
+        self.saved_channels_action.triggered.connect(lambda: self.direct.show_saved())
+        self._direct_actions = (self.direct_settings_action, self.saved_channels_action, self.remove_direct_action)
 
         self.sources_action = QAction("&Manage TV Sources…", self)
         self.sources_action.setStatusTip("Your playlists, antennas, cables and satellites")
@@ -5373,6 +5385,7 @@ class TVHeadendClient(QMainWindow):
         dvr_status_action.setStatusTip("Show scheduled, finished, and failed recordings")
         dvr_status_action.triggered.connect(self.show_dvr_status)
 
+        self.direct.recordings.load()
         # Hidden login still loads the last server (starting the built-in one when needed).
         self.fetch_channels()
 
@@ -5496,7 +5509,7 @@ class TVHeadendClient(QMainWindow):
         return direct_info(source)
 
     def _open_source_session(self, source, refresh, last_key):
-        return DirectSession(Path(self.config_dir) / 'iptv', source, refresh, last_key)
+        return DirectSession(self.direct.directory, source, refresh, last_key, self.direct.library)
 
     def selected_source(self):
         """The ``SourceInfo`` of the row chosen in the picker, or None."""
@@ -5515,7 +5528,8 @@ class TVHeadendClient(QMainWindow):
         self.guide_btn.setEnabled(self._supports(Capability.GUIDE))
         self.guide_action.setEnabled(self._supports(Capability.GUIDE))
         self.server_status_action.setEnabled(self._supports(Capability.ADMINISTRATION))
-        self.dvr_status_action.setEnabled(self._supports(Capability.SERVER_RECORDING))
+        self.dvr_status_action.setEnabled(
+            self._supports(Capability.SERVER_RECORDING) or self._supports(Capability.LOCAL_RECORDING))
         record, stop, record_local, _stop_local = self._record_items
         record.setEnabled(self._supports(Capability.SERVER_RECORDING))
         stop.setEnabled(self._supports(Capability.SERVER_RECORDING))
@@ -5546,32 +5560,106 @@ class TVHeadendClient(QMainWindow):
 
     def _remove_direct_playlist(self):
         source = self._direct_source()
-        if source is None or QMessageBox.question(
-                self, 'Remove Direct Playlist', f'Remove {source.name} from TVHplayer? The playlist file will be kept.'
-        ) != QMessageBox.StandardButton.Yes:
+        if source is None:
+            return
+        text = f'Remove {source.name} from TVHplayer? The playlist file will be kept.'
+        if self.direct.recordings.pending(source.state_id):
+            text += ' Its planned recordings are cancelled. What was recorded is kept.'
+        if QMessageBox.question(self, 'Remove Direct Playlist', text) != QMessageBox.StandardButton.Yes:
             return
         if source is self._direct_source():
             self._direct_sources.remove(source)
             self.config.get('direct_groups', {}).pop(source.state_id, None)
             self._save_direct_selection(None)
-            directory = Path(self.config_dir) / 'iptv'
-            job = ServerCall(None, lambda _: DirectPlaylist(directory, source, False).forget(), self)
-            self._server_calls.add(job)
+            self.direct.remove_source(source)
 
-            def removed(_result, error):
-                self._server_calls.discard(job)
-                job.deleteLater()
-                if error and not self._closing:
-                    self.statusbar.showMessage(f'Could not clear the playlist cache: {error}')
-
-            job.done.connect(removed)
-            job.start()
-
-    def _save_direct_selection(self, selected):
-        fields = ('state_id', 'name', 'location', 'source_type', 'request_headers', 'server')
+    def _store_direct_sources(self):
+        fields = ('state_id', 'name', 'location', 'source_type', 'request_headers', 'server', 'update_every',
+                  'last_updated', 'max_streams')
         self.config['direct_playlists'] = [
             {key: getattr(item, key) for key in fields} for item in self._direct_sources
         ]
+
+    def direct_source_edited(self, source):
+        """Its settings changed, not where it reads from."""
+        self._store_direct_sources()
+        self.server_combo.setItemText(len(self.servers) + self._direct_sources.index(source), f'{source.name} (direct)')
+        self.save_config()
+
+    def update_direct_when_due(self):
+        """Read the shown playlist again when its automatic update is due. The list stays while it is read."""
+        source = self._direct_source()
+        if source is None or self._channel_fetch is not None or not self._catalog or self._closing:
+            return
+        now = time.time()
+        if (update_is_due({'update_every': source.update_every, 'last_updated': source.last_updated},
+                          self._started_at, now, self.config['playlist_updates'])
+                and self._playlist_retry.get(source.state_id, 0) <= time.monotonic()):
+            self._playlist_retry[source.state_id] = time.monotonic() + PLAYLIST_RETRY_SECONDS
+            self.fetch_channels(keep_place=True)
+
+    # What direct_features and direct_recordings ask of the window.
+
+    def native_guide(self):
+        return self.direct.view if self._direct_source() is not None else None
+
+    def direct_choices_changed(self):
+        """The favorites of the shown playlist are known, or changed."""
+        model = self.tag_combo.model()
+        if isinstance(model, CatalogGroups):
+            model.set_favorites(len(self.direct.favorite_keys()))
+            if self.tag_combo.currentData() == FAVORITES:
+                self._apply_channel_filter()
+
+    def show_direct_programmes(self, now_next):
+        self._now_next = now_next
+        self._now_next_loaded = True
+        self._update_programme_cells()
+
+    def open_guide_window(self, channel):
+        if getattr(self, '_guide', None) is None:
+            self._guide = GuideWindow(self, self)
+        else:
+            self._guide.channels_changed()
+        self._guide.show_channel(channel)
+
+    def direct_playback(self, source_id):
+        """Streams of a playlist that are being watched: 0 or 1."""
+        on = self._playback_active or self._awaiting_playback
+        return int(bool(on and self._playback_server == 'direct:' + source_id))
+
+    def stop_for_recording(self, item, limit):
+        self.stop_playback()
+        self._show_playback_problem(f'{busy_message(limit)} {item.title} is being recorded.')
+
+    def direct_recording_name(self, item, channel, when):
+        return self.direct.file_name(item, channel, when)
+
+    def direct_recording_failed(self, item, message):
+        text = f'{item.title} was not recorded. {message}'
+        self.statusbar.showMessage(text)
+        self._show_on_picture(text)
+
+    def begin_managed_job(self, manager, recorder, channel, item):
+        job = LocalJob(recorder, channel)
+        job.managed = manager
+        job.end = item.stop
+        self.local_jobs.append(job)
+        self.start_recording_indicator()
+        self.statusbar.showMessage(f'Recording {item.title}.')
+        self._refresh_tasks(server=False)
+        self._sync_awake()
+        return job
+
+    def end_managed_job(self, job):
+        job.managed = None
+        self._stop_local_job(job)
+        self.sync_recording_indicator()
+        self._sync_record_controls()
+        self._refresh_tasks(server=False)
+
+    def _save_direct_selection(self, selected):
+        self._store_direct_sources()
         self._fill_source_picker(-1, selected)
         self._source_changed()
 
@@ -5949,10 +6037,8 @@ class TVHeadendClient(QMainWindow):
             model = self.channel_model
             model.set_logos(options['logos'], self._logo_pixmaps, None)
             model.set_kinds({})
-            model.set_programmes({}, False)
-            tag = self._selected_channel_tag()
-            model.set_catalog(self._catalog, self.search_box.text(),
-                              int(tag.uuid) if tag else None)
+            model.set_programmes(self._now_next, options['now_progress'], self._now_next_loaded)
+            model.set_catalog(self._catalog, self.search_box.text(), self._selected_group())
             self._visible_logo_timer.start()
             return
         shown = self._channels
@@ -6230,7 +6316,16 @@ class TVHeadendClient(QMainWindow):
             local_recording=self.local_recording_running(),
             keep_for_scheduled=self.stays_awake_for_scheduled(),
         )
+        if not reason and self.stays_awake_for_scheduled() and self.direct.recordings.pending():
+            reason = SCHEDULED_REASON
         self.sleep_inhibitor.hold(reason)
+
+    def _selected_group(self):
+        """The paged list's group: its number, the keys of the favorites, or None for every channel."""
+        chosen = (self.tag_combo.currentData() or '') if self.channel_options['tag_filter'] else ''
+        if chosen == FAVORITES:
+            return self.direct.favorite_keys()
+        return int(chosen) if chosen else None
 
     def _selected_channel_tag(self):
         if not self.channel_options['tag_filter']:
@@ -6239,7 +6334,7 @@ class TVHeadendClient(QMainWindow):
         if not uuid:
             return None
         if self._catalog:
-            return self._channel_tags[int(uuid) - 1]
+            return None if uuid == FAVORITES else self._channel_tags[int(uuid) - 1]
         for tag in self._channel_tags:
             if tag.uuid == uuid:
                 return tag
@@ -6251,9 +6346,9 @@ class TVHeadendClient(QMainWindow):
         if self._catalog:
             combo.blockSignals(True)
             try:
-                combo.setModel(CatalogGroups(self._catalog, combo))
-                group = self.config.get('direct_groups', {}).get(self._catalog.source_id, '')
-                combo.setCurrentIndex(self._catalog.group_ids.get(group, 0))
+                groups = CatalogGroups(self._catalog, len(self.direct.favorite_keys()), combo)
+                combo.setModel(groups)
+                combo.setCurrentIndex(groups.row_of(self.config.get('direct_groups', {}).get(self._catalog.source_id, '')))
             finally:
                 combo.blockSignals(False)
             self.tag_row.setVisible(self.channel_options['tag_filter'] and combo.count() > 1)
@@ -6281,7 +6376,9 @@ class TVHeadendClient(QMainWindow):
     def _on_channel_tag_changed(self, index):
         if self._catalog:
             groups = self.config.setdefault('direct_groups', {})
-            groups[self._catalog.source_id] = self._channel_tags[index-1].name if index > 0 else ''
+            tag = self._selected_channel_tag()
+            groups[self._catalog.source_id] = (
+                tag.name if tag else FAVORITES if self.tag_combo.currentData() == FAVORITES else '')
         else:
             self.channel_options['tag'] = self.tag_combo.itemData(index) or ''
         self._save_channel_options()
@@ -6294,10 +6391,11 @@ class TVHeadendClient(QMainWindow):
     def _apply_channel_filter(self):
         """Hide rows that miss the search text or the selected group."""
         search_text = self.search_box.text() if hasattr(self, 'search_box') else ""
-        tag = self._selected_channel_tag()
         if self._catalog:
-            self.channel_model.filter_catalog(search_text, int(tag.uuid) if tag else None)
+            self.channel_model.filter_catalog(search_text, self._selected_group())
+            self.direct.reload_guide_view()
             return
+        tag = self._selected_channel_tag()
         members = None
         if tag is not None:
             members = {channel_key(channel) for channel in channels_in_tag(self._channels, tag)}
@@ -6590,9 +6688,11 @@ class TVHeadendClient(QMainWindow):
         self._sync_record_controls()
         server = self.current_server()
         source = self._direct_source()
-        self._file_menu.removeAction(self.remove_direct_action)
+        for action in self._direct_actions:
+            self._file_menu.removeAction(action)
+            if source is not None:
+                self._file_menu.insertAction(self.sources_action, action)
         if source is not None:
-            self._file_menu.insertAction(self.sources_action, self.remove_direct_action)
             info = self._source_info(source)
             server = {'url': info.key, 'name': info.name}
         self._sync_source_actions()
@@ -6643,6 +6743,7 @@ class TVHeadendClient(QMainWindow):
             fetch = ChannelFetch(
                 server, parent=self, session=self._open_source_session(source, refresh, last_key))
         fetch.keep_place = keep_place
+        fetch.refreshed = refresh or source is not None and not source.last_updated
         if source:
             def progress(message):
                 if fetch is self._channel_fetch and not self._closing:
@@ -6759,6 +6860,13 @@ class TVHeadendClient(QMainWindow):
             self._now_next_loaded = False
         self._now_next_fetched = time.monotonic()
         self._recording_keys = recording_channel_keys(self._channels, getattr(self, '_dvr_entries', []))
+        source = self._direct_source()
+        if self._catalog and source is not None:
+            if getattr(fetch, 'refreshed', False):
+                source.last_updated = time.time()
+            self.direct.source_loaded(source, self._catalog)
+            self._store_direct_sources()
+            self.save_config()
         self._refresh_tag_combo()
         if reload and fetch.keep_place:
             self._reload_channel_rows()
@@ -6838,6 +6946,7 @@ class TVHeadendClient(QMainWindow):
 
     def _clear_channels(self):
         self._catalog = None
+        self.direct.source_closed()
         self._channels = []
         self._live_channels = {}
         self._channels_server = None
@@ -6984,7 +7093,7 @@ class TVHeadendClient(QMainWindow):
         in the background so a slow server does not hold up the window.
         """
         key = channel_key(channel)
-        if key in self._now_next:
+        if key in self._now_next or self._direct_source():
             then(self._event_on_now(self._now_next.get(key)))
             return
 
@@ -9048,7 +9157,10 @@ class TVHeadendClient(QMainWindow):
     def show_dvr_status(self):
         """Show DVR status dialog"""
         if not self._supports(Capability.SERVER_RECORDING):
-            self.statusbar.showMessage("Recordings are not available for this source.")
+            if self._supports(Capability.LOCAL_RECORDING):
+                self.direct.show_recordings()
+            else:
+                self.statusbar.showMessage("Recordings are not available for this source.")
             return
         try:
             print("\nDebug: Opening DVR Status Dialog")
@@ -9172,6 +9284,11 @@ class TVHeadendClient(QMainWindow):
             if from_buffer:
                 self._record_from_buffer(channel, folder, point, duration, event)
                 return
+            if self._direct_source():
+                self._starting_local.discard(channel_key(channel))
+                now = int(time.time())
+                self.direct.record(channel, event.title if event is not None else channel_name, now, now + duration)
+                return
             file_path = free_path(
                 os.path.join(folder, local_recording_name(channel_name, datetime.now(), self.recording_format())),
                 self._running_local_paths(),
@@ -9240,7 +9357,7 @@ class TVHeadendClient(QMainWindow):
     def check_recording_status(self):
         """Check that each local recording is actually working"""
         for job in list(self.local_jobs):
-            if job.is_running or job.end is not None:
+            if job.managed is None and (job.is_running or job.end is not None):
                 self._check_local_job(job)
         self._refresh_tasks(server=False)
 
@@ -9305,6 +9422,10 @@ class TVHeadendClient(QMainWindow):
         self._refresh_tasks()
 
     def _stop_local_job(self, job):
+        if job.managed is not None:
+            # The user's doing: no other file is begun for it.
+            manager, job.managed = job.managed, None
+            manager.job_stopped(job)
         was_running = job.is_running or job.end is not None
         if job.timer is not None:
             job.timer.stop()
@@ -9432,6 +9553,7 @@ class TVHeadendClient(QMainWindow):
         """Release remaining resources once the built-in backend is stopped."""
         if getattr(self, '_close_resources_done', False):
             return
+        self._shutdown_step('direct playlists', self.direct.shutdown)
         workers_started = time.monotonic()
         # With the server gone, a running stream test notices within seconds.
         for job in self._playlist_jobs:
@@ -9510,7 +9632,9 @@ class TVHeadendClient(QMainWindow):
         ]
         converting = [Path(c.source).name for c in getattr(self, 'conversions', []) if c.is_active]
         message = quit_confirmation(
-            titles, lookup_failed, upcoming, local_recording, playlist_updates, conversions=converting
+            titles, lookup_failed, upcoming, local_recording, playlist_updates, conversions=converting,
+            planned=[item for item in self.direct.recordings.pending()
+                     if not self.direct.recordings.is_active(item.id)],
         )
         if not message:
             return True
@@ -10949,9 +11073,18 @@ class TVHeadendClient(QMainWindow):
                     lambda: self.start_local_recording(channel_data))
             
             # Add EPG action
+            direct = self.direct.source is not None and self._catalog is not None
+            if direct:
+                favorite = self.direct.is_favorite(channel_data)
+                favorite_action = menu.addAction("Remove From &Favorites" if favorite else "Add to &Favorites")
+                favorite_action.triggered.connect(lambda: self.direct.toggle_favorite(channel_data))
             if self._supports(Capability.GUIDE):
-                epg_action = menu.addAction("Show EPG")
-                epg_action.triggered.connect(lambda: self.show_channel_epg(channel_data))
+                if not direct:
+                    epg_action = menu.addAction("Show EPG")
+                    epg_action.triggered.connect(lambda: self.show_channel_epg(channel_data))
+                else:
+                    station_action = menu.addAction("Choose &Guide…")
+                    station_action.triggered.connect(lambda: self.direct.choose_guide(channel_data))
                 guide_action = menu.addAction(with_keys("Show in TV Guide", "Ctrl+G"))
                 guide_action.triggered.connect(lambda: self.show_guide(channel_data))
             if channel_data.uuid and is_local_server(self.current_server()):
@@ -11089,6 +11222,9 @@ class TVHeadendClient(QMainWindow):
             channel = Channel.from_raw(channel)
         if channel is None:
             channel = self.selected_channel()
+        if self._direct_source():
+            self.direct.show_guide(channel)
+            return
         if getattr(self, '_guide', None) is None:
             self._guide = GuideWindow(self, self)
         self._guide.show_channel(channel)
@@ -11102,6 +11238,9 @@ class TVHeadendClient(QMainWindow):
         """Fetch and show EPG data for the selected channel"""
         if not self._supports(Capability.GUIDE):
             self.statusbar.showMessage("The guide is not available for this source.")
+            return
+        if self._direct_source():
+            self.direct.show_guide(channel)
             return
         try:
             if isinstance(channel, dict):
@@ -11168,6 +11307,7 @@ class TVHeadendClient(QMainWindow):
 
     def _catalog_page_loaded(self):
         self._visible_logo_timer.start()
+        self.direct.rows_changed()
         if self._pending_play_row:
             token, row = self._pending_play_row
             if token.is_set():
@@ -11203,6 +11343,10 @@ class TVHeadendClient(QMainWindow):
                 return
             if self.cast_manager.is_connected and not self._supports(Capability.CAST):
                 self.statusbar.showMessage("Disconnect the Chromecast to play channels from this source.")
+                return
+            source = self._direct_source()
+            if source and source.max_streams and self.direct.recordings.recording_count(source.state_id) >= source.max_streams:
+                self.statusbar.showMessage(f'{busy_message(source.max_streams)} A recording is using it.')
                 return
             self._play_generation += 1
             self._playback_channel = channel

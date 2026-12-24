@@ -16,11 +16,12 @@ STALE_SECONDS = 24 * 3600
 
 
 class DirectPlaylist:
-    def __init__(self, directory, source, refresh, last_key=None):
+    def __init__(self, directory, source, refresh, last_key=None, library=None):
         self.directory = directory
         self.source = source
         self.refresh = refresh
         self.last_key = last_key
+        self.library = library
         self.last_channel = None
         self.cancelled = threading.Event()
 
@@ -61,6 +62,8 @@ class DirectPlaylist:
                 info = db.info()
             self.revision, self.size, _ = info
             self.details = db.details()
+            if self.library is not None:
+                self.library.reconcile(self.source.state_id, db, self.revision)
             self.last_channel = None
             if self.last_key:
                 row = db.locate(self.revision, self.last_key)

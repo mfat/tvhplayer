@@ -204,10 +204,11 @@ class ProgrammeSearch(QObject):
 
     done = pyqtSignal(object, object, str)
 
-    def __init__(self, server, query, parent=None):
+    def __init__(self, server, query, parent=None, open_backend=None):
         super().__init__(parent)
         self.server = dict(server)
         self.query = query
+        self._open_backend = open_backend or create_backend
         self._stopped = threading.Event()
 
     def start(self):
@@ -222,7 +223,7 @@ class ProgrammeSearch(QObject):
         try:
             if self._stopped.is_set():
                 return
-            backend = create_backend(self.server)
+            backend = self._open_backend(self.server)
             events = sorted(backend.query_epg(self.query), key=lambda event: (event.start, event.channel_name))
         except Exception as e:
             print(f"Debug: Could not search the guide: {e}")
@@ -1102,14 +1103,33 @@ class GuideWindow(QDialog):
         channel = playing() if callable(playing) else None
         return channel_key(channel) if channel is not None else None
 
+    def _native(self):
+        """The ``GuideView`` of a direct playlist, or None for a server's guide."""
+        native = getattr(self.host, 'native_guide', None)
+        return native() if callable(native) else None
+
+    def _open_backend(self):
+        native = self._native()
+        return native.open_backend if native is not None else None
+
     def _host_channels(self):
+        native = self._native()
+        if native is not None:
+            return list(native.channels)
         channels = list(getattr(self.host, '_channels', None) or [])
         options = getattr(self.host, 'channel_options', {}) or {}
         if options.get('hide_disabled'):
             channels = [channel for channel in channels if channel.enabled]
         return channels
 
+    def _host_tags(self):
+        # The main window's group already chose a playlist's channels.
+        return [] if self._native() is not None else list(getattr(self.host, '_channel_tags', None) or [])
+
     def _current_server(self):
+        native = self._native()
+        if native is not None:
+            return native.server
         server = self.host.current_server() if hasattr(self.host, 'current_server') else None
         ready = getattr(self.host, '_server_requests_ready', None)
         if server and callable(ready) and not ready():
@@ -1123,8 +1143,19 @@ class GuideWindow(QDialog):
         if key != self._server:
             self._server = key
             self._restart(server)
+        native = self._native() is not None
+        self.series_btn.setVisible(not native)
+        self.type_combo.setVisible(not native)
+        if native:
+            self.type_combo.setCurrentIndex(0)
         self._refresh_tags()
         self._apply_channels()
+
+    def refresh_states(self):
+        """Recordings made by this app changed."""
+        if self._native() is not None:
+            self.grid.viewport().update()
+            self._show_details()
 
     def recordings_changed(self, entries):
         self._overrides.clear()
@@ -1195,12 +1226,12 @@ class GuideWindow(QDialog):
         text = self.find_box.text().strip()
         start, end = search_span(self.when_combo.currentData(), int(time.time()))
         uuid = self.tag_combo.currentData() or ''
-        tag = next((tag for tag in getattr(self.host, '_channel_tags', None) or [] if tag.uuid == uuid), None)
+        tag = next((tag for tag in self._host_tags() if tag.uuid == uuid), None)
         self._search = ProgrammeSearch(server, EpgQuery(
-            title=literal(text) or None, fulltext=True if text else None, channel_tag=tag if uuid else None,
+            title=(text if self._native() is not None else literal(text)) or None, fulltext=True if text else None, channel_tag=tag if uuid else None,
             content_type=self.type_combo.currentData() or None, ends_after=start, starts_before=end,
             limit=MAX_RESULTS + 1,
-        ), self)
+        ), self, self._open_backend())
         self._search.done.connect(self._on_found)
         self.results_label.setText("Searching…")
         self.results_panel.show()
@@ -1269,7 +1300,7 @@ class GuideWindow(QDialog):
             self._queue = []
             return
         spans = sorted(self._queue)
-        self._fetch = GuideFetch(server, spans, parent=self)
+        self._fetch = GuideFetch(server, spans, open_backend=self._open_backend(), parent=self)
         self._fetch.loaded.connect(self._on_loaded)
         self._fetch.failed.connect(self._on_failed)
         self._fetch.finished.connect(self._on_finished)
@@ -1313,7 +1344,7 @@ class GuideWindow(QDialog):
 
     def _refresh_tags(self):
         combo = self.tag_combo
-        tags = list(getattr(self.host, '_channel_tags', None) or [])
+        tags = self._host_tags()
         channels = self._host_channels()
         wanted = combo.currentData()
         if wanted is None:
@@ -1338,7 +1369,7 @@ class GuideWindow(QDialog):
         channels = self._host_channels()
         uuid = self.tag_combo.currentData() or ''
         if uuid:
-            for tag in getattr(self.host, '_channel_tags', None) or []:
+            for tag in self._host_tags():
                 if tag.uuid == uuid:
                     channels = channels_in_tag(channels, tag)
                     break
@@ -1416,6 +1447,9 @@ class GuideWindow(QDialog):
     def _state(self, event):
         if event is None:
             return ''
+        native = self._native()
+        if native is not None:
+            return native.state(event)
         if event.event_id in self._overrides:
             return self._overrides[event.event_id]
         return self.grid.state_of(event)
@@ -1465,13 +1499,13 @@ class GuideWindow(QDialog):
         ended = event.stop <= now
         if state == RECORDING:
             self.record_btn.setText("Stop Re&cording")
-            describe(self.record_btn, "Stop recording", "Stop this recording on the server and keep what was recorded.")
+            describe(self.record_btn, "Stop recording", "Stop this recording and keep what was recorded.")
         elif state == SCHEDULED:
             self.record_btn.setText("&Cancel Recording")
             describe(self.record_btn, "Cancel recording", "Cancel the recording scheduled for this programme.")
         else:
             self.record_btn.setText("Re&cord")
-            describe(self.record_btn, "Record", "Record this programme on the server. Keyboard: Ctrl+R in the guide.")
+            describe(self.record_btn, "Record", "Record this programme. Keyboard: Ctrl+R in the guide.")
         self.record_btn.setEnabled(event.event_id is not None and (bool(state) or not ended))
         self.series_btn.setEnabled(bool(event.serieslink_uri) and event.event_id is not None and not ended)
 
@@ -1498,6 +1532,11 @@ class GuideWindow(QDialog):
         while it writes the file out.
         """
         if channel is None or event is None or event.event_id is None:
+            return
+        native = self._native()
+        if native is not None:
+            if self._state(event) or event.stop > int(time.time()):
+                native.toggle(channel, event)
             return
         state = self._state(event)
         title = event.title or "the programme"
@@ -1576,11 +1615,13 @@ class GuideWindow(QDialog):
             record = menu.addAction(label)
             record.setEnabled(bool(state) or event.stop > int(time.time()))
             record.triggered.connect(lambda: self.toggle_recording(channel, event))
+        if event is not None and event.event_id is not None and self._native() is None:
             series = menu.addAction("Record Series")
             series.setEnabled(bool(event.serieslink_uri) and event.stop > int(time.time()))
             series.triggered.connect(lambda: self.record_series(event))
         menu.addSeparator()
         listing = menu.addAction("Show EPG")
+        listing.setVisible(self._native() is None)
         listing.triggered.connect(lambda: self.host.show_channel_epg(channel))
         now = menu.addAction("Go to Now")
         now.triggered.connect(self.go_to_now)

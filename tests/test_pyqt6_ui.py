@@ -7569,7 +7569,7 @@ def test_native_page_cache_search_restart_and_removal(monkeypatch, tmp_path):
         assert model.channel_at(0).name == 'TV 03999'
         window.search_box.clear()
         window.channel_options['tag_filter'] = True
-        window.tag_combo.setCurrentIndex(2)
+        window.tag_combo.setCurrentIndex(3)  # after All channels and Favorites
         _wait_until(app, lambda: model.rowCount() == 1000, 'group filter')
         assert model.channel_at(0).name == 'TV 00001'
         model.sort(ui.COL_NAME, ui.Qt.SortOrder.DescendingOrder)

@@ -204,7 +204,7 @@ def test_capabilities_are_known_before_opening(playlist):
     assert server.key == 'http://tv.invalid' and all(server.supports(item) for item in Capability)
     direct = direct_info(playlist)
     assert direct.key == 'direct:' + playlist.state_id
-    assert not any(direct.supports(item) for item in Capability)
+    assert direct.capabilities == {Capability.GUIDE, Capability.LOCAL_RECORDING}
 
 
 def test_third_backend_is_read_by_the_page_and_drops_a_late_address(no_server):

@@ -1,0 +1,465 @@
+"""Favourites, guide and recordings of direct playlists, for the main window.
+
+``DirectFeatures`` belongs to the window. It holds what the user saved for the
+selected playlist, its guide, and the recordings of every playlist. Files and
+the network are left to ``workers``; an answer for a playlist that is no
+longer selected is dropped.
+"""
+
+import threading
+import time
+from pathlib import Path
+
+from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+from PyQt6.QtWidgets import QDialog, QMessageBox
+
+try:
+    from .core.direct_playlist import DirectPlaylist
+    from .core.guide_grid import RECORDING, SCHEDULED
+    from .core.library import Library
+    from .core.native_guide import MAX_CHANNELS, NativeGuide, by_station
+    from .direct_dialogs import (
+        ChooseStationDialog, PlanRecordingDialog, PlaylistSettingsDialog, RecordingsDialog, SavedChannelsDialog,
+        recording_file_name,
+    )
+    from .direct_recordings import DirectRecordings, busy_message
+    from .workers import Workers
+except ImportError:
+    from core.direct_playlist import DirectPlaylist
+    from core.guide_grid import RECORDING, SCHEDULED
+    from core.library import Library
+    from core.native_guide import MAX_CHANNELS, NativeGuide, by_station
+    from direct_dialogs import (
+        ChooseStationDialog, PlanRecordingDialog, PlaylistSettingsDialog, RecordingsDialog, SavedChannelsDialog,
+        recording_file_name,
+    )
+    from direct_recordings import DirectRecordings, busy_message
+    from workers import Workers
+
+FAVORITES = 'favorites'
+GUIDE_SECONDS = 12 * 3600
+# After a guide could not be downloaded.
+GUIDE_RETRY_SECONDS = 1800
+MINUTE_MS = 60 * 1000
+
+
+class GuideBackend:
+    """What the guide window asks a server for, answered from a playlist's own guide."""
+
+    def __init__(self, guide, wanted):
+        self._guide, self._wanted = guide, wanted
+
+    def query_epg(self, query):
+        if query.offset:
+            return []
+        start = query.ends_after or int(time.time())
+        if query.title:
+            return self._guide.search(self._wanted, query.title, start, query.starts_before, query.limit)
+        return self._guide.events(self._wanted, start, query.starts_before or start + 24 * 3600)
+
+    def close(self):
+        pass
+
+
+class GuideView:
+    """The playlist's part of the guide window: some channels of the group shown in the main window."""
+
+    def __init__(self, features, key, channels, wanted):
+        self.features = features
+        self.server = {'url': key, 'name': ''}
+        self.channels = channels
+        self._wanted = wanted
+
+    def open_backend(self, _server=None):
+        return GuideBackend(self.features.guide, self._wanted)
+
+    def state(self, event):
+        item = self.features.recordings.for_programme(event.channel_uuid, event.start, event.stop)
+        if item is None:
+            return ''
+        return RECORDING if self.features.recordings.is_active(item.id) else SCHEDULED
+
+    def toggle(self, channel, event):
+        item = self.features.recordings.for_programme(event.channel_uuid, event.start, event.stop)
+        if item is not None:
+            self.features.recordings.cancel(item.id)
+        else:
+            self.features.record(channel, event.title or channel.name, event.start, event.stop)
+
+
+class DirectFeatures(QObject):
+    # What the user saved for the selected playlist is different now.
+    changed = pyqtSignal()
+
+    def __init__(self, host):
+        super().__init__(host)
+        self.host = host
+        self.directory = Path(host.config_dir) / 'iptv'
+        self.library = Library(Path(host.config_dir) / 'iptv-library.sqlite3')
+        self.workers = Workers(self)
+        self.recordings = DirectRecordings(host, self.library, self.workers, self.directory, self)
+        self.recordings.changed.connect(self._recordings_changed)
+        self.saved = {}
+        self.source = None
+        self.catalog = None
+        self.guide = None
+        self.view = None
+        self._view_number = 0
+        self._show_at = None
+        self._guide_stop = None
+        self._guide_retry = {}
+        self._dialogs = {}
+        self._visible_timer = QTimer(self)
+        self._visible_timer.setSingleShot(True)
+        self._visible_timer.timeout.connect(self._read_now_next)
+        self._minute = QTimer(self)
+        self._minute.timeout.connect(self._every_minute)
+        self._minute.start(MINUTE_MS)
+
+    # The selected playlist
+
+    def source_loaded(self, source, catalog):
+        """The window shows a list of ``source``."""
+        if self.source is None or self.source.state_id != source.state_id:
+            self.source_closed()
+        self.source, self.catalog = source, catalog
+        self.guide = NativeGuide(self.directory, source.state_id)
+        if source.source_type == 'xc':
+            source.max_streams = int(catalog.details.get('connections') or 0)
+        self._read_saved()
+        self.recordings.refresh()
+        self._refresh_guide()
+        self.reload_guide_view()
+
+    def source_closed(self):
+        if self._guide_stop is not None:
+            self._guide_stop.set()
+            self._guide_stop = None
+        self.source = self.catalog = self.guide = self.view = None
+        self.saved = {}
+        for name in ('saved', 'station'):
+            dialog = self._dialogs.pop(name, None)
+            if dialog is not None:
+                dialog.close()
+
+    def _for_source(self, done):
+        """Call ``done`` only while the playlist it was asked for is selected."""
+        source = self.source
+
+        def answered(result, error):
+            if self.source is not None and source is not None and self.source.state_id == source.state_id:
+                done(result, error)
+
+        return answered
+
+    def _read_saved(self):
+        source_id = self.source.state_id
+
+        def read(items, error):
+            if error is not None:
+                self.host.statusbar.showMessage(str(error))
+                return
+            self.saved = {item.key: item for item in items}
+            self.host.direct_choices_changed()
+            self.changed.emit()
+            self._visible_timer.start(50)
+            doubtful = sum(1 for item in items if item.state)
+            if doubtful:
+                self.host.statusbar.showMessage(
+                    'A saved channel needs your attention. See File > Saved Channels.' if doubtful == 1 else
+                    f'{doubtful} saved channels need your attention. See File > Saved Channels.')
+
+        self.workers.in_turn(lambda: self.library.channels(source_id), self._for_source(read))
+
+    def _change(self, work):
+        """Change the user's file, then show what it holds."""
+        def changed(_result, error):
+            if error is not None:
+                self.host.statusbar.showMessage(str(error))
+        self.workers.in_turn(work, changed)
+        self._read_saved()
+        self.recordings.refresh()
+
+    # Favourites and saved channels
+
+    def is_favorite(self, channel):
+        item = self.saved.get(channel.uuid.partition('-')[2])
+        return item is not None and item.favorite and not item.state
+
+    def favorite_keys(self):
+        return tuple(sorted(key for key, item in self.saved.items() if item.favorite and not item.state))
+
+    def toggle_favorite(self, channel):
+        source_id, on = self.source.state_id, not self.is_favorite(channel)
+        self._change(lambda: self.library.set_favorite(source_id, channel, on))
+        self.host.statusbar.showMessage(
+            f'{channel.name} is now a favorite.' if on else f'{channel.name} is no longer a favorite.')
+
+    def replace_saved(self, item, channel):
+        if item is not None and channel is not None:
+            self._change(lambda: self.library.replace(item.id, channel))
+
+    def accept_changed(self, item):
+        """The user says that the channel its id leads to is the one."""
+        catalog = self.catalog
+        if item is None or catalog is None:
+            return
+
+        def accept():
+            with catalog.open() as reader:
+                channel = reader.channel(catalog.revision, item.uuid)
+            if channel is not None:
+                self.library.replace(item.id, channel)
+
+        self._change(accept)
+
+    def remove_saved(self, item):
+        for recording in self.recordings.pending(item.source):
+            if recording.channel == item.id:
+                self.recordings.cancel(recording.id)
+        self._change(lambda: self.library.remove(item.id))
+
+    def has_recording(self, uuid):
+        return any(item.channel_uuid == uuid for item in self.recordings.pending())
+
+    # Guide
+
+    def assigned(self):
+        return {key: item.guide for key, item in self.saved.items() if item.guide and not item.state}
+
+    def guide_location(self):
+        if self.source is None:
+            return ''
+        chosen = (self.host.config.get('direct_guides') or {}).get(self.source.state_id)
+        return chosen or self.catalog.details.get('guide', '')
+
+    def _refresh_guide(self, force=False):
+        """Download the guide when it is old or its address changed."""
+        location, guide, source = self.guide_location(), self.guide, self.source
+        if not location or self._guide_stop is not None or self.workers.closed:
+            return
+        if not force and self._guide_retry.get((source.state_id, location), 0) > time.monotonic():
+            return
+        stop = self._guide_stop = threading.Event()
+        # Only the playlist's own address is the provider's; its headers are no one else's business.
+        headers = source.request_headers if location == self.catalog.details.get('guide') else {}
+
+        def refresh():
+            info = guide.info()
+            if not force and info and info[0] == location and 0 <= time.time() - info[2] < GUIDE_SECONDS:
+                return False
+            guide.refresh(location, headers, stop.is_set)
+            return True
+
+        def refreshed(new, error):
+            if stop is not self._guide_stop:
+                return
+            self._guide_stop = None
+            if error is not None:
+                self._guide_retry[source.state_id, location] = time.monotonic() + GUIDE_RETRY_SECONDS
+                self.host.statusbar.showMessage(f'The TV guide could not be updated. {error}')
+            elif new:
+                self._visible_timer.start(0)
+                self.reload_guide_view()
+
+        self.workers.apart(refresh, refreshed)
+
+    def _every_minute(self):
+        if self.source is None:
+            return
+        self._visible_timer.start(0)
+        self._refresh_guide()
+        self.host.update_direct_when_due()
+
+    def rows_changed(self):
+        """Other rows are in view."""
+        if self.source is not None:
+            self._visible_timer.start(150)
+
+    def _read_now_next(self):
+        if self.guide is None or not self.host._wants_now_next():
+            return
+        guide, channels, assigned = self.guide, self.host.channel_model.cached_channels(), self.assigned()
+        self.workers.apart(lambda: guide.now_next(by_station(channels, assigned)), self._for_source(self._now_next_read))
+
+    def _now_next_read(self, result, error):
+        if error is None:
+            self.host.show_direct_programmes(result)
+
+    def find_stations(self, text, done):
+        guide = self.guide
+        self.workers.apart(lambda: guide.stations(text) if guide else [], self._for_source(done))
+
+    def set_guide(self, channel, station):
+        source_id = self.source.state_id
+        self._change(lambda: self.library.set_guide(source_id, channel, station))
+        self.reload_guide_view()
+
+    def choose_guide(self, channel):
+        if not self.guide_location():
+            self.host.statusbar.showMessage('This playlist has no TV guide. Add one in File > Playlist Settings.')
+            return
+        self._show('station', ChooseStationDialog(self, channel, self.host))
+
+    def show_guide(self, channel=None):
+        """Open the guide window at a channel once its channels are known."""
+        if self.catalog is None:
+            self.host.statusbar.showMessage('Waiting for the playlist to open.')
+            return
+        if not self.guide_location():
+            self.host.statusbar.showMessage('This playlist has no TV guide. Add one in File > Playlist Settings.')
+            return
+        self._show_at = channel
+        self.reload_guide_view(opening=True)
+
+    def reload_guide_view(self, opening=False):
+        """Read which channels the guide window shows. Without that window there is nothing to do."""
+        window = getattr(self.host, '_guide', None)
+        if self.catalog is None or not (opening or window is not None and window.isVisible()):
+            self.view = None if window is None or not window.isVisible() else self.view
+            return
+        self._view_number += 1
+        number, guide, catalog, source = self._view_number, self.guide, self.catalog, self.source
+        group, assigned = self.host._selected_group(), self.assigned()
+        anchor = self._show_at.uuid if self._show_at is not None else ''
+
+        def read():
+            channels = guide.channels(catalog.open, catalog.revision, group, assigned, anchor, MAX_CHANNELS)
+            return channels, by_station(channels, assigned)
+
+        def shown(result, error):
+            if number != self._view_number:
+                return
+            if error is not None:
+                self.host.statusbar.showMessage(f'The TV guide could not be read. {error}')
+                return
+            channels, wanted = result
+            # The number makes the guide window read the programmes of a new choice of channels.
+            self.view = GuideView(self, f'direct:{source.state_id}#{number}', channels, wanted)
+            if opening:
+                at, self._show_at = self._show_at, None
+                if not channels and self._guide_stop is not None:
+                    self.host.statusbar.showMessage('The TV guide is being downloaded…')
+                elif not channels:
+                    self.host.statusbar.showMessage('The TV guide has nothing for these channels.')
+                self.host.open_guide_window(at if at is not None and at in channels else None)
+            else:
+                self.host._guide_channels_changed()
+
+        self.workers.apart(read, self._for_source(shown))
+
+    # Recordings
+
+    def _recordings_changed(self):
+        window = getattr(self.host, '_guide', None)
+        if window is not None and self.view is not None:
+            window.refresh_states()
+        self.host._sync_awake()
+
+    def file_name(self, item, channel, when):
+        return recording_file_name(item.title, channel.name, when, self.host.recording_format())
+
+    def record(self, channel, title, start, stop, source=None):
+        """Plan a recording, once the user knows of others at that time."""
+        source = source or self.source
+        beside = self.recordings.busiest(source.state_id, start, stop)
+        if source.max_streams and len(beside) >= source.max_streams:
+            names = ', '.join(item.title for item in beside)
+            if QMessageBox.question(
+                    self.host, 'Too Many Recordings',
+                    f'{busy_message(source.max_streams)} {names} is recorded at the same time. Record {title} anyway?'
+            ) != QMessageBox.StandardButton.Yes:
+                return
+
+        def added(_item, error):
+            self.host.statusbar.showMessage(
+                str(error) if error is not None else
+                f'Recording {title}.' if start <= time.time() else f'{title} will be recorded.')
+            if error is None and self.source is not None and self.source.state_id == source.state_id:
+                self._read_saved()
+
+        self.recordings.add(source, channel, title, int(start), int(stop), added)
+
+    def plan_recording(self):
+        channel = self.host.selected_channel()
+        if self.source is None or channel is None or not channel.uuid.startswith(self.source.state_id + '-'):
+            self.host.statusbar.showMessage('Please select a channel to record')
+            return
+        source = self.source
+        dialog = PlanRecordingDialog(channel, self._dialogs.get('recordings') or self.host)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.record(channel, *dialog.values(), source=source)
+
+    # Windows
+
+    def _show(self, name, dialog):
+        old = self._dialogs.pop(name, None)
+        if old is not None:
+            old.close()
+        self._dialogs[name] = dialog
+        dialog.setModal(False)
+        dialog.finished.connect(lambda _result: self._dialogs.get(name) is dialog and self._dialogs.pop(name))
+        dialog.finished.connect(dialog.deleteLater)
+        dialog.show()
+
+    def show_recordings(self):
+        self._show('recordings', RecordingsDialog(self, self.host))
+
+    def show_saved(self):
+        if self.source is not None:
+            self._show('saved', SavedChannelsDialog(self, self.host))
+
+    def show_settings(self):
+        source = self.host._direct_source()
+        if source is None:
+            return
+        guides = self.host.config.setdefault('direct_guides', {})
+        own = self.catalog.details.get('guide', '') if self.catalog is not None else ''
+        dialog = PlaylistSettingsDialog(source, guides.get(source.state_id, ''), bool(own),
+                                        self.host.playlist_updates(), self.host)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        values = dialog.values()
+        guide = values.pop('guide')
+        if guide:
+            guides[source.state_id] = guide
+        else:
+            guides.pop(source.state_id, None)
+        for name, value in values.items():
+            setattr(source, name, value)
+        self.host.direct_source_edited(source)
+        if self.source is not None and self.source.state_id == source.state_id:
+            if self._guide_stop is not None:
+                self._guide_stop.set()
+                self._guide_stop = None
+            self._refresh_guide(force=bool(guide))
+
+    # The end
+
+    def remove_source(self, source):
+        """Forget a playlist, its choices and its guide. Recorded files stay."""
+        self.recordings.remove_source(source.state_id)
+        (self.host.config.get('direct_guides') or {}).pop(source.state_id, None)
+        if self.source is not None and self.source.state_id == source.state_id:
+            self.source_closed()
+        directory = self.directory
+
+        def forget():
+            self.library.forget(source.state_id)
+            NativeGuide(directory, source.state_id).erase()
+            DirectPlaylist(directory, source, False).forget()
+
+        def forgotten(_result, error):
+            if error is not None:
+                self.host.statusbar.showMessage(f'Could not clear the playlist cache: {error}')
+
+        self.workers.in_turn(forget, forgotten)
+
+    def shutdown(self):
+        self._minute.stop()
+        self._visible_timer.stop()
+        self.recordings.shutdown()
+        self.source_closed()
+        for dialog in list(self._dialogs.values()):
+            dialog.close()
+        self.workers.close()

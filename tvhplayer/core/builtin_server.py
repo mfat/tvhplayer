@@ -786,6 +786,7 @@ def quit_confirmation(
     playlist_updates=(),
     now=None,
     conversions=(),
+    planned=(),
 ) -> str | None:
     """Text for the quit dialog, or None when quit can proceed.
 
@@ -822,6 +823,12 @@ def quit_confirmation(
             f'Recordings are scheduled on the built-in server. Next: {text}. '
             'They will not be recorded while TVHplayer is closed.'
         )
+    if planned:
+        first = planned[0]
+        text = f'{first.title} {when_text(first.start, now)}'
+        if len(planned) > 1:
+            text += f' (and {len(planned) - 1} more)'
+        reasons.append(f'Recordings are planned. Next: {text}. They will not be recorded while TVHplayer is closed.')
     if lookup_failed and not titles and not upcoming:
         reasons.append(
             'The built-in server is running and its recording list could not be read. '

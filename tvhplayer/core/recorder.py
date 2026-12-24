@@ -25,6 +25,7 @@ STALL_LIMIT = 5
 FINISH_IDLE_SECONDS = 10
 # Keep the tail. A live stream can warn for hours; the pipe only has to stay drained.
 _STDERR_LIMIT = 64 * 1024
+HIDDEN_ADDRESS = '(stream address)'
 
 
 # File extension -> (label, description, ffmpeg output options). The extension picks the format.
@@ -84,10 +85,12 @@ def track_options(subtitles=False) -> List[str]:
     return options + ['-map', '0:V:0?']
 
 
-def build_ffmpeg_command(stream_url, file_path, username='', password='', extra_options=()):
+def build_ffmpeg_command(stream_url, file_path, username='', password='', extra_options=(), headers=None):
     """Return the ffmpeg argv used for a local recording.
 
     ``extra_options`` come after the format's own output options, so they win.
+    ``headers`` are given, perhaps empty, for a provider's stream: such a
+    stream drops now and then, and ffmpeg opens it again.
     """
     cmd = [
         'ffmpeg',
@@ -100,6 +103,11 @@ def build_ffmpeg_command(stream_url, file_path, username='', password='', extra_
     if (username or password) and not parsed.username and 'ticket' not in parse_qs(parsed.query):
         token = base64.b64encode(f'{username}:{password}'.encode('utf-8')).decode('ascii')
         cmd.extend(['-headers', f'Authorization: Basic {token}\r\n'])
+    if headers is not None and parsed.scheme in ('http', 'https'):
+        cmd.extend(['-reconnect', '1', '-reconnect_streamed', '1',
+                    '-reconnect_on_network_error', '1', '-reconnect_delay_max', '5'])
+        if headers:
+            cmd.extend(['-headers', ''.join(f'{name}: {value}\r\n' for name, value in headers.items())])
     cmd.extend([
         '-i', stream_url,
         '-analyzeduration', '10M',
@@ -147,7 +155,7 @@ def redact_command(cmd: List[str]) -> str:
     for index, part in enumerate(cmd):
         if skip_next:
             skip_next = False
-            redacted.append('Authorization: Basic ***')
+            redacted.append('Authorization: Basic ***' if part.startswith('Authorization:') else '***')
             continue
         if part == '-headers':
             redacted.append(part)
@@ -180,17 +188,21 @@ class LocalRecorder:
         self._stderr = bytearray()
         self._stderr_lock = threading.Lock()
         self._stderr_thread = None
+        self._private = ''
 
     @property
     def is_running(self):
         return self.process is not None and self.process.poll() is None
 
-    def start(self, stream_url, file_path, username='', password='', extra_options=()):
+    def start(self, stream_url, file_path, username='', password='', extra_options=(), headers=None):
         self.stop()
-        cmd = build_ffmpeg_command(stream_url, file_path, username, password, extra_options)
+        cmd = build_ffmpeg_command(stream_url, file_path, username, password, extra_options, headers)
         if cmd[0] != self.ffmpeg_executable:
             cmd[0] = self.ffmpeg_executable
-        log.info('Starting local recording: %s', redact_command(cmd))
+        # A provider's address often has the login in its path. It is not for logs or messages.
+        self._private = stream_url if headers is not None else ''
+        shown = [HIDDEN_ADDRESS if self._private and part == stream_url else part for part in cmd]
+        log.info('Starting local recording: %s', redact_command(shown))
         # stdout is unused. stderr has to be drained: the kernel pipe is 64 KB,
         # and a full pipe blocks ffmpeg so SIGTERM never reaches the trailer.
         self.process = subprocess.Popen(
@@ -237,7 +249,8 @@ class LocalRecorder:
     def _stderr_text(self) -> str:
         with self._stderr_lock:
             data = bytes(self._stderr)
-        return data.decode('utf-8', 'replace')
+        text = data.decode('utf-8', 'replace')
+        return text.replace(self._private, HIDDEN_ADDRESS) if self._private else text
 
     def _wait_until_written(self, process, timeout):
         """Wait for ffmpeg to end. False once it neither ended nor wrote for ``timeout`` seconds."""

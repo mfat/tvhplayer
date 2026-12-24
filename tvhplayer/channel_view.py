@@ -316,6 +316,10 @@ class ChannelTableModel(QAbstractTableModel):
             self._cache_page(0, self.pages.catalog.first)
         self.endResetModel()
 
+    def cached_channels(self):
+        """The channels of a paged list that are in memory, those in view among them."""
+        return list(self._channels.values()) if self.pages else []
+
     def _cache_page(self, start, channels):
         cache = self.pages.pages
         if start not in cache and len(cache) >= self.pages.capacity:

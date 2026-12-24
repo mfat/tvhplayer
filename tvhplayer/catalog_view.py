@@ -11,27 +11,47 @@ except ImportError:
     from core.iptv_catalog import PAGE_SIZE
 
 
-class CatalogGroups(QAbstractListModel):
-    """Keep group names in the worker result and format only visible rows."""
+FAVORITES = 'favorites'
 
-    def __init__(self, catalog, parent):
+
+class CatalogGroups(QAbstractListModel):
+    """Every channel, the favorites, then the playlist's groups. Only visible rows are formatted."""
+
+    first_group = 2
+
+    def __init__(self, catalog, favorites, parent):
         super().__init__(parent)
         self.catalog = catalog
+        self._favorites = favorites
 
     def rowCount(self, parent=QModelIndex()):
-        return 0 if parent.isValid() else 1 + len(self.catalog.tags)
+        return 0 if parent.isValid() else self.first_group + len(self.catalog.tags)
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid():
             return None
         row = index.row()
+        group = row - self.first_group + 1
         if role == Qt.ItemDataRole.UserRole:
-            return str(row) if row else ''
+            return str(group) if group > 0 else FAVORITES if row else ''
         if role == Qt.ItemDataRole.DisplayRole:
             if not row:
                 return 'All channels'
-            return f'{self.catalog.tags[row-1].name} ({self.catalog.counts[row]})'
+            if group < 1:
+                return f'Favorites ({self._favorites})'
+            return f'{self.catalog.tags[group-1].name} ({self.catalog.counts[group]})'
         return None
+
+    def set_favorites(self, count):
+        self._favorites = count
+        self.dataChanged.emit(self.index(1), self.index(1))
+
+    def row_of(self, name):
+        """The row of a saved choice: a group's name, FAVORITES or nothing."""
+        if name == FAVORITES:
+            return 1
+        group = self.catalog.group_ids.get(name, 0)
+        return group + self.first_group - 1 if group else 0
 
 
 class CatalogPages(QObject):
@@ -99,10 +119,12 @@ class CatalogPages(QObject):
                 token = self.cancel
                 text, group, order, descending = self.query
             try:
-                selected = bool(text or order)
+                # The keys of the favorites, or a group's number.
+                chosen = isinstance(group, tuple)
+                selected = bool(text or order or chosen)
                 count = None
                 if active is not token:
-                    if text and not order:
+                    if text and not order and not chosen:
                         # Return matches before counting a common search term.
                         first = db.page(revision, group=group, text=text, cancelled=token.is_set)
                         self.ready.emit(token, 0, len(first), [channel for _, channel in first])

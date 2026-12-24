@@ -91,6 +91,8 @@ class CatalogSnapshot:
     counts: Dict[int, int] = field(default_factory=dict, repr=False)
     group_ids: Dict[str, int] = field(default_factory=dict, repr=False)
     last_channel: Optional[Channel] = field(default=None, repr=False)
+    # What the provider said beside the channels; the guide address can hold a login.
+    details: Dict[str, str] = field(default_factory=dict, repr=False)
 
     def __post_init__(self):
         if len(self.first) > PAGE_SIZE:
@@ -204,16 +206,20 @@ def direct_key(source) -> str:
     return DIRECT_PREFIX + source.state_id
 
 
+# The guide and recording are this app's own, see native_guide and direct_recordings.
+DIRECT_CAPABILITIES = frozenset((Capability.GUIDE, Capability.LOCAL_RECORDING))
+
+
 def direct_info(source) -> SourceInfo:
-    return SourceInfo(direct_key(source), source.name)
+    return SourceInfo(direct_key(source), source.name, DIRECT_CAPABILITIES)
 
 
 class DirectSession(SourceSession):
     """An M3U playlist or Xtream account, read from its own catalog file."""
 
-    def __init__(self, directory, source, refresh=False, last_key=None):
+    def __init__(self, directory, source, refresh=False, last_key=None, library=None):
         super().__init__()
-        self._playlist = DirectPlaylist(directory, source, refresh, last_key)
+        self._playlist = DirectPlaylist(directory, source, refresh, last_key, library)
 
     def close(self):
         super().close()
@@ -232,6 +238,7 @@ class DirectSession(SourceSession):
             source_id=playlist.source.state_id, revision=playlist.revision, size=playlist.size,
             first=first, open=playlist.open, tags=playlist.tags, counts=playlist.counts,
             group_ids=playlist.group_ids, last_channel=playlist.last_channel,
+            details=playlist.details,
         )
 
     def resolve(self, channel, profile=None):
