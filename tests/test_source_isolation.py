@@ -344,7 +344,7 @@ def test_editing_a_playlist_that_is_being_updated_reads_the_new_address(tv, monk
     source = PlaylistSource('Other', playlist(tv.folder, 'A'), 'direct')
     tv.window.open_direct_playlist(source)
     tv.settle()
-    tv.window.select_direct_source(tv.window.direct_sources()[0])
+    tv.window.server_combo.setCurrentIndex(len(tv.window.servers))
     tv.settle()
     fetched, go_on, real = threading.Event(), threading.Event(), direct_playlist.fetch_source
 

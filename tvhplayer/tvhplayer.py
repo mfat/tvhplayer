@@ -2533,8 +2533,7 @@ class TvSourcesDialog(QDialog):
         self.header = SourceHeader(getattr(self._host, 'icons_dir', ''))
         self.header.set_icon('server', "TVHeadend server")
         self.server_title = self.header.title
-        self.show_btn = button_for("S&how Channels", "Close this window and show these channels", self._show_channels)
-        self.header.add_buttons(self.run_btn, self.show_btn, self.more_btn)
+        self.header.add_buttons(self.run_btn, self.more_btn)
         self.edit_btn = button_for("&Edit…", "Change its name, address or login", self._open_connection)
         self.connection_group = SettingsGroup('')
         self.address_row = self.connection_group.add_row(SettingRow("Address", " ", self.edit_btn))
@@ -2779,7 +2778,7 @@ class TvSourcesDialog(QDialog):
             self.pages.setCurrentWidget(self.empty_page)
             return
         self.pages.setCurrentWidget(self.server_page)
-        for part in (self.more_btn, self.show_btn, self.connection_group):
+        for part in (self.more_btn, self.connection_group):
             part.setVisible(server is not None)
         if not stay:
             self.confirm.dismiss()
@@ -3029,7 +3028,6 @@ class TvSourcesDialog(QDialog):
         if not builtin:
             self._show_address_problem(shown, error)
         self._show_test_result(result, error)
-        self.show_btn.setEnabled(self._usable(server))
         # The built-in server uses HTSP too, but has no fields for it.
         htsp = not builtin and self._is_htsp(shown)
         self.port_label.setVisible(htsp)
@@ -3113,7 +3111,7 @@ class TvSourcesDialog(QDialog):
         server = self._selected_server()
         if server is None:
             if self._selected_extra():
-                self.direct_page.show_btn.setFocus()
+                self.direct_page.take_focus()
             elif self._selected_extra() is None:
                 self.networks.take_focus()
             return
@@ -3212,12 +3210,6 @@ class TvSourcesDialog(QDialog):
     def _cancel_and_leave(self):
         self.cancel_edit()
         self._close_connection()
-
-    def _show_channels(self):
-        server = dict(self._selected_server())
-        self.reject()
-        if self._closed:
-            self._host.show_server(server)
 
     def _drop_draft(self):
         """Forget the draft. Returns whether it was a new server, whose row goes too."""
@@ -5896,11 +5888,6 @@ class TVHeadendClient(QMainWindow):
             self._fill_source_picker(index if shown is None else -1, shown.state_id if shown else None)
             self.save_config()
         self.direct.remove_source(source)
-
-    def select_direct_source(self, source):
-        """Show a playlist's channels."""
-        if source in self._direct_sources:
-            self.server_combo.setCurrentIndex(len(self.servers) + self._direct_sources.index(source))
 
     def direct_source_updated(self, source):
         """Its saved list is new: show it, when it is the one shown."""

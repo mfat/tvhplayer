@@ -493,9 +493,6 @@ def test_the_window_lists_servers_and_direct_playlists(tv, manager):
     assert page.refresh_btn.isVisible() and not page.stop_btn.isVisible()
     # Those of another playlist are matched with the channels in the main window.
     assert not page.saved_btn.isEnabled()
-    page.show_channels()
-    tv.settle()
-    assert tv.window._direct_source().name == 'Home' and dialog._closed
 
 
 def test_the_list_says_what_type_each_source_is(tv, manager):
@@ -564,13 +561,13 @@ def test_a_new_server_has_no_networks_until_it_is_saved(tv, manager):
     dialog.add_server()
     # Before the playlists, as in the picker.
     assert [name for name, _words in lines(dialog)] == ['Remote', 'New server', 'Home']
-    assert dialog.parts.currentWidget() is dialog.connection_page and not dialog.show_btn.isEnabled()
+    assert dialog.parts.currentWidget() is dialog.connection_page
     dialog.cancel_edit()
     assert [name for name, _words in lines(dialog)] == ['Remote', 'Home'] and dialog.direct_page.isVisible()
     dialog.add_server()
     dialog.url_input.setText('http://new.invalid:9981')
     dialog.save_btn.click()
-    assert dialog.parts.currentWidget() is dialog.networks and dialog.show_btn.isEnabled()
+    assert dialog.parts.currentWidget() is dialog.networks
     assert dialog.networks.panel._server['url'] == 'http://new.invalid:9981'
     assert [server['name'] for server in tv.window.servers] == ['Remote', 'New server']
     assert tv.window._direct_source() is tv.source
@@ -683,12 +680,6 @@ def test_a_server_and_a_playlist_have_the_same_kind_of_page(tv, manager):
     dialog.server_list.setCurrentRow(2)
     tv.app.processEvents()
     assert (page.header.geometry().size(), page.header.mapTo(dialog, page.header.rect().topLeft())) == place
-    dialog.server_list.setCurrentRow(1)
-    fetched = []
-    tv.window.fetch_channels = lambda *args, **options: fetched.append(tv.window.current_server()['name'])
-    dialog.show_btn.click()
-    assert dialog._closed and tv.window.current_server()['name'] == 'Second' and fetched == ['Second']
-    tv.server_calls.clear()
 
 
 def test_the_built_in_server_has_one_button_to_start_it(tv, manager, monkeypatch):
@@ -788,7 +779,7 @@ def test_networks_of_a_removed_server_stay_listed_until_they_are_gone(tv, manage
     dialog = manager(source=left)
     assert dialog.server_list.currentItem().text() == 'Removed servers' and dialog.server_title.text() == 'Removed servers'
     assert dialog.networks.panel.page_title.text() == 'Old'
-    assert dialog.connection_group.isHidden() and dialog.remove_btn.isHidden() and dialog.show_btn.isHidden()
+    assert dialog.connection_group.isHidden() and dialog.remove_btn.isHidden()
     dialog.networks.panel.remove_btn.click()
     assert [name for name, _words in lines(dialog)] == ['Remote', 'Home'] and dialog.direct_page.isVisible()
 
@@ -796,7 +787,7 @@ def test_networks_of_a_removed_server_stay_listed_until_they_are_gone(tv, manage
 def test_a_playlist_that_is_not_shown_is_updated_and_removed(tv, manager, monkeypatch):
     tv.add(guide=False)
     source = second(tv)
-    tv.window.select_direct_source(tv.window.direct_sources()[0])
+    tv.window.server_combo.setCurrentIndex(len(tv.window.servers))
     tv.settle()
     dialog = manager()
     page = dialog.direct_page

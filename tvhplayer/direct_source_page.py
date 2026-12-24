@@ -74,8 +74,7 @@ class DirectSourcePage(QWidget):
         self.page_title, self.type_label, self.state_label = head.title, head.type_label, head.state_label
         self.refresh_btn = button_for('&Refresh', 'Get the latest channels from your provider', self._refresh)
         self.stop_btn = button_for('S&top', 'Stop the update', lambda: self._features.stop_update(self._opened))
-        self.show_btn = button_for('S&how Channels', 'Close this window and show these channels', self.show_channels)
-        head.add_buttons(self.refresh_btn, self.stop_btn, self.show_btn)
+        head.add_buttons(self.refresh_btn, self.stop_btn)
         layout.addWidget(head)
         self.page_status = QLabel('')
         self.page_status.setWordWrap(True)
@@ -191,7 +190,7 @@ class DirectSourcePage(QWidget):
             group.add_row(SettingRow('Streams at a time', str(source.max_streams), None))
         shown = self._host._direct_source() is source
         self.saved_btn = button_for('&Open…', 'Your favorites, and channels that changed or are gone' if shown
-                                    else 'Show its channels first, then open this', self._show_saved, 'Saved channels')
+                                    else 'Choose this source in the Source menu first', self._show_saved, 'Saved channels')
         # They are matched with the channel selected in the main window.
         self.saved_btn.setEnabled(shown)
         group.add_row(SettingRow('Saved channels', '', self.saved_btn))
@@ -221,9 +220,8 @@ class DirectSourcePage(QWidget):
             self._follow()
             self.edited.emit()
 
-    def show_channels(self):
-        self._host.select_direct_source(self._opened)
-        self._close()
+    def take_focus(self):
+        (self.stop_btn if self.refresh_btn.isHidden() else self.refresh_btn).setFocus()
 
     def _show_saved(self):
         # It works beside the main window, whose selected channel can replace one that is gone.
