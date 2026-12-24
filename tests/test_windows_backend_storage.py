@@ -6,7 +6,7 @@ import threading
 import pytest
 
 from tvhplayer.core.windows_backend_storage import NativeConfigStorage
-from tvhplayer.core.windows_wslc import WslcError
+from tvhplayer.core.windows_wslc import WslcCommandError, WslcError
 
 IMAGE = 'sha256:' + 'b' * 64
 
@@ -226,3 +226,33 @@ def test_helper_containers_skip_the_live_server_healthcheck(tmp_path):
     s.prepare()
     helper = next(call for call in runtime.calls if call[0] == 'run')
     assert '--no-healthcheck' in helper
+
+
+@pytest.mark.parametrize('fails', [True, False])
+def test_missing_volume_is_recognized_in_translated_output(tmp_path, fails):
+    s, runtime = storage(tmp_path)
+    original = runtime.command
+
+    def translated(*args, **kwargs):
+        if args[:2] == ('volume', 'inspect') and args[2] not in runtime.volumes:
+            message = f'Том не найден: "{args[2]}"'
+            if fails:
+                raise WslcCommandError('volume', 1, message, '[]')
+            return message + '\n[]'
+        return original(*args, **kwargs)
+
+    runtime.command = translated
+    s.prepare()
+    assert s.volume in runtime.volumes
+
+
+def test_other_volume_failures_never_look_like_a_missing_volume(tmp_path):
+    s, runtime = storage(tmp_path)
+    s.prepare()
+
+    def denied(*args, **kwargs):
+        raise WslcCommandError('volume', 1, 'Отказано в доступе.', '')
+
+    runtime.command = denied
+    with pytest.raises(WslcCommandError):
+        s._volume_exists()

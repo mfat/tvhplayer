@@ -694,3 +694,81 @@ def test_the_portal_relay_is_published_on_loopback_and_verified():
 def test_the_relay_is_run_with_its_input_open():
     assert WslcRuntimeAdapter('wslc.exe', Cli()).relay_command(NAME) == [
         'wslc.exe', 'exec', '-i', NAME, 'perl', '-']
+
+
+# WSLc's own translations of "Object not found: {}" (microsoft/WSL Resources.resw).
+TRANSLATED_NOT_FOUND = ['Object not found: {}', 'Объект не найден: {}', 'Objekt nicht gefunden: {}',
+                        'Objet introuvable : {}', '找不到对象: {}', 'オブジェクトが見つかりません: {}']
+
+
+def missing_object_runner(message, code, calls=None):
+    """Like wslc.exe: the message goes to stderr, the array of found objects to stdout."""
+    def run(args, **kwargs):
+        if calls is not None:
+            calls.append(args)
+        return subprocess.CompletedProcess(args, code, '[]\n', message + '\n')
+    return run
+
+
+@pytest.mark.parametrize('code', [0, 1])
+@pytest.mark.parametrize('message', TRANSLATED_NOT_FOUND)
+def test_missing_image_is_recognized_in_every_windows_language(message, code):
+    runner = missing_object_runner(message.format(IMAGE), code)
+    assert WslcRuntimeAdapter('wslc.exe', runner).has_image(IMAGE) is False
+
+
+@pytest.mark.parametrize('code', [0, 1])
+@pytest.mark.parametrize('message', TRANSLATED_NOT_FOUND)
+def test_missing_container_is_recognized_in_every_windows_language(message, code):
+    calls = []
+    runtime = WslcRuntimeAdapter('wslc.exe', missing_object_runner(message.format(NAME), code, calls))
+    assert runtime.inspect_owned(NAME, OWNER, missing_ok=True) is None
+    assert runtime.stop_owned(NAME, OWNER) is False
+    assert all(call[1] == 'inspect' for call in calls)
+    with pytest.raises(WslcError):
+        runtime.inspect_owned(NAME, OWNER)
+
+
+def test_first_start_on_russian_windows_imports_the_image(tmp_path):
+    # Issue 103: the translated message stopped setup before the import.
+    bundle(tmp_path)
+    calls = []
+
+    def runner(args, **kwargs):
+        calls.append(args[1])
+        if args[1] == 'load':
+            return subprocess.CompletedProcess(args, 0, '', '')
+        if 'load' in calls:
+            return subprocess.CompletedProcess(
+                args, 0, json.dumps([{'Id': IMAGE, 'Architecture': 'amd64'}]), '')
+        return subprocess.CompletedProcess(args, 1, '[]\n', f'Объект не найден: {IMAGE}\n')
+
+    assert WslcRuntimeAdapter('wslc.exe', runner).provision(tmp_path) == IMAGE
+    assert calls == ['inspect', 'load', 'inspect']
+
+
+def test_other_translated_inspect_failures_are_not_taken_for_a_missing_object():
+    # A real failure stops WSLc before it prints the array.
+    def runner(args, **kwargs):
+        return subprocess.CompletedProcess(args, 1, '', 'Отказано в доступе.\nКод ошибки: E_ACCESSDENIED\n')
+
+    runtime = WslcRuntimeAdapter('wslc.exe', runner)
+    with pytest.raises(WslcError, match='E_ACCESSDENIED'):
+        runtime.has_image(IMAGE)
+    with pytest.raises(WslcError, match='E_ACCESSDENIED'):
+        runtime.inspect_owned(NAME, OWNER, missing_ok=True)
+
+
+def test_found_object_ending_in_an_empty_list_is_not_missing():
+    from tvhplayer.core.windows_wslc import nothing_inspected
+    assert not nothing_inspected(json.dumps([{'Id': IMAGE, 'Ports': []}], indent=2))
+    assert not nothing_inspected(json.dumps([{'Id': IMAGE, 'Ports': []}]))
+    assert not nothing_inspected('')
+    assert not nothing_inspected(None)
+
+
+def test_port_conflict_is_recognized_in_translated_output():
+    from tvhplayer.core.windows_wslc import WslcCommandError, port_conflict
+    text = 'Порт 127.0.0.1:9981 уже используется, не удается запустить контейнер x\nКод ошибки: '
+    assert port_conflict(WslcCommandError('run', 1, text + 'WSAEADDRINUSE'))
+    assert not port_conflict(WslcCommandError('run', 1, 'Отказано в доступе.\nКод ошибки: E_ACCESSDENIED'))

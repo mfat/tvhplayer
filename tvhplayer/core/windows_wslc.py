@@ -49,9 +49,20 @@ def find_wslc():
 
 
 class WslcCommandError(WslcError):
-    def __init__(self, command, code, output):
-        self.code, self.output = code, output
+    def __init__(self, command, code, output, stdout=''):
+        self.code, self.output, self.stdout = code, output, stdout
         super().__init__(f'WSL container {command} failed: {output[-2000:]}')
+
+
+def nothing_inspected(output):
+    """Whether an ``inspect`` command found no object, in any Windows language.
+
+    WSLc translates its "Object not found" message, but always prints the JSON
+    array of what it found, so a missing object ends the output with ``[]``.
+    Any other failure stops the command before the array is printed.
+    """
+    lines = (output or '').strip().splitlines()
+    return bool(lines) and lines[-1].strip() == '[]'
 
 
 def image_absent(error, image):
@@ -88,8 +99,9 @@ def object_missing(output, name):
 
 
 def port_conflict(error):
+    # WSLc translates the message; the error code after it is always the same.
     message = str(error).lower()
-    return any(text in message for text in ('address already in use', 'only one usage of each socket',
+    return any(text in message for text in ('wsaeaddrinuse', 'address already in use', 'only one usage of each socket',
                                              'port is already allocated', 'port is already in use'))
 
 
@@ -160,7 +172,7 @@ class WslcRuntimeAdapter:
                     'check that Virtualization says Enabled.\n\n'
                     'If Windows runs inside a virtual machine, its host must allow nested virtualization. '
                     'You can also connect to an existing TVheadend server.', 'repair')
-            raise WslcCommandError(args[0], result.returncode, result.stderr or result.stdout)
+            raise WslcCommandError(args[0], result.returncode, result.stderr or result.stdout, result.stdout)
         # WSLc preserves a container's stderr stream for `logs`.
         return (result.stdout + '\n' + result.stderr).strip() if args[0] == 'logs' else result.stdout.strip()
 
@@ -307,11 +319,11 @@ class WslcRuntimeAdapter:
         try:
             output = self.command('inspect', '--type', 'image', image)
         except WslcCommandError as exc:
-            if exc.output.strip() == f'Object not found: {image}':
+            if nothing_inspected(exc.stdout) or exc.output.strip() == f'Object not found: {image}':
                 return False
             raise
         # WSLc 3.x reports missing objects with exit status zero.
-        if output.strip() == f'Object not found: {image}':
+        if nothing_inspected(output) or output.strip() == f'Object not found: {image}':
             return False
         try:
             data = json.loads(output)
@@ -396,10 +408,10 @@ class WslcRuntimeAdapter:
                 output = self.command('inspect', '--type', 'container', name,
                                       timeout=5, cancellable=cancellable)
             except WslcCommandError as exc:
-                if missing_ok and object_missing(exc.output, name):
+                if missing_ok and (nothing_inspected(exc.stdout) or object_missing(exc.output, name)):
                     return None
                 raise
-            if missing_ok and object_missing(output, name):
+            if missing_ok and (nothing_inspected(output) or object_missing(output, name)):
                 return None
             data = json.loads(output)
             if isinstance(data, list):

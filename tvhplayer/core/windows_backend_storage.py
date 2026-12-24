@@ -11,7 +11,7 @@ import tarfile
 import uuid
 
 from .windows_backend_paths import bind_mount
-from .windows_wslc import WslcError
+from .windows_wslc import WslcError, nothing_inspected
 
 
 def _write_json(path, value):
@@ -43,10 +43,11 @@ class NativeConfigStorage:
         try:
             output = self.runtime.command('volume', 'inspect', self.volume, cancellable=cancellable)
         except WslcError as exc:
-            if getattr(exc, 'output', '').strip() in missing:
+            if (nothing_inspected(getattr(exc, 'stdout', ''))
+                    or getattr(exc, 'output', '').strip() in missing):
                 return False
             raise
-        if output.strip().splitlines() and output.strip().splitlines()[0] in missing:
+        if nothing_inspected(output) or output.strip().splitlines() and output.strip().splitlines()[0] in missing:
             return False
         try:
             data = json.loads(output)
