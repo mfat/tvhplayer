@@ -5989,6 +5989,7 @@ class TVHeadendClient(QMainWindow):
             self._store_direct_sources()
             self._fill_source_picker(index if shown is None else -1, shown.state_id if shown else None)
             self.save_config()
+        self._show_playlist_warning()
         self.direct.remove_source(source)
 
     def direct_source_updated(self, source):
@@ -6006,11 +6007,17 @@ class TVHeadendClient(QMainWindow):
 
     def _store_direct_sources(self):
         fields = ('state_id', 'name', 'location', 'source_type', 'request_headers', 'server', 'update_every',
-                  'last_updated', 'max_streams')
+                  'last_updated', 'max_streams', 'expires', 'account_status', 'account_checked')
         self.config['direct_playlists'] = [
             {key: getattr(item, key) for key in fields} for item in self._direct_sources
         ]
         self.direct.accounts_changed(self._direct_sources)
+
+    def direct_account_changed(self):
+        """A subscription ends at another time than was known."""
+        self._store_direct_sources()
+        self.save_config()
+        self._show_playlist_warning()
 
     def direct_source_edited(self, source, moved=False):
         """Its settings changed, and with ``moved`` where it is read from."""
@@ -9133,10 +9140,10 @@ class TVHeadendClient(QMainWindow):
         # and can interrupt the OpenGL video surface.
         menu.popup(self.video_frame.mapToGlobal(position))
 
-    def manage_sources(self, server=None, source=None, add_server=False):
+    def manage_sources(self, server=None, source=None, add_server=False, playlist=None):
         """Open TV Sources at ``server``, or what is in use, and at its network ``source`` when given.
 
-        ``add_server`` is to enter a new server there.
+        ``add_server`` is to enter a new server there; ``playlist`` is one of this app's own to open it at.
         """
         dialog = TvSourcesDialog(self)
         dialog.load_servers(self.servers)
@@ -9145,6 +9152,8 @@ class TVHeadendClient(QMainWindow):
             dialog.select_server(server)
         elif source is not None:
             dialog.select_extra(None)
+        elif playlist is not None:
+            dialog.select_extra(playlist)
         else:
             # The picker has the same rows.
             dialog.server_list.setCurrentRow(max(self.server_combo.currentIndex(), 0))
@@ -9199,6 +9208,10 @@ class TVHeadendClient(QMainWindow):
             self.manage_sources()
             return
         source = PlaylistSource.from_dict(raw)
+        own = next((item for item in self._direct_sources if item.state_id == source.state_id), None)
+        if own is not None:
+            self.manage_sources(playlist=own)
+            return
         self.manage_sources(self.server_for_playlist(source), source)
 
     def _active_source(self):
@@ -11218,7 +11231,7 @@ class TVHeadendClient(QMainWindow):
         """Say which subscription has ended, or ends within days."""
         now = time.time()
         found = {'blocked': [], 'ended': [], 'soon': []}
-        for raw in self.config.get('playlists') or []:
+        for raw in [*(self.config.get('playlists') or []), *(self.config.get('direct_playlists') or [])]:
             state, words = account_state(raw, now)
             if state in found:
                 text = f"{raw.get('name') or 'A playlist'} {'is ' if state == 'blocked' else ''}{words}"
@@ -11237,7 +11250,7 @@ class TVHeadendClient(QMainWindow):
         if self._closing or self._account_task is not None:
             return
         now = time.time()
-        for raw in self.config.get('playlists') or []:
+        for raw in [*(self.config.get('playlists') or []), *(self.config.get('direct_playlists') or [])]:
             key = saved_source_key(raw)
             if not account_is_due(raw, now) or self._account_retry.get(key, 0) > time.monotonic():
                 continue
@@ -11256,6 +11269,10 @@ class TVHeadendClient(QMainWindow):
             task.deleteLater()
         if self._closing or account is None:
             return
+        for source in self._direct_sources:
+            if saved_source_key(source.to_dict()) == key and source.location == location:
+                source.take_account(account, time.time())
+                self.direct_account_changed()
         for raw in self.config.get('playlists') or []:
             # Edited meanwhile, the answer is about another password.
             if saved_source_key(raw) == key and raw.get('location') == location:

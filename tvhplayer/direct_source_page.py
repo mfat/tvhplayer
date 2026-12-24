@@ -157,7 +157,8 @@ class DirectSourcePage(QWidget):
         found = self._found.get(source.state_id)
         if found is None:
             return IDLE_COLOR, 'Reading…'
-        state, words = account_state({'expires': found.get('expires')}, time.time())
+        account = vars(source) if source.account_checked else {'expires': found.get('expires')}
+        state, words = account_state(account, time.time())
         count = channel_count(found['channels']) if found['channels'] else ''
         if state in ACCOUNT_COLORS:
             words = words[:1].upper() + words[1:]

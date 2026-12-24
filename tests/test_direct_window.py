@@ -1186,3 +1186,39 @@ def test_next_counts_from_the_selection_when_a_search_hides_the_channel(long_lis
     window.channel_list.setCurrentIndex(window.channel_model.index(1, 1))
     step_to(long_list, 1, 'Chan11')
     assert window.search_box.text() == 'chan1'
+
+
+def test_the_status_bar_warns_of_a_subscription_that_ends(tv, manager, monkeypatch):
+    from tvhplayer.core.playlist import AccountInfo
+    tv.add(guide=False)
+    source = second(tv, 'Account')
+    remote(tv, 'Remote')
+    assert tv.window.playlist_warning.isHidden()
+    # The provider says it with the channel list, also of a playlist that is not watched.
+    tv.features._take_account(source, {'expires': str(time.time() + 86400 * 2.5)})
+    assert tv.window.playlist_warning.text() == 'Account expires in 2 days' and not tv.window.playlist_warning.isHidden()
+    dialog = manager()
+    dialog.done(0)
+    tv.window.server_combo.setCurrentIndex(1)
+    tv.settle()
+    tv.window.playlist_warning.click()
+    from PyQt6.QtWidgets import QApplication
+    dialog = next(item for item in QApplication.topLevelWidgets()
+                  if isinstance(item, tv.ui.TvSourcesDialog) and item.isVisible())
+    assert dialog.server_list.currentItem().text() == 'Account'
+    tv.until(lambda: 'xpires in 2 days' in dialog.direct_page.state_label.text(), 'its page')
+    dialog.done(0)
+    # It was renewed: a later answer of the provider counts, and an older list does not undo it.
+    key = tv.ui.saved_source_key(source.to_dict())
+    tv.window._account_answered(key, source.location, AccountInfo(expires=time.time() + 86400 * 300, status='active'))
+    assert tv.window.playlist_warning.isHidden()
+    tv.features._take_account(source, {'expires': str(time.time() - 5)})
+    assert tv.window.playlist_warning.isHidden()
+    saved = next(item for item in tv.window.config['direct_playlists'] if item['name'] == 'Account')
+    assert saved['expires'] > time.time() + 86400 * 200 and saved['account_status'] == 'active'
+    source.take_account(AccountInfo(expires=time.time() - 5, status='expired'), time.time())
+    tv.window.direct_account_changed()
+    assert not tv.window.playlist_warning.isHidden()
+    tv.window.remove_direct_source(source)
+    assert tv.window.playlist_warning.isHidden()
+    tv.settle()

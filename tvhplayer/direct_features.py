@@ -242,10 +242,18 @@ class DirectFeatures(QObject):
         self.guide = self.epg.source(source.state_id)
         if source.source_type != 'm3u':
             source.max_streams = int(catalog.details.get('connections') or 0)
+        self._take_account(source, catalog.details)
         self._read_saved()
         self.recordings.refresh()
         self._refresh_guide()
         self.reload_guide_view()
+
+    def _take_account(self, source, details):
+        """Keep when a subscription ends, as the provider said with the list. A later answer of its own counts more."""
+        expires = float(details.get('expires') or 0)
+        if expires and source.account_checked <= source.last_updated and expires != source.expires:
+            source.expires, source.account_checked = expires, source.last_updated
+            self.host.direct_account_changed()
 
     def source_closed(self):
         if self._guide_stop is not None:
@@ -745,6 +753,7 @@ class DirectFeatures(QObject):
             session.close()
             if error is None:
                 source.last_updated = time.time()
+                self._take_account(source, _loaded.details)
                 self.host.direct_source_updated(source)
             done('' if error is None or isinstance(error, SourceClosed) else str(error))
 
