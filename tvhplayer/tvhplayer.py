@@ -11644,7 +11644,8 @@ def main():
         # The picture then keeps its graphics context in another window. Without
         # it, mpv lost its output when the player was detached and showed nothing more.
         QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
-        app = QApplication(sys.argv)
+        with window_frame.modal_hint_off():
+            app = QApplication(sys.argv)
         print(f"Debug: Qt platform: {app.platformName()}")
         cursor_debug.install(app)
         spinner_debug.install()

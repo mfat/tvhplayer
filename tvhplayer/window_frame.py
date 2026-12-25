@@ -15,6 +15,7 @@ from __future__ import annotations
 import ctypes
 import os
 from configparser import ConfigParser
+from contextlib import contextmanager
 from pathlib import Path
 
 from PyQt6.QtCore import QByteArray, QEvent, QMargins, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt
@@ -45,6 +46,36 @@ TITLE_BAR_HEIGHT = 47
 
 def _desktops(environ):
     return environ.get('XDG_CURRENT_DESKTOP', '').lower().split(':')
+
+
+MODAL_INTERFACE = 'xdg_wm_dialog_v1'
+DISABLED_INTERFACES = 'QT_WAYLAND_DISABLED_INTERFACES'
+
+
+@contextmanager
+def modal_hint_off(environ=None):
+    """Keep Qt from telling GNOME which dialogs are modal. Wrap the making of QApplication in it.
+
+    GNOME sends no pointer events to a window behind a modal dialog, so nothing
+    there can set the pointer's shape: the resize arrow of the dialog's edge
+    stayed on screen over the main window. Qt itself still keeps clicks and
+    keys from the windows behind the dialog.
+
+    Qt reads the variable as it connects to the compositor; it is put back
+    after, so that programs the app starts do not get it."""
+    environ = os.environ if environ is None else environ
+    if 'gnome' not in _desktops(environ):
+        yield
+        return
+    before = environ.get(DISABLED_INTERFACES)
+    environ[DISABLED_INTERFACES] = ','.join(filter(None, (before, MODAL_INTERFACE)))
+    try:
+        yield
+    finally:
+        if before is None:
+            environ.pop(DISABLED_INTERFACES, None)
+        else:
+            environ[DISABLED_INTERFACES] = before
 
 
 def wants_own_title_bar(platform_name, environ=None, compositing=None) -> bool:

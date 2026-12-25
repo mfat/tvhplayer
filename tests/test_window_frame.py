@@ -1,4 +1,7 @@
+import os
 from pathlib import Path
+
+import pytest
 
 from PyQt6.QtCore import QMargins, QPoint, QSize, Qt
 from PyQt6.QtWidgets import QMainWindow, QMenuBar, QWidget
@@ -11,6 +14,7 @@ from tvhplayer.window_frame import (
     edges_at,
     kde_button_layout,
     kwin_button_layout,
+    modal_hint_off,
     parse_button_layout,
     own_title_bar_by_default,
     uses_own_title_bar,
@@ -852,3 +856,66 @@ def test_the_wayland_app_interface_is_found_on_qt_6_11_too(qapp):
             asked.append((name, revision)) or (1234 if revision == answers else None))
         assert backend._app_interface() == 1234
         assert all(name == b'QWaylandApplication' for name, _revision in asked)
+
+
+HINT = 'QT_WAYLAND_DISABLED_INTERFACES'
+
+
+def test_gnome_is_not_told_of_modal_dialogs_while_qt_starts():
+    environ = dict(GNOME)
+    with modal_hint_off(environ):
+        assert environ[HINT] == 'xdg_wm_dialog_v1'
+    # Programs the app starts must not get it.
+    assert environ == GNOME
+
+    environ = {**GNOME, HINT: 'wl_foo'}
+    with modal_hint_off(environ):
+        assert environ[HINT] == 'wl_foo,xdg_wm_dialog_v1'
+    assert environ[HINT] == 'wl_foo'
+
+    with pytest.raises(RuntimeError):
+        with modal_hint_off(environ):
+            raise RuntimeError('Qt did not start')
+    assert environ[HINT] == 'wl_foo'
+
+
+def test_other_desktops_are_still_told_of_modal_dialogs():
+    for environ in (dict(KDE), {}):
+        with modal_hint_off(environ):
+            assert HINT not in environ
+
+
+def test_the_app_starts_qt_with_the_modal_hint_off(monkeypatch):
+    """Else the resize arrow of a modal dialog's edge stays over the main window on GNOME."""
+    from tvhplayer import tvhplayer as app_module
+
+    seen = []
+
+    class Started(BaseException):
+        pass
+
+    class Application:
+        @staticmethod
+        def setAttribute(*_args):
+            pass
+
+        def __init__(self, _argv):
+            seen.append(os.environ.get(HINT))
+            raise Started
+
+    class Store:
+        data = {'ui_theme': None, 'color_scheme': None, 'accent_color': None, 'window_color': None}
+
+    monkeypatch.setenv('XDG_CURRENT_DESKTOP', 'ubuntu:GNOME')
+    monkeypatch.delenv(HINT, raising=False)
+    monkeypatch.setattr('sys.argv', ['tvhplayer'])
+    monkeypatch.setattr(app_module, 'configure_logging', lambda: None)
+    monkeypatch.setattr(app_module, 'ConfigStore', Store)
+    monkeypatch.setattr(app_module, 'QApplication', Application)
+    monkeypatch.setattr(app_module, 'LAUNCH_ENVIRON', {})
+    monkeypatch.setattr(app_module.frozen_libs, 'prepare', lambda: None)
+    monkeypatch.setattr(app_module.cursor_debug, 'prepare', lambda: None)
+    with pytest.raises(Started):
+        app_module.main()
+    assert seen == ['xdg_wm_dialog_v1']
+    assert HINT not in os.environ
