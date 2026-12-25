@@ -189,6 +189,7 @@ class BackgroundMode(QObject):
         window._play_generation += 1  # Discard a stream URL already in flight.
         window._play_on_start = False
         window.stop_playback()
+        window.attach_player()
         self._hidden_windows = [w for w in QApplication.topLevelWidgets()
                                 if w is not window and w.isVisible() and window.isAncestorOf(w)]
         for child in self._hidden_windows:

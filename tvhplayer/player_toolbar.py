@@ -5,7 +5,7 @@ import time
 from PyQt6.QtCore import QPoint, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QFontMetrics, QPainter, QPalette
 from PyQt6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QStyle, QStyleOptionToolButton, QStylePainter, QToolButton,
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QStyle, QStyleOptionToolButton, QStylePainter, QToolButton,
     QVBoxLayout, QWidget,
 )
 
@@ -253,6 +253,10 @@ class PlayerToolbar(QWidget):
         describe(self.status_label, description="Application status")
         self.status_label.hide()
         layout.addWidget(self.status_label, 1)
+        self.put_back_btn = QPushButton("Put Player Back")
+        self.put_back_btn.setToolTip("Shows it in this window again")
+        self.put_back_btn.hide()
+        layout.addWidget(self.put_back_btn)
         self.notices = QHBoxLayout()
         self.notices.setSpacing(6)
         layout.addLayout(self.notices)
@@ -266,6 +270,12 @@ class PlayerToolbar(QWidget):
     def add_menu(self, menu, icons_dir):
         self.menu_btn = menu_button(menu, icons_dir)
         self.layout().addWidget(self.menu_btn)
+
+    def lie_beside_the_list(self, on):
+        """Over the lists while the player is in a window of its own: there is no sidebar to hide then."""
+        self.sidebar_btn.setVisible(not on)
+        self.put_back_btn.setVisible(on)
+        self.layout().setContentsMargins(6 if on else 0, 0, 0, 0 if on else 8)
 
     def message_shown(self):
         """``status_label`` has a new message."""

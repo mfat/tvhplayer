@@ -66,6 +66,14 @@ While a channel starts, a spinner shows what the server is doing. For tuner chan
 
 Press F or F11 for fullscreen and Escape to leave it. Right-click the picture for playback, recording and channel options. **Menu → Jump to Now Playing** (Ctrl+J) selects the playing channel in the list.
 
+The **Detach the player** button under the picture gives the player a window of its own, and the channels spread over the main window. **Put Player Back**, or closing the player's window, brings it back. What you watch goes on all the while. **Keep on top** keeps it over other windows; on Wayland, use the menu of the window for that, where the desktop has it.
+
+### When nothing is playing
+
+The player offers the channel you watched last, and shows that are on now or start within 30 minutes on your favorite and recent channels. Click one that is on to watch it. In **Settings → Playback → Suggestions** choose groups to suggest from too, or turn this off. When a channel stopped by itself, the reason shows there with **Try Again**.
+
+In the recordings view the player shows the selected recording. One you did not watch to its end can be resumed where you left it, or started over.
+
 To start the channel you watched last whenever TVHplayer starts, turn on **Settings → Playback → Play the last channel when TVHplayer starts**.
 
 ### The TV guide

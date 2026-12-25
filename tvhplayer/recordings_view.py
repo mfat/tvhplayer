@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (
 try:
     from . import ui_theme
     from .a11y import describe
-    from .channel_view import CARD_GAP, RECORDING_COLOR
+    from .channel_view import CARD_GAP, RECORDING_COLOR, SideBySide
     from .core import recording_rows as rows
     from .file_manager import show_in_file_manager
     from .player_bar import svg_icon
@@ -21,7 +21,7 @@ try:
 except ImportError:
     import ui_theme
     from a11y import describe
-    from channel_view import CARD_GAP, RECORDING_COLOR
+    from channel_view import CARD_GAP, RECORDING_COLOR, SideBySide
     from core import recording_rows as rows
     from file_manager import show_in_file_manager
     from player_bar import svg_icon
@@ -223,6 +223,10 @@ class RecordingsPane(QWidget):
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._show_menu)
         self.list.selectionModel().currentChanged.connect(lambda *_: (self._sync(), self.host.start.refresh()))
+        self._one_column = self.list.itemDelegate()
+        self._side_by_side = SideBySide(
+            self.list, self._one_column, lambda: self._one_column.sizeHint(self._view_option(), None).height())
+        self.list.viewport().installEventFilter(self)
         self.list.doubleClicked.connect(lambda _index: self.play_selected())
         on_enter(self.list, self.play_selected)
         describe(self.list, "List of recordings", "Enter plays a finished recording.")
@@ -275,6 +279,21 @@ class RecordingsPane(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(REFRESH_MS)
         self._timer.timeout.connect(self.refresh)
+
+    def _view_option(self):
+        option = QStyleOptionViewItem()
+        self.list.initViewItemOption(option)
+        return option
+
+    def spread(self, on):
+        """Cards side by side, for when the list has the whole window."""
+        self.list.setFlow(QListView.Flow.LeftToRight if on else QListView.Flow.TopToBottom)
+        self.list.setWrapping(on)
+        self.list.setResizeMode(QListView.ResizeMode.Adjust if on else QListView.ResizeMode.Fixed)
+        self.list.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOn if on else Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.list.setItemDelegate(self._side_by_side if on else self._one_column)
+        self._side_by_side.fit(self.list)
 
     # What is shown
 
@@ -393,10 +412,14 @@ class RecordingsPane(QWidget):
             self.search_box.clear()
 
     def eventFilter(self, watched, event):
-        if watched is self.search_box and event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+        if event.type() == QEvent.Type.KeyPress and watched is self.search_box and event.key() == Qt.Key.Key_Escape:
             self.host.search_btn.setChecked(False)
             self.list.setFocus(Qt.FocusReason.OtherFocusReason)
             return True
+        # A pane that Python frees loses its attributes before its widgets go, which still send events.
+        shown = getattr(self, 'list', None)
+        if event.type() == QEvent.Type.Resize and shown is not None and shown.isWrapping() and watched is shown.viewport():
+            self._side_by_side.fit(shown)
         return super().eventFilter(watched, event)
 
     # What can be done with one

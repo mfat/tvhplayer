@@ -529,9 +529,22 @@ class PlayerBar(SqueezeRow):
         self.fullscreen_btn.setCheckable(True)
         self.fullscreen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.fullscreen_btn.setStyleSheet(self.mute_btn.styleSheet())
+        self.detach_btn = self._icon_button('detach.svg')
+        self.pin_btn = self._icon_button('keep_on_top.svg')
+        self.pin_btn.setCheckable(True)
+        self.pin_btn.setStyleSheet(button_stylesheet(
+            "background: transparent; border: none; border-radius: 6px; }"
+            " QPushButton:checked { background: rgba(91,156,248,90); }"
+            " QPushButton:hover { background: rgba(255,255,255,20);", radius=6))
+        describe(self.pin_btn, "Keep on top", "Keeps the player over other windows.")
+        self.pin_btn.setToolTip("Keep on top")
+        right.addWidget(self.detach_btn)
+        right.addWidget(self.pin_btn)
         right.addWidget(self.fullscreen_btn)
+        self._detached, self._can_pin = False, False
+        self.show_detached(False)
 
-        for control in (self.play_btn, self.prev_btn, self.next_btn, self.seek_slider, self.back_btn,
+        for control in (self.detach_btn, self.pin_btn, self.play_btn, self.prev_btn, self.next_btn, self.seek_slider, self.back_btn,
                         self.forward_btn, self.live_btn, self.speed_btn, self.tracks_btn, self.cast_btn, self.mute_btn, self.volume_slider, self.fullscreen_btn):
             control.setFocusPolicy(Qt.FocusPolicy.TabFocus)
 
@@ -609,6 +622,20 @@ class PlayerBar(SqueezeRow):
         else:
             self.setStyleSheet(f"#player_bar {{ background: {BAR_BACKGROUND}; }}")
 
+    def show_detached(self, detached, can_pin=False):
+        """The button takes the player out of the window, or puts it back."""
+        self._detached, self._can_pin = detached, can_pin
+        words = "Put the player back" if detached else "Detach the player"
+        self.detach_btn.setIcon(file_icon(self._icons_dir / ('attach.svg' if detached else 'detach.svg'), self._icon_color(), 24))
+        describe(self.detach_btn, words, "The channel goes on playing.")
+        self.detach_btn.setToolTip(words)
+        self._sync_window_buttons()
+
+    def _sync_window_buttons(self):
+        # In fullscreen there is no window to take it out of.
+        self._want(self.detach_btn, not self._floating)
+        self._want(self.pin_btn, self._detached and self._can_pin and not self._floating)
+
     def add_fullscreen_title(self, title):
         """Beside the volume, only while the bar floats over the picture."""
         self._fullscreen_only.append(title)
@@ -635,6 +662,7 @@ class PlayerBar(SqueezeRow):
             widget.setVisible(bool(floating))
         self._floating = bool(floating)
         self._apply_background()
+        self._sync_window_buttons()
 
     def popup_above(self, menu, anchor):
         """Open a menu just above a control, where it does not hide the bar."""
@@ -970,6 +998,12 @@ class FloatingBar(QWidget):
     @property
     def bar(self):
         return self._bar
+
+    def move_to(self, window):
+        """Over the picture of another window from now on."""
+        self._window = window
+        self.setParent(window)
+        self.hide()
 
     def hold(self, bar):
         self._bar = bar

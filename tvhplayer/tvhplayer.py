@@ -44,6 +44,7 @@ try:
     from .direct_features import DirectFeatures
     from .direct_recordings import busy_message
     from .server_guide import ServerGuide
+    from .detached_player import DetachedPlayer, places_windows
     from .mini_player import MiniPlayer
     from .core.recording_rows import look_at_files
     from .core.suggestions import clean_sources, keep_position
@@ -168,6 +169,7 @@ try:
         COLUMN_MENU,
         ChannelDelegate,
         ChannelTableModel,
+        ChannelGrid,
         ChannelTableView,
         LogoLoader,
         padded_pixmap,
@@ -182,6 +184,7 @@ except ImportError:
     from direct_features import DirectFeatures
     from direct_recordings import busy_message
     from server_guide import ServerGuide
+    from detached_player import DetachedPlayer, places_windows
     from mini_player import MiniPlayer
     from core.recording_rows import look_at_files
     from core.suggestions import clean_sources, keep_position
@@ -306,6 +309,7 @@ except ImportError:
         COLUMN_MENU,
         ChannelDelegate,
         ChannelTableModel,
+        ChannelGrid,
         ChannelTableView,
         LogoLoader,
         padded_pixmap,
@@ -3805,6 +3809,8 @@ class TVHeadendClient(QMainWindow):
         # The row of the recording that plays, instead of a channel.
         self._recording_on, self._held_position, self._recording_place, self._position_kept = None, None, None, 0.0
         self._view, self._guide, self.mini_player = VIEW_CHANNELS, None, None
+        # The window that has the player, while it is out of this one.
+        self.detached = None
         self._video_menu = None
         self.cast_manager = CastManager(self, known_profiles=self.config.get('cast_auto_profiles'))
 
@@ -4093,6 +4099,7 @@ class TVHeadendClient(QMainWindow):
         self.search_btn.setToolTip(keys_text("Search channels and programs (Ctrl+F)"))
         server_layout.addWidget(self.search_btn)
         left_layout.addLayout(server_layout)
+        self.list_header = server_layout
         self.view_rail = ViewRail(self.icons_dir)
         self.view_rail.chosen.connect(self._choose_view)
         self.guide_btn = self.view_rail.buttons[VIEW_GUIDE]
@@ -4168,6 +4175,16 @@ class TVHeadendClient(QMainWindow):
         header.setTextElideMode(Qt.TextElideMode.ElideRight)
         self._channel_delegate = ChannelDelegate(self.channel_list, self.icons_dir)
         self.channel_list.setItemDelegate(self._channel_delegate)
+        # The same channels as cards side by side, while the player is in a window of its own.
+        self.channel_grid = ChannelGrid(self.channel_list)
+        self.channel_grid.doubleClicked.connect(self.play_channel_from_table)
+        self.channel_grid.customContextMenuRequested.connect(self.show_channel_context_menu)
+        self.channel_grid.installEventFilter(self)
+        self.channel_grid.verticalScrollBar().valueChanged.connect(lambda *_: self._visible_logo_timer.start())
+        describe(self.channel_grid, "Channels", self.channel_list.accessibleDescription())
+        self.channel_views = QStackedWidget()
+        self.channel_views.addWidget(self.channel_list)
+        self.channel_views.addWidget(self.channel_grid)
         self._apply_channel_row_style()
         self.channel_list.density_step.connect(self._step_channel_density)
         self.channel_list.verticalHeader().setVisible(False)
@@ -4207,7 +4224,7 @@ class TVHeadendClient(QMainWindow):
         self.channel_state.retry.connect(lambda: self.fetch_channels(keep_place=bool(self._direct_source())))
         self.channel_state.setup_action.connect(self._fix_builtin_setup)
         self.channel_stack = QStackedWidget()
-        self.channel_stack.addWidget(self.channel_list)
+        self.channel_stack.addWidget(self.channel_views)
         self.channel_stack.addWidget(self.channel_state)
         channels_layout.addWidget(self.channel_stack, 1)
         self._build_channel_list_actions()
@@ -4233,6 +4250,7 @@ class TVHeadendClient(QMainWindow):
         self.right_layout.setObjectName("right_layout")
         self.player_toolbar = PlayerToolbar(self.icons_dir)
         self.player_toolbar.sidebar_btn.toggled.connect(self._show_sidebar)
+        self.player_toolbar.put_back_btn.clicked.connect(self.attach_player)
         self.right_layout.addWidget(self.player_toolbar)
         # How well the stream comes in. One stream is judged at a time, and an
         # answer about an earlier one is dropped.
@@ -4310,6 +4328,8 @@ class TVHeadendClient(QMainWindow):
         bar.stop_both_action.triggered.connect(self.stop_both_recordings)
 
         self.cast_btn = bar.cast_btn
+        bar.detach_btn.clicked.connect(lambda: self.attach_player() if self.detached is not None else self.detach_player())
+        bar.pin_btn.toggled.connect(self._pin_player)
 
         self.mute_btn = bar.mute_btn
         self.mute_btn.clicked.connect(self.toggle_mute)
@@ -4522,6 +4542,8 @@ class TVHeadendClient(QMainWindow):
         if recorded is not None:
             name, details = recorded.title, ' · '.join(filter(None, (recorded.channel, recorded.when(int(time.time())))))
         self.player_toolbar.now.show_playing(name, details)
+        if self.detached is not None:
+            self._sync_window_title(channel)
         self.fullscreen_title.show_playing(name, details)
         here = channel is not None and self._playback_active and not self.cast_manager.is_connected
         if here and (not self._quality_timer.isActive() or self._watched_play != self._play_generation):
@@ -4617,23 +4639,115 @@ class TVHeadendClient(QMainWindow):
         try:
             # Within one window the picture keeps its graphics context, so nothing starts again.
             if guide:
-                self.mini_player.hold(self.player_container)
+                if self.detached is None:
+                    self.mini_player.hold(self.player_container)
                 self.view_stack.setCurrentWidget(self._guide)
             elif was_guide:
-                self.right_layout.insertWidget(self.right_layout.indexOf(self.player_toolbar) + 1, self.player_container, 1)
-                self.player_container.show()
+                if self.detached is None:
+                    self._hold_picture()
                 self.view_stack.setCurrentWidget(self.splitter)
             if not guide:
                 self._show_side(view)
             self.view_rail.show_view(view)
             # The way back from the guide shows even while the channel list is hidden.
-            self.view_rail.setVisible(guide or self.player_toolbar.sidebar_btn.isChecked())
+            self.view_rail.setVisible(guide or self.detached is not None or self.player_toolbar.sidebar_btn.isChecked())
         finally:
             self.setUpdatesEnabled(True)
         if not guide:
-            listed = self.recordings_pane.list if view == VIEW_RECORDINGS else self.channel_list
+            listed = self.recordings_pane.list if view == VIEW_RECORDINGS else self.channel_views.currentWidget()
             target = listed if listed.isVisible() else self.video_frame
             target.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _hold_picture(self):
+        self.right_layout.insertWidget(0, self.player_container, 1)
+        if self.right_layout.indexOf(self.player_toolbar) >= 0:
+            self.right_layout.insertWidget(0, self.player_toolbar)
+        self.player_container.show()
+
+    def detach_player(self):
+        """Give the player a window of its own. What plays goes on: the graphics context stays the same."""
+        if self.detached is not None:
+            return
+        if self.is_fullscreen:
+            self.toggle_fullscreen()
+        self.detached = window = DetachedPlayer(self, self.config)
+        window.put_back.connect(self.attach_player)
+        window.setWindowIcon(self.windowIcon())
+        # The same keys as here: an action works in every window that has it.
+        window.addActions([action for action in self.findChildren(QAction) if not action.shortcut().isEmpty()])
+        on_top = bool(self.config['detached_on_top']) and places_windows()
+        self.setUpdatesEnabled(False)
+        try:
+            window.hold(self.player_container, self.controls_bar)
+            self._spread_lists(True)
+        finally:
+            self.setUpdatesEnabled(True)
+        self.floating_bar.move_to(window)
+        self.controls_bar.show_detached(True, places_windows())
+        self.controls_bar.pin_btn.setChecked(on_top)
+        window.keep_on_top(on_top)
+        self._sync_window_title(self._playing_channel())
+        window.show()
+        self.video_frame.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def attach_player(self):
+        """Put the player back in this window; what plays goes on."""
+        window = self.detached
+        if window is None:
+            return
+        if self.is_fullscreen:
+            self.toggle_fullscreen()
+        window.keep_place()
+        self.detached = None
+        self.setUpdatesEnabled(False)
+        try:
+            self._spread_lists(False)
+            if self._view == VIEW_GUIDE:
+                self.mini_player.hold(self.player_container)
+            else:
+                self._hold_picture()
+            self.right_layout.addWidget(self.controls_bar)
+            self.controls_bar.show()
+        finally:
+            self.setUpdatesEnabled(True)
+        self.floating_bar.move_to(self)
+        self.controls_bar.show_detached(False)
+        window.hide()
+        for action in window.actions():
+            window.removeAction(action)
+        window.deleteLater()
+        self.save_config()
+
+    def _pin_player(self, on):
+        if self.detached is not None:
+            self.detached.keep_on_top(on)
+            self.config['detached_on_top'] = self.detached.on_top
+
+    def _spread_lists(self, on):
+        """Without the player, the lists have the whole window, and what was over the player is over them."""
+        toolbar = self.player_toolbar
+        self.right_pane.setVisible(not on)
+        if on:
+            self.list_header.addWidget(toolbar, 2)
+            self.left_pane.show()
+            self.view_rail.show()
+        else:
+            self.right_layout.insertWidget(0, toolbar)
+            self._show_sidebar(toolbar.sidebar_btn.isChecked())
+            QTimer.singleShot(0, self._restore_pane_widths)
+        toolbar.lie_beside_the_list(on)
+        self.recordings_pane.spread(on)
+        self._show_channel_columns()
+        if self._guide is not None:
+            self.mini_player.setVisible(not on)
+            self.guide_put_back_btn.setVisible(on)
+
+    def _show_channel_columns(self):
+        """Cards lie side by side while the list has the whole window; a table does not."""
+        side_by_side = self.detached is not None and not self.channel_options['table']
+        self.channel_views.setCurrentWidget(self.channel_grid if side_by_side else self.channel_list)
+        # Whoever focuses the list focuses the one that is seen.
+        self.channel_list.setFocusProxy(self.channel_grid if side_by_side else None)
 
     def _show_side(self, view):
         """What is beside the player, with the buttons over it that belong to it."""
@@ -4740,6 +4854,12 @@ class TVHeadendClient(QMainWindow):
             mini.open_clicked.connect(lambda: self.show_view(VIEW_CHANNELS))
             mini.set_muted(self.mute_btn.isChecked())
             guide.details_layout.addWidget(mini, 0, Qt.AlignmentFlag.AlignTop)
+            self.guide_put_back_btn = QPushButton("Put Player Back")
+            self.guide_put_back_btn.setToolTip("Shows it in this window again")
+            self.guide_put_back_btn.clicked.connect(self.attach_player)
+            guide.bar.insertWidget(guide.bar.count() - (self.main_menu is not None), self.guide_put_back_btn)
+            mini.setVisible(self.detached is None)
+            self.guide_put_back_btn.setVisible(self.detached is not None)
             self.view_stack.addWidget(guide)
             self._sync_play_button()
         return self._guide
@@ -4769,7 +4889,10 @@ class TVHeadendClient(QMainWindow):
             return False
         if isinstance(widget, (QLineEdit, QTextEdit, QSpinBox, QComboBox)):
             return True
-        return widget is self.channel_list or self.channel_list.isAncestorOf(widget)
+        return self._in_channel_list(widget)
+
+    def _in_channel_list(self, widget):
+        return widget is not None and self.channel_views.isAncestorOf(widget)
 
     def _is_context_menu_key(self, event):
         if event.modifiers() & (
@@ -4792,7 +4915,8 @@ class TVHeadendClient(QMainWindow):
         row = self.channel_list.currentRow()
         if row < 0:
             return QPoint(0, 0)
-        rect = self.channel_list.visualRect(self.channel_list.model().index(row, 1))
+        view = self.channel_views.currentWidget()
+        rect = view.visualRect(view.model().index(row, 1))
         return rect.center()
 
     def direct_sources(self):
@@ -5253,6 +5377,11 @@ class TVHeadendClient(QMainWindow):
         title = f"{name} – TVHplayer" if name else "TVHplayer"
         if self.windowTitle() != title:
             self.setWindowTitle(title)
+        if self.detached is not None:
+            now = self.player_toolbar.now
+            words = ' · '.join(filter(None, (now.name, now.details))) if name else "TVHplayer"
+            if self.detached.windowTitle() != words:
+                self.detached.setWindowTitle(words)
 
     def show_playing_channel(self):
         """Select the channel that is on in the channel list."""
@@ -5509,8 +5638,10 @@ class TVHeadendClient(QMainWindow):
         if not rows:
             return
         viewport = table.viewport()
-        top = table.rowAt(0)
-        bottom = table.rowAt(viewport.height() - 1)
+        if self.channel_views.currentWidget() is self.channel_grid:
+            top, bottom = self.channel_grid.rows_in_view()
+        else:
+            top, bottom = table.rowAt(0), table.rowAt(viewport.height() - 1)
         top = 0 if top < 0 else top
         bottom = rows - 1 if bottom < 0 else bottom
         page = max(bottom - top, 20)
@@ -5929,6 +6060,7 @@ class TVHeadendClient(QMainWindow):
         delegate.dividers = options['dividers']
         delegate.mark_playing = options['mark_playing']
         delegate.cards = self.channel_model.cards = not options['table']
+        self._show_channel_columns()
         delegate.numbers = self._visible_channel_column('number')
         table = self.channel_list
         table.setAlternatingRowColors(options['stripes'] and options['table'])
@@ -6513,11 +6645,11 @@ class TVHeadendClient(QMainWindow):
 
     def _show_channel_list(self):
         stack = self.channel_stack
-        if stack.currentWidget() is self.channel_list:
+        if stack.currentWidget() is self.channel_views:
             return
         focus = QApplication.focusWidget()
         had_focus = focus is not None and (focus is stack or stack.isAncestorOf(focus))
-        stack.setCurrentWidget(self.channel_list)
+        stack.setCurrentWidget(self.channel_views)
         if had_focus:
             self.channel_list.setFocus(Qt.FocusReason.OtherFocusReason)
 
@@ -7790,6 +7922,12 @@ class TVHeadendClient(QMainWindow):
             widget.setVisible(on)
 
     def _enter_fullscreen(self):
+        if self.detached is not None:
+            self.floating_bar.hold(self.controls_bar)
+            self.detached.fill_screen(True)
+            self.is_fullscreen = True
+            QTimer.singleShot(300, lambda: self.is_fullscreen and self.floating_bar.poke())
+            return
         # The picture fills the window from its place over the controls, and goes back to the guide after.
         view = self._view
         if view == VIEW_GUIDE:
@@ -7834,6 +7972,11 @@ class TVHeadendClient(QMainWindow):
         QTimer.singleShot(300, lambda: self.is_fullscreen and self.floating_bar.poke())
 
     def _exit_fullscreen(self):
+        if self.detached is not None:
+            self.detached.hold_bar(self.floating_bar.release())
+            self.detached.fill_screen(False)
+            self.is_fullscreen = False
+            return
         state = self._pre_fullscreen_state or {}
         self.setUpdatesEnabled(False)
         try:
@@ -8324,8 +8467,10 @@ class TVHeadendClient(QMainWindow):
     def save_config(self):
         """Save current configuration"""
         try:
-            if not self.is_fullscreen:
+            if not self.is_fullscreen or self.detached is not None:
                 window_frame.save_window_placement(self, self.config)
+            if self.detached is not None:
+                self.detached.keep_place()
             self.config_store.servers = self.servers
             direct = self._direct_source()
             self.config['last_direct'] = direct.state_id if direct else ''
@@ -8382,7 +8527,8 @@ class TVHeadendClient(QMainWindow):
     def eventFilter(self, obj, event):
         """Keep the video surface stable and handle player gestures."""
         channel_list = getattr(self, 'channel_list', None)
-        if obj is channel_list and channel_list is not None and event.type() == QEvent.Type.KeyPress:
+        if (channel_list is not None and obj in (channel_list, getattr(self, 'channel_grid', None))
+                and event.type() == QEvent.Type.KeyPress):
             if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not event.modifiers():
                 self.play_channel_by_data(self.selected_channel())
                 return True
@@ -8477,9 +8623,7 @@ class TVHeadendClient(QMainWindow):
 
         if self._is_context_menu_key(event):
             focus = QApplication.focusWidget()
-            if focus is self.channel_list or (
-                focus is not None and self.channel_list.isAncestorOf(focus)
-            ):
+            if self._in_channel_list(focus):
                 self.show_channel_context_menu(None)
             else:
                 self.show_video_context_menu(self.video_frame.rect().center())
@@ -9083,6 +9227,8 @@ class TVHeadendClient(QMainWindow):
                     self.background.show_window()
             event.ignore()
             return
+        # Its window goes with this one, and next time the player is in here.
+        self.attach_player()
         self._closing = True
         self._shutdown_started_at = time.monotonic()
         # Stop foreground work before waiting for the backend. A queued stream
@@ -10692,7 +10838,8 @@ class TVHeadendClient(QMainWindow):
             row = self.channel_list.currentRow()
             position = self._channel_menu_position()
         else:
-            row = self.channel_list.rowAt(position.y())
+            index = self.channel_views.currentWidget().indexAt(position)
+            row = index.row() if index.isValid() else self.channel_list.rowAt(position.y()) if self.channel_list.isVisible() else -1
         if row >= 0:
             channel_data = self.channel_from_row(row)
             if channel_data is None:
@@ -10744,7 +10891,7 @@ class TVHeadendClient(QMainWindow):
                 self._add_channel_edit_actions(menu, channel_data)
 
             # Show the menu at the cursor position
-            menu.exec(self.channel_list.viewport().mapToGlobal(position))
+            menu.exec(self.channel_views.currentWidget().viewport().mapToGlobal(position))
 
     def retest_channel(self, channel):
         """Have the server test a channel that failed its stream test again."""
@@ -11281,6 +11428,9 @@ def main():
         frozen_libs.prepare()
         LAUNCH_ENVIRON.update(os.environ)
         cursor_debug.prepare()
+        # The picture then keeps its graphics context in another window. Without
+        # it, mpv lost its output when the player was detached and showed nothing more.
+        QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
         app = QApplication(sys.argv)
         print(f"Debug: Qt platform: {app.platformName()}")
         cursor_debug.install(app)

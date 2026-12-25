@@ -99,6 +99,10 @@ def default_config():
         'suggest_from': [FAVORITES, RECENTS],
         # How far recordings were watched: [seconds, length] by recording.
         'recording_positions': {},
+        # The window of the detached player. It never opens by itself.
+        'detached_size': None,
+        'detached_place': '',
+        'detached_on_top': False,
         # Failed recordings the user was told of and put away.
         'dismissed_failures': [],
         'servers': [],
@@ -279,6 +283,12 @@ def _normalize(data):
     cfg['suggestions'] = cfg.get('suggestions') is not False
     cfg['suggest_from'] = clean_sources(cfg.get('suggest_from'))
     cfg['recording_positions'] = clean_positions(cfg.get('recording_positions'))
+    size = cfg.get('detached_size')
+    sized = isinstance(size, list) and len(size) == 2 and all(type(side) is int and 200 <= side <= 16384 for side in size)
+    cfg['detached_size'] = size if sized else None
+    if not isinstance(cfg.get('detached_place'), str) or not cfg['detached_place'].isascii():
+        cfg['detached_place'] = ''
+    cfg['detached_on_top'] = cfg.get('detached_on_top') is True
     told = cfg.get('dismissed_failures')
     cfg['dismissed_failures'] = [key for key in told if isinstance(key, str)] if isinstance(told, list) else []
     widths = cfg.get('pane_widths')

@@ -19,7 +19,7 @@ def world(monkeypatch, tmp_path):
     window.current_server = lambda: {'name': 'tv', 'url': 'http://tv'}
     window._server_requests_ready = lambda: True
     window._dvr_entries = [
-        DvrEntry(uuid='film', title='Film', channel_name='City', start=now - 90000, duration=2700, status='Completed OK'),
+        DvrEntry(uuid='film', title='Film', channel_name='City', start=now - 86400, duration=2700, status='Completed OK'),
         DvrEntry(uuid='bad', title='Bad', channel_name='City', start=now - 95000, duration=2700, status='Missed', error='x')]
     monkeypatch.setattr(window, 'call_server', lambda request, done: calls.append((request, done)))
     window.resize(1180, 680)

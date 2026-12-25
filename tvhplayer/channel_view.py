@@ -16,9 +16,10 @@ from datetime import datetime
 from pathlib import Path
 
 import requests
-from PyQt6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QObject, QRect, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QImage, QPainter, QPalette, QPen, QPixmap
+from PyQt6.QtCore import QAbstractTableModel, QEvent, QItemSelectionModel, QModelIndex, QObject, QRect, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QImage, QPainter, QPalette, QPen, QPixmap, QRegion
 from PyQt6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QFrame,
     QHeaderView,
@@ -845,6 +846,193 @@ class ChannelTableModel(QAbstractTableModel):
         last = len(self._rows) - 1
         for column in columns:
             self.dataChanged.emit(self.index(0, column), self.index(last, column), roles or [])
+
+
+CARD_COLUMN = 280
+MOST_CARD_COLUMNS = 6
+
+
+class SideBySide(QStyledItemDelegate):
+    """Draws with another delegate, in as many columns of cards as fit beside each other."""
+
+    GAP = 6
+
+    def __init__(self, view, delegate, height):
+        super().__init__(view)
+        self._delegate, self._height = delegate, height
+        self._size = QSize(CARD_COLUMN, height())
+
+    def fit(self, view):
+        width = view.viewport().width()
+        columns = max(1, min(MOST_CARD_COLUMNS, width // CARD_COLUMN))
+        size = QSize(max(1, width // columns), self._height())
+        if size != self._size:
+            self._size = size
+            view.scheduleDelayedItemsLayout()
+
+    def sizeHint(self, _option, _index):
+        return self._size
+
+    def paint(self, painter, option, index):
+        option = QStyleOptionViewItem(option)
+        option.rect = option.rect.adjusted(0, 0, -self.GAP, 0)
+        self._delegate.paint(painter, option, index)
+
+
+class ChannelGrid(QAbstractItemView):
+    """The cards of the channel list side by side, for when it has the whole window. It shares the list's selection.
+
+    Every card has the same size, so places are worked out and not kept: a
+    QListView went through all 60,000 channels each time its width changed.
+    """
+
+    GAP = 6
+
+    def __init__(self, table):
+        super().__init__()
+        self._table = table
+        self._columns, self._cell = 1, QSize(CARD_COLUMN, 50)
+        self.setModel(table.model())
+        self.setSelectionModel(table.selectionModel())
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # Else a bar that comes and goes changes the number of columns, and so whether it is needed.
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setTabKeyNavigation(False)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setProperty('cards', True)
+        self.viewport().setBackgroundRole(QPalette.ColorRole.Window)
+        self.viewport().setMouseTracking(True)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.setItemDelegate(table.itemDelegate())
+
+    def _count(self):
+        model = self.model()
+        return model.rowCount() if model is not None else 0
+
+    # Places
+
+    def updateGeometries(self):
+        super().updateGeometries()
+        width = self.viewport().width()
+        self._columns = max(1, min(MOST_CARD_COLUMNS, width // CARD_COLUMN))
+        self._cell = QSize(max(1, width // self._columns), max(1, self._table.verticalHeader().defaultSectionSize()))
+        lines = -(-self._count() // self._columns)
+        bar = self.verticalScrollBar()
+        bar.setRange(0, max(0, lines * self._cell.height() - self.viewport().height()))
+        bar.setPageStep(self.viewport().height())
+        bar.setSingleStep(self._cell.height())
+
+    def _place(self, row):
+        line, column = divmod(row, self._columns)
+        return QRect(column * self._cell.width(), line * self._cell.height() - self.verticalOffset(),
+                     self._cell.width() - self.GAP, self._cell.height())
+
+    def visualRect(self, index):
+        return self._place(index.row()) if index.isValid() else QRect()
+
+    def indexAt(self, point):
+        column = point.x() // self._cell.width()
+        row = (point.y() + self.verticalOffset()) // self._cell.height() * self._columns + column
+        if 0 <= column < self._columns and 0 <= row < self._count():
+            return self.model().index(row, COL_NAME)
+        return QModelIndex()
+
+    def rows_in_view(self):
+        first = self.verticalOffset() // self._cell.height() * self._columns
+        lines = self.viewport().height() // self._cell.height() + 2
+        return first, min(self._count(), first + lines * self._columns) - 1
+
+    def horizontalOffset(self):
+        return 0
+
+    def verticalOffset(self):
+        return self.verticalScrollBar().value()
+
+    def isIndexHidden(self, index):
+        return index.column() != COL_NAME
+
+    def scrollTo(self, index, hint=QAbstractItemView.ScrollHint.EnsureVisible):
+        if not index.isValid():
+            return
+        place, bar, height = self.visualRect(index), self.verticalScrollBar(), self.viewport().height()
+        if hint == QAbstractItemView.ScrollHint.PositionAtCenter:
+            bar.setValue(bar.value() + place.center().y() - height // 2)
+        elif place.top() < 0:
+            bar.setValue(bar.value() + place.top())
+        elif place.bottom() > height:
+            bar.setValue(bar.value() + place.bottom() + 1 - height)
+
+    def scrollContentsBy(self, _dx, _dy):
+        self.viewport().update()
+
+    # Choosing
+
+    def moveCursor(self, action, _modifiers):
+        count = self._count()
+        if not count:
+            return QModelIndex()
+        moves, page = QAbstractItemView.CursorAction, max(1, self.viewport().height() // self._cell.height())
+        steps = {moves.MoveLeft: -1, moves.MovePrevious: -1, moves.MoveRight: 1, moves.MoveNext: 1,
+                 moves.MoveUp: -self._columns, moves.MoveDown: self._columns,
+                 moves.MovePageUp: -page * self._columns, moves.MovePageDown: page * self._columns}
+        current = self.currentIndex().row()
+        if action == moves.MoveHome or current < 0:
+            row = 0
+        elif action == moves.MoveEnd:
+            row = count - 1
+        else:
+            row = current + steps.get(action, 0)
+            if not 0 <= row < count:
+                # Up from the first line stays; further on than the end is the end.
+                paged = action in (moves.MovePageUp, moves.MovePageDown)
+                row = (0 if row < 0 else count - 1) if paged else current
+        return self.model().index(row, COL_NAME)
+
+    def setSelection(self, rect, command):
+        index = self.indexAt(rect.topLeft())
+        if index.isValid():
+            self.selectionModel().select(index, command | QItemSelectionModel.SelectionFlag.Rows)
+
+    def visualRegionForSelection(self, _selection):
+        return QRegion(self.viewport().rect())
+
+    # Drawing
+
+    def paintEvent(self, event):
+        painter = QPainter(self.viewport())
+        option = QStyleOptionViewItem()
+        self.initViewItemOption(option)
+        first, last = self.rows_in_view()
+        base, current, chosen = option.state, self.currentIndex().row(), self.selectionModel()
+        for row in range(first, last + 1):
+            place = self._place(row)
+            if not place.intersects(event.rect()):
+                continue
+            index = self.model().index(row, COL_NAME)
+            option.rect, option.state = place, base
+            if chosen.isRowSelected(row, QModelIndex()):
+                option.state |= QStyle.StateFlag.State_Selected
+            if row == current and self.hasFocus():
+                option.state |= QStyle.StateFlag.State_HasFocus
+            self.itemDelegate().paint(painter, option, index)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.setIconSize(self._table.iconSize())
+        self.updateGeometries()
+        self.scrollTo(self.currentIndex())
+
+    def wheelEvent(self, event):
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self._table.wheelEvent(event)
+            self.setIconSize(self._table.iconSize())
+            self.updateGeometries()
+            self.viewport().update()
+            return
+        super().wheelEvent(event)
 
 
 class ChannelTableView(QTableView):

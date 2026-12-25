@@ -1023,19 +1023,19 @@ def test_channel_list_shows_loading_empty_and_error_states(monkeypatch, tmp_path
         answers.append([news])
         state.retry_btn.click()
         _wait_for_channels(app, window)
-        assert window.channel_stack.currentWidget() is window.channel_list
+        assert window.channel_stack.currentWidget() is window.channel_views
         assert _channel_row(window.channel_list, 'News') >= 0
 
         # Reload of the same server: the list stays and a thin bar runs.
         gate.clear()
         answers.append(OSError('timed out'))
         window.fetch_channels()
-        assert window.channel_stack.currentWidget() is window.channel_list
+        assert window.channel_stack.currentWidget() is window.channel_views
         assert not window.channel_busy.isHidden()
         gate.set()
         _wait_for_channels(app, window)
         assert window.channel_busy.isHidden()
-        assert window.channel_stack.currentWidget() is window.channel_list
+        assert window.channel_stack.currentWidget() is window.channel_views
         assert _channel_row(window.channel_list, 'News') >= 0
 
         # A fetch replaced by a newer one is ignored when it ends.
@@ -3028,7 +3028,7 @@ def test_channels_show_before_now_and_next_arrive(monkeypatch, tmp_path):
         window.fetch_channels()
         _wait_for_channels(app, window)
         # The guide has not answered, and the list is already there.
-        assert window.channel_stack.currentWidget() is window.channel_list
+        assert window.channel_stack.currentWidget() is window.channel_views
         table = window.channel_list
         assert _channel_row(table, 'Sport') >= 0
         assert _cell(table, _channel_row(table, 'Sport'), ui.COL_NOW).text() == ''
@@ -4526,7 +4526,7 @@ def test_htsp_list_appears_whole_then_takes_live_changes_and_ignores_old_server(
         _load_channels(window, fetch, {'channels': [], 'tags': [], 'services': [], 'now_next': None})
         assert window.channel_model.rowCount() == 1
         assert window.channel_from_row(0).name == 'First'
-        assert window.channel_stack.currentWidget() is window.channel_list
+        assert window.channel_stack.currentWidget() is window.channel_views
 
         # Afterwards, changes apply in place, each in its sorted row.
         resets = []
