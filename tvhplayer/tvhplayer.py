@@ -11062,7 +11062,9 @@ class TVHeadendClient(QMainWindow):
                     station_action.triggered.connect(lambda: self.direct.choose_guide(channel_data))
                 guide_action = menu.addAction(with_keys("Show in TV Guide", "Ctrl+G"))
                 guide_action.triggered.connect(lambda: self.show_guide(channel_data))
-            if channel_data.uuid and is_local_server(self.current_server()):
+            # None for a playlist, which has its own way to choose a guide above.
+            server = self.current_server()
+            if channel_data.uuid and server is not None and is_local_server(server):
                 choose_guide_action = menu.addAction("Choose &Guide…")
                 choose_guide_action.setEnabled(self._server_requests_ready())
                 choose_guide_action.triggered.connect(lambda: self.choose_guide(channel_data))

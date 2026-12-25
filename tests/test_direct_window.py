@@ -1763,3 +1763,30 @@ def test_a_playlist_is_searched_by_the_programmes_on_now_and_next(tv):
     combo.setCurrentIndex(combo.findData(''))
     window.search_box.setText('tv a')
     tv.until(lambda: tv.names() == ['TV A'], 'without the guide')
+
+
+@pytest.mark.parametrize('detached', [False, True])
+def test_the_menu_of_a_playlists_channel(tv, monkeypatch, detached):
+    """There is no server then, which the menu once asked about: it never opened."""
+    menus = []
+    monkeypatch.setattr(tv.ui.QMenu, 'exec', lambda menu, *_args: menus.append(
+        [action.text().replace('&', '').split('\t')[0] for action in menu.actions() if action.text()]))
+    tv.add()
+    window = tv.window
+    window.channel_options['table'] = False
+    window._apply_channel_row_style()
+    window.resize(1180, 680)
+    window.show()
+    if detached:
+        window.detach_player()
+    tv.app.processEvents()
+    assert window.current_server() is None
+    view = window.channel_views.currentWidget()
+    assert view is (window.channel_grid if detached else window.channel_list)
+    window.show_channel_context_menu(view.visualRect(view.model().index(1, tv.ui.COL_NAME)).center())
+    # With the keyboard, for the selected channel.
+    window.channel_list.setCurrentCell(2, tv.ui.COL_NAME)
+    window.show_channel_context_menu(None)
+    assert len(menus) == 2
+    for menu in menus:
+        assert menu[0] == 'Play' and 'Add to Favorites' in menu and menu.count('Choose Guide…') == 1
