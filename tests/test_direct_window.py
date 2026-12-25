@@ -1692,12 +1692,41 @@ def test_renaming_a_server_does_not_lose_what_was_typed_in_its_connection(tv, ma
     dialog.remove_server()
     dialog.confirm.keep_btn.click()
     assert dialog._is_dirty() and dialog.header.isVisible()
-    button = tv.ui.QMessageBox.StandardButton
-    answers = [button.Cancel, button.Save]
-    monkeypatch.setattr(tv.ui.QMessageBox, 'exec', lambda _box: answers.pop(0))
+    # An address that is not finished yet stands in the way of nothing.
+    dialog.url_input.setText('http://')
+    monkeypatch.setattr(tv.ui.QMessageBox, 'exec', lambda _box: pytest.fail('asked'))
     rename(dialog.header, 'Attic')
-    assert dialog.username_input.text() == 'alex' and tv.window.servers[0]['name'] == 'Remote'
-    rename(dialog.header, 'Attic')
-    assert (tv.window.servers[0]['name'], tv.window.servers[0]['username']) == ('Attic', 'alex') and not answers
+    assert dialog.server_title.text() == tv.window.servers[0]['name'] == dialog.name_input.text() == 'Attic'
+    assert (tv.window.servers[0].get('username') or '', tv.window.servers[0]['url']) == ('', 'http://remote.invalid:9981')
+    assert (dialog.username_input.text(), dialog.url_input.text()) == ('alex', 'http://') and dialog._is_dirty()
+    dialog.url_input.setText('http://remote.invalid:9981')
+    assert dialog.save_edit()
+    assert (tv.window.servers[0]['name'], tv.window.servers[0]['username']) == ('Attic', 'alex')
+    tv.settle()
+    tv.server_calls.clear()
+
+
+def test_the_password_of_the_next_server_is_not_shown(tv, manager):
+    remote(tv, 'Remote', 'Second')
+    for server in tv.window.servers:
+        server['password'] = f"secret of {server['name']}"
+    dialog = manager()
+    field = dialog.password_input
+    hidden = field.EchoMode.Password
+    dialog.edit_btn.click()
+    dialog.reveal_btn.click()
+    assert field.echoMode() == field.EchoMode.Normal
+    # Typing leaves it as it is.
+    dialog.username_input.setText('alex')
+    assert field.echoMode() == field.EchoMode.Normal
+    dialog.cancel_edit()
+    assert field.echoMode() == hidden
+    dialog.reveal_btn.click()
+    dialog.server_list.setCurrentRow(1)
+    assert field.text() == 'secret of Second' and field.echoMode() == hidden and dialog.reveal_btn.text() == 'Show'
+    dialog.reveal_btn.click()
+    dialog.add_server()
+    assert field.echoMode() == hidden
+    dialog.cancel_edit()
     tv.settle()
     tv.server_calls.clear()

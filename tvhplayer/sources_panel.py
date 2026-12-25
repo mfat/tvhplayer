@@ -1053,6 +1053,8 @@ class SourcesPanel(QWidget):
             self.refresh_btn.setEnabled(not running and not busy and has_server and self.playlist.editor is None)
             explain(self.refresh_btn, 'This network is being updated now' if busy else 'Get the latest channels from your provider')
             self.playlist.set_enabled(not running)
+            # Its subscription can come near its end while the page is open.
+            self.playlist.show_account()
             self.playlist.choose_btn.setEnabled(self.playlist.choose_btn.isEnabled() and not busy and self.playlist.editor is None)
 
     def _show_progress(self):

@@ -819,18 +819,22 @@ class PlaylistParts(SourcePart):
         checked = counts['working'] or counts['failed'] or counts['checking']
         self.channels_group.set_row_visible(self.check_row, bool(checked))
         self._show_health(health_text(source) if checked else '')
-        title, words = address_words(source)
-        self.account_row.title.setText(title)
-        state, account = account_state(vars(source), time.time())
-        self.badge.show_account((state, account))
-        set_words(self.account_row, f'{_short(words)}\nSubscription: {account}' if account and state != 'active' else _short(words))
-        self.account_row.description.setToolTip(words if len(words) > len(_short(words)) else '')
+        self.show_account()
         self.update_combo.blockSignals(True)
         self.update_combo.setCurrentIndex(max(self.update_combo.findData(source.update_every), 0))
         self.update_combo.blockSignals(False)
         if self.editor is not None:
             # It saves this with the rest.
             self.editor.form.set_updates(source.update_every)
+
+    def show_account(self):
+        """The address or account, and how its subscription is by now."""
+        title, words = address_words(self._source)
+        self.account_row.title.setText(title)
+        state, account = account_state(vars(self._source), time.time())
+        self.badge.show_account((state, account))
+        set_words(self.account_row, f'{_short(words)}\nSubscription: {account}' if account and state != 'active' else _short(words))
+        self.account_row.description.setToolTip(words if len(words) > len(_short(words)) else '')
 
     def _show_health(self, words):
         """The words of the check, with "9 not working" as a link."""

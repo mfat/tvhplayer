@@ -204,7 +204,8 @@ class PlaylistGuideDialog(QDialog):
 
     def _sync(self):
         self.choose_btn.setEnabled(self._current() is not None)
-        for button in (self.update_btn, self.another_btn, self.provider_btn, self.find_check):
+        # The search can be turned off while it runs, which ends it.
+        for button in (self.update_btn, self.another_btn, self.provider_btn):
             button.setEnabled(not self._busy)
 
     def _follow(self):

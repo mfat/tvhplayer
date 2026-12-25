@@ -488,12 +488,22 @@ class DirectFeatures(QObject):
     def set_finds(self, source, on):
         """Look for free guides or not, for every source. Those found go at once when it is turned off."""
         self.host.set_finds_guides(on)
+        # One under way still looks, or does not, as was chosen before.
+        self._stop_guide(source)
         if not on:
             self.workers.in_turn(self.epg.source(source.state_id).erase, lambda _result, _error: self.guide_changed(source))
 
     def guide_updating(self, source):
         shown = self.source is not None and self.source.state_id == source.state_id
         return source.state_id in self._guide_stops or shown and self._guide_stop is not None
+
+    def _stop_guide(self, source):
+        """Give up an update of the guide. Who waits for it is answered by the next one."""
+        stop = self._guide_stops.pop(source.state_id, None)
+        if self.source is not None and self.source.state_id == source.state_id and self._guide_stop is not None:
+            stop, self._guide_stop = self._guide_stop, None
+        if stop is not None:
+            stop.set()
 
     def update_guide(self, source, done):
         """Read a playlist's guide again, whichever is shown. ``done`` gets what went wrong, or ''."""
@@ -522,8 +532,10 @@ class DirectFeatures(QObject):
                           portal_guide=portals.write_guide, online=online)
 
         def updated(_result, error):
-            if self._guide_stops.get(source.state_id) is stop:
-                del self._guide_stops[source.state_id]
+            if self._guide_stops.get(source.state_id) is not stop:
+                # It was given up, and another may run by now.
+                return
+            del self._guide_stops[source.state_id]
             self._guide_updated(source, str(error) if error is not None and not stop.is_set() else '')
             self.guide_changed(source)
 

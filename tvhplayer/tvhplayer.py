@@ -2754,7 +2754,8 @@ class TvSourcesDialog(QDialog):
         describe(self.password_input, description="Password is hidden while you type.")
         password_row = QHBoxLayout()
         password_row.addWidget(self.password_input, 1)
-        password_row.addWidget(reveal_button(self.password_input))
+        self.reveal_btn = reveal_button(self.password_input)
+        password_row.addWidget(self.reveal_btn)
         form.addRow(buddy_label("Pass&word:", self.password_input), password_row)
         self._password_row = password_row
         self._form = form
@@ -3193,6 +3194,8 @@ class TvSourcesDialog(QDialog):
 
     def _begin_edit(self, server):
         self.draft, self._edited = dict(server), server
+        # What was shown is the password of another server, or one that was left.
+        self.reveal_btn.setChecked(False)
         self._fill_fields(self.draft)
 
     def _same_connection(self):
@@ -3255,10 +3258,13 @@ class TvSourcesDialog(QDialog):
         server = self._selected_server()
         if self._closed or server is None or name in ('', server.get('name')) or not self._can_rename(server):
             return
-        # The fields are filled again with the new name, so what was typed in them is kept or given up first.
-        if not self._leave_edit():
-            return
         server['name'] = name
+        if self.draft is not None:
+            # Anything else typed in the fields stays there.
+            self.draft['name'] = name
+            self.name_input.blockSignals(True)
+            self.name_input.setText(name)
+            self.name_input.blockSignals(False)
         self._emit()
         self._refresh_selected()
 

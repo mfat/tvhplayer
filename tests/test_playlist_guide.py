@@ -1,6 +1,7 @@
 """The TV guide of a playlist on its page in TV Sources: how many channels have none, and what is done about it."""
 
 import threading
+import time
 
 import pytest
 
@@ -196,3 +197,39 @@ def test_a_list_saved_before_the_guide_was_noted_does_not_say_there_is_none(tv):
     assert tv.window.direct.guide_words(source, None) == 'This source uses the guide of its provider, if there is one.'
     assert tv.window.direct.guide_words(source, '') == 'Your IPTV provider has no program guide.'
     assert tv.window.direct.guide_words(source, 'http://g.invalid/x') == 'Program guide comes from your IPTV provider.'
+
+
+@pytest.mark.parametrize('watched', [True, False])
+def test_the_search_for_guides_is_turned_off_while_it_runs(tv, manager, guides, monkeypatch, watched):
+    from tvhplayer.core.epg import SourceGuide
+    tv.add(guide=False)
+    source = tv.window._direct_source()
+    if not watched:
+        second(tv)
+    running, stopped, asked = threading.Event(), [], []
+
+    def refresh(_guide, _location, _headers, cancelled, **options):
+        asked.append(bool(options['online']))
+        if options['online']:
+            running.set()
+            deadline = time.monotonic() + 10
+            while not cancelled() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            stopped.append(cancelled())
+            raise OSError('stopped')
+
+    monkeypatch.setattr(SourceGuide, 'refresh', refresh)
+    tv.window.config['find_guides'] = True
+    page = manager(playlist=source).direct_page
+    page.guide_btn.click()
+    dialog = guides[-1]
+    # A list never looked for is looked for when the window opens.
+    tv.until(running.is_set, 'the search')
+    tv.until(lambda: dialog._busy, 'the window follows')
+    assert dialog.find_check.isEnabled() and not dialog.update_btn.isEnabled()
+    dialog.find_check.click()
+    tv.until(lambda: stopped, 'its end')
+    tv.until(lambda: not tv.features.guide_updating(source) and not dialog._busy, 'what follows')
+    tv.settle()
+    assert stopped == [True] and not tv.window.finds_guides() and asked.count(True) == 1
+    assert 'could not be updated' not in dialog.status_label.text() and dialog.update_btn.isEnabled()

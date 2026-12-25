@@ -2204,3 +2204,17 @@ def test_a_refused_portal_says_what_to_check_and_can_be_tried_again(portal_host,
     assert window.page is window.wait_page
     _until(app, lambda: window.page is page)
     window.reject()
+
+
+def test_the_badge_of_a_subscription_follows_the_time_on_an_open_page(app):
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    source = PlaylistSource('TV', dialogs_url('me', 'secret'), 'builtin', source_type='xc', account_status='active')
+    source.expires, source.account_checked = time.time() + 86400 * 90, time.time()
+    host.stored = [source.to_dict()]
+    window = open_page(panel(host))
+    assert not window.playlist.badge.isHidden()
+    window._opened.expires = time.time() + 86400 * 2.5
+    window._follow_busy()
+    assert window.playlist.badge.isHidden() and not window.notice.isHidden()
+    assert 'Subscription: expires in 2 days' in window.playlist.account_row.description.text()
+    window.close_down()
