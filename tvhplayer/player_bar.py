@@ -239,6 +239,8 @@ class PlayerBar(SqueezeRow):
         self._server = False
         self._local = False
         self._floating = False
+        # Whether there is a channel to go back to from a recording.
+        self.knows_live = False
         # Visibility the bar's state asks for, and the controls hidden for want of room.
         self._wanted = {}
         self._dropped = set()
@@ -312,6 +314,15 @@ class PlayerBar(SqueezeRow):
         line.addWidget(self.seek_slider, 1)
         line.addWidget(self.end_label)
         line.addWidget(self.live_btn)
+        # In its place while a recording plays.
+        self.back_live_btn = QPushButton("Back to Live TV")
+        self.back_live_btn.setFixedHeight(26)
+        self.back_live_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.back_live_btn.setStyleSheet(self.live_btn.styleSheet())
+        self.back_live_btn.setToolTip("Plays the channel you watched last")
+        describe(self.back_live_btn, "Back to Live TV", "Plays the channel you watched last.")
+        self.back_live_btn.hide()
+        line.addWidget(self.back_live_btn)
         root.addLayout(line)
         self._timeshift_controls = (self.seek_slider, self.start_label, self.end_label, self.back_btn, self.forward_btn)
         self._paused = None
@@ -545,7 +556,7 @@ class PlayerBar(SqueezeRow):
         self.show_detached(False)
 
         for control in (self.detach_btn, self.pin_btn, self.play_btn, self.prev_btn, self.next_btn, self.seek_slider, self.back_btn,
-                        self.forward_btn, self.live_btn, self.speed_btn, self.tracks_btn, self.cast_btn, self.mute_btn, self.volume_slider, self.fullscreen_btn):
+                        self.forward_btn, self.live_btn, self.back_live_btn, self.speed_btn, self.tracks_btn, self.cast_btn, self.mute_btn, self.volume_slider, self.fullscreen_btn):
             control.setFocusPolicy(Qt.FocusPolicy.TabFocus)
 
         # Taken in this order as the bar gets narrower.
@@ -708,6 +719,7 @@ class PlayerBar(SqueezeRow):
         for control in self._timeshift_controls:
             self._want(control, visible)
         self._want(self.live_btn, visible and self._recorded is None)
+        self._want(self.back_live_btn, visible and self._recorded is not None and self.knows_live)
         self._want(self.speed_btn, visible and self._recorded is not None)
         for control in (self.prev_btn, self.next_btn):
             self._want(control, self._playing and self._recorded is None)

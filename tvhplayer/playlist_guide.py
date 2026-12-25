@@ -175,7 +175,7 @@ class PlaylistGuideDialog(QDialog):
         elif len(self._names) == len(self._channels):
             self._say('')
         elif not self.find_check.isChecked():
-            self._say('Let TVHplayer find free guides below, or choose one for a channel yourself.')
+            self._say('Let TVHplayer find free guides above, or choose one for a channel yourself.')
         elif self._looked:
             self._say('No free guide was found for these channels. Choose one yourself, or use another guide.')
         else:

@@ -80,7 +80,7 @@ The player offers the channel you watched last, and shows that are on now or sta
 
 Add your teams and leagues in **Settings → Playback → Favorite teams and leagues**, and their matches of today are suggested from all your channels. They come from the TV guide, so a match shows only when the guide names both sides, in the title or the line under it.
 
-In the recordings view the player shows the selected recording. One you did not watch to its end can be resumed where you left it, or started over.
+In the recordings view the player shows the selected recording. **Back to Live TV**, under the picture of a recording, plays the channel you watched last. One you did not watch to its end can be resumed where you left it, or started over.
 
 To start the channel you watched last whenever TVHplayer starts, turn on **Settings → Playback → Play the last channel when TVHplayer starts**.
 

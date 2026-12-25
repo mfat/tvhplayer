@@ -1,7 +1,7 @@
 """The picture in a corner of the guide, with the few controls it needs there."""
 
-from PyQt6.QtCore import QSize, pyqtSignal
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout
+from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout
 
 try:
     from .a11y import button_stylesheet, describe
@@ -23,6 +23,7 @@ class MiniPlayer(QFrame):
     play_clicked = pyqtSignal()
     mute_clicked = pyqtSignal()
     open_clicked = pyqtSignal()
+    detach_clicked = pyqtSignal()
 
     def __init__(self, icons_dir, parent=None):
         super().__init__(parent)
@@ -44,10 +45,17 @@ class MiniPlayer(QFrame):
         self.play_btn = self._button(self.play_clicked)
         self.mute_btn = self._button(self.mute_clicked)
         self.open_btn = self._button(self.open_clicked)
-        self._show(self.open_btn, 'open_in_main.svg', "Open in main window")
+        self._show(self.open_btn, 'open_in_main.svg', "Back to the full player")
+        self.detach_btn = self._button(self.detach_clicked)
+        self._show(self.detach_btn, 'detach.svg', "Detach the player")
+        self.name = QLabel()
+        self.name.setTextFormat(Qt.TextFormat.PlainText)
+        self.name.setStyleSheet(f'color: {INK}; font-size: 12px; background: transparent;')
+        self.name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         row.addWidget(self.play_btn)
         row.addWidget(self.mute_btn)
-        row.addStretch(1)
+        row.addWidget(self.name, 1)
+        row.addWidget(self.detach_btn)
         row.addWidget(self.open_btn)
         self._layout.addWidget(strip)
         self.picture = None
@@ -84,6 +92,11 @@ class MiniPlayer(QFrame):
         if shown != self._shown:
             self._shown = shown
             self._show(self.play_btn, *shown)
+
+    def set_name(self, name):
+        if self.name.text() != name:
+            self.name.setText(name)
+            self.name.setToolTip(name)
 
     def set_muted(self, muted):
         self._show(self.mute_btn, 'volume_off.svg' if muted else 'volume_up.svg', "Unmute" if muted else "Mute")

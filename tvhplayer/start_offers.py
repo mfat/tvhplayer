@@ -39,7 +39,8 @@ KEPT_PICTURES = 40
 
 def read_picture(url, auth=None):
     """The picture at ``url`` cut to the shape of the start screen's, or None. Blocks."""
-    session = configure_session(requests.Session())
+    session = requests.Session()
+    configure_session(session, url)
     try:
         with session.get(url, auth=auth, timeout=(5, 10), stream=True) as answer:
             if answer.status_code != 200:

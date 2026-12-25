@@ -4315,6 +4315,7 @@ class TVHeadendClient(QMainWindow):
         bar.speed_chosen.connect(self.set_recording_speed)
         bar.tracks_btn.clicked.connect(self._show_tracks_menu)
         bar.live_btn.clicked.connect(self.go_live)
+        bar.back_live_btn.clicked.connect(self.back_to_live)
         bar.seek_requested.connect(self.seek_timeshift)
         self._timeshift_timer = QTimer(self)
         self._timeshift_timer.setInterval(500)
@@ -4598,6 +4599,8 @@ class TVHeadendClient(QMainWindow):
         if self.detached is not None:
             self._sync_window_title(channel)
         self.fullscreen_title.show_playing(name, details)
+        if self.mini_player is not None:
+            self.mini_player.set_name(name)
         here = channel is not None and self._playback_active and not self.cast_manager.is_connected
         if here and (not self._quality_timer.isActive() or self._watched_play != self._play_generation):
             self._forget_quality()
@@ -4813,6 +4816,7 @@ class TVHeadendClient(QMainWindow):
         recordings = view == VIEW_RECORDINGS
         self.side_stack.setCurrentWidget(self.recordings_pane if recordings else self.lists)
         self.left_pane.setAccessibleName("Recordings" if recordings else "Channels")
+        self.player_toolbar.show_side_words(recordings)
         self._sync_plan_button()
         searching = self.recordings_pane.is_searching() if recordings else not self.search_box.isHidden()
         self.search_btn.blockSignals(True)
@@ -4908,7 +4912,9 @@ class TVHeadendClient(QMainWindow):
             self.mini_player = mini = MiniPlayer(self.icons_dir)
             mini.play_clicked.connect(self.play_or_pause)
             mini.mute_clicked.connect(self.toggle_mute)
-            mini.open_clicked.connect(lambda: self.show_view(VIEW_CHANNELS))
+            mini.open_clicked.connect(
+                lambda: self.show_view(VIEW_RECORDINGS if self._recording_on is not None else VIEW_CHANNELS))
+            mini.detach_clicked.connect(self.detach_player)
             mini.set_muted(self.mute_btn.isChecked())
             guide.details_layout.addWidget(mini, 0, Qt.AlignmentFlag.AlignTop)
             self.guide_put_back_btn = QPushButton("Put Player Back")
@@ -6988,6 +6994,7 @@ class TVHeadendClient(QMainWindow):
         self._leave_recording()
         self._playback_channel = self._stream = self._playback_server = None
         self._recording_on, self._recording_place = row, self.recording_key(row)
+        self.controls_bar.knows_live = bool(self.config['last_channel'].get('key'))
         self._show_playback_wait(watch=False)
         self._mark_playing_channel()
         self.player.stop()
@@ -7031,6 +7038,12 @@ class TVHeadendClient(QMainWindow):
             if keep_position(self.config['recording_positions'], self._recording_place, at.seconds, at.length):
                 self._position_kept = time.monotonic()
                 self.save_config()
+
+    def back_to_live(self):
+        """From a recording to the channel watched last, of whichever source it is."""
+        last = self.config['last_channel']
+        if last.get('key'):
+            self.watch_on(last.get('server'), last['key'], last.get('name') or 'The channel')
 
     def keep_position_of(self, place, at):
         """Of a recording in a pane that is not selected. ``at`` is None once it was seen to its end."""

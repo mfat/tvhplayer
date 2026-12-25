@@ -162,3 +162,32 @@ def test_the_line_of_a_channel_is_its_program(world):
     # A program that is over no longer sets the line.
     bar.set_timeshift((False, 0, 600), now=now + 1600)
     assert bar.end_label.text() == clock(now + 1600)
+
+
+def test_from_a_recording_back_to_the_channel_watched_last(world, monkeypatch):
+    window, bar = world.window, world.window.controls_bar
+    window.config['last_channel'] = {'server': 'tv', 'key': 'city', 'name': 'City'}
+    _start(world)
+    assert bar.back_live_btn.isVisibleTo(bar) and not bar.live_btn.isVisibleTo(bar)
+    asked = []
+    monkeypatch.setattr(window, 'watch_on', lambda *channel: asked.append(channel))
+    bar.back_live_btn.click()
+    assert asked == [('tv', 'city', 'City')]
+    assert window.player_toolbar.sidebar_btn.accessibleName() == 'Recordings sidebar'
+    window.show_view(world.ui.VIEW_CHANNELS)
+    assert window.player_toolbar.sidebar_btn.accessibleName() == 'Channel sidebar'
+
+
+def test_the_corner_of_the_guide_names_the_recording_and_leads_back_to_it(world):
+    window = world.window
+    _start(world)
+    assert not window.controls_bar.back_live_btn.isVisibleTo(window.controls_bar)
+    window._guide_pane()
+    window.show_view(world.ui.VIEW_GUIDE)
+    window._sync_toolbar()
+    assert window.mini_player.name.text() == 'Film'
+    window.mini_player.open_btn.click()
+    assert window._view == world.ui.VIEW_RECORDINGS
+    window.show_view(world.ui.VIEW_GUIDE)
+    window.mini_player.detach_btn.click()
+    assert window.detached is not None and window.player_container.window() is window.detached

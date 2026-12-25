@@ -174,7 +174,7 @@ class ChooseStationDialog(QDialog):
     def __init__(self, features, channel, parent=None):
         super().__init__(parent)
         self.features, self.channel = features, channel
-        self.setWindowTitle(f'Guide for {channel.name}')
+        self.setWindowTitle(f'Choose a guide for {channel.name}')
         self.resize(420, 420)
         layout = QVBoxLayout(self)
         self.search = QLineEdit()

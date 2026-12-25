@@ -49,7 +49,7 @@ def test_the_line_says_how_many_have_no_guide_and_offers_to_find_them(tv, manage
     [dialog] = guides
     tv.until(lambda: missing(dialog) == ['TV D', 'TV E'], 'the channels')
     assert dialog.count_label.text() == '2 of 5 channels have no program guide.'
-    assert 'find free guides below' in dialog.status_label.text()
+    assert 'find free guides above' in dialog.status_label.text()
     dialog.show_combo.setCurrentIndex(dialog.ALL)
     assert len(missing(dialog)) == 5
     dialog.filter_edit.setText('d')
@@ -185,7 +185,7 @@ def test_the_window_says_what_can_be_done_about_missing_guides(tv, manager, guid
     page = manager().direct_page
     page.guide_btn.click()
     dialog = guides[-1]
-    tv.until(lambda: 'find free guides below' in dialog.status_label.text(), 'the search is off')
+    tv.until(lambda: 'find free guides above' in dialog.status_label.text(), 'the search is off')
     tv.window.config['find_guides'] = True
     page.guide_btn.click()
     dialog = guides[-1]

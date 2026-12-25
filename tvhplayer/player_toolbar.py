@@ -275,6 +275,11 @@ class PlayerToolbar(QWidget):
         self.menu_btn = menu_button(menu, icons_dir)
         self.layout().addWidget(self.menu_btn)
 
+    def show_side_words(self, recordings):
+        name, listed = ("Recordings sidebar", "list of recordings") if recordings else ("Channel sidebar", "channel list")
+        describe(self.sidebar_btn, name, f"Shows or hides the {listed}.")
+        self.sidebar_btn.setToolTip("Show or hide the list of recordings" if recordings else "Show or hide the channel sidebar")
+
     def show_split_room(self, room, why):
         if self.split_btn.isEnabled() != room or self.split_btn.toolTip() != (why or "Add a player pane"):
             self.split_btn.setEnabled(room)

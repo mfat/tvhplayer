@@ -2029,7 +2029,7 @@ class AddSourceDialog(QDialog):
     def _prepare(self, request):
         """Read a playlist this app plays by itself, so that its channels can be chosen."""
         source = request.source
-        self.wait_page.busy('Reading the channels…', f'{source.name}. A large provider can take up to a minute.')
+        self.wait_page.busy('Reading the channels…', f'{source.name}. Loading a large playlist can take a while.')
 
         def ready(listed, skipped, problem):
             if self._prepared is not prepared:
@@ -2083,7 +2083,7 @@ class AddSourceDialog(QDialog):
         name = self.form.name_input.text().strip() or request.source.name
         new = request.existing is None
         self.wait_page.busy('Reading the channels…' if new else 'Updating the channels…',
-                            f'{name}. A large provider can take up to a minute.')
+                            f'{name}. Loading a large playlist can take a while.')
         if self._leaving is not None:
             # The source it reads may be this one, and only one job a source runs at a time.
             self._queued = request
