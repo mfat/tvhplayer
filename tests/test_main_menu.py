@@ -19,7 +19,7 @@ def test_the_button_opens_one_menu(monkeypatch, tmp_path):
         _settle(app)
         assert _labels(window.main_menu) == [
             'Add TV Source…', 'TV Sources…', 'Settings…', '-', 'Fullscreen', 'Jump to Now Playing',
-            'Reload Channel List', 'Tasks', '-', 'Playback', 'Help', '-', 'Quit TVHplayer']
+            'Reload Channel List', '-', 'Playback', 'Help', '-', 'Quit TVHplayer']
         assert window.menuWidget() is None or window.window_frame is not None
         button = window.player_toolbar.menu_btn
         assert button.accessibleName() == 'Menu' and button.shortcut().toString() == 'F10'
@@ -83,7 +83,7 @@ def test_macos_keeps_its_menus_at_the_top(monkeypatch, tmp_path):
         menus = {action.text().replace('&', ''): action.menu() for action in window.menuBar().actions()}
         assert list(menus) == ['File', 'View', 'Playback', 'Help']
         assert _labels(menus['File']) == ['Add TV Source…', 'TV Sources…', '-', 'Settings…', '-', 'Quit TVHplayer']
-        assert _labels(menus['View']) == ['Fullscreen', 'Jump to Now Playing', 'Reload Channel List', 'Tasks',
+        assert _labels(menus['View']) == ['Fullscreen', 'Jump to Now Playing', 'Reload Channel List',
                                           'Program Guide', 'Recordings']
         window.toggle_fullscreen()
         assert not window.menuBar().isVisible()

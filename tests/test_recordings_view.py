@@ -196,7 +196,7 @@ def test_a_recording_made_by_hand_and_a_file_that_is_gone(slow, monkeypatch, tmp
                           is_running=True, finishing=None, error='', end=time.time() + 600, planned=False, managed=None)
     window.local_jobs.append(job)
     monkeypatch.setattr(window, '_refresh_tasks', lambda *_a, **_k: None)
-    monkeypatch.setattr(window.tasks_pane, 'refresh', lambda *_a, **_k: None)
+    monkeypatch.setattr(window.tasks, 'refresh', lambda *_a, **_k: None)
     try:
         pane.refresh()
         _wait_until(slow.app, lambda: any(row.title == 'News.ts' and '2 MB' in row.note(time.time()) for row in pane.model.rows), 'the size')

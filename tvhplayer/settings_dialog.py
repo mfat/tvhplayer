@@ -102,11 +102,11 @@ CONVERT_HELP = (
     'Makes an MP4 next to each new recording with a constant frame rate and a keyframe every second, '
     'so video editors seek through it smoothly. The frame rate is taken from the recording; '
     'the options choose the encoder and quality. Any recording can also be converted by '
-    'right-clicking it in Tasks.'
+    'right-clicking it in Recordings.'
 )
 CONVERT_INTRO = (
     'Makes an MP4 next to each new recording with a constant frame rate and a keyframe every second, '
-    'so video editors seek through it smoothly. Any recording can also be converted by right-clicking it in Tasks.'
+    'so video editors seek through it smoothly. Any recording can also be converted by right-clicking it in Recordings.'
 )
 AWAKE_HELP = (
     'The computer never sleeps while it is recording. With this on, it also stays awake while a '

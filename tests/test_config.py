@@ -436,13 +436,13 @@ def test_hardware_decoding_default_is_software_on_windows_only():
 
 def test_unusable_pane_settings_fall_back_to_the_defaults(tmp_path):
     path = tmp_path / 'tvhplayer.conf'
-    for widths, visible in (([300, 'x', 1], 'yes'), ([0, 5, 5], 1), ('wide', None), ([1, 2], [])):
-        path.write_text(json.dumps({'pane_widths': widths, 'tasks_visible': visible}))
+    for widths, told in (([300, 'x', 1], 'yes'), ([0, 5, 5], 1), ('wide', None), ([1, 2], [3])):
+        path.write_text(json.dumps({'pane_widths': widths, 'dismissed_failures': told, 'tasks_visible': True}))
         data = ConfigStore(path).data
-        assert data['pane_widths'] == [] and data['tasks_visible'] is None
-    path.write_text(json.dumps({'pane_widths': [300, 600, 250], 'tasks_visible': False}))
+        assert data['pane_widths'] == [] and data['dismissed_failures'] == [] and 'tasks_visible' not in data
+    path.write_text(json.dumps({'pane_widths': [300, 600, 250], 'dismissed_failures': ['a']}))
     data = ConfigStore(path).data
-    assert data['pane_widths'] == [300, 600, 250] and data['tasks_visible'] is False
+    assert data['pane_widths'] == [300, 600, 250] and data['dismissed_failures'] == ['a']
 
 
 def test_playlist_updates_are_off_until_chosen(tmp_path):

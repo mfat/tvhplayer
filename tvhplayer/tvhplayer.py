@@ -46,6 +46,8 @@ try:
     from .server_guide import ServerGuide
     from .mini_player import MiniPlayer
     from .core.recording_rows import look_at_files
+    from .recording_tasks import RecordingTasks
+    from .recordings_popup import RecordingsButton, RecordingsPopup
     from .recordings_view import RecordingsPane
     from .player_toolbar import NoticeButton, PlayerToolbar, menu_button
     from .sidebar import GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
@@ -113,7 +115,6 @@ try:
         FloatingBar,
         IconToolButton,
         PlayerBar,
-        RecordingBadge,
         file_icon,
         svg_icon,
     )
@@ -180,6 +181,8 @@ except ImportError:
     from server_guide import ServerGuide
     from mini_player import MiniPlayer
     from core.recording_rows import look_at_files
+    from recording_tasks import RecordingTasks
+    from recordings_popup import RecordingsButton, RecordingsPopup
     from recordings_view import RecordingsPane
     from player_toolbar import NoticeButton, PlayerToolbar, menu_button
     from sidebar import GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
@@ -247,7 +250,6 @@ except ImportError:
         FloatingBar,
         IconToolButton,
         PlayerBar,
-        RecordingBadge,
         file_icon,
         svg_icon,
     )
@@ -381,7 +383,7 @@ TUNER_USE_REFRESH_SECONDS = 600
 # How often the meter over the player looks at the stream, and how often a server is asked for its tuner.
 QUALITY_MS = 2000
 TUNER_SECONDS = 6
-# The channel list with its groups, the player and Tasks.
+# The channel list with its groups, and the player. The third was a panel that is gone.
 DEFAULT_PANE_WIDTHS = [430, 640, 260]
 TIMESHIFT_SKIP_SECONDS = 10
 # Forward in a recording: about as long as an advertisement.
@@ -512,57 +514,6 @@ def fit_table_columns(table, stretch_columns):
     header.setTextElideMode(Qt.TextElideMode.ElideRight)
 
 
-def _clock(seconds):
-    """Format a duration as HH:MM:SS."""
-    seconds = max(0, int(seconds))
-    hours, remainder = divmod(seconds, 3600)
-    minutes, secs = divmod(remainder, 60)
-    return f"{hours:02d}:{minutes:02d}:{secs:02d}"
-
-
-def _short_duration(seconds):
-    """A duration in words short enough for a narrow panel: 1 h 05 min, 18 min, 40 s."""
-    seconds = max(0, int(seconds))
-    hours, remainder = divmod(seconds, 3600)
-    minutes, secs = divmod(remainder, 60)
-    if hours:
-        return f"{hours} h {minutes:02d} min"
-    if minutes:
-        return f"{minutes} min"
-    return f"{secs} s"
-
-
-def _short_when(timestamp, now=None):
-    """A time near now in few words: today 20:00, tomorrow 06:30, Sun 20:00, 3 Dec 20:00."""
-    moment = datetime.fromtimestamp(timestamp)
-    today = datetime.fromtimestamp(now if now is not None else time.time()).date()
-    days = (moment.date() - today).days
-    clock = moment.strftime('%H:%M')
-    if days == 0:
-        return f"today {clock}"
-    if days == 1:
-        return f"tomorrow {clock}"
-    if days == -1:
-        return f"yesterday {clock}"
-    if 1 < days < 7:
-        return f"{moment.strftime('%a')} {clock}"
-    return f"{moment.day} {moment.strftime('%b')} {clock}"
-
-
-def _format_size(num_bytes):
-    """Format a byte count. ``None`` means the file does not exist yet."""
-    if num_bytes is None:
-        return ""
-    size = max(0, int(num_bytes))
-    if size < 1024:
-        return f"{size} B"
-    if size < 1024 * 1024:
-        return f"{size / 1024:.1f} KB"
-    if size < 1024 * 1024 * 1024:
-        return f"{size / (1024 * 1024):.1f} MB"
-    return f"{size / (1024 * 1024 * 1024):.2f} GB"
-
-
 def _byte_count(value):
     if isinstance(value, bool) or value is None or value == '':
         return None
@@ -606,1064 +557,6 @@ def _entry_filesize(entry):
     if live or stored:
         return 0
     return None
-
-
-_TASK_TABLE_DESCRIPTION = (
-    "Ongoing, scheduled, and completed recordings, and conversions for editing. "
-    "Recordings in progress are listed first."
-)
-_TASK_STATUS_ICONS = {}
-
-
-def _task_status_icon(status):
-    """Small glyph for a task status. The status word stays in its own column."""
-    cached = _TASK_STATUS_ICONS.get(status)
-    if cached is not None:
-        return cached
-    pixmap = QPixmap(16, 16)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    if status == 'Recording':
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor('#dc2626'))
-        painter.drawEllipse(QRectF(2, 2, 12, 12))
-    elif status == 'Converting':
-        pen = QPen(QColor('#1d4ed8'))
-        pen.setWidthF(2.0)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawArc(QRectF(2.5, 2.5, 11, 11), 90 * 16, -270 * 16)
-        painter.drawLine(QPointF(8, 2.5), QPointF(10.5, 0.8))
-        painter.drawLine(QPointF(8, 2.5), QPointF(10.5, 4.6))
-    elif status in ('Failed', 'Conversion failed', 'Cancelled'):
-        pen = QPen(QColor('#6b7280' if status == 'Cancelled' else '#b91c1c'))
-        pen.setWidthF(2.2)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-        painter.drawLine(QPointF(4, 4), QPointF(12, 12))
-        painter.drawLine(QPointF(12, 4), QPointF(4, 12))
-    elif status in ('Scheduled', 'Waiting', 'Finishing'):
-        pen = QPen(QColor('#1d4ed8'))
-        pen.setWidthF(1.6)
-        painter.setPen(pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawEllipse(QRectF(2, 2, 12, 12))
-        painter.drawLine(QPointF(8, 8), QPointF(8, 4.5))
-        painter.drawLine(QPointF(8, 8), QPointF(11, 9))
-    else:
-        pen = QPen(QColor('#166534'))
-        pen.setWidthF(2.2)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        painter.drawLine(QPointF(3, 8.5), QPointF(6.5, 12))
-        painter.drawLine(QPointF(6.5, 12), QPointF(13, 4))
-    painter.end()
-    icon = QIcon(pixmap)
-    _TASK_STATUS_ICONS[status] = icon
-    return icon
-
-
-def _fraction(done, total):
-    """How far along, from 0 to 1; None without a length. Overruns stay full."""
-    if not total or total <= 0:
-        return None
-    return min(max(done / total, 0.0), 1.0)
-
-
-def _task_line(kind, channel, brief, builtin=False):
-    """The card's second line: its state in few words, then where it runs and the channel.
-
-    The state and time come first: a narrow pane cuts the end of the line.
-    The built-in server records on this computer too, so ``builtin`` drops Local.
-    """
-    where = {'Local': '' if builtin else 'Local', 'Convert': 'For editing'}.get(kind, '')
-    return " · ".join(part for part in (brief, where, channel) if part)
-
-
-def _task_where(kind, builtin):
-    """The kind as screen readers hear it first; none for recordings of the built-in server."""
-    return '' if builtin and kind in ('Local', 'Server') else kind
-
-
-def _conversion_brief(status, progress):
-    if status == 'Converting' and progress is not None:
-        return f"Converting, {progress * 100:.0f}%"
-    if status == 'Waiting':
-        return "Waiting for the one before it"
-    if status == 'Cancelled':
-        return "Cancelled, original kept"
-    return status
-
-
-class _TaskCardDelegate(QStyledItemDelegate):
-    """Draw a task as a two-line card for the narrow Tasks pane.
-
-    Line one: status icon, title, and size on the right. Line two: kind,
-    channel, and a short status with the time. A thin bar under them shows
-    how far a running recording or conversion has got. Text too long for
-    the pane ends in an ellipsis; the hover text has all of it.
-    """
-
-    PAD = 6
-    ICON = 16
-    GAP = 8
-    BAR = 3
-
-    def _fonts(self, option):
-        title_font = QFont(option.font)
-        title_font.setBold(True)
-        return title_font, QFont(option.font)
-
-    def sizeHint(self, option, index):
-        title_font, body_font = self._fonts(option)
-        height = (
-            self.PAD + QFontMetrics(title_font).height() + 2
-            + QFontMetrics(body_font).height() + 4 + self.BAR + self.PAD
-        )
-        return QSize(max(option.rect.width(), 120), height)
-
-    def paint(self, painter, option, index):
-        task = index.data(Qt.ItemDataRole.UserRole)
-        opt = QStyleOptionViewItem(option)
-        self.initStyleOption(opt, index)
-        opt.text = ""
-        opt.icon = QIcon()
-        opt.features = opt.features & ~QStyleOptionViewItem.ViewItemFeature.HasDecoration
-        widget = opt.widget
-        style = widget.style() if widget is not None else QApplication.style()
-        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, widget)
-        if not task:
-            return
-        selected = bool(opt.state & QStyle.StateFlag.State_Selected)
-        palette = opt.palette
-        text_color = palette.color(
-            QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text
-        )
-        background = palette.color(
-            QPalette.ColorRole.Highlight if selected else QPalette.ColorRole.Base
-        )
-        # Secondary text: the text color moved a third of the way to the
-        # background, which keeps it readable in light, dark and high contrast.
-        muted = QColor(
-            round(text_color.red() * 0.7 + background.red() * 0.3),
-            round(text_color.green() * 0.7 + background.green() * 0.3),
-            round(text_color.blue() * 0.7 + background.blue() * 0.3),
-        )
-        title_font, body_font = self._fonts(opt)
-        title_metrics = QFontMetrics(title_font)
-        body_metrics = QFontMetrics(body_font)
-        rect = opt.rect.adjusted(self.PAD, self.PAD, -self.PAD, -self.PAD)
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-
-        line_one = QRect(rect.x(), rect.y(), rect.width(), title_metrics.height())
-        icon_rect = QRect(
-            rect.x(),
-            line_one.y() + (line_one.height() - self.ICON) // 2,
-            self.ICON,
-            self.ICON,
-        )
-        _task_status_icon(task['status']).paint(painter, icon_rect, Qt.AlignmentFlag.AlignCenter)
-        text_left = rect.x() + self.ICON + self.GAP
-        text_width = rect.right() - text_left + 1
-
-        size = task.get('size') or ''
-        size_width = body_metrics.horizontalAdvance(size) if size else 0
-        painter.setFont(body_font)
-        painter.setPen(muted)
-        if size:
-            painter.drawText(
-                QRect(rect.right() - size_width + 1, line_one.y(), size_width, line_one.height()),
-                int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-                size,
-            )
-        title_width = max(0, text_width - (size_width + self.GAP if size else 0))
-        painter.setFont(title_font)
-        painter.setPen(text_color)
-        painter.drawText(
-            QRect(text_left, line_one.y(), title_width, line_one.height()),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            title_metrics.elidedText(task.get('title') or '', Qt.TextElideMode.ElideRight, title_width),
-        )
-
-        line_two = QRect(text_left, line_one.bottom() + 3, text_width, body_metrics.height())
-        painter.setFont(body_font)
-        painter.setPen(muted)
-        painter.drawText(
-            line_two,
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            body_metrics.elidedText(task.get('line', ''), Qt.TextElideMode.ElideRight, text_width),
-        )
-
-        progress = task.get('progress')
-        if progress is not None:
-            bar = QRectF(text_left, line_two.bottom() + 4, text_width, self.BAR)
-            track = QColor(muted)
-            track.setAlpha(70)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(track)
-            painter.drawRoundedRect(bar, 1.5, 1.5)
-            fill = QColor(text_color) if selected else QColor(
-                '#dc2626' if task['bucket'] == 'recording' else '#1d4ed8'
-            )
-            painter.setBrush(fill)
-            filled = QRectF(bar)
-            filled.setWidth(bar.width() * min(max(progress, 0.0), 1.0))
-            painter.drawRoundedRect(filled, 1.5, 1.5)
-
-        separator = QColor(muted)
-        separator.setAlpha(50)
-        painter.setPen(separator)
-        painter.drawLine(opt.rect.left() + self.PAD, opt.rect.bottom(), opt.rect.right() - self.PAD, opt.rect.bottom())
-        painter.restore()
-
-
-class TasksPanel(QFrame):
-    """Ongoing, scheduled, and completed recordings, with search and a status filter."""
-
-    close_requested = pyqtSignal()
-    # A task appeared that was not there before.
-    task_added = pyqtSignal()
-    # How many recordings run, server and local, after each redraw.
-    recordings_changed = pyqtSignal(int)
-    # Generation, entries or None, error or None; sent from the fetch thread.
-    _server_fetched = pyqtSignal(int, object, object)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        # The splitter reparents this pane, so keep the window that owns the backend.
-        self._host = parent
-        self._server_tasks = []
-        # Server recordings are read off the UI thread over a connection of the
-        # pane's own, which only the fetch thread touches. One fetch runs at a time.
-        self.open_backend = create_backend
-        self._backend = None
-        self._backend_key = None
-        self._fetching = False
-        self._fetch_again = False
-        # A stop or cancel sent to the server and not answered yet; one at a time.
-        self._server_change_pending = False
-        # Bumped when the server changes, so an answer from the old one is dropped.
-        self._generation = 0
-        self._server_fetched.connect(self._on_server_fetched)
-        self._tasks = []
-        # Keys of the tasks shown last, to tell when a new one appears. The first
-        # answer from a server only fills this: its recordings are not new.
-        self._known_keys = set()
-        self._server_seen = False
-        # The first answer from the server after startup opens the pane when a
-        # recording is running or scheduled.
-        self._startup_checked = False
-        self._error_text = ""
-        self._table_description = None
-        self.setFrameStyle(QFrame.Shape.Panel | QFrame.Shadow.Raised)
-        self.setAccessibleName("Tasks")
-        self.setAccessibleDescription(
-            "Ongoing, scheduled, and completed recordings. "
-            "Filter by text or by status, then stop, cancel, or reveal the selected one."
-        )
-        self.setMinimumWidth(220)
-        self._build_ui()
-        self.update_timer = QTimer(self)
-        self.update_timer.timeout.connect(self.refresh)
-        self.update_timer.start(5000)
-
-    def _build_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setSpacing(6)
-        heading = QLabel("Tasks")
-        font = heading.font()
-        font.setBold(True)
-        heading.setFont(font)
-        heading.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        heading.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        self.close_btn = QToolButton()
-        self.close_btn.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarCloseButton))
-        self.close_btn.setAutoRaise(True)
-        describe(self.close_btn, "Close Tasks", "Hide the Tasks panel. Tasks in the menu shows it again.")
-        self.close_btn.setToolTip("Close Tasks")
-        self.close_btn.clicked.connect(self.close_requested.emit)
-        heading_row = QHBoxLayout()
-        heading_row.addWidget(heading, 1)
-        heading_row.addWidget(self.close_btn)
-        layout.addLayout(heading_row)
-
-        self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText("Channel or title")
-        self.search_box.setClearButtonEnabled(True)
-        self.search_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        describe(
-            self.search_box,
-            "Filter tasks",
-            "Filter tasks by channel, title, kind, or status.",
-        )
-        self.search_box.textChanged.connect(self._apply_filter)
-        filter_row = QHBoxLayout()
-        filter_label = buddy_label("Fi&lter:", self.search_box)
-        filter_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        filter_row.addWidget(filter_label)
-        filter_row.addWidget(self.search_box, 1)
-        layout.addLayout(filter_row)
-
-        self.status_combo = QComboBox()
-        self.status_combo.addItems(["Active", "All", "Recording", "Scheduled", "Completed"])
-        self.status_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        describe(
-            self.status_combo,
-            "Task status",
-            "Show scheduled and in-progress recordings, every task, only recordings, "
-            "only scheduled recordings, or only completed recordings.",
-        )
-        self.status_combo.currentIndexChanged.connect(self._apply_filter)
-        show_row = QHBoxLayout()
-        show_label = buddy_label("Sho&w:", self.status_combo)
-        show_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        show_row.addWidget(show_label)
-        show_row.addWidget(self.status_combo, 1)
-        layout.addLayout(show_row)
-
-        self.error_label = QLabel("")
-        self.error_label.setWordWrap(True)
-        self.error_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-        self.error_label.hide()
-        layout.addWidget(self.error_label)
-
-        self.task_list = QListWidget()
-        self.task_list.setItemDelegate(_TaskCardDelegate(self.task_list))
-        self.task_list.setUniformItemSizes(True)
-        self.task_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.task_list.setTextElideMode(Qt.TextElideMode.ElideRight)
-        self.task_list.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.task_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.task_list.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.task_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        describe(
-            self.task_list,
-            "Tasks",
-            _TASK_TABLE_DESCRIPTION,
-        )
-        self.task_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.task_list.customContextMenuRequested.connect(self._show_task_menu)
-        self.task_list.itemSelectionChanged.connect(self._update_action)
-        layout.addWidget(self.task_list, 1)
-
-        self.action_btn = QPushButton("Stop")
-        self.action_btn.setEnabled(False)
-        self.action_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.action_btn.clicked.connect(self.run_action)
-        self._set_action("Stop", "Stop the selected recording. The recorded file is kept.", False)
-        self.reveal_btn = QPushButton("Reveal")
-        self.reveal_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        describe(
-            self.reveal_btn,
-            "Reveal in File Manager",
-            "Show the selected local recording in the file manager, with the file selected.",
-        )
-        self.reveal_btn.setToolTip("Show the file in the file manager")
-        self.reveal_btn.clicked.connect(self.reveal_selected)
-        self._set_reveal(False)
-        action_row = QHBoxLayout()
-        action_row.addWidget(self.action_btn, 1)
-        action_row.addWidget(self.reveal_btn, 1)
-        layout.addLayout(action_row)
-
-    def clear_server_tasks(self):
-        """Drop cached server rows, for example after the server changes."""
-        self._server_tasks = []
-        self._generation += 1
-        self._server_seen = False
-
-    def refresh(self, server=True):
-        """Redraw the tasks and, with server, start reading the server's recordings.
-
-        The server's answer redraws the rows when it arrives. A failed server
-        fetch keeps the rows already shown.
-        """
-        if getattr(self._host, '_closing', False):
-            return
-        if server:
-            self._fetch_server_tasks()
-        self._redraw()
-
-    def _redraw(self):
-        tasks = list(self._server_tasks)
-        tasks.extend(self._local_tasks())
-        tasks.extend(self._conversion_tasks())
-        self._tasks = sorted(tasks, key=self._sort_key)
-        self._apply_filter()
-        self.recordings_changed.emit(sum(1 for task in tasks if task['bucket'] == 'recording'))
-        keys = {task['key'] for task in tasks}
-        added = keys - self._known_keys
-        self._known_keys = keys
-        if added:
-            self.task_added.emit()
-
-    def selected_task(self):
-        row = self.task_list.currentRow()
-        if row < 0:
-            return None
-        item = self.task_list.item(row)
-        if item is None or not item.isSelected():
-            return None
-        return item.data(Qt.ItemDataRole.UserRole)
-
-    def run_action(self):
-        """Stop a recording or cancel a scheduled timer."""
-        task = self.selected_task()
-        host = self._host
-        if task is None or host is None:
-            return
-        try:
-            if task['kind'] == 'Convert':
-                host.cancel_conversion(task['conversion'])
-            elif task['kind'] == 'Local':
-                host.stop_local_recording(task['job'])
-            else:
-                self._change_server_task(task)
-                return
-        except Exception as exc:
-            self._task_failed(exc)
-            return
-        self.refresh()
-
-    def _change_server_task(self, task):
-        """Stop or cancel a server recording; the server's answer comes back later."""
-        if self._server_change_pending:
-            return
-        host = self._host
-        title = task.get('title') or 'recording'
-        channel = task.get('channel') or 'channel'
-        entry = task['entry']
-        stopping = task['bucket'] == 'recording'
-
-        def change(backend):
-            if stopping:
-                backend.stop_dvr_entry(entry)
-            else:
-                backend.cancel_dvr_entry(entry)
-
-        def done(_result, error):
-            self._server_change_pending = False
-            self._update_action()
-            if error is not None:
-                self._task_failed(error)
-                self.refresh()
-                return
-            if stopping:
-                self._tell(host, f"Stopped {title} on {channel}. The recorded file is kept.")
-                if hasattr(host, 'sync_recording_indicator'):
-                    host.sync_recording_indicator()
-            else:
-                self._tell(host, f"Cancelled {title} on {channel}.")
-            self.refresh()
-
-        self._server_change_pending = True
-        self._update_action()
-        try:
-            host.run_dvr_change(change, done)
-        except Exception:
-            self._server_change_pending = False
-            self._update_action()
-            raise
-        self._tell(host, f"Stopping {title} on {channel}" if stopping else f"Cancelling {title} on {channel}")
-
-    def _task_failed(self, exc):
-        print(f"Debug: Error updating task: {exc}")
-        QMessageBox.critical(self, "Error", f"Failed to update the task: {exc}")
-
-    def reveal_selected(self):
-        """Show the selected local recording in the file manager."""
-        task = self.selected_task()
-        path = (task or {}).get('path') or ''
-        host = self._host
-        if not self._can_reveal(task):
-            return
-        if show_in_file_manager(path):
-            self._tell(host, f"Showing {Path(path).name} in the file manager")
-            return
-        folder = os.path.dirname(os.path.abspath(path))
-        if folder and os.path.isdir(folder) and show_in_file_manager(folder):
-            self._tell(host, f"Showing {Path(folder).name} in the file manager")
-            return
-        self._tell(host, "Couldn't show the recording in the file manager")
-
-    def _show_task_menu(self, position):
-        index = self.task_list.indexAt(position)
-        if not index.isValid():
-            return
-        self.task_list.setCurrentRow(index.row())
-        menu = QMenu(self)
-        menu.setAccessibleName("Task actions")
-        task = self.selected_task()
-        bucket = task['bucket'] if task is not None else None
-        if bucket == 'converting':
-            label = "Cancel Conversion"
-        elif bucket == 'scheduled':
-            label = "Cancel Scheduled Recording"
-        else:
-            label = "Stop Recording"
-        # The same as the Stop or Cancel button under the list.
-        stop = menu.addAction(label)
-        stop.setEnabled(bucket in ('recording', 'converting', 'scheduled') and not self._waiting_for_server(task))
-        stop.triggered.connect(self.run_action)
-        menu.addSeparator()
-        action = menu.addAction("Reveal in File Manager")
-        action.setEnabled(self._can_reveal(task))
-        action.triggered.connect(self.reveal_selected)
-        convert_action = menu.addAction("Convert for Editing")
-        convert_action.setEnabled(self._can_convert(task))
-        convert_action.triggered.connect(lambda: self._host.convert_for_editing(task['path']))
-        menu.addSeparator()
-        go_action = menu.addAction("Go to Channel")
-        go_action.setEnabled(bool(task and task.get('channel') and task['kind'] != 'Convert'))
-        go_action.triggered.connect(self.show_selected_channel)
-        menu.exec(self.task_list.viewport().mapToGlobal(position))
-
-    def show_selected_channel(self):
-        """Select the selected task's channel in the channel list."""
-        task = self.selected_task()
-        host = self._host
-        if task is None or host is None or not hasattr(host, 'show_channel_in_list'):
-            return
-        entry, job = task.get('entry'), task.get('job')
-        if entry is not None:
-            host.show_channel_in_list(
-                Channel(uuid='', name=task['channel']), matches=entry.matches_channel,
-            )
-        elif job is not None and getattr(job, 'channel', None) is not None:
-            host.show_channel_in_list(Channel.from_raw(job.channel) if isinstance(job.channel, dict) else job.channel)
-
-    def _tell(self, host, message):
-        statusbar = getattr(host, 'statusbar', None)
-        if statusbar is not None:
-            statusbar.showMessage(message)
-
-    def _fetch_server_tasks(self):
-        host = self._host
-        server = host.current_server() if host is not None and hasattr(host, 'current_server') else None
-        if not server or (hasattr(host, '_server_requests_ready') and not host._server_requests_ready()):
-            # Not an answer from the server: its recordings, when they come, are not new.
-            self._server_seen = False
-            self._apply_server_entries([], answered=False)
-            return
-        if self._fetching:
-            # Ask again once the running fetch is done, so a change just made shows.
-            self._fetch_again = True
-            return
-        # Over HTSP, listing recordings means the server first sends every
-        # channel. The window's connection already holds them; with a huge
-        # playlist, a second connection doubled the work of loading the list.
-        synced = getattr(host, 'synced_recordings', None)
-        state, entries = synced(server) if synced is not None else ('unknown', None)
-        if state == 'loading':
-            # The window will refresh this pane once its channels are in.
-            return
-        if state == 'synced':
-            self._close_backend()
-            self._on_server_fetched(self._generation, entries, None)
-            return
-        self._fetching = True
-        self._fetch_again = False
-        thread = threading.Thread(
-            target=self._read_server_entries,
-            args=(self._generation, dict(server)),
-            name='tasks-fetch',
-            daemon=True,
-        )
-        thread.start()
-
-    def _read_server_entries(self, generation, server):
-        """Runs on the fetch thread."""
-        entries = error = None
-        try:
-            key = sorted((name, str(value)) for name, value in server.items())
-            if self._backend is not None and self._backend_key != key:
-                self._close_backend()
-            if self._backend is None:
-                self._backend = self.open_backend(server)
-                self._backend_key = key
-            entries = self._backend.list_dvr_entries()
-        except Exception as exc:
-            error = exc
-            # Connect again next time; the connection may be broken.
-            self._close_backend()
-        if getattr(self._host, '_closing', False):
-            self._close_backend()
-            return
-        try:
-            self._server_fetched.emit(generation, entries, error)
-        except RuntimeError:
-            # The window closed while the server was answering.
-            self._close_backend()
-
-    def _close_backend(self):
-        backend, self._backend, self._backend_key = self._backend, None, None
-        if backend is not None:
-            try:
-                backend.close()
-            except Exception:
-                pass
-
-    def _on_server_fetched(self, generation, entries, error):
-        self._fetching = False
-        if getattr(self._host, '_closing', False):
-            return
-        if generation != self._generation:
-            # The server changed while this one was answering.
-            self._fetch_server_tasks()
-            return
-        if error is None:
-            self._apply_server_entries(entries)
-            if not self._startup_checked:
-                self._startup_checked = True
-                # Closed by the user last time, it stays closed until a task is added.
-                config = getattr(self._host, 'config', None) or {}
-                if config.get('tasks_visible') is not False and any(
-                        task['bucket'] in ('recording', 'scheduled') for task in self._server_tasks):
-                    self.task_added.emit()
-        else:
-            print(f"Debug: Error refreshing tasks: {error}")
-            self._set_error("Couldn't refresh server recordings")
-        self._redraw()
-        if self._fetch_again:
-            self._fetch_server_tasks()
-
-    def _apply_server_entries(self, entries, answered=True):
-        fetched = self._tasks_from_entries(entries)
-        self._server_tasks = fetched
-        if answered and not self._server_seen:
-            self._server_seen = True
-            self._known_keys |= {task['key'] for task in fetched}
-        self._set_error("")
-        host = self._host
-        if host is not None and hasattr(host, 'channel_recordings_changed'):
-            host.channel_recordings_changed(
-                [task['entry'] for task in fetched if task.get('entry') is not None]
-            )
-
-    def _tasks_from_entries(self, entries):
-        """Tasks for the server's recordings.
-
-        Writing out the dates and sizes of thousands of finished recordings
-        took over 100 ms on every refresh, every 5 seconds. A finished
-        recording does not change, so its task is made once and kept while
-        the recording stays the same, until the day changes ("today" turns
-        to "yesterday").
-        """
-        tasks = []
-        builtin = self._builtin_server()
-        now = int(datetime.now().timestamp())
-        day = (datetime.fromtimestamp(now).date(), builtin)
-        if getattr(self, '_finished_day', None) != day:
-            self._finished_day = day
-            self._finished_tasks = {}
-        kept = self._finished_tasks
-        fresh = {}
-        for entry in entries:
-            category = entry.category()
-            if category in ('finished', 'failed'):
-                raw = entry.raw or {}
-                same = (category, getattr(entry, 'status', ''), getattr(entry, 'error', ''), entry.htsp_id, entry.uuid, entry.start,
-                        entry.duration, entry.title, entry.channel_name, tuple(raw.get(key) for key in _SIZE_KEYS))
-                known = kept.get(same)
-                if known is None:
-                    known = self._task_from_entry(entry, category, now, builtin)
-                fresh[same] = known
-                tasks.append(dict(known, entry=entry))
-                continue
-            task = self._task_from_entry(entry, category, now, builtin)
-            if task is not None:
-                tasks.append(task)
-        self._finished_tasks = fresh
-        return tasks
-
-    def _task_from_entry(self, entry, category, now, builtin):
-        if category == 'recording':
-            bucket = 'recording'
-            status = 'Recording'
-            start_text = datetime.fromtimestamp(entry.start).strftime('%Y-%m-%d %H:%M')
-            detail = (
-                f"Started {start_text}, elapsed {_clock(now - entry.start)}, "
-                f"{_clock(entry.start + entry.duration - now)} left"
-            )
-            brief = f"Recording, {_short_duration(entry.start + entry.duration - now)} left"
-            progress = _fraction(now - entry.start, entry.duration)
-        elif category == 'upcoming':
-            bucket = 'scheduled'
-            status = 'Scheduled'
-            start_text = datetime.fromtimestamp(entry.start).strftime('%Y-%m-%d %H:%M')
-            detail = f"Starts {start_text}, duration {_clock(entry.duration)}"
-            brief = f"Scheduled {_short_when(entry.start, now)}, {_short_duration(entry.duration)}"
-            progress = None
-        elif category == 'finished':
-            bucket = 'completed'
-            status = 'Completed'
-            finished_at = (entry.start or 0) + (entry.duration or 0)
-            finished_text = datetime.fromtimestamp(finished_at).strftime('%Y-%m-%d %H:%M')
-            detail = f"Finished {finished_text}, duration {_clock(entry.duration)}"
-            brief = f"Completed {_short_when(finished_at, now)}"
-            progress = None
-        elif category == 'failed':
-            # Left out, a recording that went wrong just vanished from the list.
-            bucket = 'completed'
-            status = 'Failed'
-            start_text = datetime.fromtimestamp(entry.start or 0).strftime('%Y-%m-%d %H:%M')
-            reason = entry.error or entry.status
-            detail = f"Was to start {start_text}" + (f": {reason}" if reason else '')
-            brief = f"Failed {_short_when(entry.start or 0, now)}"
-            progress = None
-        else:
-            return None
-        size_bytes = _entry_filesize(entry)
-        if size_bytes is None or (bucket not in ('recording', 'completed') and not size_bytes):
-            size_text = ""
-        else:
-            size_text = _format_size(size_bytes)
-        if entry.htsp_id is not None:
-            key = ('server', 'htsp', entry.htsp_id)
-        else:
-            key = ('server', 'uuid', entry.uuid)
-        return {
-            'kind': 'Server',
-            'bucket': bucket,
-            'key': key,
-            'entry': entry,
-            'channel': entry.channel_name or '',
-            'title': entry.title or '',
-            'status': status,
-            'size': size_text,
-            'detail': detail,
-            'line': _task_line('Server', entry.channel_name or '', brief),
-            'where': _task_where('Server', builtin),
-            'progress': progress,
-            'start': entry.start or 0,
-            'path': '',
-        }
-
-    def _local_tasks(self):
-        host = self._host
-        jobs = getattr(host, 'local_jobs', None) if host is not None else None
-        return [task for task in map(self._local_task, jobs or []) if task is not None]
-
-    def _builtin_server(self):
-        host = self._host
-        current = getattr(host, 'current_server', None)
-        return bool(current is not None and is_builtin_server(current()))
-
-    def _local_task(self, job):
-        builtin = self._builtin_server()
-        recorder = job.recorder
-        running = job.is_running
-        # Read the file here. LocalRecorder.status() is what counts stalls,
-        # and the recording monitor is the only caller of that.
-        path = getattr(recorder, 'file_path', None) or ''
-        if not running and (not path or not os.path.exists(path)):
-            return None
-        try:
-            size = os.path.getsize(path) if path and os.path.exists(path) else 0
-        except OSError:
-            size = 0
-        channel_name = getattr(job.channel, 'name', '') or 'Local'
-        title = Path(path).name or 'Local recording'
-        started = getattr(recorder, 'started_at', None) or 0
-        elapsed = time.time() - started if started else 0
-        progress = None
-        if running:
-            detail = f"{path}, {_clock(elapsed)}"
-            if job.end:
-                left = max(job.end - time.time(), 0)
-                detail += f", {_clock(left)} left"
-                brief = f"Recording, {_short_duration(left)} left"
-                if started and job.end > started:
-                    progress = _fraction(elapsed, job.end - started)
-            else:
-                brief = f"Recording, {_short_duration(elapsed)} so far"
-            if getattr(recorder, 'stall_count', 0) > STALL_LIMIT:
-                detail += ", stalled"
-                brief += ", stalled"
-            bucket = 'recording'
-            status = 'Recording'
-        elif job.finishing is not None:
-            detail = f"{path}, saving the end of the recording"
-            brief = 'Finishing'
-            bucket = 'finishing'
-            status = 'Finishing'
-        elif job.error:
-            detail = f"{path}: {job.error}"
-            brief = 'Failed'
-            bucket = 'completed'
-            status = 'Failed'
-        else:
-            detail = path
-            brief = 'Completed'
-            bucket = 'completed'
-            status = 'Completed'
-        return {
-            'kind': 'Local',
-            'bucket': bucket,
-            'key': ('local', id(job)),
-            'entry': None,
-            'job': job,
-            'channel': channel_name,
-            'title': title,
-            'status': status,
-            'size': _format_size(size),
-            'detail': detail,
-            'line': _task_line('Local', channel_name, brief, builtin),
-            'where': _task_where('Local', builtin),
-            'progress': progress,
-            'start': int(started),
-            'path': path,
-        }
-
-    def _conversion_tasks(self):
-        host = self._host
-        tasks = []
-        for conversion in getattr(host, 'conversions', None) or []:
-            source = Path(conversion.source).name
-            target = conversion.target
-            progress = None
-            if conversion.status == convert.WAITING:
-                status, bucket, detail = 'Waiting', 'converting', f"From {source}, waiting for the conversion before it"
-            elif conversion.status == convert.CONVERTING:
-                status, bucket = 'Converting', 'converting'
-                done = conversion.progress
-                detail = f"From {source}, {done * 100:.0f}%" if done is not None else f"From {source}"
-                progress = done
-            elif conversion.status == convert.DONE:
-                status, bucket, detail = 'Converted', 'completed', target
-            elif conversion.status == convert.FAILED:
-                status, bucket, detail = 'Conversion failed', 'completed', f"{source}: {conversion.error}"
-            else:
-                status, bucket, detail = 'Cancelled', 'completed', f"From {source}; the original is kept"
-            try:
-                size = _format_size(os.path.getsize(target)) if os.path.exists(target) else ''
-            except OSError:
-                size = ''
-            tasks.append({
-                'kind': 'Convert',
-                'bucket': bucket,
-                'key': ('convert', id(conversion)),
-                'entry': None,
-                'conversion': conversion,
-                'channel': '',
-                'title': Path(target).name,
-                'status': status,
-                'size': size,
-                'detail': detail,
-                'line': _task_line('Convert', '', _conversion_brief(status, progress)),
-                'progress': progress,
-                'start': int(getattr(conversion, 'queued_at', 0)),
-                'path': target if conversion.status == convert.DONE else '',
-            })
-        return tasks
-
-    def _can_convert(self, task):
-        if not task or task.get('bucket') != 'completed' or task.get('kind') not in ('Local', 'Convert'):
-            return False
-        path = task.get('path') or ''
-        return bool(path) and os.path.exists(path)
-
-    def _sort_key(self, task):
-        order = {'recording': 0, 'finishing': 1, 'converting': 1, 'scheduled': 2, 'completed': 3}.get(task['bucket'], 9)
-        start = task['start']
-        if task['bucket'] == 'completed':
-            start = -start
-        return (order, start, task.get('title') or '')
-
-    def _can_reveal(self, task):
-        return bool(task and task.get('kind') in ('Local', 'Convert') and task.get('path'))
-
-    def _matches(self, task, query, status_filter):
-        if status_filter == 'Active' and task['bucket'] not in (
-                'recording', 'finishing', 'converting', 'scheduled'):
-            return False
-        if status_filter == 'Recording' and task['bucket'] != 'recording':
-            return False
-        if status_filter == 'Scheduled' and task['bucket'] != 'scheduled':
-            return False
-        if status_filter == 'Completed' and task['bucket'] != 'completed':
-            return False
-        if not query:
-            return True
-        haystack = " ".join([
-            task.get('kind') or '',
-            task.get('channel') or '',
-            task.get('title') or '',
-            task.get('status') or '',
-        ]).casefold()
-        return query in haystack
-
-    def _apply_filter(self, *_args):
-        selected = None
-        current = self.selected_task()
-        if current is not None:
-            selected = current.get('key')
-        query = self.search_box.text().strip().casefold()
-        status_filter = self.status_combo.currentText()
-        visible = [
-            task for task in self._tasks
-            if self._matches(task, query, status_filter)
-        ]
-        items = [self.task_list.item(row) for row in range(self.task_list.count())]
-        shown = [(item.data(Qt.ItemDataRole.UserRole) or {}).get('key') for item in items]
-        # Emptying the list scrolled it to the top at every refresh, every 2 to 5 seconds.
-        bar = self.task_list.verticalScrollBar()
-        place = bar.value()
-        self.task_list.blockSignals(True)
-        same = bool(visible) and shown == [task['key'] for task in visible]
-        if same:
-            for item, task in zip(items, visible):
-                self._fill_row(item, task)
-        else:
-            self.task_list.clear()
-            for task in visible:
-                item = QListWidgetItem()
-                self._fill_row(item, task)
-                self.task_list.addItem(item)
-        self.task_list.blockSignals(False)
-        if visible:
-            self._set_empty("")
-            if not same:
-                self._restore_selection(selected)
-                self.task_list.doItemsLayout()
-                bar.setValue(min(place, bar.maximum()))
-        else:
-            self.task_list.clearSelection()
-            if self._tasks:
-                self._set_empty("No matching tasks")
-            else:
-                self._set_empty("No tasks")
-        self._update_action()
-
-    def _fill_row(self, item, task):
-        summary = ", ".join(
-            part for part in (
-                task.get('where', task['kind']), task['channel'], task['title'], task['status'],
-                task.get('size') or 'no file yet',
-            ) if part
-        ) + f". {task['detail']}"
-        item.setData(Qt.ItemDataRole.UserRole, task)
-        if item.text() == summary:
-            return
-        item.setText(summary)
-        item.setIcon(_task_status_icon(task['status']))
-        set_item_access(item, summary, task['detail'])
-        # The card cuts long titles and paths short; hovering shows all of it.
-        tip = [task['title']]
-        if task['channel']:
-            tip.append(task['channel'])
-        tip.append(f"{task['status']}: {task['detail']}" if task['detail'] else task['status'])
-        if task.get('size'):
-            tip.append(task['size'])
-        item.setToolTip("\n".join(tip))
-
-    def _restore_selection(self, key):
-        if key is None:
-            self.task_list.clearSelection()
-            return
-        for row in range(self.task_list.count()):
-            item = self.task_list.item(row)
-            task = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
-            if task is not None and task.get('key') == key:
-                self.task_list.setCurrentRow(row)
-                return
-        self.task_list.clearSelection()
-
-    def _update_action(self):
-        task = self.selected_task()
-        self._set_reveal(self._can_reveal(task))
-        if task is None:
-            self._set_action(
-                "Stop",
-                "Stop the selected recording. The recorded file is kept.",
-                False,
-            )
-            return
-        if task['bucket'] == 'completed':
-            self._set_action(
-                "Stop",
-                "Completed recordings are finished. There is nothing to stop.",
-                False,
-            )
-            return
-        if task['bucket'] == 'finishing':
-            self._set_action("Stop", "The end of this recording is being saved.", False)
-            return
-        if self._waiting_for_server(task):
-            self._set_action(
-                "Cancel" if task['bucket'] == 'scheduled' else "Stop",
-                "Waiting for the server to answer the last stop or cancel.",
-                False,
-            )
-            return
-        if task['bucket'] == 'scheduled':
-            self._set_action(
-                "Cancel",
-                "Cancel the selected scheduled recording.",
-                True,
-            )
-            return
-        if task['kind'] == 'Convert':
-            self._set_action(
-                "Cancel",
-                "Stop converting this recording. The original is kept.",
-                True,
-            )
-            return
-        if task['kind'] == 'Local':
-            self._set_action(
-                "Stop",
-                "Stop this local recording and keep the file saved so far.",
-                True,
-            )
-            return
-        self._set_action(
-            "Stop",
-            "Stop the selected recording. The recorded file is kept.",
-            True,
-        )
-
-    def _waiting_for_server(self, task):
-        """A server task while the server has not answered the last stop or cancel.
-
-        Local recordings and conversions do not wait for the server.
-        """
-        return bool(self._server_change_pending and task and task.get('kind') == 'Server')
-
-    def _set_action(self, name, description, enabled):
-        self.action_btn.setText(name)
-        self.action_btn.setEnabled(enabled)
-        explain(self.action_btn, description.rstrip("."), name)
-
-    def _set_reveal(self, enabled):
-        self.reveal_btn.setEnabled(enabled)
-
-    def _set_error(self, message):
-        if message == self._error_text:
-            return
-        self._error_text = message
-        if message:
-            announce_label(self.error_label, message)
-            self.error_label.show()
-            return
-        self.error_label.hide()
-        self.error_label.setText("")
-        self.error_label.setAccessibleName("")
-
-    def _set_empty(self, message):
-        """Keep the list visible. Speak the empty state without a filler label."""
-        if message:
-            description = message
-        else:
-            description = _TASK_TABLE_DESCRIPTION
-        if description == self._table_description:
-            return
-        self._table_description = description
-        self.task_list.setAccessibleDescription(description)
 
 
 def format_minutes(minutes):
@@ -4915,7 +3808,7 @@ class TVHeadendClient(QMainWindow):
         self._now_next_timer = QTimer(self)
         self._now_next_timer.timeout.connect(self._tick_now_next)
         self._now_next_timer.start(NOW_NEXT_TICK_MS)
-        # Recordings to this computer, finished ones too so Tasks can list them.
+        # Recordings to this computer, finished ones too so they can be listed.
         self.local_jobs = []
         self.new_local_recorder = LocalRecorder
         self.recording_monitor = None
@@ -5174,10 +4067,6 @@ class TVHeadendClient(QMainWindow):
         exit_action.setMenuRole(QAction.MenuRole.QuitRole)
         exit_action.triggered.connect(self.background.quit)
 
-        self.tasks_action = QAction("&Tasks", self)
-        self.tasks_action.setCheckable(True)
-        self.tasks_action.setStatusTip("Show or hide ongoing and scheduled recordings")
-        self.tasks_action.triggered.connect(self._toggle_tasks_pane)
         self.guide_action = QAction("Program &Guide", self)
         self.guide_action.setShortcut("Ctrl+G")
         self.guide_action.setStatusTip("Show what is on every channel, now and later")
@@ -5187,7 +4076,7 @@ class TVHeadendClient(QMainWindow):
         self.dvr_status_action.triggered.connect(self.show_dvr_status)
 
         top = [self.add_source_action, self.sources_action, settings_action]
-        view = [self.fullscreen_action, self.go_to_playing_action, self.reload_channels_action, self.tasks_action]
+        view = [self.fullscreen_action, self.go_to_playing_action, self.reload_channels_action]
         if menubar is not None:
             file_menu.addActions([*top[:2]])
             file_menu.addSeparator()
@@ -5510,18 +4399,13 @@ class TVHeadendClient(QMainWindow):
         self.floating_bar = FloatingBar(self)
         
         # Add panes to splitter instead of layout
-        self.tasks_pane = TasksPanel(self)
+        self.tasks = RecordingTasks(self)
+        self.tasks.recordings_changed.connect(self._recording_count_changed)
         self.splitter.addWidget(self.left_pane)
         self.splitter.addWidget(self.right_pane)
-        self.splitter.addWidget(self.tasks_pane)
-        self.splitter.setAccessibleName("Channels, player, and tasks")
+        self.splitter.setAccessibleName("Channels and player")
         self._name_splitter_handles()
 
-        self.tasks_pane.close_requested.connect(self._close_tasks_pane)
-        self.tasks_pane.task_added.connect(self._open_tasks_pane)
-        # Hidden until there is something to show, or as it was left; a new task opens it.
-        self.tasks_pane.setVisible(self.config.get('tasks_visible') is True)
-        self.tasks_action.setChecked(self.config.get('tasks_visible') is True)
         self.player_toolbar.sidebar_btn.setChecked(self.config.get('sidebar_visible') is not False)
 
         
@@ -5531,7 +4415,7 @@ class TVHeadendClient(QMainWindow):
             # Kept from before the groups were beside the channels: leave those as wide as they were.
             self.config['pane_widths'] = widths = [widths[0] + self.tag_row.width() + 6, *widths[1:]]
         self.config['pane_widths_with_groups'] = True
-        self.splitter.setSizes(widths or DEFAULT_PANE_WIDTHS)
+        self.splitter.setSizes((widths or DEFAULT_PANE_WIDTHS)[:2])
         self.splitter.splitterMoved.connect(lambda *_args: self._remember_pane_widths())
         
         # Add splitter to main layout
@@ -5552,11 +4436,10 @@ class TVHeadendClient(QMainWindow):
         self.statusbar = QStatusBar(self)
         self.statusbar.hide()
 
-        # Text plus a red pill, so recording state is not color alone.
-        self.recording_indicator = RecordingBadge()
-        self.recording_indicator.clicked.connect(self._show_recordings_in_tasks)
-        self.tasks_pane.recordings_changed.connect(self._recording_count_changed)
-        
+        self.recordings_popup = RecordingsPopup(self.tasks, self)
+        self.recordings_popup.show_all.connect(self.show_dvr_status)
+        self.recording_indicator = RecordingsButton(self.tasks, self.recordings_popup)
+
         # Shown while the recordings folder runs low on space.
         self.space_warning = QLabel("")
         self.space_warning.setVisible(False)
@@ -5631,7 +4514,7 @@ class TVHeadendClient(QMainWindow):
         polish_main_window(self)
         self._apply_channel_columns()
         self._apply_tab_order()
-        self.tasks_pane.refresh()
+        self.tasks.refresh()
 
     def _apply_tab_order(self):
         """Follow the visual order: views, source, groups, channels, picture, then controls."""
@@ -5656,12 +4539,6 @@ class TVHeadendClient(QMainWindow):
             self.mute_btn,
             self.volume_slider,
             self.fullscreen_btn,
-            self.tasks_pane.search_box,
-            self.tasks_pane.status_combo,
-            self.tasks_pane.task_list,
-            self.tasks_pane.action_btn,
-            self.tasks_pane.reveal_btn,
-            self.tasks_pane.close_btn,
         ]
         for first, second in zip(order, order[1:]):
             self.setTabOrder(first, second)
@@ -5852,6 +4729,18 @@ class TVHeadendClient(QMainWindow):
         mine = (source.state_id + '-',) if source is not None else tuple(item.state_id + '-' for item in self._direct_sources)
         belongs = lambda job: str(getattr(job.channel, 'uuid', '') or '').startswith(mine) if mine else False
         return [job for job in self.local_jobs if not job.planned and belongs(job) == (source is not None)]
+
+    def converted_copies(self):
+        return [conversion for conversion in self.conversions if conversion.status == convert.DONE]
+
+    def show_recordings_channel(self, row):
+        """Select the channel a recording is of, in the list of channels."""
+        if row.key[0] == 'server':
+            self.show_channel_in_list(Channel(uuid='', name=row.channel), matches=row.source.matches_channel)
+        elif row.key[0] == 'job':
+            self.show_channel_in_list(row.source.channel)
+        else:
+            self.show_channel_in_list(Channel(uuid=row.source.channel_uuid, name=row.channel))
 
     def server_recordings(self):
         return self._dvr_entries
@@ -6264,7 +5153,7 @@ class TVHeadendClient(QMainWindow):
         return job
 
     def synced_recordings(self, server):
-        """``(state, entries)`` for the Tasks pane, from this window's HTSP connection.
+        """``(state, entries)`` for the list of tasks, from this window's HTSP connection.
 
         'synced' with the recordings the connection holds; 'loading' while the
         channel list is still coming over HTSP; otherwise 'unknown'.
@@ -7506,7 +6395,7 @@ class TVHeadendClient(QMainWindow):
         self._channel_list_settled()
         self.server_guide.refresh()
         # It waited for this connection instead of opening its own.
-        self.tasks_pane.refresh()
+        self.tasks.refresh()
         if self._show_playing_on_load:
             self._show_playing_on_load = False
             if fetch.key == self._playback_server:
@@ -8030,7 +6919,7 @@ class TVHeadendClient(QMainWindow):
     def _sync_record_controls(self):
         """Show Stop recording only while the active channel records.
 
-        Recordings of other channels are listed, and stopped, in Tasks.
+        Those of other channels are listed, and stopped, in the popup.
         """
         bar = getattr(self, 'controls_bar', None)
         if bar is None:
@@ -8835,10 +7724,6 @@ class TVHeadendClient(QMainWindow):
                 "Resize channels and player",
                 "Drag left or right, or use the arrow keys, to resize the channel list and the player.",
             ),
-            (
-                "Resize player and tasks",
-                "Drag left or right, or use the arrow keys, to resize the player and the task list.",
-            ),
         ]
         for index, (name, description) in enumerate(names, start=1):
             handle = self.splitter.handle(index)
@@ -8865,7 +7750,7 @@ class TVHeadendClient(QMainWindow):
         kept = self.config.get('pane_widths') or DEFAULT_PANE_WIDTHS
         self.config['pane_widths'] = [
             size if size > 0 else old for size, old in zip(self.splitter.sizes(), kept)
-        ]
+        ] + kept[2:]
 
     def _restore_pane_widths(self):
         """Apply the saved widths once the window has its own size, which stretches the panes."""
@@ -8873,32 +7758,12 @@ class TVHeadendClient(QMainWindow):
         if not widths or self.is_fullscreen:
             return
         total = sum(self.splitter.sizes())
-        tasks = widths[2] if self.tasks_pane.isVisibleTo(self.splitter) else 0
-        self.splitter.setSizes([widths[0], max(total - widths[0] - tasks, 1), widths[2]])
-
-    def _toggle_tasks_pane(self, checked):
-        self.tasks_pane.setVisible(bool(checked))
-        self.config['tasks_visible'] = bool(checked)
-
-    def _open_tasks_pane(self):
-        if self.is_fullscreen:
-            # Leaving fullscreen brings the panel back.
-            if self._pre_fullscreen_state is not None:
-                self._pre_fullscreen_state['tasks_visible'] = True
-            self.tasks_action.setChecked(True)
-            return
-        self.tasks_action.setChecked(True)
-        self.tasks_pane.show()
-
-    def _close_tasks_pane(self):
-        self.config['tasks_visible'] = False
-        self.tasks_action.setChecked(False)
-        self.tasks_pane.hide()
+        self.splitter.setSizes([widths[0], max(total - widths[0], 1)])
 
     def _refresh_tasks(self, server=True):
-        pane = getattr(self, 'tasks_pane', None)
-        if pane is not None:
-            pane.refresh(server=server)
+        tasks = getattr(self, 'tasks', None)
+        if tasks is not None:
+            tasks.refresh(server=server)
 
     def sync_recording_indicator(self, entries=None):
         """Show REC while a server recording or a local job is running.
@@ -8961,7 +7826,6 @@ class TVHeadendClient(QMainWindow):
             'splitter_frame': self.splitter.frameStyle(),
             'splitter_handle_width': self.splitter.handleWidth(),
             'splitter_handles_visible': [handle.isVisible() for handle in handles],
-            'tasks_visible': self.tasks_pane.isVisible(),
         }
         self.setUpdatesEnabled(False)
         try:
@@ -8969,7 +7833,6 @@ class TVHeadendClient(QMainWindow):
             self.player_toolbar.hide()
             self.view_rail.hide()
             self.left_pane.hide()
-            self.tasks_pane.hide()
             self.right_layout.removeWidget(self.controls_bar)
             self.floating_bar.hold(self.controls_bar)
             self.right_pane.setFrameStyle(QFrame.Shape.NoFrame)
@@ -9034,12 +7897,6 @@ class TVHeadendClient(QMainWindow):
             splitter_state = state.get('splitter')
             if splitter_state:
                 self.splitter.restoreState(splitter_state)
-            tasks_visible = state.get('tasks_visible', True)
-            self.tasks_pane.setVisible(tasks_visible)
-            if hasattr(self, 'tasks_action'):
-                self.tasks_action.blockSignals(True)
-                self.tasks_action.setChecked(tasks_visible)
-                self.tasks_action.blockSignals(False)
         finally:
             self.setUpdatesEnabled(True)
             self._protect_video_surface(self._playback_active)
@@ -9524,7 +8381,7 @@ class TVHeadendClient(QMainWindow):
         self._sync_plan_button()
         self.recordings_pane.refresh()
         self.fetch_channels()
-        pane = getattr(self, 'tasks_pane', None)
+        pane = getattr(self, 'tasks', None)
         if pane is not None:
             pane.clear_server_tasks()
             pane.refresh()
@@ -9904,7 +8761,6 @@ class TVHeadendClient(QMainWindow):
 
     def _recording_count_changed(self, count):
         """Keep the indicator in sync with the unfiltered server and local tasks."""
-        self.recording_indicator.set_count(count)
         if count > 0:
             if not self.is_recording:
                 self.start_recording_indicator()
@@ -9915,21 +8771,13 @@ class TVHeadendClient(QMainWindow):
         """Show the Recording pill in the status bar."""
         print("Debug: Starting recording indicator")
         self.is_recording = True
-        self.recording_indicator.start()
         self._sync_record_controls()
 
     def stop_recording_indicator(self):
         """Hide the Recording pill."""
         print("Debug: Stopping recording indicator")
         self.is_recording = False
-        self.recording_indicator.stop()
         self._sync_record_controls()
-
-    def _show_recordings_in_tasks(self):
-        """The Recording pill opens Tasks with the list focused."""
-        self._open_tasks_pane()
-        if self.tasks_pane.isVisible():
-            self.tasks_pane.task_list.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def show_dvr_status(self):
         """Show the recordings of the source beside the player."""
@@ -10262,7 +9110,7 @@ class TVHeadendClient(QMainWindow):
             timer = getattr(self, name, None)
             if timer is not None:
                 timer.stop()
-        self.tasks_pane.update_timer.stop()
+        self.tasks.update_timer.stop()
         try:
             self.player.begin_shutdown()
         except (OSError, RuntimeError) as error:
@@ -11367,7 +10215,7 @@ class TVHeadendClient(QMainWindow):
                 waiting.start()
         if not any(c.is_active for c in self.conversions):
             self._conversion_timer.stop()
-        pane = getattr(self, 'tasks_pane', None)
+        pane = getattr(self, 'tasks', None)
         if pane is not None:
             pane.refresh(server=False)
 

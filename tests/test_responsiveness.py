@@ -232,8 +232,8 @@ def _remote_window(monkeypatch, tmp_path):
     window._server_requests_ready = lambda: True
     window.get_backend = lambda: backend
     window.open_backend = lambda srv: backend
-    window.tasks_pane.open_backend = lambda srv: backend
-    window.tasks_pane.update_timer.stop()
+    window.tasks.open_backend = lambda srv: backend
+    window.tasks.update_timer.stop()
     # Threads that follow the server's log and status while a channel starts:
     # not what is measured here.
     window._watch_stream_log = lambda: None
@@ -826,7 +826,7 @@ def test_refreshing_tasks_with_thousands_of_recordings_keeps_the_window_answerin
     # Tasks refreshes every 5 seconds, open or not. Writing out the dates and
     # sizes of 3,000 finished recordings each time took over 100 ms.
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
-    pane = window.tasks_pane
+    pane = window.tasks
     pane.update_timer.stop()
     window.show()
     app.processEvents()
@@ -835,7 +835,7 @@ def test_refreshing_tasks_with_thousands_of_recordings_keeps_the_window_answerin
 
     def refresh():
         pane._apply_server_entries(entries)
-        pane._redraw()
+        pane._put_together()
 
     try:
         refresh()
@@ -857,46 +857,6 @@ def QTimer_single(delay, action):
     from PyQt6.QtCore import QTimer
 
     QTimer.singleShot(delay, action)
-
-
-def test_tasks_show_a_finished_recording_again_when_it_changes(monkeypatch, tmp_path):
-    from tvhplayer.core.models import DvrEntry
-
-    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
-    pane = window.tasks_pane
-    pane.update_timer.stop()
-    try:
-        entries = _finished_recordings(2)
-        pane._apply_server_entries(entries)
-        assert [task['title'] for task in pane._server_tasks] == ['Show 0', 'Show 1']
-        assert pane._server_tasks[0]['size'] == '976.6 KB'
-        renamed = DvrEntry(**{**entries[0].__dict__, 'title': 'Renamed', 'raw': {'filesize': 5_000_000}})
-        pane._apply_server_entries([renamed, entries[1]])
-        assert pane._server_tasks[0]['title'] == 'Renamed'
-        assert pane._server_tasks[0]['size'] == '4.8 MB'
-        assert pane._server_tasks[0]['entry'] is renamed
-
-        # "today" becomes "yesterday" once the day is over.
-        finished = entries[1].start + entries[1].duration
-        monkeypatch.setattr(ui, 'datetime', _Clock(ui.datetime, finished + 86400 * 2))
-        pane._apply_server_entries([renamed, entries[1]])
-        assert 'today' not in pane._server_tasks[1]['line']
-    finally:
-        _close(app, window)
-
-
-class _Clock:
-    """``datetime`` with ``now()`` fixed at ``stamp``."""
-
-    def __init__(self, real, stamp):
-        self._real = real
-        self._stamp = stamp
-
-    def now(self, *args):
-        return self._real.fromtimestamp(self._stamp)
-
-    def __getattr__(self, name):
-        return getattr(self._real, name)
 
 
 # --- A big channel list ------------------------------------------------------

@@ -298,7 +298,7 @@ class RecordingsPane(QWidget):
             self._space, self._looks = None, 0
         items = self.host.playlist_recordings()
         jobs = self.host.hand_made_recordings()
-        found = rows.job_rows(jobs, self._sizes)
+        found = rows.job_rows(jobs, self._sizes) + rows.copy_rows(self.host.converted_copies(), self._sizes)
         if items is None:
             found += rows.server_rows(self.host.server_recordings(), self.host.recording_size)
         else:
@@ -445,8 +445,10 @@ class RecordingsPane(QWidget):
                                    self._can(row)):
             if on:
                 menu.addAction(label).triggered.connect(slot)
-        if row.state == rows.RECORDED and self._sizes.get(row.path) is not None:
+        if row.state == rows.RECORDED and row.key[0] != 'copy' and self._sizes.get(row.path) is not None:
             menu.addAction("Convert for Editing").triggered.connect(lambda: self.host.convert_for_editing(row.path))
+        if row.channel and row.key[0] != 'copy':
+            menu.addAction("Go to Channel").triggered.connect(lambda: self.host.show_recordings_channel(row))
         if not menu.isEmpty():
             menu.exec(self.list.viewport().mapToGlobal(position))
 

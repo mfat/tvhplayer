@@ -499,7 +499,7 @@ class DirectRecordings(QObject):
         self.workers.apart(lambda: any(_has_content(path) for path in files), looked)
 
     def job_stopped(self, job):
-        """The user stopped it in Tasks or with Stop."""
+        """The user stopped it in the popup or with Stop."""
         for item_id, active in list(self.active.items()):
             if active.job is job:
                 active.job = None

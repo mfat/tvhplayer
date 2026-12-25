@@ -93,8 +93,8 @@ def default_config():
         'pane_widths_with_groups': False,
         # The channel list and the views' buttons, left of the player.
         'sidebar_visible': True,
-        # None until the user shows or hides Tasks; then it starts the way it was left.
-        'tasks_visible': None,
+        # Failed recordings the user was told of and put away.
+        'dismissed_failures': [],
         'servers': [],
         'builtin_autostart': False,
         'keep_builtin_running': True,
@@ -268,8 +268,10 @@ def _normalize(data):
     if choice is None and earlier is True:
         choice = True
     cfg['title_bar'] = None if choice is None else bool(choice)
-    choice = cfg.get('tasks_visible', None)
-    cfg['tasks_visible'] = choice if isinstance(choice, bool) else None
+    # Tasks was a panel beside the player until December 2026.
+    cfg.pop('tasks_visible', None)
+    told = cfg.get('dismissed_failures')
+    cfg['dismissed_failures'] = [key for key in told if isinstance(key, str)] if isinstance(told, list) else []
     widths = cfg.get('pane_widths')
     usable = (isinstance(widths, list) and len(widths) == 3
               and all(isinstance(width, int) and not isinstance(width, bool) and 0 < width < 20000 for width in widths))

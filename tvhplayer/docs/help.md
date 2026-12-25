@@ -210,11 +210,11 @@ To schedule a programme, open the TV guide or **Show EPG** and record it from th
 - **Format** chooses MPEG-TS (the default), MP4 or Matroska for recordings on this computer. **Extra ffmpeg options** are added after the format's own.
 - **Built-in server**: the built-in server starts each recording 2 minutes early and ends it 5 minutes late, in case the broadcast runs early or late. Change the margins here.
 
-**Settings → Conversion** makes an MP4 copy that video editors seek through smoothly: a constant frame rate, a keyframe every second and AAC sound. **Convert recordings when they finish** does this for every new recording, and can delete the original once the copy is made. Any recording can also be converted from its right-click menu in Tasks.
+**Settings → Conversion** makes an MP4 copy that video editors seek through smoothly: a constant frame rate, a keyframe every second and AAC sound. **Convert recordings when they finish** does this for every new recording, and can delete the original once the copy is made. Any recording can also be converted from its right-click menu in the list of recordings.
 
-### Tasks
+### Recordings under way
 
-**Menu → Tasks** shows the recordings on the server and on this computer, with their state, channel, time and size. It opens by itself when a recording starts or is scheduled. Choose **Active** (recording and scheduled), **All**, **Recording**, **Scheduled** or **Completed** to filter the list. Right-click a task to stop it, convert it, show a local recording in the file manager, or go to its channel.
+The button with a dot in the row over the player says how many recordings run, on the server and on this computer. Click it to see them with the time that is left, the conversions under way, and what is recorded next, and to stop or cancel them. A sign beside the number means that a recording failed: the reason is there, and **Dismiss** puts it away. **Show All Recordings** lists the rest.
 
 The **Recordings** button at the left lists the recordings of the source chosen above the list, beside the player: those that run, those planned, and those recorded or failed, with the reason. Choose a state to see only those, or search by title or channel. Double-click a finished one, or press **Play**, to watch it here: you can go to any place in it, skip 10 seconds back or 30 forward, and choose how fast it plays. The other buttons under the list stop, cancel or show the selected one. Under the states is the space left where recordings are saved; a server tells it only over HTSP. **⋯ → Server Status…**, on the page of a server in **Menu → TV Sources…**, shows its connections, tuners and signal.
 

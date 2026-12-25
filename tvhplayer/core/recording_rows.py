@@ -116,6 +116,13 @@ def job_rows(jobs, sizes):
     return rows
 
 
+def copy_rows(conversions, sizes):
+    """Copies for editing that were made since the app started."""
+    return [Row(('copy', copy.target), os.path.basename(copy.target), 'Copy for editing', RECORDED,
+                int(getattr(copy, 'queued_at', 0)), 0, sizes.get(copy.target), 0, None, '', copy.target, copy)
+            for copy in conversions]
+
+
 def _clock(stamp):
     return datetime.fromtimestamp(stamp).strftime('%H:%M')
 
