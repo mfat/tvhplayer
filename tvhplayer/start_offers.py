@@ -183,15 +183,21 @@ class StartOffers(QObject):
             return StartState(words=Words("Choose a recording to play", "Double-click a finished recording."))
         minutes = f'{round((row.stop - row.start) / 60)} min' if row.stop > row.start else ''
         line = recording_rows.join(row.channel, row.when(now), minutes)
+        # A server keeps the picture that the guide had.
+        raw = getattr(row.source, 'raw', None) or {} if row.key[0] == 'server' else {}
+        reference = raw.get('image') or raw.get('fanart_image')
+        picture = self._picture(reference) if isinstance(reference, str) and reference else None
         kept = window.config['recording_positions'].get(window.recording_key(row))
         if kept is None:
-            return StartState(card=Card('', row.title, line, 'Play', lambda: window.play_recording(row)))
+            return StartState(card=Card('', row.title, line, 'Play', lambda: window.play_recording(row),
+                                        picture=picture, middle=True))
         seconds, length = kept
         minute, second = f'{seconds // 60 % 60:02d}', f'{seconds % 60:02d}'
         clock = f'{seconds // 3600}:{minute}:{second}' if seconds >= 3600 else f'{minute}:{second}'
         return StartState(card=Card('', row.title, line, f'Resume From {clock}',
                                     lambda: window.play_recording(row, start=seconds),
-                                    progress=seconds / length, over=lambda: window.play_recording(row)))
+                                    progress=seconds / length, over=lambda: window.play_recording(row),
+                                    picture=picture, middle=True))
 
     # Channels to suggest from
 

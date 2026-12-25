@@ -1315,7 +1315,7 @@ class ChannelDelegate(QStyledItemDelegate):
             bar.setWidth(int(bar.width() * float(done)))
             # On a selection of the accent's own color the bar would not show.
             accent = ui_theme.is_active() and ui_theme.color('accent')
-            painter.fillRect(bar, accent if accent and (not selected or accent.rgb() != fill.rgb())
+            painter.fillRect(bar, accent if accent and (not selected or accent.rgba() != fill.rgba())
                              else ink if selected else palette.color(group, QPalette.ColorRole.Highlight))
         painter.restore()
 

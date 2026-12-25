@@ -9,16 +9,20 @@ from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButt
 
 try:
     from .a11y import describe, explain
+    from .player_bar import svg_icon
 except ImportError:
     from a11y import describe, explain
+    from player_bar import svg_icon
 
 # Smaller than this only the logo fits, as in the corner of the guide.
 LEAST = QSize(330, 210)
 WIDTH = 500
+PLAY_SVG = '<svg viewBox="0 0 24 24"><path d="M8 19V5l11 7z" fill="{c}"/></svg>'
 STYLE = '''
 #idle_splash { background-color: black; }
 #idle_splash QLabel { color: #ededed; background: transparent; }
 #idle_splash QLabel[soft="true"] { color: #a9adb1; font-size: 12px; }
+#idle_splash QLabel[heading="true"] { color: #a9adb1; font-size: 12px; font-weight: 600; }
 #idle_splash QLabel[bad="true"] { color: #ff9a8f; font-size: 12px; }
 #idle_splash QLabel[name="true"] { font-size: 16px; font-weight: 600; }
 #idle_splash QLabel[show="true"] { font-weight: 600; }
@@ -91,6 +95,10 @@ class ShowRow(QPushButton):
             self.remind_btn.setCheckable(True)
             row.addWidget(self.remind_btn)
         if watch is not None:
+            play = QLabel()
+            play.setPixmap(svg_icon(PLAY_SVG, '#ededed', 16).pixmap(QSize(16, 16)))
+            play.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            row.addWidget(play)
             self.setCursor(Qt.CursorShape.PointingHandCursor)
             self.clicked.connect(lambda _checked: watch())
         else:
@@ -270,7 +278,7 @@ class StartScreen(QWidget):
         had_focus = focused is not None and self.isAncestorOf(focused) and focused.hasFocus()
         self._clear()
         if state.card is not None:
-            self._add(self._card(state.card))
+            self._add(self._recording(state.card) if state.card.middle else self._card(state.card))
         else:
             self._add(self._words(state.words))
         for title, shows in state.sections:
@@ -278,7 +286,7 @@ class StartScreen(QWidget):
             column = QVBoxLayout(section)
             column.setContentsMargins(0, 0, 0, 0)
             column.setSpacing(2)
-            heading = _label(title, 'soft')
+            heading = _label(title, 'heading')
             heading.setContentsMargins(12, 0, 12, 0)
             column.addWidget(heading)
             for show in shows:
@@ -318,6 +326,43 @@ class StartScreen(QWidget):
             self.card_widgets['main'] = _button(words.button, 'main', words.act)
             explain(self.card_widgets['main'], words.hint, words.button.rstrip('…'))
             column.addWidget(self.card_widgets['main'], 0, Qt.AlignmentFlag.AlignHCenter)
+        return holder
+
+    def _recording(self, card):
+        """In the middle: the picture, what it is, how far it was watched, and the buttons."""
+        holder = QWidget()
+        column = QVBoxLayout(holder)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(4)
+        middle = Qt.AlignmentFlag.AlignHCenter
+        picture, caption, about = QLabel(), _label(), _label()
+        picture.setScaledContents(True)
+        name, line = _label(kind='name', wrap=True), _label(kind='soft', wrap=True)
+        bar = QProgressBar()
+        bar.setRange(0, 1000)
+        bar.setTextVisible(False)
+        bar.setFixedSize(240, 4)
+        main = _button('', 'main', lambda: self._state.card.act())
+        other = _button('Start Over', 'other', lambda: self._state.card.over())
+        column.addWidget(picture, 0, middle)
+        column.addSpacing(6)
+        for label in (name, line):
+            label.setAlignment(middle)
+            column.addWidget(label)
+        column.addSpacing(6)
+        column.addWidget(bar, 0, middle)
+        column.addSpacing(10)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        buttons.addStretch(1)
+        buttons.addWidget(main)
+        buttons.addWidget(other)
+        buttons.addStretch(1)
+        column.addLayout(buttons)
+        for unused in (caption, about):
+            unused.setParent(holder)
+            unused.hide()
+        self.card_widgets = dict(picture=picture, caption=caption, name=name, line=line, main=main, bar=bar, about=about, other=other)
         return holder
 
     def _card(self, card):
@@ -377,7 +422,8 @@ class StartScreen(QWidget):
             if isinstance(pixmap, QPixmap) and not pixmap.isNull() and widgets['picture'].property('key') != pixmap.cacheKey():
                 widgets['picture'].setProperty('key', pixmap.cacheKey())
                 # A poster is upright.
-                widgets['picture'].setFixedSize(min(144, max(40, round(81 * pixmap.width() / pixmap.height()))), 81)
+                height, widest = (144, 256) if card.middle else (81, 144)
+                widgets['picture'].setFixedSize(min(widest, max(40, round(height * pixmap.width() / pixmap.height()))), height)
                 widgets['picture'].setPixmap(pixmap)
         for row, show, remind in self._rows:
             words, bright = state.when(show, remind)
@@ -396,9 +442,10 @@ class StartScreen(QWidget):
 class Card:
     """The one thing to do first."""
 
-    def __init__(self, caption, name, line, word, act, about='', picture=None, bad=False, progress=None, over=None):
+    def __init__(self, caption, name, line, word, act, about='', picture=None, bad=False, progress=None, over=None, middle=False):
         self.caption, self.name, self.line, self.word, self.act = caption, name, line, word, act
         self.about, self.picture, self.bad, self.progress, self.over = about, picture, bad, progress, over
+        self.middle = middle
 
 
 class Words:
@@ -416,7 +463,7 @@ class StartState:
 
     def shape(self):
         """The same as long as only times and texts of the same shows change."""
-        return (self.card is not None and self.card.bad, self.card is None and (self.words.title, self.words.button),
+        return (self.card is not None and (self.card.bad, self.card.middle), self.card is None and (self.words.title, self.words.button),
                 tuple((title, tuple((show.title, show.line, show.start, self.is_ahead(show)) for show in shows))
                       for title, shows in self.sections), self.settings, self.reminds)
 

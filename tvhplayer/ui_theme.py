@@ -514,6 +514,25 @@ def _see_through_corners(popup):
             popup.setWindowFlags(popup.windowFlags() | flags)
 
 
+class RoundPopup(QFrame):
+    """A window that closes with a click elsewhere, with the look of a menu."""
+
+    RADIUS = 8
+
+    def __init__(self, parent):
+        super().__init__(parent, Qt.WindowType.Popup)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        _see_through_corners(self)
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        palette = self.palette()
+        edge = QColor(palette.color(QPalette.ColorRole.Text))
+        edge.setAlpha(70)
+        fill = color('popover') if _active else palette.color(QPalette.ColorRole.Base)
+        _box(painter, self.rect(), self.RADIUS, fill, edge)
+
+
 # Organic's check mark, dash and dot, in a 24 by 24 box, as in Jottr.
 CHECK = ((5.5, 12.5), (10, 17), (18.5, 7.5))
 DASH = ((7, 12), (17, 12))
@@ -647,7 +666,7 @@ def _draw_frame(kind, painter, rect):
         _box(painter, rect, 14 if _organic else 4, color('popover'), color('edge'))
     elif kind == 'settingsNav':
         # Edges are see-through: drawn over what is behind the frame, not over its fill.
-        painter.fillRect(rect.adjusted(0, 0, -1, 0), color('nav'))
+        painter.fillRect(rect.adjusted(0, 0, -1, 0), color('base'))
         _line(painter, rect.right(), rect.top(), 1, rect.height(), 'rule')
     elif kind == 'groupCard':
         _box(painter, rect, 14 if _organic else 8, color('base'), color('edge_soft'))
@@ -772,7 +791,7 @@ def _dress(widget):
         if popup:
             _set_ink(palette, QPalette.ColorRole.Base, 'popover', ALL)
         if name == 'settingsNav':
-            _set_ink(palette, QPalette.ColorRole.Base, 'nav', ALL)
+            _set_ink(palette, QPalette.ColorRole.Base, 'base', ALL)
         if isinstance(widget, QTableView) and widget.property('theme_grid') is None:
             # The theme draws no grid lines, which left a gap between cells.
             widget.setProperty('theme_grid', widget.showGrid())
@@ -1294,8 +1313,27 @@ class ThemeStyle(QProxyStyle):
             for role in (QPalette.ColorRole.Text, QPalette.ColorRole.WindowText,
                          QPalette.ColorRole.ButtonText, QPalette.ColorRole.HighlightedText):
                 _set_ink(option.palette, role, 'selected_ink')
+        text = option.text
+        # A menu with neither checks nor icons needs no room for them, and its keys line up at the right.
+        plain = not option.menuHasCheckableItems and not option.maxIconWidth and widget is not None and not widget.styleSheet()
+        if plain:
+            option.text = ''
         super().drawControl(CE.CE_MenuItem, option, painter, widget)
-        option.state, option.palette = state, palette
+        if plain:
+            label, _tab, keys = text.partition('\t')
+            ink = option.palette
+            enabled = bool(state & State.State_Enabled)
+            painter.save()
+            painter.setFont(option.font)
+            flags = Qt.AlignmentFlag.AlignVCenter.value | Qt.TextFlag.TextShowMnemonic.value | Qt.TextFlag.TextSingleLine.value
+            if not self.styleHint(QStyle.StyleHint.SH_UnderlineShortcut, option, widget):
+                flags |= Qt.TextFlag.TextHideMnemonic.value
+            inside = r.adjusted(10, 0, -10, 0)
+            self.drawItemText(painter, inside, flags | Qt.AlignmentFlag.AlignLeft.value, ink, enabled, label, QPalette.ColorRole.Text)
+            painter.setOpacity(0.75)
+            self.drawItemText(painter, inside, flags | Qt.AlignmentFlag.AlignRight.value, ink, enabled, keys, QPalette.ColorRole.Text)
+            painter.restore()
+        option.text, option.state, option.palette = text, state, palette
 
     def drawComplexControl(self, control, option, painter, widget=None):
         option = _typed(option)

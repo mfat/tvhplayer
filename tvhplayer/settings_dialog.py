@@ -167,10 +167,11 @@ class SettingsDialog(QDialog):
         ('Conversion', 'Edit-friendly copies'),
         ('Updates', 'New versions'),
     )
-    # Material Symbols, in the icons folder.
+    # In the icons folder.
     PAGE_ICONS = {
-        'General': 'tune.svg', 'Appearance': 'palette.svg', 'Playback': 'play_circle.svg', 'Channels': 'live_tv.svg',
-        'Recordings': 'videocam.svg', 'Conversion': 'movie_edit.svg', 'Updates': 'update.svg', 'Built-in Server': 'dns.svg',
+        'General': 'settings_general.svg', 'Appearance': 'settings_appearance.svg', 'Playback': 'settings_playback.svg',
+        'Channels': 'settings_channels.svg', 'Recordings': 'settings_recordings.svg', 'Conversion': 'settings_conversion.svg',
+        'Updates': 'settings_updates.svg', 'Built-in Server': 'dns.svg',
     }
 
     def __init__(self, host, parent=None):

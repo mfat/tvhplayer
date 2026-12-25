@@ -1,14 +1,17 @@
 """The picture in a corner of the guide, with the few controls it needs there."""
 
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout
 
 try:
     from .a11y import button_stylesheet, describe
     from .player_bar import file_icon
+    from .round_corners import RoundCorners
 except ImportError:
     from a11y import button_stylesheet, describe
     from player_bar import file_icon
+    from round_corners import RoundCorners
 
 INK = '#ededed'
 
@@ -58,6 +61,8 @@ class MiniPlayer(QFrame):
         row.addWidget(self.detach_btn)
         row.addWidget(self.open_btn)
         self._layout.addWidget(strip)
+        self._strip = strip
+        self._round = None
         self.picture = None
         self._shown = None
         self.set_playing(False)
@@ -83,6 +88,9 @@ class MiniPlayer(QFrame):
         picture.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._layout.insertWidget(0, picture, 1)
         picture.show()
+        if self._round is None:
+            self._round = RoundCorners(self, (picture, self._strip), lambda: self.parentWidget().palette().color(QPalette.ColorRole.Base))
+        self._round.place()
 
     def set_playing(self, playing, can_pause=False, paused=False):
         if playing and can_pause:

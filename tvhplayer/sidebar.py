@@ -5,7 +5,7 @@ import re
 from PyQt6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QListView, QStyledItemDelegate, QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QButtonGroup, QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget,
 )
 
 try:
@@ -86,13 +86,32 @@ class GroupDelegate(QStyledItemDelegate):
     """A group's name without its number of channels, which is in the tooltip."""
 
     HEIGHT = 30
+    GAP = 2
+    INDENT = 8
 
     def initStyleOption(self, option, index):
         super().initStyleOption(option, index)
         option.text = _COUNT.sub('', option.text)
 
     def sizeHint(self, option, index):
-        return QSize(0, max(self.HEIGHT, option.fontMetrics.height() + 8))
+        return QSize(0, max(self.HEIGHT, option.fontMetrics.height() + 8) + self.GAP)
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.rect = opt.rect.adjusted(0, 0, 0, -self.GAP)
+        name, opt.text = opt.text, ''
+        style = opt.widget.style() if opt.widget is not None else QApplication.style()
+        # The style draws the row, and the name goes further in than it would put it.
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        chosen = bool(opt.state & QStyle.StateFlag.State_Selected)
+        painter.save()
+        painter.setFont(opt.font)
+        painter.setPen(opt.palette.color(QPalette.ColorRole.HighlightedText if chosen else QPalette.ColorRole.Text))
+        room = opt.rect.adjusted(self.INDENT, 0, -4, 0)
+        painter.drawText(room, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                         opt.fontMetrics.elidedText(name, Qt.TextElideMode.ElideRight, room.width()))
+        painter.restore()
 
 
 class GroupList(QListView):

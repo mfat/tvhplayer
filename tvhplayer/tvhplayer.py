@@ -47,6 +47,7 @@ try:
     from .detached_player import DetachedPlayer, places_windows
     from .mini_player import MiniPlayer
     from .reminders import Reminders
+    from .round_corners import RoundCorners
     from .split_player import SplitPlayer
     from .core.recording_rows import look_at_files
     from .core.suggestions import clean_sources, keep_position
@@ -190,6 +191,7 @@ except ImportError:
     from detached_player import DetachedPlayer, places_windows
     from mini_player import MiniPlayer
     from reminders import Reminders
+    from round_corners import RoundCorners
     from split_player import SplitPlayer
     from core.recording_rows import look_at_files
     from core.suggestions import clean_sources, keep_position
@@ -4056,6 +4058,7 @@ class TVHeadendClient(QMainWindow):
         main_widget = QWidget()
         self.setCentralWidget(main_widget)
         layout = QVBoxLayout(main_widget)
+        layout.setContentsMargins(10, 10, 10, 10)
         
         # Create splitter for resizable panes
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -4068,6 +4071,8 @@ class TVHeadendClient(QMainWindow):
         self.left_pane.setFrameStyle(QFrame.Shape.Panel | QFrame.Shadow.Raised)
         self.left_pane.setAccessibleName("Channels")
         left_layout = QVBoxLayout(self.left_pane)
+        left_layout.setContentsMargins(8, 0, 8, 0)
+        left_layout.setSpacing(8)
         
         # Server selection with add/remove buttons. In a narrow pane the
         # server names are cut short.
@@ -4258,6 +4263,7 @@ class TVHeadendClient(QMainWindow):
         self.right_pane.setAccessibleName("Player")
         self.right_layout = QVBoxLayout(self.right_pane)
         self.right_layout.setObjectName("right_layout")
+        self.right_layout.setContentsMargins(0, 0, 0, 0)
         self.player_toolbar = PlayerToolbar(self.icons_dir)
         self.player_toolbar.sidebar_btn.toggled.connect(self._show_sidebar)
         self.player_toolbar.put_back_btn.clicked.connect(self.attach_player)
@@ -4357,6 +4363,9 @@ class TVHeadendClient(QMainWindow):
         )
         self.fullscreen_btn.setToolTip(keys_text(f"Fullscreen ({FULLSCREEN_KEY})"))
         self.right_layout.addWidget(self.controls_bar)
+        self._corners = RoundCorners(
+            self.right_pane, (self.player_container, self.controls_bar),
+            lambda: self.palette().color(QPalette.ColorRole.Window), lambda: not self.is_fullscreen)
         # In fullscreen the bar is a child overlay on the picture.
         self.floating_bar = FloatingBar(self)
         # What the row over the player says is in the bar then.
@@ -4916,6 +4925,7 @@ class TVHeadendClient(QMainWindow):
                 lambda: self.show_view(VIEW_RECORDINGS if self._recording_on is not None else VIEW_CHANNELS))
             mini.detach_clicked.connect(self.detach_player)
             mini.set_muted(self.mute_btn.isChecked())
+            mini.set_name(self.player_toolbar.now.name)
             guide.details_layout.addWidget(mini, 0, Qt.AlignmentFlag.AlignTop)
             self.guide_put_back_btn = QPushButton("Put Player Back")
             self.guide_put_back_btn.setToolTip("Shows it in this window again")
@@ -8116,6 +8126,7 @@ class TVHeadendClient(QMainWindow):
             self.setUpdatesEnabled(True)
             self._protect_video_surface(self._playback_active)
         self.is_fullscreen = True
+        self._corners.place()
         # Show the bar once so it is clear where the controls went.
         QTimer.singleShot(300, lambda: self.is_fullscreen and self.floating_bar.poke())
 
@@ -8174,6 +8185,7 @@ class TVHeadendClient(QMainWindow):
             self._protect_video_surface(self._playback_active)
         self.is_fullscreen = False
         self._pre_fullscreen_state = None
+        self._corners.place()
         self.show_view(state.get('view', VIEW_CHANNELS))
 
     def _sync_fullscreen_ui(self):

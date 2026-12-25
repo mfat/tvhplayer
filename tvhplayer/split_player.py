@@ -72,7 +72,7 @@ class Pane(QWidget):
 
     def show_edge(self, split, lit):
         self.edge = 2 if split else 0
-        self.setStyleSheet('Pane { background: %s; }' % (EDGE if lit else '#000000'))
+        self.setStyleSheet('Pane { background: %s; }' % (EDGE if split and lit else '#000000'))
         self.close_btn.setVisible(split)
         self._place()
 

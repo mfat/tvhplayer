@@ -10,10 +10,12 @@ try:
     from .a11y import describe
     from .player_bar import DOT_SVG, svg_icon
     from .recording_tasks import CONVERTING, FAILED, NEXT, RECORDING, key_text
+    from .ui_theme import RoundPopup
 except ImportError:
     from a11y import describe
     from player_bar import DOT_SVG, svg_icon
     from recording_tasks import CONVERTING, FAILED, NEXT, RECORDING, key_text
+    from ui_theme import RoundPopup
 
 _LINE = ('<svg viewBox="0 0 16 16" fill="none" stroke="{c}" stroke-width="%s" stroke-linecap="round" '
          'stroke-linejoin="round"><path d="%s"/></svg>')
@@ -85,18 +87,17 @@ class TaskRow(QWidget):
         self.button.setEnabled(usable)
 
 
-class RecordingsPopup(QFrame):
+class RecordingsPopup(RoundPopup):
     """A click elsewhere or Escape closes it, as with a menu. It follows the tasks while it is open."""
 
     WIDTH = 340
     show_all = pyqtSignal()
 
     def __init__(self, tasks, parent):
-        super().__init__(parent, Qt.WindowType.Popup)
+        super().__init__(parent)
         self.tasks = tasks
         self.setObjectName('recordingsPopup')
         self.setAccessibleName("Recordings under way")
-        self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setFixedWidth(self.WIDTH)
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(12, 6, 12, 10)
@@ -109,7 +110,12 @@ class RecordingsPopup(QFrame):
         self.all_btn.setAutoDefault(False)
         self.all_btn.setToolTip("Lists them beside the player")
         self.all_btn.clicked.connect(lambda: (self.hide(), self.show_all.emit()))
+        rule = QFrame()
+        rule.setObjectName('rowSeparator')
+        rule.setFixedHeight(1)
         self._layout.addSpacing(8)
+        self._layout.addWidget(rule)
+        self._layout.addSpacing(10)
         self._layout.addWidget(self.all_btn)
         self.closed_at = 0.0
         tasks.changed.connect(self.refresh)
@@ -153,10 +159,7 @@ class RecordingsPopup(QFrame):
 
     def _heading(self, text):
         label = QLabel(text)
-        label.setObjectName('rowDesc')
-        font = label.font()
-        font.setWeight(font.Weight.DemiBold)
-        label.setFont(font)
+        label.setStyleSheet('font-size: 12px; font-weight: 600; color: palette(placeholder-text);')
         label.setContentsMargins(0, 6, 0, 0)
         return label
 

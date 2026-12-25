@@ -502,7 +502,7 @@ class _NavDelegate(QStyledItemDelegate):
             p.drawRoundedRect(r, radius, radius)
         title_font = QFont(option.font)
         title_font.setPointSizeF(option.font.pointSizeF() * 1.04)
-        title_font.setWeight(QFont.Weight.DemiBold if selected else QFont.Weight.Medium)
+        title_font.setWeight(QFont.Weight.DemiBold)
         p.setFont(title_font)
         p.setPen(ink)
         left = 12
@@ -592,6 +592,10 @@ class FlowLayout(QLayout):
             height = item.heightForWidth(width) if width < size.width() and item.hasHeightForWidth() else size.height()
             if line and x + width > rect.x() + rect.width():
                 x, y, line = rect.x(), y + line + self.spacing(), 0
+            widget = item.widget()
+            if widget is not None and widget.sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Expanding:
+                # A field takes what is left of its line.
+                width = rect.x() + rect.width() - x
             if move:
                 item.setGeometry(QRect(x, y, width, height))
             x, line = x + width + self.spacing(), max(line, height)

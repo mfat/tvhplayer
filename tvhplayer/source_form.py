@@ -287,7 +287,7 @@ class SourceForm(QWidget):
         self.kind_radios[self.source.source_type if self.source is not None else PLAYLIST].setChecked(True)
         if self.source is not None:
             self._fill(self.source)
-        self.kind_group.buttonToggled.connect(lambda _button, on: self._sync() if on else None)
+        self.kind_group.buttonToggled.connect(lambda _button, on: self._kind_changed() if on else None)
         self.more_btn.toggled.connect(lambda _on: self._sync())
         self.set_server(server)
 
@@ -414,6 +414,12 @@ class SourceForm(QWidget):
         )
         if path:
             self.location_input.setText(path)
+
+    def _kind_changed(self):
+        # What was wrong in the fields of the other kind says nothing about these.
+        if self.status_label.isVisibleTo(self):
+            self.say('')
+        self._sync()
 
     def say(self, message, field=None, failed=False):
         """Show ``message`` at the end, in red when something ``failed``.

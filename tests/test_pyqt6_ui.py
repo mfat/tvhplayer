@@ -4778,7 +4778,7 @@ def test_the_window_narrows_to_half_a_1080p_screen_at_125_percent(monkeypatch, t
         # Wide, everything shows at full size.
         assert bar.squeeze.level == 0
         assert bar.volume_slider.isVisibleTo(bar) and bar.back_btn.isVisibleTo(bar)
-        assert bar.stop_record_btn.text().strip() == "Stop recording"
+        assert bar.stop_record_btn.text() == ""
 
         window.resize(300, 500)
         _settle(app)

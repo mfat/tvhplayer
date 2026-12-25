@@ -129,7 +129,8 @@ class RecordingDelegate(QStyledItemDelegate):
         else:
             small.setPixelSize(max(1, round(small.pixelSize() * 0.88)))
         line = QFontMetrics(opt.font).lineSpacing()
-        top = inside.top() + (inside.height() - 2 * line) // 2
+        done = (rows.now() - row.start) / (row.stop - row.start) if row.state == rows.RECORDING and row.stop > row.start > 0 else None
+        top = inside.top() + (inside.height() - 2 * line - (6 if done is not None else 0)) // 2
         metrics, now = QFontMetrics(small), rows.now()
         for number, (left, right, font) in enumerate(((row.title, row.when(now), bold), (row.channel, row.note(now), opt.font))):
             area = QRect(inside.left(), top + number * line, inside.width(), line)
@@ -147,6 +148,13 @@ class RecordingDelegate(QStyledItemDelegate):
             painter.setPen(ink)
             painter.drawText(area, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                              QFontMetrics(font).elidedText(left, Qt.TextElideMode.ElideRight, max(area.width(), 0)))
+        if done is not None:
+            bar = QRect(inside.left(), top + 2 * line + 3, inside.width(), 3)
+            track = QColor(ink)
+            track.setAlpha(34)
+            painter.fillRect(bar, track)
+            bar.setWidth(round(bar.width() * min(max(done, 0), 1)))
+            painter.fillRect(bar, QColor(RECORDING_COLOR))
         painter.restore()
 
 
@@ -169,7 +177,7 @@ class RecordingsPane(QWidget):
         side.setObjectName('channelGroups')
         side.setFixedWidth(max(GroupList.WIDTH, self.fontMetrics().averageCharWidth() * 14))
         side_layout = QVBoxLayout(side)
-        side_layout.setContentsMargins(4, 4, 4, 4)
+        side_layout.setContentsMargins(0, 0, 0, 4)
         self.states = QListWidget()
         self.states.setObjectName('recordingStates')
         self.states.setFrameShape(QFrame.Shape.NoFrame)
@@ -181,7 +189,7 @@ class RecordingsPane(QWidget):
         side_layout.addWidget(self.states, 1)
         self.disk_box = QWidget()
         disk_layout = QVBoxLayout(self.disk_box)
-        disk_layout.setContentsMargins(6, 4, 6, 4)
+        disk_layout.setContentsMargins(10, 4, 10, 4)
         disk_layout.setSpacing(3)
         self.disk_place, self.disk_free, self.disk_total = QLabel(), QLabel(), QLabel()
         for label in (self.disk_place, self.disk_total):

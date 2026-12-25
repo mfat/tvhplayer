@@ -5,16 +5,18 @@ import time
 from PyQt6.QtCore import QPoint, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QFontMetrics, QPainter, QPalette
 from PyQt6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QStyle, QStyleOptionToolButton, QStylePainter, QToolButton,
+    QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QStyle, QStyleOptionToolButton, QStylePainter, QToolButton,
     QVBoxLayout, QWidget,
 )
 
 try:
     from .a11y import describe
     from .player_bar import IconToolButton
+    from .ui_theme import RoundPopup
 except ImportError:
     from a11y import describe
     from player_bar import IconToolButton
+    from ui_theme import RoundPopup
 
 # How long a message takes the place of what is playing.
 MESSAGE_MS = 6000
@@ -81,15 +83,14 @@ class NowPlaying(QWidget):
             painter.drawText(box, align, self.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, box.width()))
 
 
-class QualityPopup(QFrame):
+class QualityPopup(RoundPopup):
     """The readings behind the meter. A click elsewhere or Escape closes it, as with a menu."""
 
     WIDTH = 250
 
     def __init__(self, parent):
-        super().__init__(parent, Qt.WindowType.Popup)
+        super().__init__(parent)
         self.setObjectName('qualityPopup')
-        self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setMinimumWidth(self.WIDTH)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 10, 12, 10)

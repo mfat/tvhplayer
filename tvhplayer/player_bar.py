@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from PyQt6.QtCore import QByteArray, QEvent, QPoint, QRectF, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPixmap
+from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -181,8 +181,9 @@ class SeekLine(SeekSlider):
         if self.hasFocus():
             painter.setBrush(self.palette().highlight())
             painter.drawEllipse(QRectF(at(value) - 8, middle - 8, 16, 16))
+        painter.setPen(QPen(QColor('#3584e4'), 2))
         painter.setBrush(QColor(BUTTON_LIGHT))
-        painter.drawEllipse(QRectF(at(value) - 6, middle - 6, 12, 12))
+        painter.drawEllipse(QRectF(at(value) - 5.5, middle - 5.5, 11, 11))
 
 
 def _slider_stylesheet():
@@ -545,17 +546,19 @@ class PlayerBar(SqueezeRow):
         self.pin_btn.setCheckable(True)
         self.pin_btn.setStyleSheet(button_stylesheet(
             "background: transparent; border: none; border-radius: 6px; }"
-            " QPushButton:checked { background: rgba(91,156,248,90); }"
+            " QPushButton:checked { background: #b5d1f4; }"
             " QPushButton:hover { background: rgba(255,255,255,20);", radius=6))
         describe(self.pin_btn, "Keep on top", "Keeps the player over other windows.")
         self.pin_btn.setToolTip("Keep on top")
-        right.addWidget(self.detach_btn)
+        self.pin_btn.toggled.connect(lambda on: self.pin_btn.setIcon(
+            file_icon(self._icons_dir / 'keep_on_top.svg', '#15396b' if on else self._icon_color(), 24)))
         right.addWidget(self.pin_btn)
+        right.addWidget(self.detach_btn)
         right.addWidget(self.fullscreen_btn)
         self._detached, self._can_pin = False, False
         self.show_detached(False)
 
-        for control in (self.detach_btn, self.pin_btn, self.play_btn, self.prev_btn, self.next_btn, self.seek_slider, self.back_btn,
+        for control in (self.pin_btn, self.detach_btn, self.play_btn, self.prev_btn, self.next_btn, self.seek_slider, self.back_btn,
                         self.forward_btn, self.live_btn, self.back_live_btn, self.speed_btn, self.tracks_btn, self.cast_btn, self.mute_btn, self.volume_slider, self.fullscreen_btn):
             control.setFocusPolicy(Qt.FocusPolicy.TabFocus)
 
@@ -599,7 +602,7 @@ class PlayerBar(SqueezeRow):
         inner = self.record_btn.layout()
         inner.invalidate()
         self.record_btn.setMinimumWidth(inner.sizeHint().width())
-        self.stop_record_btn.setText("" if on else " Stop recording")
+        self.stop_record_btn.setText("")
         self.recording_group.layout().invalidate()
         self.recording_group.updateGeometry()
 
@@ -818,7 +821,10 @@ class PlayerBar(SqueezeRow):
             else:
                 describe(self.live_btn, "Live", "The picture is live.")
                 self.live_btn.setToolTip("Live")
-            self.live_btn.setIcon(svg_icon(DOT_SVG, '#8b8e92' if behind > 0 else '#e5484d', 8))
+            dot = svg_icon(DOT_SVG, '#8b8e92' if behind > 0 else '#e5484d', 8)
+            # Live, there is nowhere to go and the button is off, but its dot is red.
+            dot.addPixmap(dot.pixmap(QSize(8, 8)), QIcon.Mode.Disabled)
+            self.live_btn.setIcon(dot)
         self._behind = behind
         self.live_btn.setText(f"−{_clock(behind)}" if behind > 0 else "LIVE")
         self.live_btn.setEnabled(behind > 0)
@@ -985,8 +991,10 @@ class FloatingBar(QWidget):
     """
 
     MARGIN_X = 24
-    MARGIN_BOTTOM = 18
-    RADIUS = 26
+    # On a wide screen the ends of a longer line would be far from each other.
+    WIDEST = 920
+    MARGIN_BOTTOM = 28
+    RADIUS = 14
 
     def __init__(self, window):
         # Child of the main window over the OpenGL video widget. A separate
@@ -1035,7 +1043,7 @@ class FloatingBar(QWidget):
     def place(self):
         frame = self._window.rect()
         height = self._bar.sizeHint().height() if self._bar is not None else 52
-        width = max(frame.width() - 2 * self.MARGIN_X, 200)
+        width = min(self.WIDEST, max(frame.width() - 2 * self.MARGIN_X, 200))
         self.setGeometry(
             frame.x() + (frame.width() - width) // 2,
             frame.y() + frame.height() - self.MARGIN_BOTTOM - height,
