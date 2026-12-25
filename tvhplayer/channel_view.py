@@ -940,7 +940,7 @@ def _fade_text(opt):
 
 
 class ChannelDelegate(QStyledItemDelegate):
-    """Draws a channel row's cells with the extras chosen in View > Channel List.
+    """Draws a channel row's cells with the extras chosen in Settings > Channels.
 
     A thin bar along the bottom of the programme on now, the programme under
     the name on a second line, a faint line under each row, and, on the

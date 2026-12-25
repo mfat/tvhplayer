@@ -23,7 +23,7 @@ On Unix the instance lock uses a kernel file lock, which works across Flatpak
 PID namespaces. Flatpak activation uses its shared per-app runtime directory,
 not the sandbox's private `/tmp`.
 
-**File → Quit TVHplayer**, **Ctrl+Q**, and the tray Quit action keep the existing
+**Menu → Quit TVHplayer**, **Ctrl+Q**, and the tray Quit action keep the existing
 recording/job confirmations and clean server shutdown, including the Windows
 settings export. Cancelling Quit restores the player. Closing with a stopped
 server retains normal exit behavior. A server stop/failure while hidden restores

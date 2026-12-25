@@ -962,6 +962,18 @@ def test_settings_toggle_hiding_and_check_now(app, monkeypatch):
         def set_draws_title_bar(self, on):
             self.title_bar = on
 
+        def channel_list_action(self, key):
+            from PyQt6.QtGui import QAction
+            actions = self.__dict__.setdefault('actions', {})
+            if key not in actions:
+                actions[key] = QAction(key)
+                actions[key].setCheckable(True)
+                actions[key].setChecked(key == 'logos')
+            return actions[key]
+
+        def channel_density(self):
+            return 'comfortable'
+
         updates = True
         update_checks = 0
 

@@ -233,6 +233,33 @@ class PlayerToolbar(QWidget):
         self._message_timer.setInterval(MESSAGE_MS)
         self._message_timer.timeout.connect(self._message_over)
 
+    def add_menu(self, menu, icons_dir):
+        """The app's menu, at the end of the row. F10 opens it, as it does a menu bar."""
+        self.menu_btn = IconToolButton(icons_dir / 'menu.svg', 18)
+        self.menu_btn.setProperty('filledWhenOn', True)
+        self.menu_btn.setCheckable(True)
+        describe(self.menu_btn, "Menu", "Opens the menu. Keyboard: F10.")
+        self.menu_btn.setToolTip("Menu (F10)")
+        self.menu_btn.setShortcut("F10")
+        self._menu_closed = 0.0
+
+        def opened():
+            # The press that closed the menu is also a click on the button.
+            if time.monotonic() - self._menu_closed < 0.2:
+                self.menu_btn.setChecked(False)
+                return
+            self.menu_btn.setChecked(True)
+            menu.popup(self.menu_btn.mapToGlobal(
+                QPoint(self.menu_btn.width() - menu.sizeHint().width(), self.menu_btn.height() + 6)))
+
+        def closed():
+            self._menu_closed = time.monotonic()
+            self.menu_btn.setChecked(False)
+
+        self.menu_btn.clicked.connect(opened)
+        menu.aboutToHide.connect(closed)
+        self.layout().addWidget(self.menu_btn)
+
     def message_shown(self):
         """``status_label`` has a new message."""
         shown = bool(self.status_label.text())

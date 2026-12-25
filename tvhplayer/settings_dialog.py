@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (
 
 try:
     from .a11y import describe
+    from .core.channel_info import DENSITIES
     from .core.recorder import RECORDING_FORMATS, parse_ffmpeg_options
     from .core.config import (
         SCHEME_CHOICES, SCHEME_DARK, SCHEME_LIGHT, SCHEME_SYSTEM, THEME_ORGANIC, THEME_TVHPLAYER, TIMESHIFT_MAX_GB,
@@ -41,6 +42,7 @@ try:
     from .settings_widgets import SettingRow, SettingsGroup, SettingsNav, SettingsPage, ToggleSwitch
 except ImportError:
     from a11y import describe
+    from core.channel_info import DENSITIES
     from core.recorder import RECORDING_FORMATS, parse_ffmpeg_options
     from core.config import (
         SCHEME_CHOICES, SCHEME_DARK, SCHEME_LIGHT, SCHEME_SYSTEM, THEME_ORGANIC, THEME_TVHPLAYER, TIMESHIFT_MAX_GB,
@@ -71,7 +73,7 @@ FAST_START_HELP = (
     'Sets mpv --demuxer-lavf-analyzeduration=0.5. Turn off if sound or a sound track is missing. '
     'Applies the next time a channel starts.'
 )
-PLAYLIST_UPDATES_HELP = 'Adds new channels and removes old ones. A playlist can have its own choice under File → TV Sources.'
+PLAYLIST_UPDATES_HELP = 'Adds new channels and removes old ones. A playlist can have its own choice in TV Sources.'
 LANGUAGE_HELP = 'Used when a channel has it, from the next channel you start.'
 HARDWARE_DECODING_HELP = (
     'Software uses the CPU. Automatic and copy-back use the GPU when available; '
@@ -115,7 +117,7 @@ PADDING_HELP = (
     'A recording planned from the TV guide starts this many minutes before the programme and '
     'ends this long after it, in case the broadcast runs early or late.'
 )
-SPACE_HELP = 'The status bar warns when the recordings folder has less space than this. 0 turns the warning off.'
+SPACE_HELP = 'TVHplayer warns when the recordings folder has less space than this. 0 turns the warning off.'
 PICON_HELP = (
     'Picons are channel logos collected by the picons project. TVHplayer shows one for each channel '
     'the server has no logo for, matched by the channel name. The pack is about 25 MB.'
@@ -353,6 +355,7 @@ class SettingsDialog(QDialog):
         picon_layout.addWidget(self.picon_progress)
         logos.add_row(SettingRow('Picons', PICON_HELP, picon_controls))
 
+        self._add_channel_list_groups(page, host)
         imported = page.add(SettingsGroup('Imported channels'))
         self.updates_combo = QComboBox()
         for value, label, _words in UPDATE_LABELS:
@@ -376,6 +379,73 @@ class SettingsDialog(QDialog):
         imported.add_row(SettingRow('Check channels now', CHECK_HELP, self.check_btn))
         page.finish()
         return page
+
+    def _add_channel_list_groups(self, page, host):
+        """What the channel list shows. Each switch follows the window's own action, which saves it."""
+        self.channel_switches = {}
+
+        def switch(group, key, title, help_text=''):
+            control = ToggleSwitch(title.replace('&', ''))
+            describe(control, description=help_text)
+            action = host.channel_list_action(key)
+            control.setChecked(action.isChecked())
+            control.toggled.connect(action.setChecked)
+            action.toggled.connect(control.setChecked)
+            self.channel_switches[key] = control
+            return group.add_row(SettingRow(title, help_text, control))
+
+        listed = page.add(SettingsGroup('Channel list'))
+        self.list_combo = QComboBox()
+        self.list_combo.addItem('Rows with programs', False)
+        self.list_combo.addItem('Table with columns', True)
+        describe(self.list_combo, 'Show channels as')
+        listed.add_row(SettingRow('&Show channels as', '', self.list_combo))
+        self.density_combo = QComboBox()
+        for density in DENSITIES:
+            self.density_combo.addItem(density.capitalize(), density)
+        describe(self.density_combo, 'Row size')
+        listed.add_row(SettingRow('&Row size', '', self.density_combo))
+        switch(listed, 'number', 'Show channel &numbers')
+        switch(listed, 'now_progress', 'Show how far programs have &got')
+        switch(listed, 'mark_playing', 'Mark the channel you are &watching')
+        switch(listed, 'recording_status', 'Mark channels that are being r&ecorded')
+        switch(listed, 'tag_filter', 'Show &groups', 'Lists favorites, recent channels and groups beside the channels.')
+        switch(listed, 'hide_disabled', 'Hide channels turned off on the ser&ver')
+
+        self.table_group = page.add(SettingsGroup('Table'))
+        switch(self.table_group, 'now', 'Show what is &on now')
+        switch(self.table_group, 'next', 'Show what is on ne&xt')
+        switch(self.table_group, 'type', 'Show the &type', 'Radio, HD or encrypted.')
+        switch(self.table_group, 'status', 'Show the st&atus', 'Playing or recording.')
+        switch(self.table_group, 'two_line', 'Show the program &under the channel name')
+        switch(self.table_group, 'stripes', 'Shade ever&y other row')
+        switch(self.table_group, 'dividers', 'Draw lines &between rows')
+
+        self.reset_list_btn = QPushButton('Reset')
+        describe(self.reset_list_btn, 'Reset the channel list', 'Goes back to how the list looked at first.')
+        reset = page.add(SettingsGroup())
+        reset.add_row(SettingRow('Reset the channel list', '', self.reset_list_btn))
+        self._sync_channel_list()
+        table = host.channel_list_action('table')
+        self.list_combo.currentIndexChanged.connect(lambda _index: table.setChecked(self.list_combo.currentData()))
+        table.toggled.connect(self._sync_channel_list)
+        self.density_combo.currentIndexChanged.connect(
+            lambda _index: host.set_channel_density(self.density_combo.currentData()))
+
+        def reset_list():
+            host.reset_channel_list()
+            self._sync_channel_list()
+
+        self.reset_list_btn.clicked.connect(reset_list)
+
+    def _sync_channel_list(self, *_args):
+        """Show the choices the list has now. Setting an action to what it is does nothing."""
+        table = self._host.channel_list_action('table').isChecked()
+        for combo, value in ((self.list_combo, table), (self.density_combo, self._host.channel_density())):
+            combo.setCurrentIndex(combo.findData(value))
+        for key, control in [*self.channel_switches.items(), ('logos', self.logos_check)]:
+            control.setChecked(self._host.channel_list_action(key).isChecked())
+        self.table_group.setVisible(table)
 
     def _recordings_page(self, host, has_builtin):
         page = SettingsPage('Recordings')

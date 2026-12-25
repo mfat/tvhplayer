@@ -24,22 +24,22 @@ TVHplayer plays live IPTV on Linux, Windows and macOS. Connect to [Tvheadend](ht
 ## Do I need a Tvheadend server to use this?
 You can watch an M3U playlist, Xtream Codes live channels or a Stalker portal without Tvheadend. On Windows this also works without WSL.
 
-1. Choose **File → Add TV Source…**, then **IPTV**.
+1. Choose **Menu → Add TV Source…**, then **IPTV**.
 2. Enter a playlist address, choose an M3U file, or enter your Xtream Codes or Stalker portal details.
 3. Choose **Next**, pick your channels and choose **Add Channels**. They are added to TVHplayer itself, unless you choose a server under **Add channels to**. Use the **Source** menu above the channel list to switch between saved playlists and servers.
 
-The channel list shows only the playlist or server you select. Without a server, TVHplayer plays HTTP and HTTPS streams. Use **F5** to refresh a playlist, particularly if the provider rotates stream links. **Remove Source** on its page in **File → TV Sources…** removes it and clears its cached channels. The original playlist file stays in place.
+The channel list shows only the playlist or server you select. Without a server, TVHplayer plays HTTP and HTTPS streams. Use **F5** to refresh a playlist, particularly if the provider rotates stream links. **Remove Source** on its page in **Menu → TV Sources…** removes it and clears its cached channels. The original playlist file stays in place.
 
 Keep your local TVHplayer profile private. It contains provider settings, and the M3U cache includes stream addresses and headers. For Xtream Codes, TVHplayer builds the URL from your account and the cached stream ID when you play a channel.
 
 Without a server, playlists, accounts and portals also have:
 
-- **Favorites.** Right-click a channel and choose **Add to Favorites**, then choose **Favorites** in the **Group** menu.
-- **Only the channels you want.** **Select Channels…** on the playlist's page in **File → TV Sources…** leaves out the others, also after updates.
+- **Favorites.** Right-click a channel and choose **Add to Favorites**, then choose **Favorites** beside the channel list.
+- **Only the channels you want.** **Select Channels…** on the playlist's page in **Menu → TV Sources…** leaves out the others, also after updates.
 - **Your own names and numbers.** Right-click a channel and choose **Rename…** or **Change Number…**.
-- **A TV guide**, from the playlist or your provider, and from free guides online for channels without one. **Program guide** on the playlist's page in **File → TV Sources…** takes another address. **Choose Guide…** on a channel gives it another channel of that guide, or moves its times.
-- **Recordings** on this computer, now, from the guide, or at a time you set under **View → Recordings**. Programmes from the guide start a little early and end late, as set under **Settings → Recordings**. TVHplayer has to be open for a planned recording.
-- **Automatic updates**, on the same page. **File → TV Sources…** lists all your playlists and servers, to refresh, edit or remove them.
+- **A TV guide**, from the playlist or your provider, and from free guides online for channels without one. **Program guide** on the playlist's page in **Menu → TV Sources…** takes another address. **Choose Guide…** on a channel gives it another channel of that guide, or moves its times.
+- **Recordings** on this computer, now, from the guide, or at a time you set under **Recordings**. Programmes from the guide start a little early and end late, as set under **Settings → Recordings**. TVHplayer has to be open for a planned recording.
+- **Automatic updates**, on the same page. **Menu → TV Sources…** lists all your playlists and servers, to refresh, edit or remove them.
 
 If your provider removes a channel you saved or gives its place to another, TVHplayer tells you and does not guess.
 
@@ -165,7 +165,7 @@ import into an existing remote server does not require local WSL setup.
 If hardware virtualization is disabled or unavailable, TVHplayer disables the
 built-in server and its automatic setup checks, including after relaunch.
 Remote servers remain usable. After enabling virtualization in BIOS/UEFI, use
-**File → TV Sources**, select Built-in Server, and choose **Check Again…** to retry.
+**Menu → TV Sources**, select Built-in Server, and choose **Check Again…** to retry.
 
 The installer and ZIP use the same in-app setup. Extract the entire ZIP before
 opening TVHplayer. The app requests administrator permission only when you choose
@@ -177,7 +177,7 @@ that WSL Containers can start on your Windows version.
 After the built-in server starts with no channels, Add Source offers a tuner
 or IPTV. Closing it lets it appear again next launch; select
 **Don’t open setup automatically** to stop automatic offers. It remains available
-from File > Add TV Source. Setup is complete when the server actually has channels.
+from Menu > Add TV Source. Setup is complete when the server actually has channels.
 
 Startup shows separate stages for checking Windows support, verifying/importing
 the server image, preparing settings and storage, and testing the server connection.

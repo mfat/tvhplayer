@@ -626,7 +626,7 @@ class DirectFeatures(QObject):
 
     def choose_guide(self, channel):
         if not self.has_guide():
-            self.host.statusbar.showMessage('This playlist has no TV guide. Add one in File → TV Sources.')
+            self.host.statusbar.showMessage('This playlist has no TV guide. Add one in TV Sources.')
             return
         self._show('station', ChooseStationDialog(self, channel, self.host))
 
@@ -636,7 +636,7 @@ class DirectFeatures(QObject):
             self.host.statusbar.showMessage('Waiting for the playlist to open.')
             return
         if not self.has_guide():
-            self.host.statusbar.showMessage('This playlist has no TV guide. Add one in File → TV Sources.')
+            self.host.statusbar.showMessage('This playlist has no TV guide. Add one in TV Sources.')
             return
         self._show_at = channel
         self.reload_guide_view(opening=True)

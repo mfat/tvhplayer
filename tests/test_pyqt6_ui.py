@@ -549,12 +549,11 @@ def test_same_window_fullscreen_hides_chrome(monkeypatch, tmp_path):
         assert window.controls_bar.isVisible()
         assert window.floating_bar.isVisible()
         assert window.floating_bar.geometry().bottom() <= window.geometry().bottom()
-        assert not window.menuBar().isVisible()
+        assert not window.player_toolbar.isVisible()
         assert window.right_pane.frameStyle() == int(ui.QFrame.Shape.NoFrame)
         assert window.right_layout.contentsMargins().left() == 0
         assert window.main_layout.contentsMargins().left() == 0
         assert window.splitter.handleWidth() == 0
-        assert window.fullscreen_action.isChecked()
         assert window.fullscreen_action.text() == 'Exit Fullscreen'
 
         escape = QKeyEvent(
@@ -571,10 +570,9 @@ def test_same_window_fullscreen_hides_chrome(monkeypatch, tmp_path):
         assert window.controls_bar.isVisible()
         assert window.controls_bar.parent() is window.right_pane
         assert not window.floating_bar.isVisible()
-        assert window.menuBar().isVisible()
+        assert window.player_toolbar.menu_btn.isVisible()
         assert window.right_pane.frameStyle() == windowed_frame
         assert window.splitter.handleWidth() == windowed_handle
-        assert not window.fullscreen_action.isChecked()
         assert window.fullscreen_action.text() == 'Fullscreen'
     finally:
         window.close()
@@ -1522,12 +1520,11 @@ def test_accessibility_names_keyboard_and_contrast(monkeypatch, tmp_path):
 
         help_labels = []
         view_labels = []
-        for action in window.menuBar().actions():
+        view_labels = [item.text().replace("&", "") for item in window.main_menu.actions()]
+        for action in window.main_menu.actions():
             menu = action.menu()
             if menu and menu.title().replace("&", "") == "Help":
                 help_labels = [item.text().replace("&", "") for item in menu.actions()]
-            if menu and menu.title().replace("&", "") == "View":
-                view_labels = [item.text().replace("&", "") for item in menu.actions()]
         assert "Keyboard Shortcuts" in help_labels
         assert "Tasks" in view_labels
 
@@ -3125,7 +3122,7 @@ def test_reload_channel_list_reads_the_channels_again_in_place(monkeypatch, tmp_
         monkeypatch.setattr(window, 'fetch_channels', lambda keep_place=False: reloads.append(keep_place))
         action = window.reload_channels_action
         assert action.shortcut().toString() == 'F5'
-        assert action in window.menuBar().actions()[1].menu().actions()
+        assert action in window.main_menu.actions()
         action.trigger()
         assert reloads == [True]
     finally:
@@ -3353,7 +3350,7 @@ def test_last_channel_plays_at_start_when_asked(monkeypatch, tmp_path):
         window.set_uses_live_resize(False)
         assert window.splitter.opaqueResize() is False
 
-        # Settings and View > Channel List share the logos option.
+        # Settings and the channel list share the logos option.
         window.set_shows_channel_logos(False)
         assert not window.shows_channel_logos()
         assert not window._channel_option_actions['logos'].isChecked()
@@ -4369,8 +4366,7 @@ def test_tv_guide_opens_from_the_view_menu_at_the_selected_channel(monkeypatch, 
     try:
         import tvhplayer.guide_view as guide_view
 
-        actions = {action.text(): action for menu in window.menuBar().findChildren(ui.QMenu) for action in menu.actions()}
-        guide_action = actions['TV &Guide']
+        guide_action = window.guide_action
         assert guide_action.shortcut().toString() == 'Ctrl+G'
         channels = [ui.Channel(uuid='a', name='Alpha', number=1), ui.Channel(uuid='b', name='Bravo', number=2)]
         window._channels = channels
@@ -7170,12 +7166,11 @@ def test_a_mistyped_cast_address_can_be_corrected(monkeypatch, tmp_path):
         app.processEvents()
 
 
-def test_the_file_menu_has_the_sources_settings_and_quit(monkeypatch, tmp_path):
+def test_the_menu_has_the_sources_settings_and_quit(monkeypatch, tmp_path):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     try:
-        file_menu = next(menu for menu in window.findChildren(ui.QMenu) if menu.title() == '&File')
-        names = [action.text() for action in file_menu.actions()]
-        assert names == ['&Add TV Source…', '&TV Sources…', '', 'S&ettings…', '', '&Quit TVHplayer']
+        names = [action.text() for action in window.main_menu.actions()]
+        assert names[:3] == ['&Add TV Source…', '&TV Sources…', 'S&ettings…'] and names[-1] == '&Quit TVHplayer'
         assert window.add_source_action.shortcut().toString() == 'Ctrl+I'
         opened = []
         monkeypatch.setattr(window, 'manage_sources', lambda: opened.append('sources'))

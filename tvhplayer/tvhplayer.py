@@ -1201,7 +1201,7 @@ class TasksPanel(QFrame):
         self.close_btn = QToolButton()
         self.close_btn.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarCloseButton))
         self.close_btn.setAutoRaise(True)
-        describe(self.close_btn, "Close Tasks", "Hide the Tasks panel. View > Tasks shows it again.")
+        describe(self.close_btn, "Close Tasks", "Hide the Tasks panel. Tasks in the menu shows it again.")
         self.close_btn.setToolTip("Close Tasks")
         self.close_btn.clicked.connect(self.close_requested.emit)
         heading_row = QHBoxLayout()
@@ -5410,17 +5410,23 @@ class TVHeadendClient(QMainWindow):
             f"and {HELP_KEY} for keyboard shortcuts."
         ))
 
-        # Create menu bar. Where the desktop leaves the title bar to the app, it goes in ours.
-        menubar = QMenuBar(self)
-        menubar.setAccessibleName("Main menu")
-        file_menu = menubar.addMenu("&File")
-        view_menu = menubar.addMenu("&View")
-        self.playback_menu = menubar.addMenu("&Playback")
+        # One menu, behind a button over the player. On macOS the menus are at the top of the screen.
+        self.main_menu = menubar = None
+        if self.uses_menu_bar():
+            menubar = QMenuBar(self)
+            menubar.setAccessibleName("Main menu")
+            file_menu = menubar.addMenu("&File")
+            view_menu = menubar.addMenu("&View")
+        else:
+            self.main_menu = QMenu(self)
+            self.main_menu.setAccessibleName("Main menu")
+            file_menu = view_menu = self.main_menu
+        self.playback_menu = (menubar or self.main_menu).addMenu("&Playback")
         self._build_playback_actions()
         self.playback_menu.aboutToShow.connect(lambda: self._fill_playback_menu(self.playback_menu))
         # Filled each time it opens: the tracks belong to the stream playing then.
         self._fill_playback_menu(self.playback_menu)
-        help_menu = menubar.addMenu("&Help")
+        help_menu = (menubar or self.main_menu).addMenu("&Help")
 
         # Add User Guide action to Help menu
         user_guide_action = QAction("User &Guide", self)
@@ -5451,39 +5457,30 @@ class TVHeadendClient(QMainWindow):
         # handled when it will not interrupt typing.
         self.fullscreen_action = QAction("Fullscreen", self)
         self.fullscreen_action.setShortcut(FULLSCREEN_KEY)
-        self.fullscreen_action.setCheckable(True)
         self.fullscreen_action.triggered.connect(self.toggle_fullscreen)
-        view_menu.addAction(self.fullscreen_action)
 
         self.go_to_playing_action = QAction("&Jump to Now Playing", self)
         self.go_to_playing_action.setShortcut("Ctrl+J")
         self.go_to_playing_action.setStatusTip("Select the channel that is on in the channel list")
         self.go_to_playing_action.triggered.connect(self.show_playing_channel)
-        view_menu.addAction(self.go_to_playing_action)
 
         self.reload_channels_action = QAction("&Reload Channel List", self)
         self.reload_channels_action.setShortcut("F5")
         self.reload_channels_action.setStatusTip("Read the channels from the selected source again")
         self.reload_channels_action.triggered.connect(lambda: self.fetch_channels(keep_place=True))
-        view_menu.addAction(self.reload_channels_action)
 
         self.add_source_action = QAction("&Add TV Source…", self)
         self.add_source_action.setShortcut("Ctrl+I")
         self.add_source_action.setStatusTip("Add IPTV, a TVHeadend server, an antenna, cable or satellite")
         self.add_source_action.triggered.connect(lambda: self.show_add_source())
-        file_menu.addAction(self.add_source_action)
 
         self.sources_action = QAction("&TV Sources…", self)
         self.sources_action.setStatusTip("Your playlists and TVHeadend servers")
         self.sources_action.triggered.connect(lambda: self.manage_sources())
-        file_menu.addAction(self.sources_action)
 
-        file_menu.addSeparator()
         settings_action = QAction("S&ettings…", self)
         settings_action.setShortcut("Ctrl+,")
         settings_action.triggered.connect(self.show_settings)
-        file_menu.addAction(settings_action)
-        file_menu.addSeparator()
 
         # Create actions
         exit_action = QAction("&Quit TVHplayer", self)
@@ -5491,7 +5488,40 @@ class TVHeadendClient(QMainWindow):
         exit_action.setShortcut("Ctrl+Q")
         exit_action.setMenuRole(QAction.MenuRole.QuitRole)
         exit_action.triggered.connect(self.background.quit)
-        file_menu.addAction(exit_action)
+
+        self.tasks_action = QAction("&Tasks", self)
+        self.tasks_action.setCheckable(True)
+        self.tasks_action.setStatusTip("Show or hide ongoing and scheduled recordings")
+        self.tasks_action.triggered.connect(self._toggle_tasks_pane)
+        self.guide_action = QAction("Program &Guide", self)
+        self.guide_action.setShortcut("Ctrl+G")
+        self.guide_action.setStatusTip("Show what is on every channel, now and later")
+        self.guide_action.triggered.connect(lambda: self.show_guide())
+        self.dvr_status_action = QAction("Recor&dings", self)
+        self.dvr_status_action.setStatusTip("Show scheduled, finished, and failed recordings")
+        self.dvr_status_action.triggered.connect(self.show_dvr_status)
+
+        top = [self.add_source_action, self.sources_action, settings_action]
+        view = [self.fullscreen_action, self.go_to_playing_action, self.reload_channels_action, self.tasks_action]
+        if menubar is not None:
+            file_menu.addActions([*top[:2]])
+            file_menu.addSeparator()
+            file_menu.addAction(settings_action)
+            file_menu.addSeparator()
+            file_menu.addAction(exit_action)
+            view_menu.addActions([*view, self.guide_action, self.dvr_status_action])
+        else:
+            # The guide and the recordings have buttons of their own at the left.
+            before = self.playback_menu.menuAction()
+            menu = self.main_menu
+            menu.insertActions(before, top)
+            menu.insertSeparator(before)
+            menu.insertActions(before, view)
+            menu.insertSeparator(before)
+            menu.addSeparator()
+            menu.addAction(exit_action)
+        # The keys work whichever menu an action is in, and without one.
+        self.addActions([*top, *view, self.guide_action, self.dvr_status_action, shortcuts_action, exit_action])
         self.window_frame = window_frame.install(
             self, menubar, self.draws_title_bar(), guard_path=os.path.join(self.config_dir, 'window-menu.json'),
         )
@@ -5657,7 +5687,7 @@ class TVHeadendClient(QMainWindow):
         self.channel_stack.addWidget(self.channel_list)
         self.channel_stack.addWidget(self.channel_state)
         channels_layout.addWidget(self.channel_stack, 1)
-        self._build_channel_list_menu(view_menu)
+        self._build_channel_list_actions()
 
         # The groups and the chosen one. Built here because the first channel load
         # runs before the rest of the window. What the user sees is the list.
@@ -5787,12 +5817,6 @@ class TVHeadendClient(QMainWindow):
         self.splitter.setAccessibleName("Channels, player, and tasks")
         self._name_splitter_handles()
 
-        self.tasks_action = QAction("&Tasks", self)
-        self.tasks_action.setCheckable(True)
-        self.tasks_action.setChecked(False)
-        self.tasks_action.setStatusTip("Show or hide ongoing and scheduled recordings")
-        self.tasks_action.triggered.connect(self._toggle_tasks_pane)
-        view_menu.addAction(self.tasks_action)
         self.tasks_pane.close_requested.connect(self._close_tasks_pane)
         self.tasks_pane.task_added.connect(self._open_tasks_pane)
         # Hidden until there is something to show, or as it was left; a new task opens it.
@@ -5800,11 +5824,6 @@ class TVHeadendClient(QMainWindow):
         self.tasks_action.setChecked(self.config.get('tasks_visible') is True)
         self.player_toolbar.sidebar_btn.setChecked(self.config.get('sidebar_visible') is not False)
 
-        self.guide_action = guide_action = QAction("TV &Guide", self)
-        guide_action.setShortcut("Ctrl+G")
-        guide_action.setStatusTip("Show what is on every channel, now and later")
-        guide_action.triggered.connect(lambda: self.show_guide())
-        view_menu.addAction(guide_action)
         
         # Set initial sizes (optional)
         widths = self.config.get('pane_widths')
@@ -5869,17 +5888,14 @@ class TVHeadendClient(QMainWindow):
         for notice in (self.space_warning, self.playlist_warning, self.playlist_activity):
             self.player_toolbar.notices.addWidget(notice)
         self.player_toolbar.layout().addWidget(self.recording_indicator)
+        if self.main_menu is not None:
+            self.player_toolbar.add_menu(self.main_menu, self.icons_dir)
 
         def custom_show_message(message, timeout=0):
             announce_label(self.status_label, message)
             self.player_toolbar.message_shown()
         self.statusbar.showMessage = custom_show_message
         
-        # The recordings of the source
-        self.dvr_status_action = dvr_status_action = view_menu.addAction("Recor&dings")
-        dvr_status_action.setStatusTip("Show scheduled, finished, and failed recordings")
-        dvr_status_action.triggered.connect(self.show_dvr_status)
-
         self.direct.recordings.load()
         # Hidden login still loads the last server (starting the built-in one when needed).
         self.fetch_channels()
@@ -7128,11 +7144,9 @@ class TVHeadendClient(QMainWindow):
         self.channel_model.set_filter(search_text, members)
         self._visible_logo_timer.start()
 
-    def _build_channel_list_menu(self, view_menu):
-        """View > Channel List: columns, logos, progress, recording marks, groups."""
-        menu = view_menu.addMenu("&Channel List")
-        menu.setToolTipsVisible(True)
-        self.channel_columns_menu = menu.addMenu("C&olumns")
+    def _build_channel_list_actions(self):
+        """What the channel list shows. Settings > Channels has a switch for each action here."""
+        self.channel_columns_menu = QMenu(self)
         self.channel_columns_menu.setAccessibleName("Channel list columns")
         self._channel_column_actions = {}
         for key, label in COLUMN_MENU:
@@ -7142,54 +7156,44 @@ class TVHeadendClient(QMainWindow):
             action.toggled.connect(lambda checked, key=key: self._set_channel_column(key, checked))
             self.channel_columns_menu.addAction(action)
             self._channel_column_actions[key] = action
-        size_menu = menu.addMenu("Row Si&ze")
-        size_menu.setAccessibleName("Channel list row size")
-        group = QActionGroup(size_menu)
+        group = QActionGroup(self)
         self._channel_density_actions = {}
-        for density, label in zip(DENSITIES, ("&Compact", "Co&mfortable", "&Spacious")):
-            action = QAction(label, group)
+        for density in DENSITIES:
+            action = QAction(density.capitalize(), group)
             action.setCheckable(True)
             action.setChecked(self.channel_options['density'] == density)
             action.triggered.connect(lambda checked, density=density: self._set_channel_density(density))
-            size_menu.addAction(action)
             self._channel_density_actions[density] = action
-        size_menu.addSeparator()
-        taller = size_menu.addAction("&Taller Rows")
+        taller = QAction("Taller Rows", self)
         # Ctrl+= is Ctrl++ without Shift. Each key once: a key listed twice is
         # ambiguous and does nothing.
         taller.setShortcuts([QKeySequence("Ctrl++"), QKeySequence("Ctrl+=")])
         taller.triggered.connect(lambda: self._step_channel_density(1))
-        shorter = size_menu.addAction("Sh&orter Rows")
+        shorter = QAction("Shorter Rows", self)
         shorter.setShortcut(QKeySequence("Ctrl+-"))
         shorter.triggered.connect(lambda: self._step_channel_density(-1))
-        menu.addSeparator()
+        self.addActions([taller, shorter])
         self._channel_option_actions = {}
-        for key, label, tip in (
-            ('table', "Show as &Table", "Show the channels in columns under a header"),
-            ('logos', "Channel &Logos", "Show each channel's logo next to its name"),
-            ('now_progress', "&Progress Bar Under Now Playing", "Show how far the current programme has got"),
-            ('two_line', "Programme &Under Channel Name",
-             "Show the programme on now in smaller text under each channel's name"),
-            ('mark_playing', "Highlight Playing &Channel",
-             "Put a play icon at the start of the playing channel's row and its name in bold"),
-            ('stripes', "&Alternating Row Colors", "Shade every other row so long rows are easier to follow"),
-            ('dividers', "Row &Dividers", "Draw a faint line between rows"),
-            ('recording_status', "Mark &Recording Channels", "Show Recording on channels the server is recording"),
-            ('tag_filter', "&Group Filter", "Show a list for picking one channel group"),
-            ('hide_disabled', "&Hide Disabled Channels", "Leave out channels that are turned off on the server"),
-        ):
-            action = QAction(label, self)
+        for key in ('table', 'logos', 'now_progress', 'two_line', 'mark_playing', 'stripes', 'dividers',
+                    'recording_status', 'tag_filter', 'hide_disabled'):
+            action = QAction(key, self)
             action.setCheckable(True)
             action.setChecked(bool(self.channel_options[key]))
-            action.setToolTip(tip)
-            action.setStatusTip(tip)
             action.toggled.connect(lambda checked, key=key: self._set_channel_option(key, checked))
-            menu.addAction(action)
             self._channel_option_actions[key] = action
-        menu.addSeparator()
-        reset = menu.addAction("Reset Channel List &Layout")
-        reset.setStatusTip("Bring back the default columns, column order, and channel list options")
-        reset.triggered.connect(self._reset_channel_list_layout)
+
+    def channel_list_action(self, key):
+        """The action that turns an option or a column of the channel list on and off."""
+        return self._channel_option_actions.get(key) or self._channel_column_actions[key]
+
+    def channel_density(self):
+        return self.channel_options['density']
+
+    def set_channel_density(self, density):
+        self._set_channel_density(density)
+
+    def reset_channel_list(self):
+        self._reset_channel_list_layout()
 
     def _show_channel_column_menu(self, position):
         header = self.channel_list.horizontalHeader()
@@ -7410,6 +7414,7 @@ class TVHeadendClient(QMainWindow):
         if backend is not None:
             if self._visible_channel_column('type') and not had_type:
                 self._load_channel_kinds(backend)
+        self.tag_row.setVisible(self.channel_options['tag_filter'])
         self._refresh_tag_combo()
         self._reload_channel_rows()
 
@@ -7620,7 +7625,7 @@ class TVHeadendClient(QMainWindow):
             self._show_channel_list()
         elif is_builtin_server(fetch.server):
             self._show_channel_state(
-                "The built-in server has no channels yet. Add some with File > Add TV Source…"
+                "The built-in server has no channels yet. Add some with Add TV Source… in the menu."
             )
             if self.config.get('setup_completed'):
                 self.config['setup_completed'] = False
@@ -8935,6 +8940,16 @@ class TVHeadendClient(QMainWindow):
         elif not on and self.is_recording:
             self.stop_recording_indicator()
 
+    @staticmethod
+    def uses_menu_bar():
+        return sys.platform == 'darwin'
+
+    def _show_menu_widget(self, on):
+        """The menu bar or our title bar, where there is one."""
+        widget = self.menuWidget()
+        if widget is not None:
+            widget.setVisible(on)
+
     def _enter_fullscreen(self):
         handles = self._splitter_handles()
         self._pre_fullscreen_state = {
@@ -8952,7 +8967,7 @@ class TVHeadendClient(QMainWindow):
         }
         self.setUpdatesEnabled(False)
         try:
-            self.menuWidget().hide()
+            self._show_menu_widget(False)
             self.player_toolbar.hide()
             self.view_rail.hide()
             self.left_pane.hide()
@@ -8988,7 +9003,7 @@ class TVHeadendClient(QMainWindow):
                 self.restoreGeometry(geometry)
             else:
                 self.showNormal()
-            self.menuWidget().show()
+            self._show_menu_widget(True)
             self.player_toolbar.show()
             self._show_sidebar(self.player_toolbar.sidebar_btn.isChecked())
             bar = self.floating_bar.release()
@@ -9035,10 +9050,7 @@ class TVHeadendClient(QMainWindow):
 
     def _sync_fullscreen_ui(self):
         if hasattr(self, 'fullscreen_action'):
-            self.fullscreen_action.blockSignals(True)
-            self.fullscreen_action.setChecked(self.is_fullscreen)
             self.fullscreen_action.setText('Exit Fullscreen' if self.is_fullscreen else 'Fullscreen')
-            self.fullscreen_action.blockSignals(False)
         if hasattr(self, 'fullscreen_btn'):
             if self.is_fullscreen:
                 self.fullscreen_btn.setToolTip("Exit fullscreen (Esc)")
@@ -11047,7 +11059,7 @@ class TVHeadendClient(QMainWindow):
         return bool(self.channel_options['logos'])
 
     def set_shows_channel_logos(self, on):
-        # The View menu item saves the option and redraws the list.
+        # The action saves the option and redraws the list.
         self._channel_option_actions['logos'].setChecked(bool(on))
 
     def plays_on_start(self):
@@ -11746,7 +11758,7 @@ class TVHeadendClient(QMainWindow):
             return
         if getattr(supervisor, 'disabled', False):
             on_failed('The built-in server is disabled because virtualization is unavailable. '
-                      'Choose another server, or use Check Again for the built-in server under File → TV Sources.')
+                      'Choose another server, or use Check Again for the built-in server in TV Sources.')
             return
         current = find_builtin_server(self.servers)
         if builtin_requests_ready(current, supervisor.is_running()):
@@ -11965,7 +11977,7 @@ class TVHeadendClient(QMainWindow):
                  channel,
                  lambda editor: editor.set_enabled(channel, not channel.enabled),
                  f"{channel.name} is {'shown again' if not channel.enabled else 'hidden'}. "
-                 + ("" if not channel.enabled else "Turn off View > Channel List > Hide Disabled Channels to see it."),
+                 + ("" if not channel.enabled else "To see it, show hidden channels under Settings > Channels."),
              )),
         )
         for label, slot in actions:

@@ -877,7 +877,7 @@ def install(window, menubar, wanted, guard_path=None):
     """Give ``window`` its own frame and title bar if ``wanted`` and the desktop leaves them to the app,
     and every dialog and other window after it too.
 
-    Returns the frame, or None after ``menubar`` was made the window's menu bar as usual."""
+    Returns the frame, or None after ``menubar``, if any, was made the window's menu bar as usual."""
     if wanted and wants_own_title_bar(QGuiApplication.platformName()):
         window_menu.set_guard_path(guard_path)
         layout = desktop_button_layout()
@@ -885,7 +885,8 @@ def install(window, menubar, wanted, guard_path=None):
         frame = WindowFrame(window, menubar, layout)
         window._dialog_framer = DialogFramer(QApplication.instance(), layout)
         return frame
-    window.setMenuBar(menubar)
+    if menubar is not None:
+        window.setMenuBar(menubar)
     return None
 
 
