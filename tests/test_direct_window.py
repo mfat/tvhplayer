@@ -752,9 +752,8 @@ def test_servers_say_how_many_channels_they_have(tv, manager, monkeypatch):
     tv.until(lambda: len(closed) == 2, 'the answers')
     tv.until(lambda: lines(dialog)[0][1] == '42 channels, connected', 'the count')
     assert dialog.header.state_label.text() == '42 channels, connected'
-    assert dialog.guide_row.isVisible() and dialog.networks.panel.guide_btn.isVisible()
+    assert dialog.guide_row.isVisible() and dialog.networks.panel.fill_check.isVisible()
     assert dialog.guide_row.description.text() == '12 of 42 channels have no programmes on the server'
-    assert dialog.networks.panel.guide_btn.text() == 'Find &Guides…'
     # One that does not say is connected all the same.
     assert lines(dialog)[1][1] == 'Connected' and ('Remote', 'http') in asked
     # A scan or an import changed them. Of two answers the last one counts.

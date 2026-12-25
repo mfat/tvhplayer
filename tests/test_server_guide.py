@@ -178,133 +178,16 @@ ALL = {'UK: Channel 4': "Server's own", 'UK: BBC One HD': 'News at Ten', 'UK: Fi
 
 
 def toggle(window):
-    window.server_guide.set_on(window.current_server(), not window.server_guide.is_on(window.current_server()))
-
-
-@pytest.fixture
-def opened(monkeypatch):
-    """Opens the window of a server from its page in TV Sources, without waiting for someone to close it."""
-    from tvhplayer import playlist_guide, sources_panel
-    dialogs, panels = [], []
-    monkeypatch.setattr(playlist_guide.ServerGuideDialog, 'exec', lambda dialog: (dialogs.append(dialog), dialog.show()))
-    monkeypatch.setattr(playlist_guide.ServerGuideDialog, 'deleteLater', lambda _dialog: None)
-
-    def open_window(window, server):
-        panel = sources_panel.SourcesPanel(window)
-        panels.append(panel)
-        panel.read_server = lambda: None
-        panel.show_server(server)
-        assert not panel.guide_btn.isHidden()
-        panel.guide_btn.click()
-        return dialogs[-1]
-
-    yield open_window
-    for dialog in dialogs:
-        dialog.done(0)
-    for panel in panels:
-        panel.close_down()
-
-
-def listed(dialog):
-    return [channel.name for channel in dialog.model.channels]
-
-
-NONE = ['UK: BBC One HD', 'UK: Film4', 'UK: Dave', 'Unknown']
-
-
-def test_the_window_lists_the_channels_and_finds_guides(monkeypatch, tmp_path, opened):
-    tv = Window(monkeypatch, tmp_path)
-    try:
-        _wait_for_channels(tv.app, tv.window)
-        dialog = opened(tv.window, tv.window.current_server())
-        tv.until(lambda: listed(dialog) == NONE, 'the channels')
-        assert dialog.windowTitle() == 'TV Guide for Remote' and not dialog.find_check.isChecked()
-        assert dialog.count_label.text() == '4 of 5 channels have no programmes.' and not tv.sites.asked
-        assert dialog.choose_btn.isHidden() and dialog.another_btn.isHidden() and dialog.provider_btn.isHidden()
-        assert dialog.status_label.text() == dialog.OFF
-        dialog._choose()
-        dialog.find_check.click()
-        assert not dialog.find_check.isEnabled()
-        tv.until(lambda: listed(dialog) == ['Unknown'] and not dialog._busy, 'the guides')
-        tv.until(lambda: dialog.status_label.text() == dialog.LOOKED, 'what was found')
-        tv.until(lambda: tv.on_now() == ALL, 'the channel list')
-        dialog.show_combo.setCurrentIndex(dialog.ALL)
-        assert len(listed(dialog)) == 5 and dialog._names[CHANNELS[1].uuid] == 'From the server'
-        dialog.show_combo.setCurrentIndex(dialog.MISSING)
-        # Turned off, they go.
-        dialog.find_check.click()
-        tv.until(lambda: listed(dialog) == NONE, 'none again')
-        tv.until(lambda: tv.window.server_guide.guide(REMOTE).info() is None, 'forgetting')
-    finally:
-        tv.close()
-
-
-def test_the_window_finds_guides_for_a_server_that_is_not_shown(monkeypatch, tmp_path, opened):
-    other = dict(REMOTE, name='Other', url='http://192.0.2.9:9981')
-    tv = Window(monkeypatch, tmp_path, servers=[REMOTE, other])
-    try:
-        _wait_for_channels(tv.app, tv.window)
-        dialog = opened(tv.window, other)
-        tv.until(lambda: listed(dialog) == NONE, 'the channels')
-        dialog.find_check.click()
-        # Asked again meanwhile, it is one search.
-        dialog.update_guide()
-        assert len(tv.window.server_guide._stops) == 1
-        tv.until(lambda: listed(dialog) == ['Unknown'], 'the guides')
-        assert not tv.window.server_guide.is_on(REMOTE) and tv.window.server_guide.guide(REMOTE).info() is None
-        assert not any('found online' in text for text in tv.shown)
-    finally:
-        tv.close()
-
-
-def test_the_window_says_what_went_wrong(monkeypatch, tmp_path, opened):
-    tv = Window(monkeypatch, tmp_path)
-    try:
-        _wait_for_channels(tv.app, tv.window)
-
-        def gone(_server):
-            raise OSError('The server does not answer.')
-
-        monkeypatch.setattr(tv.window, '_open_channel_backend', gone)
-        dialog = opened(tv.window, tv.window.current_server())
-        tv.until(lambda: dialog.status_label.text() == 'The server does not answer.', 'the reason')
-        dialog.find_check.click()
-        tv.until(lambda: not dialog._busy and not tv.window.server_guide._waiting, 'the end')
-        assert dialog.update_btn.isEnabled() and tv.window.server_guide.is_on(REMOTE)
-    finally:
-        tv.close()
-
-
-@pytest.mark.parametrize('end', ['close', 'remove'])
-def test_ending_while_guides_are_looked_for(monkeypatch, tmp_path, opened, end):
-    import threading
-    tv = Window(monkeypatch, tmp_path)
-    release, begun = threading.Event(), threading.Event()
-    real = tv.window._open_channel_backend
-    try:
-        _wait_for_channels(tv.app, tv.window)
-        dialog = opened(tv.window, tv.window.current_server())
-        tv.until(lambda: listed(dialog) == NONE, 'the channels')
-
-        def slow(server):
-            begun.set()
-            release.wait(10)
-            return real(server)
-
-        monkeypatch.setattr(tv.window, '_open_channel_backend', slow)
-        dialog.find_check.click()
-        tv.until(begun.is_set, 'the search')
-        dialog.done(0)
-        if end == 'remove':
-            tv.window._apply_servers([])
-            assert not tv.window.server_guide._stops and not tv.window.server_guide._waiting
-        release.set()
-        tv.until(lambda: not tv.window.server_guide._stops and not tv.window.direct.workers.waiting, 'the end')
-        assert listed(dialog) == NONE
-        assert (tv.window.server_guide.guide(REMOTE).info() is None) == (end == 'remove')
-    finally:
-        release.set()
-        tv.close()
+    """As the check box on the server's page in TV Sources."""
+    from tvhplayer import sources_panel
+    panel = sources_panel.SourcesPanel(window)
+    panel.read_server = lambda: None
+    server = window.current_server()
+    panel.show_server(server)
+    assert not panel.fill_check.isHidden() and panel.guide_btn.isHidden()
+    assert panel.fill_check.isChecked() == window.server_guide.is_on(server)
+    panel.fill_check.click()
+    panel.close_down()
 
 
 def test_it_is_off_until_asked_for_and_can_be_turned_off(monkeypatch, tmp_path):
@@ -398,7 +281,7 @@ def test_sites_that_are_down_leave_the_servers_guide(monkeypatch, tmp_path):
     tv.sites.down = True
     try:
         _wait_for_channels(tv.app, tv.window)
-        tv.until(lambda: not tv.window.server_guide._stops and not tv.window.direct.workers.waiting, 'the search')
+        tv.until(lambda: tv.window.server_guide._stop is None and not tv.window.direct.workers.waiting, 'the search')
         tv.window._start_now_next_fetch()
         tv.until(lambda: tv.on_now() == {'UK: Channel 4': "Server's own"}, "the server's own")
     finally:

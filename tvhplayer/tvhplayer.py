@@ -2576,7 +2576,7 @@ class TvSourcesDialog(QDialog):
         self.edit_btn = button_for("&Edit…", "Change its name, address or login", self._open_connection)
         self.connection_group = SettingsGroup('')
         self.address_row = self.connection_group.add_row(SettingRow("Address", " ", self.edit_btn))
-        # Filled with what the networks know.
+        # Filled with what the networks know: either opens the guides or has them looked for here.
         self._guide_controls = QWidget()
         controls = QHBoxLayout(self._guide_controls)
         controls.setContentsMargins(0, 0, 0, 0)
@@ -2643,7 +2643,8 @@ class TvSourcesDialog(QDialog):
             self.networks.languages_changed.connect(self._take_languages)
             self.networks.panel.networks_read.connect(lambda: self._count_channels(self._selected_server()))
             self.networks.frame_list(self.header, self.connection_group, below=(remove,))
-            controls.addWidget(self.networks.panel.guide_btn)
+            for control in (self.networks.panel.guide_btn, self.networks.panel.fill_check):
+                controls.addWidget(control)
             self.networks.panel.guide_said.connect(self._show_guide_line)
             self.parts.addWidget(self.networks)
         else:

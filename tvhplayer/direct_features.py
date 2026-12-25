@@ -454,10 +454,6 @@ class DirectFeatures(QObject):
     def guide_of(self, source):
         return PlaylistGuide(self, source)
 
-    def finds(self, _source):
-        """Whether free guides are looked for: one choice for all playlists."""
-        return self.host.finds_guides()
-
     def guide_state(self, source, done):
         """``done(GuideState, problem)``: which of the channels shown have a guide."""
         directory, library, guide = self.directory, self.library, self.epg.source(source.state_id)
