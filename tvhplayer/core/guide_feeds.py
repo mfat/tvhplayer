@@ -582,8 +582,10 @@ def fetch_text(url: str) -> str:
 
 EPGSHARE_FOLDER = 'https://epgshare01.online/epgshare01/'
 IPTV_EPG_FILE = 'https://iptv-epg.org/files/epg-{code}.xml.gz'
-# Countries searched at most, the ones most channels are from.
-MAX_COUNTRIES = 4
+# Countries searched at a time, the ones most channels are from. The next ones have their turn with the next update.
+MAX_COUNTRIES = 12
+# A guide has to add this many channels at most, however long the list: a country can have few of thousands.
+FAIR_SHARE = 10
 _EPGSHARE_FILE = re.compile(r'epg_ripper_([A-Za-z0-9_.-]+?)\.xml\.gz')
 
 
@@ -605,12 +607,13 @@ def iptv_epg_code(country: str) -> str:
     return 'gb' if country == 'uk' else country
 
 
-def guide_countries(channels: Iterable[ServerChannel], limit: int = MAX_COUNTRIES) -> List[str]:
-    """The countries these channels name in their guide IDs, names or groups, the most frequent first."""
+def guide_countries(channels: Iterable[ServerChannel], limit: int = MAX_COUNTRIES, skip: Iterable[str] = ()) -> List[str]:
+    """The countries these channels name in their guide IDs, names or groups, the most frequent first, without ``skip``."""
+    skip = set(skip)
     counts: Dict[str, int] = {}
     for channel in channels:
         countries = {id_country(epg_id) for epg_id in channel.epg_ids} - {''} or {channel_country(channel)} - {''}
-        for country in countries:
+        for country in countries - skip:
             counts[country] = counts.get(country, 0) + 1
     return [country for country, _count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))][:limit]
 
@@ -640,7 +643,7 @@ def channels_in_list(text: str, source: str) -> List[GuideChannel]:
 def recommend(candidates: List[Candidate], total: int, covered: Dict[str, set]) -> None:
     """Tick the guides that together cover the most channels, each adding a fair share."""
     have: set = set()
-    minimum = max(1, total // 50)
+    minimum = max(1, min(total // 50, FAIR_SHARE))
     for candidate in sorted(candidates, key=lambda c: -c.matched):
         new = covered.get(candidate.location, set()) - have
         if len(new) >= minimum:

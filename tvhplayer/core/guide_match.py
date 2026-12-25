@@ -19,7 +19,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 _QUALITY_WORDS = {
     'hd', 'fhd', 'uhd', 'sd', 'hq', 'lq', '4k', '8k', 'hevc', 'h264', 'h265',
     '2160p', '1080p', '1080i', '720p', '576p', '576i', '540p', '480p', '360p',
-    'backup', 'raw',
+    'backup', 'repuesto', 'raw',
 }
 # iptv-org feeds that differ only in picture quality.
 _QUALITY_FEEDS = {'', 'sd', 'hd', 'fhd', 'uhd', '4k'}

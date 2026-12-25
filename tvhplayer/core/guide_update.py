@@ -159,7 +159,8 @@ def search_guides(cache, server, sources, channels, assignments, choices, search
     """
     missing = [channel for channel in channels
                if channel.uuid not in assignments and channel.uuid not in choices and not channel.broadcast]
-    countries = [country for country in guide_countries(missing) if country not in search.skip_countries]
+    # Those looked at lately are left out first: the biggest ones kept the others from their turn.
+    countries = guide_countries(missing, skip=search.skip_countries)
     if not countries:
         return [], []
     known = {source.location for source in sources} | set(search.skip_guides)

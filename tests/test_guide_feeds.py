@@ -337,3 +337,36 @@ def test_a_read_guide_file_is_closed(tmp_path, pack):
         assert str(path) not in [item.path for item in psutil.Process().open_files()]
     finally:
         gc.enable()
+
+
+def _of(country, count, start=0):
+    from tvhplayer.core.guide_match import ServerChannel
+    return [ServerChannel(f'{country}{n}', f'{country}: Channel {country} {n}') for n in range(start, start + count)]
+
+
+def test_countries_that_were_looked_at_leave_their_place_to_others():
+    """The biggest four kept theirs, so that no smaller country was ever looked at."""
+    from tvhplayer.core.guide_feeds import MAX_COUNTRIES, guide_countries
+    codes = [f'{a}{b}' for a in 'BC' for b in 'EFGHIJKLMN']
+    channels = [channel for size, code in enumerate(codes) for channel in _of(code, 60 - size)]
+    first = guide_countries(channels)
+    assert first == [code.lower() for code in codes[:MAX_COUNTRIES]]
+    assert guide_countries(channels, skip=first) == [code.lower() for code in codes[MAX_COUNTRIES:]]
+    assert guide_countries(channels, skip=[code.lower() for code in codes]) == []
+
+
+def test_a_small_countrys_guide_is_taken_in_a_long_list():
+    """It had to cover a fiftieth of all channels, which is more than the country has."""
+    from tvhplayer.core.guide_feeds import Candidate, recommend
+    spain, few = Candidate('ES', 'es', 149, 9045), Candidate('XX', 'xx', 4, 9045)
+    recommend([spain, few], 9045, {'es': set(range(149)), 'xx': set(range(200, 204))})
+    assert spain.recommended and not few.recommended
+    # As before where the list is short.
+    one = Candidate('One', 'one', 1, 40)
+    recommend([one], 40, {'one': {1}})
+    assert one.recommended
+
+
+def test_a_spanish_backup_is_the_same_channel():
+    from tvhplayer.core.guide_match import clean_name
+    assert clean_name('ES: (FHD REPUESTO) DAZN LALIGA') == clean_name('ES: DAZN LALIGA') == ('dazn laliga', False)

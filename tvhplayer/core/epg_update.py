@@ -30,6 +30,8 @@ EXTEND_WITHIN = 3 * 24 * 3600
 EXTEND_BY = 3600
 # How long a country without other guides is not looked at again.
 SEARCH_SECONDS = 7 * 24 * 3600
+# Before 26 December 2026 the guides of smaller countries were turned down: those are looked at again.
+SEARCHED_SINCE = 1798234806
 # Channels the countries and guides are chosen by.
 SAMPLE = 20000
 NO_PROGRAMMES = 'The guide has no programmes for the coming days.'
@@ -163,7 +165,8 @@ class _Online:
                         db.execute('SELECT location,name FROM feed WHERE online ORDER BY location')]
         self._refresh(self.sources)
         recent = {code: when for code, when in db.execute(
-            'SELECT code,searched FROM country WHERE source=?', (source,)) if 0 <= now - when < SEARCH_SECONDS}
+            'SELECT code,searched FROM country WHERE source=?', (source,)) if 0 <= now - when < SEARCH_SECONDS
+                  and (when >= SEARCHED_SINCE or now < SEARCHED_SINCE)}
         self.index = build_index(self.cache, self.sources)
         found, searched = search_guides(
             self.cache, {'url': 'shared'}, self.sources, sample, assign(sample, self.index, {}), {},

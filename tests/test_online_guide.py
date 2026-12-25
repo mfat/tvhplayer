@@ -166,6 +166,19 @@ def test_what_was_found_is_kept_and_not_looked_for_again(world):
     assert world.sites.asked == [FILE]
 
 
+def test_countries_searched_under_the_old_rules_are_looked_at_again(world, monkeypatch):
+    from tvhplayer.core import epg_update
+    monkeypatch.setattr(epg_update, 'SEARCHED_SINCE', int(NOW) + 100)
+    world.refresh()
+    world.sites.asked.clear()
+    world.refresh(now=NOW + 200)
+    assert SITE in world.sites.asked
+    # Once is enough.
+    world.sites.asked.clear()
+    world.refresh(now=NOW + 300)
+    assert SITE not in world.sites.asked
+
+
 def test_sites_that_are_down_keep_what_there_is(world):
     world.sites.down = True
     world.refresh()
