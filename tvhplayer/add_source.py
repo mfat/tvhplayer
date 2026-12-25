@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from PyQt6.QtCore import QEvent, QLocale, QObject, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QLocale, QObject, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
     QApplication,
@@ -28,7 +28,6 @@ from PyQt6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QLayout,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -101,6 +100,7 @@ try:
         show_skipped,
         skipped_words,
     )
+    from .settings_widgets import FlowLayout
     from .signal_meter import SignalMeter
     from .source_form import PLAYLIST, PORTAL, XTREAM, SourceForm
     from .ui_theme import color as theme_color, is_active as theme_is_active, is_organic
@@ -163,6 +163,7 @@ except ImportError:
         show_skipped,
         skipped_words,
     )
+    from settings_widgets import FlowLayout
     from signal_meter import SignalMeter
     from source_form import PLAYLIST, PORTAL, XTREAM, SourceForm
     from ui_theme import color as theme_color, is_active as theme_is_active, is_organic
@@ -650,61 +651,6 @@ class PlacePicker(QWidget):
 
     def place(self):
         return self.region_combo.choice()
-
-
-class FlowLayout(QLayout):
-    """Puts its widgets side by side, and on to the next line where there is no more room."""
-
-    def __init__(self, spacing=8):
-        super().__init__()
-        self._items = []
-        self.setContentsMargins(0, 0, 0, 0)
-        self.setSpacing(spacing)
-
-    def addItem(self, item):
-        self._items.append(item)
-
-    def count(self):
-        return len(self._items)
-
-    def itemAt(self, index):
-        return self._items[index] if 0 <= index < len(self._items) else None
-
-    def takeAt(self, index):
-        return self._items.pop(index) if 0 <= index < len(self._items) else None
-
-    def expandingDirections(self):
-        return Qt.Orientation(0)
-
-    def hasHeightForWidth(self):
-        return True
-
-    def heightForWidth(self, width):
-        return self._place(QRect(0, 0, width - self.contentsMargins().left(), 0), False)
-
-    def sizeHint(self):
-        return self.minimumSize()
-
-    def minimumSize(self):
-        # One that is wider than the window wraps rather than widening it.
-        return QSize(60, max((item.sizeHint().height() for item in self._items), default=0))
-
-    def setGeometry(self, rect):
-        super().setGeometry(rect)
-        self._place(rect.marginsRemoved(self.contentsMargins()), True)
-
-    def _place(self, rect, move):
-        x, y, line = rect.x(), rect.y(), 0
-        for item in self._items:
-            size = item.sizeHint()
-            width = min(size.width(), rect.width())
-            height = item.heightForWidth(width) if width < size.width() and item.hasHeightForWidth() else size.height()
-            if line and x + width > rect.x() + rect.width():
-                x, y, line = rect.x(), y + line + self.spacing(), 0
-            if move:
-                item.setGeometry(QRect(x, y, width, height))
-            x, line = x + width + self.spacing(), max(line, height)
-        return y + line - rect.y()
 
 
 class _TunerChip(QFrame):

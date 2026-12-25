@@ -38,8 +38,9 @@ try:
     from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from .core.player import hardware_decoding_choices
     from .core.playlist_sync import UPDATE_LABELS
+    from .core.suggestions import FAVORITES, GROUP, RECENTS
     from .ui_theme import accent_choices, accent_swatch, style_names, window_color_choices, window_swatch
-    from .settings_widgets import SettingRow, SettingsGroup, SettingsNav, SettingsPage, ToggleSwitch
+    from .settings_widgets import Chip, ChipRow, FindField, SettingRow, SettingsGroup, SettingsNav, SettingsPage, ToggleSwitch
 except ImportError:
     from a11y import describe
     from core.channel_info import DENSITIES
@@ -50,8 +51,9 @@ except ImportError:
     from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from core.player import hardware_decoding_choices
     from core.playlist_sync import UPDATE_LABELS
+    from core.suggestions import FAVORITES, GROUP, RECENTS
     from ui_theme import accent_choices, accent_swatch, style_names, window_color_choices, window_swatch
-    from settings_widgets import SettingRow, SettingsGroup, SettingsNav, SettingsPage, ToggleSwitch
+    from settings_widgets import Chip, ChipRow, FindField, SettingRow, SettingsGroup, SettingsNav, SettingsPage, ToggleSwitch
 
 THEME_SHORT = ("TVHplayer is the app's own look, and Organic its rounder, warmer one, as in Jottr. "
                "The others are the styles Qt offers on this computer.")
@@ -68,11 +70,11 @@ MARK_HELP = (
     "Channels that failed the server's last test are faded in the channel list and say Not working. "
     'Right-click one to test it again.'
 )
-PLAY_HELP = 'Once the channel list has loaded, the channel you watched last starts playing.'
-FAST_START_HELP = (
-    'Sets mpv --demuxer-lavf-analyzeduration=0.5. Turn off if sound or a sound track is missing. '
-    'Applies the next time a channel starts.'
-)
+PLAY_HELP = 'When this is off, the player offers your last channel instead.'
+SUGGEST_HELP = 'Shows that are on now or start within 30 minutes.'
+# More groups than these are found by typing: a playlist can have hundreds.
+GROUP_CHIPS = 8
+FAST_START_HELP = 'Shows the picture sooner. It may be less smooth at first.'
 PLAYLIST_UPDATES_HELP = 'Adds new channels and removes old ones. A playlist can have its own choice in TV Sources.'
 LANGUAGE_HELP = 'Used when a channel has it, from the next channel you start.'
 HARDWARE_DECODING_HELP = (
@@ -154,7 +156,7 @@ class SettingsDialog(QDialog):
     PAGES = (
         ('General', 'Startup, background, sleep'),
         ('Appearance', 'Theme, light or dark'),
-        ('Playback', 'Startup, timeshift, panes'),
+        ('Playback', 'Startup, suggestions, timeshift'),
         ('Channels', 'Logos, imported playlists'),
         ('Recordings', 'Folder, format, padding'),
         ('Conversion', 'Edit-friendly copies'),
@@ -268,6 +270,7 @@ class SettingsDialog(QDialog):
         self.play_check.setChecked(host.plays_on_start())
         describe(self.play_check, description=PLAY_HELP)
         startup.add_row(SettingRow('&Play the last channel when TVHplayer starts', PLAY_HELP, self.play_check))
+        self._add_suggestions(page, host)
         channels = page.add(SettingsGroup('Channels'))
         self.fast_start_check = ToggleSwitch('Start channels faster')
         self.fast_start_check.setChecked(host.starts_channels_fast())
@@ -324,6 +327,66 @@ class SettingsDialog(QDialog):
         panes.add_row(SettingRow('&Live resize', LIVE_RESIZE_HELP, self.live_resize_check))
         page.finish()
         return page
+
+    def _add_suggestions(self, page, host):
+        group = page.add(SettingsGroup('Suggestions'))
+        self.suggest_check = ToggleSwitch('Show suggestions when nothing is playing')
+        self.suggest_check.setChecked(host.shows_suggestions())
+        describe(self.suggest_check, description=SUGGEST_HELP)
+        group.add_row(SettingRow('Show su&ggestions when nothing is playing', SUGGEST_HELP, self.suggest_check))
+        field = FindField(self._find_groups, 'Add a group')
+        field.picked.connect(self._add_group)
+        self.suggest_chips = ChipRow('Suggest shows from', field)
+        self._suggest_row = group.add_row(SettingRow('Suggest shows from', ' ', self.suggest_chips, stacked=True))
+        self._show_suggest_from()
+        self._suggest_row.setEnabled(self.suggest_check.isChecked())
+
+        def switched(on):
+            host.set_shows_suggestions(on)
+            self._suggest_row.setEnabled(on)
+
+        self.suggest_check.toggled.connect(switched)
+
+    def _find_groups(self, text):
+        chosen, text = self._host.suggests_from(), text.casefold()
+        names = [name for name in self._host.suggestion_groups() if text in name.casefold() and GROUP + name not in chosen]
+        return [(name, '') for name in sorted(names, key=lambda name: not name.casefold().startswith(text))[:8]]
+
+    def _show_suggest_from(self):
+        """Chosen groups stay here when the source that has them is not shown."""
+        chosen, groups = self._host.suggests_from(), self._host.suggestion_groups()
+        shown = [FAVORITES, RECENTS, *(item for item in chosen if item.startswith(GROUP))]
+        for name in groups:
+            if len(shown) >= GROUP_CHIPS + 2:
+                break
+            if GROUP + name not in shown:
+                shown.append(GROUP + name)
+        chips = []
+        for item in shown:
+            chip = Chip({FAVORITES: 'Favorites', RECENTS: 'Recents'}.get(item) or item[len(GROUP):])
+            chip.setChecked(item in chosen)
+            chip.toggled.connect(lambda on, item=item: self._suggest_from(item, on))
+            chips.append(chip)
+        self.suggest_chips.field.setVisible(any(GROUP + name not in shown for name in groups))
+        self.suggest_chips.show_chips(chips)
+        self._say_suggest_from()
+
+    def _suggest_from(self, item, on):
+        chosen = [other for other in self._host.suggests_from() if other != item]
+        self._host.set_suggests_from([*chosen, item] if on else chosen)
+        self._say_suggest_from()
+
+    def _add_group(self, name):
+        self._suggest_from(GROUP + name, True)
+        self._show_suggest_from()
+
+    def _say_suggest_from(self):
+        self._suggest_row.description.setText(
+            'Your last channel is always included.' if self._host.suggests_from()
+            else 'With nothing chosen, only your last channel is used.')
+
+    def show_page(self, title):
+        self.nav.setCurrentRow([name for name, _words in self.PAGES].index(title))
 
     def _channels_page(self, host):
         page = SettingsPage('Channels')

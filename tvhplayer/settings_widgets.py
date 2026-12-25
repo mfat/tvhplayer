@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation, pyqtProperty
-from PyQt6.QtGui import QColor, QFont, QPainter, QPalette
+from PyQt6.QtCore import QEasingCurve, QEvent, QModelIndex, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation, pyqtProperty, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QPainter, QPalette, QPen, QStandardItem, QStandardItemModel
 from PyQt6.QtWidgets import (
     QApplication,
+    QAbstractButton,
     QCheckBox,
+    QCompleter,
     QFrame,
     QGridLayout,
     QLabel,
+    QLayout,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QProgressBar,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QStyle,
     QStyledItemDelegate,
@@ -22,9 +27,11 @@ from PyQt6.QtWidgets import (
 )  # QCheckBox is the base of ToggleSwitch
 
 try:
+    from .a11y import describe
     from .player_bar import file_icon
     from .ui_theme import color as theme_color, is_active as theme_is_active, is_organic
 except ImportError:
+    from a11y import describe
     from player_bar import file_icon
     from ui_theme import color as theme_color, is_active as theme_is_active, is_organic
 
@@ -518,7 +525,7 @@ class SettingsNav(QListWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName('settingsNav')
-        self.setFixedWidth(236)
+        self.setFixedWidth(256)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setSpacing(1)
         self.setMouseTracking(True)
@@ -534,3 +541,207 @@ class SettingsNav(QListWidget):
         item.setToolTip(subtitle)
         self.addItem(item)
         return item
+
+
+class FlowLayout(QLayout):
+    """Puts its widgets side by side, and on to the next line where there is no more room."""
+
+    def __init__(self, spacing=8):
+        super().__init__()
+        self._items = []
+        self.setContentsMargins(0, 0, 0, 0)
+        self.setSpacing(spacing)
+
+    def addItem(self, item):
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, index):
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index):
+        return self._items.pop(index) if 0 <= index < len(self._items) else None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._place(QRect(0, 0, width - self.contentsMargins().left(), 0), False)
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def minimumSize(self):
+        # One that is wider than the window wraps rather than widening it.
+        return QSize(60, max((item.sizeHint().height() for item in self._items), default=0))
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._place(rect.marginsRemoved(self.contentsMargins()), True)
+
+    def _place(self, rect, move):
+        x, y, line = rect.x(), rect.y(), 0
+        for item in self._items:
+            size = item.sizeHint()
+            width = min(size.width(), rect.width())
+            height = item.heightForWidth(width) if width < size.width() and item.hasHeightForWidth() else size.height()
+            if line and x + width > rect.x() + rect.width():
+                x, y, line = rect.x(), y + line + self.spacing(), 0
+            if move:
+                item.setGeometry(QRect(x, y, width, height))
+            x, line = x + width + self.spacing(), max(line, height)
+        return y + line - rect.y()
+
+
+class Chip(QAbstractButton):
+    """One of several things that can be chosen together, or with ``drop`` a chosen one that a click takes out."""
+
+    HEIGHT, SIDE, MARK = 30, 13, 16
+
+    def __init__(self, text, drop=False):
+        super().__init__()
+        self.drop = drop
+        self.setText(text)
+        self.setCheckable(not drop)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.toggled.connect(lambda _on: self.updateGeometry())
+        describe(self, f'Remove {text}' if drop else text)
+        if drop:
+            self.setToolTip(f'Remove {text}')
+
+    def _marked(self):
+        return self.drop or self.isChecked()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self.updateGeometry()
+
+    def sizeHint(self):
+        # The theme's font comes with the first polish, which may be after the first layout.
+        self.ensurePolished()
+        width = self.fontMetrics().horizontalAdvance(self.text()) + 2 * self.SIDE + (self.MARK if self._marked() else 0) + 2
+        return QSize(min(width, 260), max(self.HEIGHT, self.fontMetrics().height() + 10))
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self.isEnabled():
+            p.setOpacity(0.5)
+        palette, on = self.palette(), self._marked()
+        accent, ink = palette.color(QPalette.ColorRole.Highlight), palette.color(QPalette.ColorRole.WindowText)
+        fill = _alpha(accent, 70) if on else _alpha(ink, 14 if self.underMouse() else 0)
+        p.setBrush(fill)
+        focused = self.hasFocus()
+        p.setPen(QPen(accent if on or focused else _alpha(ink, 80), 2 if focused else 1))
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        left, right = self.SIDE, self.width() - self.SIDE
+        p.setPen(QPen(ink, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        middle = self.height() / 2
+        if self.drop:
+            x = right - 4
+            p.drawLine(QPoint(int(x - 4), int(middle - 4)), QPoint(int(x + 4), int(middle + 4)))
+            p.drawLine(QPoint(int(x - 4), int(middle + 4)), QPoint(int(x + 4), int(middle - 4)))
+            right -= self.MARK
+        elif on:
+            p.drawPolyline([QPoint(left, int(middle)), QPoint(left + 3, int(middle + 4)), QPoint(left + 10, int(middle - 4))])
+            left += self.MARK
+        words = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, right - left)
+        p.drawText(QRect(left, 0, right - left + 2, self.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, words)
+
+
+class FindField(QLineEdit):
+    """Offers what matches while a name is typed. Enter takes the first one."""
+
+    picked = pyqtSignal(str)
+
+    def __init__(self, find, words):
+        """``find(text)`` gives ``(name, kind)`` pairs, the best first."""
+        super().__init__()
+        self._find, self._found = find, []
+        self.setPlaceholderText(words)
+        self.setMinimumWidth(190)
+        describe(self, words)
+        self._model = QStandardItemModel(self)
+        self._completer = QCompleter(self._model, self)
+        self._completer.setCompletionMode(QCompleter.CompletionMode.UnfilteredPopupCompletion)
+        # Not setCompleter: that would put the line of the list into the field.
+        self._completer.setWidget(self)
+        self._completer.activated[QModelIndex].connect(lambda index: self._pick(index.data(Qt.ItemDataRole.UserRole)))
+        self.textEdited.connect(self._typed)
+
+    def _typed(self, text):
+        self._found = list(self._find(text.strip())) if text.strip() else []
+        self._model.clear()
+        for name, kind in self._found:
+            item = QStandardItem(f'{name}  ·  {kind}' if kind else name)
+            item.setData(name, Qt.ItemDataRole.UserRole)
+            self._model.appendRow(item)
+        if self._found and self.isVisible():
+            self._completer.complete()
+        else:
+            self._completer.popup().hide()
+
+    def _pick(self, name):
+        self._completer.popup().hide()
+        self.clear()
+        self._found = []
+        if name:
+            self.picked.emit(name)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            # Kept from the window, whose default button is Close.
+            event.accept()
+            popup = self._completer.popup()
+            if popup.isVisible() and popup.currentIndex().isValid():
+                self._pick(popup.currentIndex().data(Qt.ItemDataRole.UserRole))
+            elif self._found:
+                self._pick(self._found[0][0])
+            return
+        if event.key() == Qt.Key.Key_Escape and self.text():
+            event.accept()
+            self._pick('')
+            return
+        super().keyPressEvent(event)
+
+
+class ChipRow(QWidget):
+    """Chips side by side, with an optional field after them to add more."""
+
+    def __init__(self, name, field=None):
+        super().__init__()
+        self.setAccessibleName(name)
+        self.chips, self.field = [], field
+        self._flow = FlowLayout(6)
+        self.setLayout(self._flow)
+        policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+        if field is not None:
+            self._flow.addWidget(field)
+
+    def show_chips(self, chips):
+        """Take these in place of the ones that are here."""
+        focused = any(chip.hasFocus() for chip in self.chips)
+        while self._flow.count():
+            self._flow.takeAt(0)
+        for chip in self.chips:
+            chip.hide()
+            chip.deleteLater()
+        self.chips = list(chips)
+        for chip in self.chips:
+            self._flow.addWidget(chip)
+        if self.field is not None:
+            self._flow.addWidget(self.field)
+        self._flow.invalidate()
+        self.updateGeometry()
+        if focused and self.field is not None:
+            self.field.setFocus()

@@ -1,0 +1,309 @@
+"""What the start screen offers, gathered from the main window: its channels, guide and recordings."""
+
+import time
+from collections import OrderedDict
+
+import requests
+from PyQt6.QtCore import QObject, QSize, Qt
+from PyQt6.QtGui import QImage, QPixmap
+
+try:
+    from .core import recording_rows
+    from .core.channel_edit import favourites_tag
+    from .core.channel_info import channel_key, channels_in_tag
+    from .core.proxy import configure_session
+    from .core.suggestions import (
+        FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, is_on, left_words, starts_words, suggest,
+    )
+    from .core.urls import http_auth
+    from .start_screen import Card, StartState, Words
+except ImportError:
+    from core import recording_rows
+    from core.channel_edit import favourites_tag
+    from core.channel_info import channel_key, channels_in_tag
+    from core.proxy import configure_session
+    from core.suggestions import (
+        FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, is_on, left_words, starts_words, suggest,
+    )
+    from core.urls import http_auth
+    from start_screen import Card, StartState, Words
+
+PLAYLIST_SECONDS = 60
+PICTURE_SIZE = QSize(288, 162)
+MOST_PICTURE_BYTES = 6 * 1024 * 1024
+KEPT_PICTURES = 40
+
+
+def read_picture(url, auth=None):
+    """The picture at ``url`` cut to the shape of the start screen's, or None. Blocks."""
+    session = configure_session(requests.Session())
+    try:
+        with session.get(url, auth=auth, timeout=(5, 10), stream=True) as answer:
+            if answer.status_code != 200:
+                return None
+            data = answer.raw.read(MOST_PICTURE_BYTES + 1, decode_content=True)
+    finally:
+        session.close()
+    if len(data) > MOST_PICTURE_BYTES:
+        return None
+    image = QImage.fromData(data)
+    if image.isNull():
+        return None
+    image = image.scaled(PICTURE_SIZE, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+    left, top = (image.width() - PICTURE_SIZE.width()) // 2, (image.height() - PICTURE_SIZE.height()) // 2
+    return image.copy(left, top, PICTURE_SIZE.width(), PICTURE_SIZE.height())
+
+
+class StartOffers(QObject):
+    """``window`` is the main window.
+
+    A server's channels and what they show are in memory. A playlist's are
+    read off the UI thread, only those that are asked for, once a minute, and
+    an answer for another playlist is dropped.
+    """
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.broken = None
+        self._server = self._members = None, {}
+        self._playlist = None, {}, {}, {}
+        self._reading, self._read_at, self._wanted = False, 0.0, None
+        self._pictures = OrderedDict()
+        self._picture_wanted = set()
+
+    # For the screen
+
+    def show_video_context_menu(self, position):
+        self.window.show_video_context_menu(position)
+
+    def toggle_fullscreen(self):
+        self.window.toggle_fullscreen()
+
+    def show_suggestion_settings(self):
+        self.window.show_settings().show_page('Playback')
+
+    def has_reminder(self, _show):
+        return False
+
+    def toggle_reminder(self, _show):
+        pass
+
+    def watch_suggested(self, show):
+        self.window.play_channel_by_data(show.channel)
+
+    def refresh(self):
+        self.window.idle_splash.refresh()
+
+    def forget_channels(self):
+        """The list of channels is another one."""
+        self._server = self._members = None, {}
+        self._read_at = 0.0
+
+    # A channel that stopped
+
+    def channel_broke(self, channel, words):
+        self.broken = channel, self.window._playback_server, words
+
+    def start_state(self):
+        window, now = self.window, int(time.time())
+        if window._view == 'recordings':
+            return self._recording_state(now)
+        if not window.servers and not window._direct_sources and window.builtin is None:
+            return StartState(words=Words("Add a TV source to start watching",
+                                          "It can be a playlist, a provider account, a TV tuner or a TV server.",
+                                          "Add TV Source…", window.show_add_source,
+                                          "Choose where your channels come from"))
+        known, now_next, groups = self._channels()
+        recents = [key for key in window._recent_keys() if key in known]
+        last = recents[0] if recents else None
+        sections, settings = [], bool(window.config['suggestions'])
+        if settings:
+            liked = self._liked(known, now_next, groups, last, recents)
+            found = suggest(liked, last, channel_key, now)
+            sections = [part for part in (("On now", found.on_now, False), ("Starting soon", found.soon, True)) if part[1]]
+
+        def when(show, remind):
+            if remind:
+                return starts_words(show.start, time.time())
+            return left_words(show, int(time.time())), False
+
+        state = StartState(sections=sections, when=when, settings=settings, reminds=self.can_remind())
+        if self.broken is not None and self.broken[1] == window._channels_server:
+            channel, _server, words = self.broken
+            state.card = Card('Stopped', channel.name, words, 'Try Again',
+                              lambda: window.play_channel_by_data(channel), bad=True)
+        elif last is not None:
+            channel, entry = known[last], now_next.get(last)
+            event = entry.now if entry is not None and is_on(entry.now, now) else None
+            line, about, picture = '', '', None
+            if event is not None:
+                until = f" · until {time.strftime('%H:%M', time.localtime(event.stop))}" if event.stop else ''
+                line = event.title + until
+                about, picture = self._about(event)
+            state.card = Card('Last watched', channel.name, line, 'Watch', lambda: window.play_channel_by_data(channel),
+                              about=about, picture=picture)
+        else:
+            text = "Double-click a channel, or drag it here."
+            if settings:
+                text += " Shows on your favorite and recent channels will appear here."
+            state.words = Words("Choose a channel to start watching", text)
+            state.settings = settings and bool(sections)
+        return state
+
+    def can_remind(self):
+        return False
+
+    def _about(self, event):
+        """The description and picture that the guide has. Without a picture there is no empty place for one."""
+        about = event.description or event.summary or event.subtitle or ''
+        reference = event.image or event.image_still or event.image_backdrop or event.image_poster
+        return ' '.join(about.split()), self._picture(reference) if reference else None
+
+    def _recording_state(self, now):
+        window = self.window
+        row = window.recordings_pane.current()
+        if not window.recordings_pane.can_play(row):
+            return StartState(words=Words("Choose a recording to play", "Double-click a finished recording."))
+        minutes = f'{round((row.stop - row.start) / 60)} min' if row.stop > row.start else ''
+        line = recording_rows.join(row.channel, row.when(now), minutes)
+        kept = window.config['recording_positions'].get(window.recording_key(row))
+        if kept is None:
+            return StartState(card=Card('', row.title, line, 'Play', lambda: window.play_recording(row)))
+        seconds, length = kept
+        minute, second = f'{seconds // 60 % 60:02d}', f'{seconds % 60:02d}'
+        clock = f'{seconds // 3600}:{minute}:{second}' if seconds >= 3600 else f'{minute}:{second}'
+        return StartState(card=Card('', row.title, line, f'Resume From {clock}',
+                                    lambda: window.play_recording(row, start=seconds),
+                                    progress=seconds / length, over=lambda: window.play_recording(row)))
+
+    # Channels to suggest from
+
+    def _channels(self):
+        """``(channels by key, now and next by key, keys by group name)`` of the shown source."""
+        window = self.window
+        if window._direct_source() is None:
+            if self._server[0] is not window._channels:
+                self._server = window._channels, {channel_key(channel): channel for channel in window._channels or []
+                                                  if channel is not None}
+            return self._server[1], window._now_next, None
+        self._read_playlist()
+        source = window._direct_source().state_id
+        if self._playlist[0] != source:
+            return {}, {}, {}
+        return self._playlist[1:]
+
+    def _liked(self, known, now_next, groups, last, recents):
+        chosen = self.window.config['suggest_from']
+        keys = [(last, 'Last watched')] if last is not None else []
+        for origin in chosen:
+            if origin == FAVORITES:
+                keys += [(key, 'Favorite') for key in self._favorites()]
+            elif origin == RECENTS:
+                keys += [(key, 'Recent') for key in recents]
+            else:
+                name = origin[len(GROUP):]
+                keys += [(key, name) for key in (groups or {}).get(name, ())] if groups is not None else [
+                    (key, name) for key in self._keys_of_tag(
+                        next((tag for tag in self.window._channel_tags or [] if tag.name == name), None))]
+        liked = []
+        for key, why in keys:
+            channel = known.get(key)
+            if channel is not None:
+                entry = now_next.get(key)
+                liked.append(Liked(channel, why, entry.now if entry else None, entry.next if entry else None))
+        return liked
+
+    def _favorites(self):
+        window = self.window
+        source = window._direct_source()
+        if source is not None:
+            return [f'{source.state_id}-{key}' for key in window.direct.favorite_keys()[:MOST_OF_GROUP]]
+        return self._keys_of_tag(favourites_tag(window._channel_tags or []))
+
+    def _keys_of_tag(self, tag):
+        """The first channels of a server's group. The screen asks every second, so they are looked up once."""
+        if tag is None:
+            return []
+        if self._members[0] is not self.window._channels:
+            self._members = self.window._channels, {}
+        known = self._members[1]
+        if id(tag) not in known:
+            known[id(tag)] = tag, [channel_key(channel) for channel in channels_in_tag(self.window._channels, tag)[:MOST_OF_GROUP]]
+        return known[id(tag)][1]
+
+    def group_names(self):
+        """The groups of the shown source, for Settings."""
+        return [tag.name for tag in self.window._channel_tags or [] if tag.name and tag is not favourites_tag(self.window._channel_tags)]
+
+    def _read_playlist(self):
+        window, features = self.window, self.window.direct
+        source, catalog, guide = window._direct_source(), window._catalog, features.guide
+        if catalog is None or features.catalog is not catalog:
+            return
+        uuids = list(dict.fromkeys([*window._recent_keys(), *self._favorites()]))
+        names = [origin[len(GROUP):] for origin in window.config['suggest_from'] if origin.startswith(GROUP)]
+        numbers = {tag.name: int(tag.uuid) for tag in catalog.tags if tag.name in names}
+        wanted = source.state_id, id(catalog), tuple(uuids), tuple(names)
+        if self._reading or (wanted == self._wanted and time.monotonic() - self._read_at < PLAYLIST_SECONDS):
+            return
+        self._reading, self._wanted, self._read_at = True, wanted, time.monotonic()
+        assigned, shifts = features.assigned(), features.shifts()
+
+        def read():
+            channels, groups = {}, {}
+            with catalog.open() as reader:
+                for uuid in uuids:
+                    channel = reader.channel(catalog.revision, uuid)
+                    if channel is not None:
+                        channels[channel_key(channel)] = channel
+                for name, number in numbers.items():
+                    page = [channel for _rank, channel in reader.page(catalog.revision, group=number)[:MOST_OF_GROUP]]
+                    groups[name] = [channel_key(channel) for channel in page]
+                    channels.update((channel_key(channel), channel) for channel in page)
+            shown = guide.now_next(guide.wanted(list(channels.values()), assigned, shifts)) if guide is not None else {}
+            return channels, shown, groups
+
+        def done(result, error):
+            self._reading = False
+            if error is not None:
+                print(f"Debug: Could not read the channels to suggest from: {error}")
+                return
+            if window._closing or wanted != self._wanted:
+                return
+            self._playlist = source.state_id, *result
+            self.refresh()
+
+        features.workers.apart(read, done)
+
+    # Pictures
+
+    def _picture(self, reference):
+        """The picture once it is here. It is asked for once; without it the screen has none."""
+        window = self.window
+        key = window._channels_server, reference
+        if key in self._pictures:
+            self._pictures.move_to_end(key)
+            return self._pictures[key]
+        server = window.current_server()
+        if key in self._picture_wanted or server is None or not window._server_requests_ready():
+            return None
+        self._picture_wanted.add(key)
+
+        def answered(image, error):
+            if error is not None:
+                print("Debug: Could not load the picture of a program")
+            self.keep_picture(key, image)
+
+        try:
+            window.call_server(lambda backend: read_picture(backend.image_url(reference), http_auth(server)), answered)
+        except Exception:
+            pass
+        return None
+
+    def keep_picture(self, key, image):
+        self._picture_wanted.discard(key)
+        self._pictures[key] = QPixmap.fromImage(image) if image is not None else None
+        while len(self._pictures) > KEPT_PICTURES:
+            self._pictures.popitem(last=False)
+        self.refresh()

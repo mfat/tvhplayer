@@ -24,6 +24,7 @@ from .player import (
 )
 from .playlist_sync import UPDATE_NEVER, PlaylistSource, clean_updates, valid_state_id
 from .recents import clean_recents
+from .suggestions import FAVORITES, RECENTS, clean_positions, clean_sources
 from .recorder import DEFAULT_FORMAT, RECORDING_FORMATS
 from .urls import pin_http_port
 
@@ -93,6 +94,11 @@ def default_config():
         'pane_widths_with_groups': False,
         # The channel list and the views' buttons, left of the player.
         'sidebar_visible': True,
+        # Shows to watch while nothing plays, and which channels they are from.
+        'suggestions': True,
+        'suggest_from': [FAVORITES, RECENTS],
+        # How far recordings were watched: [seconds, length] by recording.
+        'recording_positions': {},
         # Failed recordings the user was told of and put away.
         'dismissed_failures': [],
         'servers': [],
@@ -270,6 +276,9 @@ def _normalize(data):
     cfg['title_bar'] = None if choice is None else bool(choice)
     # Tasks was a panel beside the player until December 2026.
     cfg.pop('tasks_visible', None)
+    cfg['suggestions'] = cfg.get('suggestions') is not False
+    cfg['suggest_from'] = clean_sources(cfg.get('suggest_from'))
+    cfg['recording_positions'] = clean_positions(cfg.get('recording_positions'))
     told = cfg.get('dismissed_failures')
     cfg['dismissed_failures'] = [key for key in told if isinstance(key, str)] if isinstance(told, list) else []
     widths = cfg.get('pane_widths')

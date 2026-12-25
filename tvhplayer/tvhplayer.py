@@ -46,7 +46,10 @@ try:
     from .server_guide import ServerGuide
     from .mini_player import MiniPlayer
     from .core.recording_rows import look_at_files
+    from .core.suggestions import clean_sources, keep_position
     from .recording_tasks import RecordingTasks
+    from .start_offers import StartOffers
+    from .start_screen import StartScreen
     from .recordings_popup import RecordingsButton, RecordingsPopup
     from .recordings_view import RecordingsPane
     from .player_toolbar import NoticeButton, NowPlaying, PlayerToolbar, menu_button
@@ -181,7 +184,10 @@ except ImportError:
     from server_guide import ServerGuide
     from mini_player import MiniPlayer
     from core.recording_rows import look_at_files
+    from core.suggestions import clean_sources, keep_position
     from recording_tasks import RecordingTasks
+    from start_offers import StartOffers
+    from start_screen import StartScreen
     from recordings_popup import RecordingsButton, RecordingsPopup
     from recordings_view import RecordingsPane
     from player_toolbar import NoticeButton, NowPlaying, PlayerToolbar, menu_button
@@ -388,6 +394,8 @@ DEFAULT_PANE_WIDTHS = [430, 640, 260]
 TIMESHIFT_SKIP_SECONDS = 10
 # Forward in a recording: about as long as an advertisement.
 RECORDING_SKIP_SECONDS = 30
+# How often the place in a recording is written down while it plays.
+POSITION_SECONDS = 20
 
 DEINTERLACE_CHOICES = (
     (DEINTERLACE_AUTO, "&Automatic", "Deinterlace streams marked as interlaced, such as 1080i broadcasts"),
@@ -2567,78 +2575,6 @@ SIGNAL_COLORS = {
 }
 
 
-class IdleSplash(QWidget):
-    """Logo on the black player, and a line under it while a Cast device is playing."""
-
-    LOGO_SIZE = 240
-    LOGO_SMALLEST = 48
-
-    def __init__(self, logo_path, parent=None):
-        super().__init__(parent)
-        self.setObjectName('idle_splash')
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        logo = Path(logo_path).as_posix()
-        self.setStyleSheet(
-            "#idle_splash { background-color: black; }"
-            "#idle_logo {"
-            "background-color: transparent;"
-            f"border-image: url(\"{logo}\") 0 0 0 0 stretch stretch;"
-            "}"
-            "#idle_cast_caption {"
-            "color: rgba(255, 255, 255, 230);"
-            "background: transparent;"
-            "font-size: 11pt;"
-            "}"
-        )
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(12)
-        layout.addStretch(1)
-        self.logo = QLabel(self)
-        self.logo.setObjectName('idle_logo')
-        self.logo.setFixedSize(self.LOGO_SIZE, self.LOGO_SIZE)
-        self.logo.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        layout.addWidget(self.logo, 0, Qt.AlignmentFlag.AlignHCenter)
-        self.caption = QLabel(self)
-        self.caption.setObjectName('idle_cast_caption')
-        self.caption.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
-        self.caption.setWordWrap(True)
-        self.caption.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.caption.hide()
-        layout.addWidget(self.caption)
-        layout.addStretch(1)
-        self.clear_caption()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._fit_logo()
-
-    def _fit_logo(self):
-        """The logo shrinks with a narrow or short player, down to a small icon."""
-        margins = self.layout().contentsMargins()
-        room_w = self.width() - margins.left() - margins.right()
-        room_h = self.height() - margins.top() - margins.bottom()
-        if not self.caption.isHidden():
-            room_h -= self.caption.sizeHint().height() + self.layout().spacing()
-        side = max(self.LOGO_SMALLEST, min(self.LOGO_SIZE, room_w, room_h))
-        if side != self.logo.width():
-            self.logo.setFixedSize(side, side)
-
-    def set_playing_on(self, name):
-        text = f"Playing on {name}" if name else "Playing on Chromecast"
-        self.caption.setText(text)
-        self.caption.show()
-        self._fit_logo()
-        describe(self, text, "The channel is playing on this Chromecast.")
-
-    def clear_caption(self):
-        self.caption.hide()
-        self.caption.clear()
-        describe(self, "Nothing playing", "TVHplayer logo, shown when nothing is playing")
-
-
 def _same_groups(old, new):
     """Whether a channel's update leaves it in the same groups, as group counts see them."""
     if old is None or new is None:
@@ -3867,7 +3803,7 @@ class TVHeadendClient(QMainWindow):
         self._show_playing_on_load = False
         self._playing_event = None
         # The row of the recording that plays, instead of a channel.
-        self._recording_on, self._held_position = None, None
+        self._recording_on, self._held_position, self._recording_place, self._position_kept = None, None, None, 0.0
         self._view, self._guide, self.mini_player = VIEW_CHANNELS, None, None
         self._video_menu = None
         self.cast_manager = CastManager(self, known_profiles=self.config.get('cast_auto_profiles'))
@@ -4328,7 +4264,8 @@ class TVHeadendClient(QMainWindow):
         self.video_frame.customContextMenuRequested.connect(self.show_video_context_menu)
 
         splash_path = Path(self.icons_dir) / 'playerbg.svg'
-        self.idle_splash = IdleSplash(splash_path, self.player_container)
+        self.start = StartOffers(self)
+        self.idle_splash = StartScreen(self.start, splash_path, self.player_container)
 
         self.playback_spinner = PlaybackSpinner(self.player_container)
         describe(
@@ -4700,6 +4637,8 @@ class TVHeadendClient(QMainWindow):
 
     def _show_side(self, view):
         """What is beside the player, with the buttons over it that belong to it."""
+        # A view of its own offers a recording, not a channel; once the view is there.
+        QTimer.singleShot(0, self.start.refresh)
         recordings = view == VIEW_RECORDINGS
         self.side_stack.setCurrentWidget(self.recordings_pane if recordings else self.lists)
         self.left_pane.setAccessibleName("Recordings" if recordings else "Channels")
@@ -5436,7 +5375,8 @@ class TVHeadendClient(QMainWindow):
 
     def _wants_now_next(self):
         return (self._visible_channel_column('now') or self._visible_channel_column('next')
-                or self.channel_options['two_line'] or not self.channel_options['table'])
+                or self.channel_options['two_line'] or not self.channel_options['table']
+                or self.config['suggestions'])
 
     def _load_channel_kinds(self, backend):
         services = []
@@ -6370,6 +6310,7 @@ class TVHeadendClient(QMainWindow):
             self._store_direct_sources()
             self.save_config()
         self._refresh_tag_combo()
+        self.start.forget_channels()
         if reload and fetch.keep_place:
             self._reload_channel_rows()
         else:
@@ -6783,7 +6724,7 @@ class TVHeadendClient(QMainWindow):
 
     # Recordings
 
-    def play_recording(self, row):
+    def play_recording(self, row, start=0):
         """Play a finished recording: a file here, or a server's, whose address it gives when asked."""
         if self.cast_manager.is_connected:
             self.statusbar.showMessage("Disconnect the Chromecast to play recordings here.")
@@ -6792,15 +6733,16 @@ class TVHeadendClient(QMainWindow):
         self._jump = self._adjacent = None
         self._play_generation += 1
         generation = self._play_generation
+        self.start.broken = None
         self._leave_recording()
         self._playback_channel = self._stream = self._playback_server = None
-        self._recording_on = row
+        self._recording_on, self._recording_place = row, self.recording_key(row)
         self._show_playback_wait(watch=False)
         self._mark_playing_channel()
         self.player.stop()
         self.statusbar.showMessage(f"Starting: {row.title}")
 
-        def start(address, error=None):
+        def begin(address, error=None):
             if self._closing or generation != self._play_generation:
                 # Something else was chosen, or playback stopped, meanwhile.
                 return
@@ -6809,17 +6751,34 @@ class TVHeadendClient(QMainWindow):
                 self._playback_start_failed(error)
                 return
             self.player.set_languages(*self._languages_for(self._watched_languages()))
-            self.player.play(address)
+            if start:
+                self.player.play(address, start=start)
+            else:
+                self.player.play(address)
 
         if row.key[0] != 'server':
-            start(row.path)
+            begin(row.path)
             return
         try:
-            self.call_server(lambda backend: backend.recording_url(row.source), start)
+            self.call_server(lambda backend: backend.recording_url(row.source), begin)
         except Exception as error:
-            start(None, error)
+            begin(None, error)
+
+    def recording_key(self, row):
+        """What the place in a recording is kept under: its file, or its id on the server."""
+        if row.key[0] != 'server':
+            return f'file|{row.path}'
+        return f'{server_key(self.current_server() or {})}|{row.key[1]}'
+
+    def _keep_position(self):
+        row, at = self._recording_on, self._held_position
+        if row is not None and at is not None and self._recording_place is not None:
+            if keep_position(self.config['recording_positions'], self._recording_place, at.seconds, at.length):
+                self._position_kept = time.monotonic()
+                self.save_config()
 
     def _leave_recording(self):
+        self._keep_position()
         self._recording_on = self._held_position = None
         self.controls_bar.set_recorded(None)
 
@@ -6828,6 +6787,10 @@ class TVHeadendClient(QMainWindow):
         if self._recording_on is None or not self._playback_active or self._awaiting_playback:
             return None
         self._held_position = self.player.position() or self._held_position
+        if time.monotonic() - self._position_kept > POSITION_SECONDS:
+            # Also for when the app ends in another way than by quitting.
+            self._position_kept = time.monotonic()
+            self._keep_position()
         return self._held_position
 
     def seek_recording(self, seconds):
@@ -7195,7 +7158,7 @@ class TVHeadendClient(QMainWindow):
         self._awaiting_playback = False
         self._playback_active = False
         self._sync_play_button()
-        self._playback_channel = None
+        broken, self._playback_channel = self._playback_channel, None
         self._leave_recording()
         self._mark_playing_channel()
         self._set_playback_spinner(False)
@@ -7205,20 +7168,30 @@ class TVHeadendClient(QMainWindow):
             # The server's reason may still be on its way; it replaces this message when it comes.
             stream['failed_at'] = time.monotonic()
             if stream['scrambled']:
-                self._show_playback_problem(f"{stream['name']} could not start: {stream['scrambled']}")
+                self._show_playback_problem(f"{stream['name']} could not start: {stream['scrambled']}", broken)
                 return
             if stream['dns'] and not stream['started']:
-                self._show_playback_problem(f"{stream['name']} could not start. {server_problem(stream['dns'])}")
+                self._show_playback_problem(f"{stream['name']} could not start. {server_problem(stream['dns'])}", broken)
                 return
-        self._show_playback_problem("Playback failed")
+        self._show_playback_problem(f"{broken.name} does not play right now." if broken is not None else "Playback failed", broken)
 
-    def _show_playback_problem(self, text):
+    def _show_playback_problem(self, text, channel=None):
         """Say why playback ended in the status bar and over the player, where it shows in fullscreen too."""
         self.statusbar.showMessage(text)
+        if channel is not None:
+            self.start.channel_broke(channel, text)
+        elif self.start.broken is not None:
+            # The server's reason, which came after the player's.
+            self.start.broken = *self.start.broken[:2], text
+        self.start.refresh()
         spinner = getattr(self, 'playback_spinner', None)
-        if spinner is not None:
-            spinner.setGeometry(self.player_container.rect())
-            spinner.show_problem(text)
+        if spinner is None:
+            return
+        if self.idle_splash.isVisible() and self.idle_splash.shows_problem():
+            spinner.set_running(False)
+            return
+        spinner.setGeometry(self.player_container.rect())
+        spinner.show_problem(text)
 
     def _watch_stream_log(self):
         """Follow the current server's log for why a stream does not start or stops.
@@ -9904,6 +9877,26 @@ class TVHeadendClient(QMainWindow):
         self.config['play_on_start'] = bool(on)
         self.save_config()
 
+    def shows_suggestions(self):
+        return self.config['suggestions']
+
+    def set_shows_suggestions(self, on):
+        self.config['suggestions'] = bool(on)
+        self.save_config()
+        self._fetch_now_next()
+        self.start.refresh()
+
+    def suggests_from(self):
+        return self.config['suggest_from']
+
+    def set_suggests_from(self, chosen):
+        self.config['suggest_from'] = clean_sources(chosen)
+        self.save_config()
+        self.start.refresh()
+
+    def suggestion_groups(self):
+        return self.start.group_names()
+
     def hardware_decoding(self):
         return self.config['hardware_decoding']
 
@@ -11028,6 +11021,7 @@ class TVHeadendClient(QMainWindow):
                 self.statusbar.showMessage(f'{busy_message(source.max_streams)} A recording is using it.')
                 return
             self._play_generation += 1
+            self.start.broken = None
             self._leave_recording()
             self._playback_channel = channel
             self._playback_server = self._channels_server
@@ -11129,10 +11123,10 @@ class TVHeadendClient(QMainWindow):
             self._protect_video_surface(False)
             self._stop_start_watch()
             self._sync_play_button()
-        self._playback_channel = None
+        broken, self._playback_channel = self._playback_channel, None
         self._mark_playing_channel()
         # Over the player as well, where it is seen in fullscreen.
-        self._show_playback_problem(f"Playback error: {error}")
+        self._show_playback_problem(f"Playback error: {error}", broken)
 
     def show_server_status(self, server, *, dialog_parent=None):
         """Show the connections, signal and version of ``server``, over a connection of its own."""

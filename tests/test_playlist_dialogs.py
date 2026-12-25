@@ -762,6 +762,15 @@ def test_settings_toggle_hiding_and_check_now(app, monkeypatch):
         def set_plays_on_start(self, on):
             self.play = on
 
+        def shows_suggestions(self):
+            return True
+
+        def suggests_from(self):
+            return ['favorites']
+
+        def suggestion_groups(self):
+            return []
+
         from tvhplayer.core.player import HARDWARE_DECODING_DEFAULT
 
         decoder = HARDWARE_DECODING_DEFAULT

@@ -222,7 +222,7 @@ class RecordingsPane(QWidget):
         self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._show_menu)
-        self.list.selectionModel().currentChanged.connect(lambda *_: self._sync())
+        self.list.selectionModel().currentChanged.connect(lambda *_: (self._sync(), self.host.start.refresh()))
         self.list.doubleClicked.connect(lambda _index: self.play_selected())
         on_enter(self.list, self.play_selected)
         describe(self.list, "List of recordings", "Enter plays a finished recording.")

@@ -144,7 +144,7 @@ class MpvPlayer(Player):
 
         self._emit(report)
 
-    def play(self, url: str, headers=None):
+    def play(self, url: str, headers=None, start: float = 0):
         if self._shutting_down:
             return
         self._stop_buffer_recording()
@@ -170,6 +170,8 @@ class MpvPlayer(Player):
         self._mpv['sid'] = 'no' if subtitles == SUBTITLES_OFF else 'auto'
         self._mpv['sub-delay'] = 0
         self._mpv['speed'] = 1.0
+        # Only a recording that is gone on with begins elsewhere than at its start.
+        self._mpv['start'] = f'{start:.3f}' if start else 'none'
         self._mpv.loadfile(url)
 
     def stop(self):

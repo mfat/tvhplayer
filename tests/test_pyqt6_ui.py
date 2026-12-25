@@ -792,11 +792,11 @@ def test_spinner_shows_until_playback_starts(monkeypatch, tmp_path):
         fake_player._events.handlers['error'](None)
         app.processEvents()
 
-        # The spinner stays up without its ring to say what went wrong.
+        # The spinner stays up without its ring to say what went wrong. test_start_screen.py has it with a source.
         assert window.playback_spinner.isVisible()
         assert not window.playback_spinner._timer.isActive()
-        assert window.playback_spinner.accessibleName() == 'Playback failed'
-        assert window.status_label.text() == 'Playback failed'
+        assert window.playback_spinner.accessibleName() == 'News does not play right now.'
+        assert window.status_label.text() == 'News does not play right now.'
 
         window.stop_playback()
         app.processEvents()
@@ -3053,6 +3053,8 @@ def test_programme_under_channel_name_without_now_or_next_columns(monkeypatch, t
     app, ui, window = _channel_list_window(monkeypatch, tmp_path, backend)
     window.logo_loader.request = lambda *args: None
     try:
+        # Suggestions need to know what is on too, whatever the list shows.
+        window.config['suggestions'] = False
         window._channel_column_actions['now'].setChecked(False)
         window._channel_option_actions['two_line'].setChecked(enabled_before_load)
         window.fetch_channels()
