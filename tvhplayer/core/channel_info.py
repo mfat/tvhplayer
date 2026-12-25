@@ -30,7 +30,7 @@ DENSITY_SPACIOUS = 'spacious'
 DENSITIES = (DENSITY_COMPACT, DENSITY_COMFORTABLE, DENSITY_SPACIOUS)
 _FLAG_OPTIONS = (
     'logos', 'now_progress', 'recording_status', 'tag_filter', 'hide_disabled',
-    'two_line', 'stripes', 'dividers', 'mark_playing',
+    'two_line', 'stripes', 'dividers', 'mark_playing', 'table',
 )
 
 CHANNEL_LIST_DEFAULTS = {
@@ -47,6 +47,8 @@ CHANNEL_LIST_DEFAULTS = {
     'tag_filter': True,
     'hide_disabled': True,
     'density': DENSITY_COMFORTABLE,
+    # Columns under a header, in place of a card with all of it for each channel.
+    'table': False,
     # The programme on now, in smaller text under the channel's name.
     'two_line': False,
     'stripes': False,

@@ -566,10 +566,10 @@ class Catalog:
             after = rows[-1][0]
             yield [(key, name, guide, groups.get(row, '')) for row, key, name, guide in rows]
 
-    def with_guide(self, revision, guide, own, group, assigned, anchor, limit):
+    def with_guide(self, revision, guide, own, group, assigned, anchor, limit, stations=None):
         """The first ``limit`` channels of a group with a station in the ``Epg`` file, and ``anchor`` if it is one.
 
-        ``own`` is the key of this source's own guide there.
+        ``own`` is the key of this source's own guide there. With ``stations`` only those count.
         """
         db = self.db
         db.execute('ATTACH ? AS guide', (str(guide),))
@@ -578,6 +578,11 @@ class Catalog:
                 self._revision(revision)
                 db.execute('CREATE TEMP TABLE assigned(identity BLOB PRIMARY KEY)')
                 db.executemany('INSERT OR IGNORE INTO assigned VALUES(?)', [(bytes.fromhex(key),) for key in assigned])
+                known, bound = 'guide.station', ''
+                if stations is not None:
+                    db.execute('CREATE TEMP TABLE only_station(key TEXT PRIMARY KEY)')
+                    db.executemany('INSERT OR IGNORE INTO only_station VALUES(?)', [(key,) for key in stations])
+                    known, bound = 'temp.only_station', ' AND station IN (SELECT key FROM temp.only_station)'
                 params = []
                 table = 'channel c WHERE'
                 if isinstance(group, tuple):
@@ -588,9 +593,9 @@ class Catalog:
                     table = 'member m CROSS JOIN channel c ON c.id=m.channel WHERE m.category=? AND'
                     params.append(group)
                 sql = f"""SELECT c.id,c.identity,c.name,c.number,c.logo,c.guide_id FROM {table}
-                          (? || '|' || lower(c.guide_id) IN (SELECT key FROM guide.station)
+                          (? || '|' || lower(c.guide_id) IN (SELECT key FROM {known})
                            OR c.identity IN (SELECT identity FROM temp.assigned)
-                           OR c.identity IN (SELECT channel FROM guide.binding WHERE source=?))"""
+                           OR c.identity IN (SELECT channel FROM guide.binding WHERE source=?{bound}))"""
                 params.extend((own, self.source_id))
                 if not isinstance(group, tuple) and self._hides():
                     sql += ' AND ' + _SHOWN
@@ -601,6 +606,7 @@ class Catalog:
                     rows = sorted(rows[:limit - len(found)] + found)
                 db.execute('DROP TABLE temp.assigned')
                 db.execute('DROP TABLE IF EXISTS temp.listed')
+                db.execute('DROP TABLE IF EXISTS temp.only_station')
         finally:
             db.execute('DETACH guide')
         return [self._channel(*row[1:]) for row in rows]
@@ -828,8 +834,11 @@ class Catalog:
                 return xtream_live_prefix(self.location) + row[0], self.headers.copy()
             return row[0], json.loads(row[1]) if row[1] else {}
 
-    def select(self, revision, text, group, order, descending, cancelled):
-        """Materialize only integer positions for a custom filter or sort, on this reader."""
+    def select(self, revision, text, group, order, descending, cancelled, also=()):
+        """Materialize only integer positions for a custom filter or sort, on this reader.
+
+        ``also`` has the keys of channels that ``text`` finds by what they show.
+        """
         with self._transaction(cancelled):
             _, _, indexed = self._revision(revision)
             params = []
@@ -847,7 +856,7 @@ class Catalog:
                 sql = 'SELECT c.id FROM member m CROSS JOIN channel c ON c.id=m.channel WHERE m.category=?'
                 params.append(group)
             query = fold(text.replace('\x00', ''))
-            searches = bool(query and indexed and len(query) >= 3 and not group)
+            searches = bool(query and indexed and len(query) >= 3 and not group and not also)
             if hides and not searches:
                 sql += (' AND ' if group else ' WHERE ') + _SHOWN
                 group = True
@@ -860,7 +869,11 @@ class Catalog:
                     if order:
                         sql = 'SELECT c.id FROM (' + sql + ') s JOIN channel c ON c.id=s.id'
                 else:
-                    sql += (' AND ' if group else ' WHERE ') + '(instr(c.folded,?) OR instr(c.number,?))'
+                    self.db.execute('DROP TABLE IF EXISTS temp.also')
+                    self.db.execute('CREATE TEMP TABLE also(identity BLOB PRIMARY KEY)')
+                    self.db.executemany('INSERT OR IGNORE INTO also VALUES(?)', [(bytes.fromhex(key),) for key in also])
+                    sql += (' AND ' if group else ' WHERE ') + (
+                        '(instr(c.folded,?) OR instr(c.number,?) OR c.identity IN (SELECT identity FROM temp.also))')
                     params.extend((query, query))
             fields = {'name': ['folded'], 'number': ['CAST(number AS INTEGER)',
                       "CAST(CASE WHEN instr(number,'.') THEN substr(number,instr(number,'.')+1) END AS INTEGER)"]}

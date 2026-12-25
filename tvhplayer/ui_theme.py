@@ -605,6 +605,10 @@ def _frame_kind(widget):
     if name in NAMED_FRAMES:
         return name
     if isinstance(widget, QAbstractItemView) and not isinstance(widget, QHeaderView):
+        if widget.property('cards'):
+            return 'none'
+        if name == 'channelGroups':
+            return 'groups'
         return 'popup' if _in_combo_popup(widget) else 'list'
     if isinstance(widget, QScrollArea) or widget.inherits('QComboBoxPrivateContainer'):
         return 'none'
@@ -616,6 +620,7 @@ def _frame_kind(widget):
 FRAME_INSETS = {
     'list': (5, 5, 5, 5),
     'popup': (5, 5, 5, 5),
+    'groups': (4, 4, 4, 4),
     'settingsNav': (10, 14, 11, 14),
     'groupCard': (1, 1, 1, 1),
     'statusStrip': (0, 1, 0, 0),
@@ -630,6 +635,8 @@ ORGANIC_INSETS = {'list': (7, 7, 7, 7), 'popup': (6, 6, 6, 6)}
 def _draw_frame(kind, painter, rect):
     if kind == 'list':
         _box(painter, rect, 14 if _organic else 6, color('base'), color('list_edge'))
+    elif kind == 'groups':
+        _box(painter, rect, 14 if _organic else 6, color('base'))
     elif kind == 'popup':
         _box(painter, rect, 14 if _organic else 4, color('popover'), color('edge'))
     elif kind == 'settingsNav':

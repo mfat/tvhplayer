@@ -2,15 +2,18 @@
 
 import re
 
-from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QIcon, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QListView, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
 try:
+    from . import ui_theme
     from .a11y import describe, keys_text
     from .player_bar import IconToolButton
 except ImportError:
+    import ui_theme
     from a11y import describe, keys_text
     from player_bar import IconToolButton
 
@@ -19,6 +22,27 @@ VIEW_GUIDE = 'guide'
 VIEW_RECORDINGS = 'recordings'
 
 _COUNT = re.compile(r' \([\d,]+\)$')
+
+
+class ViewButton(IconToolButton):
+    """Only its icon, on the color of a selected row when its view is shown."""
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        palette, box = self.palette(), QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        if self.isChecked():
+            fill = ui_theme.color('selected') if ui_theme.is_active() else palette.highlight().color()
+        else:
+            fill = palette.color(QPalette.ColorRole.ButtonText)
+            fill.setAlpha(24 if self.underMouse() and self.isEnabled() else 0)
+        painter.setBrush(fill)
+        focused = self.hasFocus() and self.window().isActiveWindow()
+        painter.setPen(QPen(palette.highlight().color(), 2) if focused else Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(box, 4, 4)
+        mode = QIcon.Mode.Normal if self.isEnabled() else QIcon.Mode.Disabled
+        self.icon().paint(painter, QRect(QPoint(0, 0), self.iconSize()).translated(
+            (self.width() - self.iconSize().width()) // 2, (self.height() - self.iconSize().height()) // 2), mode=mode)
 
 
 class ViewRail(QWidget):
@@ -39,9 +63,8 @@ class ViewRail(QWidget):
             (VIEW_GUIDE, "Program Guide", 'event_note.svg', "Ctrl+G"),
             (VIEW_RECORDINGS, "Recordings", 'view_recordings.svg', ''),
         ):
-            button = IconToolButton(icons_dir / icon, 22)
+            button = ViewButton(icons_dir / icon, 22)
             button.setCheckable(True)
-            button.setAutoRaise(True)
             button.setFixedSize(38, 38)
             button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             describe(button, name)

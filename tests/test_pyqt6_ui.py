@@ -393,7 +393,7 @@ class _FakePlayer:
         return self._volume
 
 
-def _make_player(monkeypatch, tmp_path, prepare=None, start_hidden=False):
+def _make_player(monkeypatch, tmp_path, prepare=None, start_hidden=False, cards=False):
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
     fake_player = _FakePlayer()
     sys.modules.pop('tvhplayer.tvhplayer', None)
@@ -409,6 +409,9 @@ def _make_player(monkeypatch, tmp_path, prepare=None, start_hidden=False):
     store = ConfigStore(tmp_path / 'tvhplayer.conf')
     # General UI tests exercise normal close/cleanup; background tests opt in below.
     store.data['keep_builtin_running'] = False
+    # Most tests here read the columns; test_channel_cards.py has the cards.
+    if not cards:
+        store.data['channel_list']['table'] = True
     monkeypatch.setattr(ui, 'ConfigStore', lambda *a, **k: store)
     # Not the picon pack on this computer: each window read its tens of thousands of logos.
     monkeypatch.setattr(ui, 'default_picon_dir', lambda: tmp_path / 'picons')
@@ -1513,7 +1516,7 @@ def test_accessibility_names_keyboard_and_contrast(monkeypatch, tmp_path):
         assert window.tasks_pane.close_btn.accessibleName() == "Close Tasks"
         assert "focus" in window.play_btn.styleSheet()
         assert window.fullscreen_action.shortcut().toString() == ui.QKeySequence(ui.FULLSCREEN_KEY).toString()
-        assert window.search_box.accessibleName() == "Search channels"
+        assert window.search_box.accessibleName() == "Search channels and programs"
         assert window.server_combo.accessibleName() == "Source"
         assert window.search_box.accessibleDescription()
 
@@ -3586,6 +3589,8 @@ def test_channel_list_columns_and_options_are_user_settings(monkeypatch, tmp_pat
         # Reset brings the defaults back.
         window._reset_channel_list_layout()
         assert window._channel_density_actions['comfortable'].isChecked()
+        assert header.isHidden() and not window._channel_option_actions['table'].isChecked()
+        window._channel_option_actions['table'].setChecked(True)
         assert table.rowHeight(0) == comfortable
         assert not table.alternatingRowColors() and not window._channel_delegate.two_line
         assert header.visualIndex(ui.COL_NUMBER) == 0

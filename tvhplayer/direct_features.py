@@ -584,6 +584,16 @@ class DirectFeatures(QObject):
         assigned, shifts = self.assigned(), self.shifts()
         self.workers.apart(lambda: guide.now_next(guide.wanted(channels, assigned, shifts)), self._for_source(self._now_next_read))
 
+    def programme_search(self, catalog):
+        """What the list of ``catalog`` finds channels by their programmes with, on its reader's thread."""
+        def showing(text, cancelled):
+            guide, saved = self.guide, self.saved
+            if guide is None or self.catalog is not catalog:
+                return ()
+            return guide.showing(catalog.open, catalog.revision, text, assigned_in(saved.values()),
+                                 shifts_in(saved.values()), cancelled)
+        return showing
+
     def _now_next_read(self, result, error):
         if error is None:
             self.host.show_direct_programmes(result)

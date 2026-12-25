@@ -5534,8 +5534,8 @@ class TVHeadendClient(QMainWindow):
         self.search_btn = IconToolButton(self.icons_dir / 'search.svg', 18)
         self.search_btn.setCheckable(True)
         self.search_btn.toggled.connect(self._toggle_search)
-        describe(self.search_btn, "Search channels", "Shows or hides the search box.")
-        self.search_btn.setToolTip(keys_text("Search channels (Ctrl+F)"))
+        describe(self.search_btn, "Search channels and programs", "Shows or hides the search box.")
+        self.search_btn.setToolTip(keys_text("Search channels and programs (Ctrl+F)"))
         server_layout.addWidget(self.search_btn)
         left_layout.addLayout(server_layout)
         self.view_rail = ViewRail(self.icons_dir)
@@ -5890,14 +5890,14 @@ class TVHeadendClient(QMainWindow):
         self.video_frame.installEventFilter(self)
 
         self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText("Channel name")
+        self.search_box.setPlaceholderText("Channel or program")
         self.search_box.textChanged.connect(self.filter_channels)
         self.search_box.setClearButtonEnabled(True)
         self.search_box.installEventFilter(self)
         describe(
             self.search_box,
-            "Search channels",
-            "Filter the channel list. Ctrl+F moves here, and so does S when the list is not focused. "
+            "Search channels and programs",
+            "Shows the channels called that, or with such a program on now or next. Ctrl+F moves here, and so does S when the list is not focused. "
             "Escape closes it.",
         )
         self.search_box.hide()
@@ -6576,7 +6576,7 @@ class TVHeadendClient(QMainWindow):
 
     def _wants_now_next(self):
         return (self._visible_channel_column('now') or self._visible_channel_column('next')
-                or self.channel_options['two_line'])
+                or self.channel_options['two_line'] or not self.channel_options['table'])
 
     def _load_channel_kinds(self, backend):
         services = []
@@ -6647,7 +6647,8 @@ class TVHeadendClient(QMainWindow):
             model.set_logos(options['logos'], self._logo_pixmaps, None)
             model.set_kinds({})
             model.set_programmes(self._now_next, options['now_progress'], self._now_next_loaded)
-            model.set_catalog(self._catalog, self.search_box.text(), self._selected_group())
+            model.set_catalog(self._catalog, self.search_box.text(), self._selected_group(),
+                              self.direct.programme_search(self._catalog))
             if self._jump is not None:
                 # The list was read again meanwhile: look in the new one.
                 channel, self._jump = self._jump[0], None
@@ -7077,6 +7078,7 @@ class TVHeadendClient(QMainWindow):
         menu.addSeparator()
         self._channel_option_actions = {}
         for key, label, tip in (
+            ('table', "Show as &Table", "Show the channels in columns under a header"),
             ('logos', "Channel &Logos", "Show each channel's logo next to its name"),
             ('now_progress', "&Progress Bar Under Now Playing", "Show how far the current programme has got"),
             ('two_line', "Programme &Under Channel Name",
@@ -7120,8 +7122,10 @@ class TVHeadendClient(QMainWindow):
                 current = header.visualIndex(logical)
                 if current != position:
                     header.moveSection(current, position)
+            table = self.channel_options['table']
             for key, visible in self.channel_options['columns'].items():
-                header.setSectionHidden(COLUMN_INDEX[key], not visible)
+                header.setSectionHidden(COLUMN_INDEX[key], not (visible and table))
+            header.setVisible(table)
         finally:
             header.blockSignals(False)
         self._apply_channel_row_style()
@@ -7134,9 +7138,11 @@ class TVHeadendClient(QMainWindow):
         delegate.two_line = options['two_line']
         delegate.dividers = options['dividers']
         delegate.mark_playing = options['mark_playing']
+        delegate.cards = self.channel_model.cards = not options['table']
+        delegate.numbers = self._visible_channel_column('number')
         table = self.channel_list
-        table.setAlternatingRowColors(options['stripes'])
-        table.set_row_style(options['density'], options['two_line'])
+        table.setAlternatingRowColors(options['stripes'] and options['table'])
+        table.set_row_style(options['density'], options['two_line'], delegate.cards)
         table.viewport().update()
 
     def _fit_channel_columns(self, measure=False):
@@ -7153,6 +7159,10 @@ class TVHeadendClient(QMainWindow):
         widths = self.channel_options['widths']
         self._fitting_channel_columns = True
         try:
+            if not self.channel_options['table']:
+                self._channel_column_gap = None
+                header.resizeSection(COL_NAME, table.viewport().width())
+                return
             if self._channel_column_gap is not None:
                 column, gap = self._channel_column_gap
                 self._channel_column_gap = None
@@ -7242,10 +7252,16 @@ class TVHeadendClient(QMainWindow):
             self._apply_channel_row_style()
         elif key == 'recording_status':
             self._mark_playing_channel()
+        elif key == 'table':
+            if not value:
+                # Without a header there would be no way back to the channels' own order.
+                self.channel_list.sortByColumn(-1, Qt.SortOrder.AscendingOrder)
+            self._apply_channel_columns()
+            self._visible_logo_timer.start()
         elif key == 'tag_filter':
             self.tag_row.setVisible(bool(value))
             self._apply_channel_filter()
-        if key == 'two_line' and value and not had_now_next:
+        if not had_now_next and self._wants_now_next():
             self._fetch_now_next()
 
     def _set_channel_density(self, density):

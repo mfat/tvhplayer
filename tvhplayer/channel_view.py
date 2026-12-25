@@ -16,10 +16,11 @@ from datetime import datetime
 from pathlib import Path
 
 import requests
-from PyQt6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QObject, QRect, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QImage, QPainter, QPalette, QPixmap
+from PyQt6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QObject, QRect, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QImage, QPainter, QPalette, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
+    QFrame,
     QHeaderView,
     QStyle,
     QStyledItemDelegate,
@@ -30,6 +31,7 @@ from PyQt6.QtWidgets import (
 log = logging.getLogger(__name__)
 
 try:
+    from . import ui_theme
     from .core.channel_info import (
         COLUMN_NAME,
         COLUMN_NEXT,
@@ -52,6 +54,7 @@ try:
     from .core.urls import http_auth
     from .player_bar import file_icon
 except ImportError:
+    import ui_theme
     from core.channel_info import (
         COLUMN_NAME,
         COLUMN_NEXT,
@@ -131,8 +134,13 @@ PLAYING_ROLE = Qt.ItemDataRole.UserRole + 4
 SUBTITLE_ROLE = Qt.ItemDataRole.UserRole + 5
 # True on a channel whose stream failed the server's last test.
 FAILED_ROLE = Qt.ItemDataRole.UserRole + 6
+# What a card says besides the name: the programmes on now and next, and whether it is recorded.
+CARD_ROLE = Qt.ItemDataRole.UserRole + 7
 NOT_WORKING = 'Not working'
 NOT_WORKING_TIP = "This channel's stream failed the server's last test. Right-click it to test it again."
+
+# Red enough on light and dark cards.
+RECORDING_COLOR = '#dc2626'
 
 DEFAULT_ICONS_DIR = Path(__file__).resolve().parent.parent / 'icons'
 
@@ -162,6 +170,22 @@ def programme_text(event, now, with_start=False):
     if event.summary and event.summary != event.subtitle:
         lines.append(event.summary)
     return text, '\n'.join(lines), ', '.join(lines[:3])
+
+
+# Space above and below the text of a card, by row size, and between two cards.
+CARD_PADDING = {DENSITY_COMPACT: 2, DENSITY_COMFORTABLE: 5, DENSITY_SPACIOUS: 10}
+CARD_GAP = 6
+CARD_BAR = 3
+
+
+def card_height(density, line_spacing):
+    """Pixel height of a card's row: two lines, the progress bar under them, and the gap to the next."""
+    return line_spacing * 2 + 2 * CARD_BAR + 2 * CARD_PADDING.get(density, CARD_PADDING[DENSITY_COMFORTABLE]) + CARD_GAP
+
+
+def span_text(event):
+    clock = lambda stamp: datetime.fromtimestamp(stamp).strftime('%H:%M')
+    return f'{clock(event.start)} – {clock(event.stop)}' if event.start and event.stop else ''
 
 
 def row_height(density, line_spacing, two_line=False):
@@ -197,6 +221,8 @@ class ChannelTableModel(QAbstractTableModel):
         self._sort_column = -1
         self._sort_order = Qt.SortOrder.AscendingOrder
         self._search = ''
+        # What a search looks through, made when one is asked for and dropped with the channels.
+        self._names = None
         self._members = None
         self._playing = None
         self._recording = frozenset()
@@ -212,6 +238,8 @@ class ChannelTableModel(QAbstractTableModel):
         # icon size; a pixmap it draws at the pixmap's own.
         self._icons = {}
         self._placeholder = None
+        # Whether the name's cell shows the programmes too, as their columns are hidden.
+        self.cards = False
         # Spoken description of a channel row: describe(channel, is_playing, is_recording).
         self.describe = lambda channel, is_playing, is_recording: ''
 
@@ -253,6 +281,9 @@ class ChannelTableModel(QAbstractTableModel):
         if role == SUBTITLE_ROLE and column == COL_NAME:
             event = self._programme(position, COL_NOW, int(time.time()))
             return event.title if event is not None else ''
+        if role == CARD_ROLE:
+            current, following = self._programmes(position, int(time.time()))
+            return current, following, self._keys[position] in self._recording
         if role == CHANNEL_KEY_ROLE:
             return self._keys[position]
         if role == LOGO_ROLE and column == COL_NAME:
@@ -293,9 +324,9 @@ class ChannelTableModel(QAbstractTableModel):
             self.pages.close()
             self.pages = None
 
-    def set_catalog(self, catalog, text, group):
+    def set_catalog(self, catalog, text, group, showing=None):
         self.close_catalog()
-        self.pages = CatalogPages(catalog)
+        self.pages = CatalogPages(catalog, showing)
         self.pages.ready.connect(self._page_ready)
         self.pages.failed.connect(self._page_failed)
         self.pages.located.connect(self.located)
@@ -355,6 +386,7 @@ class ChannelTableModel(QAbstractTableModel):
             self.catalog_error.emit(error)
 
     def set_channels(self, channels, logo_refs=None):
+        self._names = None
         self.close_catalog()
         self.beginResetModel()
         self._channels = list(channels)
@@ -377,6 +409,7 @@ class ChannelTableModel(QAbstractTableModel):
         Source slots stay stable so selection and persistent indexes survive
         updates. Deleted slots are reused, bounding memory during live churn.
         """
+        self._names = None
         if not changes:
             return
         if not hasattr(self, '_position_by_key'):
@@ -525,6 +558,9 @@ class ChannelTableModel(QAbstractTableModel):
         # Do not claim 'No EPG' while a request is pending or has failed.
         self._epg_loaded = bool(fetched)
         self._show_progress = show_progress
+        if self._search and not self.pages:
+            # Other channels may show what is searched for now.
+            self._relayout()
         self._changed((COL_NAME, COL_NOW, COL_NEXT))
 
     def set_kinds(self, kinds):
@@ -679,6 +715,9 @@ class ChannelTableModel(QAbstractTableModel):
         if role == _TOOLTIP:
             if column in (COL_NAME, COL_STATUS) and self._is_failed(position):
                 return NOT_WORKING_TIP
+            if column == COL_NAME and self.cards:
+                now = int(time.time())
+                return programme_text(self._programme(position, COL_NOW, now), now)[1] or None
             return None
         if column == COL_NUMBER:
             return f'Channel {number_text(channel)}' if role == _ACCESSIBLE_TEXT else 'Channel number'
@@ -692,6 +731,12 @@ class ChannelTableModel(QAbstractTableModel):
             )
             if self._is_failed(position):
                 description = f"{description} {NOT_WORKING_TIP}".strip()
+            if self.cards:
+                now = int(time.time())
+                current, following = self._programmes(position, now)
+                spoken = [f'{when}: {programme_text(event, now, with_start=when == "Next")[2]}.'
+                          for when, event in (('Now', current), ('Next', following)) if event is not None]
+                description = ' '.join([part for part in (description, *spoken) if part])
             return description
         if column == COL_STATUS:
             status = self._status(position)
@@ -748,18 +793,34 @@ class ChannelTableModel(QAbstractTableModel):
         members = self._members
         if not search and members is None:
             return list(positions)
-        channels = self._channels
         keys = self._keys
-        kept = []
-        for position in positions:
-            if members is not None and keys[position] not in members:
-                continue
-            if search:
-                channel = channels[position]
-                if search not in channel.name.lower() and search not in number_text(channel):
+        if members is not None:
+            positions = [position for position in positions if keys[position] in members]
+        if not search:
+            return list(positions)
+        # Every letter typed looks through all channels: their names are put in
+        # lower case once, and a title that many channels show is looked at once.
+        if self._names is None:
+            self._names = ['' if channel is None else f'{channel.name.lower()}\n{number_text(channel)}'
+                           for channel in self._channels]
+        names, showing = self._names, self._showing(search)
+        return [position for position in positions if search in names[position] or keys[position] in showing]
+
+    def _showing(self, search):
+        """The keys of the channels with a programme on now or next that is called ``search``."""
+        titles, showing = {}, set()
+        for key, entry in self._now_next.items():
+            for event in (entry.now, entry.next):
+                if event is None:
                     continue
-            kept.append(position)
-        return kept
+                title = event.title
+                called = titles.get(title)
+                if called is None:
+                    called = titles[title] = search in title.lower()
+                if called:
+                    showing.add(key)
+                    break
+        return showing
 
     def _relayout(self, sort=False):
         """Sort or filter again, keeping the current row and selection on their channels."""
@@ -799,6 +860,7 @@ class ChannelTableView(QTableView):
         super().__init__(parent)
         self._density = DENSITY_COMFORTABLE
         self._two_line = False
+        self._cards = False
         self._wheel = 0
         # Tab and Shift+Tab leave the list; the arrow keys move between cells.
         # Otherwise keyboard and screen reader users are trapped inside it.
@@ -809,14 +871,26 @@ class ChannelTableView(QTableView):
         rows.setMinimumSectionSize(1)
         self._apply_row_style()
 
-    def set_row_style(self, density, two_line):
+    def set_row_style(self, density, two_line, cards=False):
         self._density = density if density in DENSITIES else DENSITY_COMFORTABLE
         self._two_line = bool(two_line)
+        if self._cards != bool(cards):
+            self._cards = bool(cards)
+            # Cards lie on the window, without the frame and lines of a table.
+            self.setProperty('cards', self._cards)
+            self.setShowGrid(not self._cards)
+            self.setFrameShape(QFrame.Shape.NoFrame if self._cards else QFrame.Shape.StyledPanel)
+            self.viewport().setBackgroundRole(
+                QPalette.ColorRole.Window if self._cards else QPalette.ColorRole.Base)
+            self.style().unpolish(self)
+            self.style().polish(self)
         self._apply_row_style()
 
     def _apply_row_style(self):
         self.setIconSize(DENSITY_STYLE[self._density][0])
-        height = row_height(self._density, self.fontMetrics().lineSpacing(), self._two_line)
+        spacing = self.fontMetrics().lineSpacing()
+        height = (card_height(self._density, spacing) if self._cards
+                  else row_height(self._density, spacing, self._two_line))
         self.verticalHeader().setDefaultSectionSize(height)
 
     def changeEvent(self, event):
@@ -882,6 +956,9 @@ class ChannelDelegate(QStyledItemDelegate):
         self.progress = True
         self.two_line = False
         self.dividers = False
+        self.cards = False
+        # Whether a card starts with the channel's number.
+        self.numbers = False
         self.mark_playing = True
         self._icons_dir = Path(icons_dir) if icons_dir else DEFAULT_ICONS_DIR
         # Color name -> play icon drawn in that color.
@@ -901,6 +978,9 @@ class ChannelDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index):
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
+        if self.cards:
+            self._paint_card(painter, opt, index)
+            return
         widget = opt.widget
         style = widget.style() if widget is not None else QApplication.style()
         column = index.column()
@@ -926,6 +1006,106 @@ class ChannelDelegate(QStyledItemDelegate):
             line.setAlpha(26)
             row = option.rect
             painter.fillRect(QRect(row.left(), row.bottom(), row.width(), 1), line)
+
+    def _paint_card(self, painter, opt, index):
+        """Name and logo with the times on their right, the programme on now with the next one, and its progress."""
+        details = index.data(CARD_ROLE)
+        current, following, recording = details if details is not None else (None, None, False)
+        state, palette = opt.state, opt.palette
+        selected = bool(state & QStyle.StateFlag.State_Selected)
+        group = QPalette.ColorGroup.Normal if state & QStyle.StateFlag.State_Enabled else QPalette.ColorGroup.Disabled
+        fill = palette.color(group, QPalette.ColorRole.Highlight if selected else QPalette.ColorRole.Base)
+        ink = palette.color(group, QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text)
+        if selected and ui_theme.is_active():
+            fill = ui_theme.color('selected')
+        if not selected and index.data(FAILED_ROLE):
+            ink.setAlphaF(ink.alphaF() * 0.55)
+        faint, edge = QColor(ink), QColor(palette.color(group, QPalette.ColorRole.Text))
+        faint.setAlphaF(ink.alphaF() * 0.8)
+        edge.setAlpha(38)
+        focused = selected and state & QStyle.StateFlag.State_HasFocus
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        card = QRectF(opt.rect).adjusted(0.5, 0.5, -0.5, -0.5 - CARD_GAP)
+        painter.setPen(QPen(palette.color(group, QPalette.ColorRole.Highlight) if focused else edge, 1))
+        painter.setBrush(fill)
+        painter.drawRoundedRect(card, 6, 6)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+
+        inside = card.toRect().adjusted(10, 0, -10, 0)
+        bold, small = QFont(opt.font), QFont(opt.font)
+        bold.setWeight(QFont.Weight.DemiBold)
+        if small.pointSizeF() > 0:
+            small.setPointSizeF(small.pointSizeF() * 0.88)
+        else:
+            small.setPixelSize(max(1, round(small.pixelSize() * 0.88)))
+        line = QFontMetrics(opt.font).lineSpacing()
+        top = inside.top() + (inside.height() - 2 * line - 2 * CARD_BAR) // 2
+        rows = QRect(inside.left(), top, inside.width(), line), QRect(inside.left(), top + line, inside.width(), line)
+
+        # The right side takes what it needs, up to about half of the card.
+        metrics = QFontMetrics(small)
+        right = [span_text(current) if current is not None else '',
+                 f"Next {programme_text(following, 0, with_start=True)[0]}" if following is not None else '']
+        most = inside.width() * 55 // 100
+        width = min(max(metrics.horizontalAdvance(text) for text in right) + 1, most)
+        painter.setFont(small)
+        painter.setPen(faint)
+        for row, text in zip(rows, right):
+            painter.drawText(row, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                             metrics.elidedText(text, Qt.TextElideMode.ElideRight, width))
+        room = inside.width() - (width + 12 if any(right) else 0)
+        align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+
+        left = inside.left()
+        if self.mark_playing and index.data(PLAYING_ROLE):
+            size = min(self.MARK_ICON, line)
+            color = ink if selected else palette.color(group, QPalette.ColorRole.Highlight)
+            self._mark_icon(color.name()).paint(painter, QRect(left - 3, rows[0].top() + (line - size) // 2, size, size))
+            left += size - 1
+        name = opt.text
+        if self.numbers:
+            number = index.sibling(index.row(), COL_NUMBER).data()
+            name = f'{number}  {name}' if number else name
+        logo = opt.icon if opt.features & QStyleOptionViewItem.ViewItemFeature.HasDecoration else QIcon()
+        logo_size = LOGO_SIZE.scaled(LOGO_SIZE.width(), min(line, 24), Qt.AspectRatioMode.KeepAspectRatio)
+        end = inside.left() + room
+        space = end - left - (logo_size.width() + 8 if not logo.isNull() else 0)
+        metrics = QFontMetrics(bold)
+        name = metrics.elidedText(name, Qt.TextElideMode.ElideRight, max(space, 0))
+        painter.setFont(bold)
+        painter.setPen(ink)
+        painter.drawText(QRect(left, rows[0].top(), max(space, 0), line), align, name)
+        if not logo.isNull():
+            logo.paint(painter, QRect(left + metrics.horizontalAdvance(name) + 8,
+                                      rows[0].top() + (line - logo_size.height()) // 2,
+                                      logo_size.width(), logo_size.height()))
+
+        left = inside.left()
+        if recording:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(RECORDING_COLOR))
+            painter.drawEllipse(QRectF(left, rows[1].center().y() - 4, 9, 9))
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            left += 15
+        title = current.title if current is not None else 'Recording' if recording else ''
+        if not title and index.data(FAILED_ROLE):
+            title = NOT_WORKING
+        painter.setFont(opt.font)
+        painter.setPen(ink)
+        painter.drawText(QRect(left, rows[1].top(), max(end - left, 0), line), align,
+                         QFontMetrics(opt.font).elidedText(title, Qt.TextElideMode.ElideRight, max(end - left, 0)))
+        done = progress(current, int(time.time())) if self.progress and current is not None else None
+        if done is not None:
+            bar = QRect(inside.left(), rows[1].bottom() + 1 + CARD_BAR, inside.width(), CARD_BAR)
+            track = QColor(ink)
+            track.setAlpha(34)
+            painter.fillRect(bar, track)
+            bar.setWidth(int(bar.width() * float(done)))
+            painter.fillRect(bar, ui_theme.color('accent') if ui_theme.is_active()
+                             else ink if selected else palette.color(group, QPalette.ColorRole.Highlight))
+        painter.restore()
 
     @staticmethod
     def _paint_two_lines(style, opt, painter, widget, subtitle):

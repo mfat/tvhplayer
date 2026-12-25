@@ -25,6 +25,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import closing, contextmanager
+from functools import lru_cache
 from pathlib import Path
 
 import requests
@@ -48,6 +49,9 @@ MAX_CHANNELS = 500
 # The next guide may begin a little before the last one ends.
 SEAM = 5 * 60
 FAILED = 'The TV guide could not be read.'
+
+# The same titles are looked through again with every letter typed.
+_folded = lru_cache(maxsize=65536)(fold)
 NAMES = ('source', 'feed', 'station', 'programme', 'binding', 'chosen', 'offer', 'country')
 TABLES = (
     'CREATE TABLE source(id TEXT PRIMARY KEY, feed TEXT, location TEXT, revision TEXT, updated INTEGER)',
@@ -393,6 +397,32 @@ class SourceGuide:
                 db, wanted, start, stop or start + KEEP_AFTER,
                 'AND (instr(fold(p.title),?) OR instr(fold(p.subtitle),?) OR instr(fold(p.description),?))',
                 (words, words, words), limit)
+
+    def showing(self, open_catalog, revision, text, assigned=None, shifts=None, cancelled=lambda: False, now=None,
+                limit=MAX_CHANNELS):
+        """The keys of the channels with a programme called ``text`` on now or next."""
+        now, words = int(now or time.time()), fold(text)
+        with self.epg.reading() as db:
+            if db is None:
+                return []
+            own = self._own(db)
+            db.create_function('called', 1, lambda title: words in _folded(title or ''))
+            db.set_progress_handler(lambda: int(cancelled()), 5000)
+            # Half a day around now, as a channel can show its guide some hours later.
+            stations = {row[0] for row in db.execute(
+                '''SELECT DISTINCT s.key FROM station s CROSS JOIN programme p ON p.station=s.id
+                   WHERE p.start>? AND p.start<? AND called(p.title)''', (now - 12 * 3600, now + 12 * 3600))}
+            db.set_progress_handler(None, 0)
+        if not stations:
+            return []
+        picked = {key: station for key, station in (assigned or {}).items()
+                  if (station if '|' in station else f'{own}|{station}') in stations}
+        with open_catalog() as catalog:
+            channels = catalog.with_guide(revision, self.epg.path, own, None, picked, '', limit, stations)
+        found = self.now_next(self.wanted(channels, assigned, shifts), now)
+        return [self._key(channel) for channel in channels
+                if (entry := found.get(channel_key(channel))) is not None
+                and any(event is not None and words in fold(event.title) for event in (entry.now, entry.next))]
 
     def now_next(self, wanted, now=None):
         """``{channel key: NowNext}``, as the channel list shows them."""

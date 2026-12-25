@@ -1749,3 +1749,32 @@ def test_recent_channels_are_a_group_of_each_playlist(tv):
     tv.settle()
     assert tv.window.tag_combo.currentData() == 'recents'
     tv.until(lambda: tv.names() == ['TV B', 'TV D'], 'kept over a restart')
+
+
+def test_a_playlist_is_searched_by_the_programmes_on_now_and_next(tv):
+    tv.add()
+    window = tv.window
+    tv.until(lambda: len(window._now_next) >= 3, 'programmes')
+    # b0 is on now, b1 next and b3 later; TV B is found by its name too, but listed once.
+    window.search_box.setText('b0')
+    tv.until(lambda: tv.names() == ['TV B'], 'on now')
+    window.search_box.setText('B1')
+    tv.until(lambda: tv.names() == ['TV B'], 'on next')
+    window.search_box.setText('b3')
+    tv.until(lambda: window.channel_model.rowCount() == 0, 'only later')
+    window.search_box.setText('tv b')
+    tv.until(lambda: tv.names() == ['TV B'], 'its name')
+    # Within a group, and with the names in another order.
+    combo = window.tag_combo
+    combo.setCurrentIndex(next(row for row in range(combo.count()) if combo.itemText(row).startswith('Even')))
+    window.search_box.setText('b0')
+    tv.until(lambda: window.channel_model.rowCount() == 0, 'another group')
+    window.search_box.setText('c0')
+    tv.until(lambda: tv.names() == ['TV C'], 'its own group')
+    # A guide that cannot be read leaves the search by name.
+    def broken(*_args, **_kwargs):
+        raise OSError('disk')
+    tv.monkeypatch.setattr(tv.features.guide, 'showing', broken)
+    combo.setCurrentIndex(combo.findData(''))
+    window.search_box.setText('tv a')
+    tv.until(lambda: tv.names() == ['TV A'], 'without the guide')

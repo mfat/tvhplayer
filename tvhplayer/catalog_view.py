@@ -1,5 +1,6 @@
 """A bounded page cache for ChannelTableModel. Only its reader touches SQLite."""
 
+import logging
 import threading
 from collections import OrderedDict
 
@@ -10,6 +11,8 @@ try:
 except ImportError:
     from core.iptv_catalog import PAGE_SIZE
 
+
+log = logging.getLogger(__name__)
 
 FAVORITES = 'favorites'
 RECENTS = 'recents'
@@ -64,9 +67,12 @@ class CatalogPages(QObject):
     located = pyqtSignal(object, object, str)
     capacity = 12
 
-    def __init__(self, catalog):
+    def __init__(self, catalog, showing=None):
         super().__init__()
         self.catalog = catalog
+        # showing(text, cancelled) gives the keys of the channels with such a programme on now or next.
+        self.showing = showing
+        self._shown = None, ()
         self.query = None
         self.pages = OrderedDict()
         self.pending = OrderedDict()
@@ -141,6 +147,19 @@ class CatalogPages(QObject):
                 self.failed.emit(self.cancel, str(error))
                 self._ended(str(error))
 
+    def _channels_showing(self, token, text):
+        """Found once for a search. Without the guide, the names found still count."""
+        if self._shown[0] is not token:
+            keys = ()
+            if self.showing is not None and len(text.strip()) >= 2:
+                try:
+                    keys = self.showing(text.strip(), token.is_set)
+                except Exception as error:
+                    if not token.is_set():
+                        log.warning('The programmes could not be searched: %s', error)
+            self._shown = token, keys
+        return self._shown[1]
+
     def _read(self, db):
         revision = self.catalog.revision
         active = None
@@ -167,10 +186,11 @@ class CatalogPages(QObject):
                         # Return matches before counting a common search term.
                         first = db.page(revision, group=group, text=text, cancelled=token.is_set)
                         self.ready.emit(token, 0, len(first), [channel for _, channel in first])
-                        if len(first) < PAGE_SIZE:
+                        if len(first) < PAGE_SIZE and not self._channels_showing(token, text):
                             continue
                     if selected:
-                        count = db.select(revision, text, group, order, descending, token.is_set)
+                        count = db.select(revision, text, group, order, descending, token.is_set,
+                                          self._channels_showing(token, text) if text else ())
                     else:
                         count = self.catalog.counts[group] if group else self.catalog.size
                     active = token
