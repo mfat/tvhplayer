@@ -6,39 +6,43 @@ What it says comes from the saved lists, so nothing here waits for a provider.
 import time
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QComboBox, QLabel, QSpinBox, QVBoxLayout, QWidget
 
 try:
-    from .a11y import announce_label, describe
+    from .a11y import announce_label, describe, explain
     from .add_source import clear_layout, page_area
-    from .core.languages import SUBTITLES_OFF, language_name
     from .core.playlist import SkippedEntry
-    from .core.playlist_sync import UPDATE_LABELS, account_state
+    from .core.playlist_sync import account_state, unique_name
+    from .direct_dialogs import PlaylistEditor
     from .guide_dialogs import guide_line
     from .playlist_dialogs import channel_count, show_skipped, skipped_words
     from .playlist_guide import PlaylistGuideDialog
     from .settings_widgets import SettingRow, SettingsGroup, SlidingStack
+    from .source_form import fill_updates
     from .source_pages import (
-        BUSY_COLOR, IDLE_COLOR, OK_COLOR, ChooseStep, ConfirmBar, address_words, button_for, color_button,
+        BUSY_COLOR, IDLE_COLOR, OK_COLOR, ChooseStep, ConfirmBar, SubscriptionBadge, WheelGuard, address_words, bring_into_view, button_for, danger_button,
+        set_words,
     )
     from .sources_panel import (
-        ACCOUNT_COLORS, IPTV_TYPES, KIND_WORDS, SourceHeader, _BackButton,
+        ACCOUNT_COLORS, IPTV_TYPES, KIND_WORDS, LanguageChoices, SourceHeader, _BackButton,
     )
 except ImportError:
-    from a11y import announce_label, describe
+    from a11y import announce_label, describe, explain
     from add_source import clear_layout, page_area
-    from core.languages import SUBTITLES_OFF, language_name
     from core.playlist import SkippedEntry
-    from core.playlist_sync import UPDATE_LABELS, account_state
+    from core.playlist_sync import account_state, unique_name
+    from direct_dialogs import PlaylistEditor
     from guide_dialogs import guide_line
     from playlist_dialogs import channel_count, show_skipped, skipped_words
     from playlist_guide import PlaylistGuideDialog
     from settings_widgets import SettingRow, SettingsGroup, SlidingStack
+    from source_form import fill_updates
     from source_pages import (
-        BUSY_COLOR, IDLE_COLOR, OK_COLOR, ChooseStep, ConfirmBar, address_words, button_for, color_button,
+        BUSY_COLOR, IDLE_COLOR, OK_COLOR, ChooseStep, ConfirmBar, SubscriptionBadge, WheelGuard, address_words, bring_into_view, button_for, danger_button,
+        set_words,
     )
     from sources_panel import (
-        ACCOUNT_COLORS, IPTV_TYPES, KIND_WORDS, SourceHeader, _BackButton,
+        ACCOUNT_COLORS, IPTV_TYPES, KIND_WORDS, LanguageChoices, SourceHeader, _BackButton,
     )
 
 POLL_MS = 500
@@ -59,7 +63,6 @@ class DirectSourcePage(QWidget):
 
     # What ``state`` says of a source may be new.
     states_changed = pyqtSignal()
-    edited = pyqtSignal()
     removed = pyqtSignal(str)
 
     def __init__(self, host, close, parent=None):
@@ -71,6 +74,9 @@ class DirectSourcePage(QWidget):
         self._opened = None
         # (channels without a guide, all) of the source shown, the last question for it, and whether it is being updated.
         self._guide_line, self._guide_asked, self._guiding = None, None, False
+        # The form for its address, while it is open.
+        self.editor = None
+        self._wheel = WheelGuard(self)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         # The page, and in its place the choice of channels.
@@ -101,6 +107,8 @@ class DirectSourcePage(QWidget):
         layout.setSpacing(14)
         head = self.header = SourceHeader(getattr(self._host, 'icons_dir', ''))
         self.page_title, self.type_label, self.state_label = head.title, head.type_label, head.state_label
+        head.rename_started.connect(lambda: self._say(''))
+        head.renamed.connect(self._rename)
         self.refresh_btn = button_for('&Refresh', 'Get the latest channels from your provider', self._refresh)
         self.stop_btn = button_for('S&top', 'Stop the update', lambda: self._features.stop_update(self._opened))
         head.add_buttons(self.refresh_btn, self.stop_btn)
@@ -113,7 +121,7 @@ class DirectSourcePage(QWidget):
         layout.addLayout(self._body)
         layout.addStretch(1)
         self.remove_btn = button_for('Re&move Source', 'Remove this source from TVHplayer', self.ask_remove)
-        color_button(self.remove_btn)
+        danger_button(self.remove_btn)
         layout.addWidget(self.remove_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.confirm = ConfirmBar(self.remove_btn)
         self.confirm.confirmed.connect(self._remove)
@@ -155,24 +163,31 @@ class DirectSourcePage(QWidget):
             # The window was closed meanwhile.
             pass
 
-    def state(self, source):
-        """``(color, words)`` for the line under a playlist's name."""
+    def state(self, source, in_list=False):
+        """``(color, words)`` for the line under a playlist's name. ``in_list`` is short: how many channels, or what is wrong."""
         busy = self._features.updating(source)
         if busy:
             return BUSY_COLOR, busy
         found = self._found.get(source.state_id)
         if found is None:
             return IDLE_COLOR, 'Reading…'
-        account = vars(source) if source.account_checked else {'expires': found.get('expires')}
-        state, words = account_state(account, time.time())
+        state, words = self._account(source, found)
         count = channel_count(found['channels']) if found['channels'] else ''
         if state in ACCOUNT_COLORS:
-            words = words[:1].upper() + words[1:]
-            return ACCOUNT_COLORS[state], f'{count}. {words}' if count else words
+            return ACCOUNT_COLORS[state], words[:1].upper() + words[1:]
         if not count:
             return IDLE_COLOR, 'No channels yet'
         when = _when(source.last_updated)
-        return OK_COLOR, f'{count}, updated {when}' if when else count
+        return OK_COLOR, count if in_list or not when else f'Updated {when}'
+
+    @staticmethod
+    def _account(source, found):
+        return account_state(vars(source) if source.account_checked else {'expires': found.get('expires')}, time.time())
+
+    def _show_address(self):
+        """The address or account, and that its subscription runs; the top of the page says when that needs attention."""
+        self.badge.show_account(self._account(self._opened, self._found.get(self._opened.state_id) or {}))
+        set_words(self.address_row, self._address)
 
     def _sync(self):
         self.states_changed.emit()
@@ -181,9 +196,11 @@ class DirectSourcePage(QWidget):
             return
         color, words = self.state(source)
         busy = bool(self._features.updating(source))
-        self.header.show_state(source.name, IPTV_TYPES.get(source.source_type, 'IPTV'), color, words)
+        self.header.show_state(source.name, IPTV_TYPES.get(source.source_type, 'IPTV'), color, words,
+                               can_rename=self.editor is None)
         self.refresh_btn.setVisible(not busy)
         self.stop_btn.setVisible(busy)
+        self._show_address()
         guiding = self._features.guide_updating(source)
         self._guiding = guiding
         self._show_guide_line()
@@ -194,7 +211,7 @@ class DirectSourcePage(QWidget):
         self.skipped_row.description.setText(skipped_words(skipped))
         self.choose_btn.setEnabled(bool(every) and not busy and self._choosing is None)
         self.channels_row.description.setText(
-            'No channels yet' if not every else f'All {every:,}' if shown == every else f'{shown:,} of {every:,} selected')
+            'No channels yet' if not every else channel_count(every) if shown == every else f'{shown:,} of {channel_count(every)} selected')
 
     def _guide_ended(self, state_id):
         if not self._closed and self._opened is not None and self._opened.state_id == state_id:
@@ -215,7 +232,7 @@ class DirectSourcePage(QWidget):
 
     def _show_guide_line(self):
         if self._guiding:
-            text = 'Getting the TV guide…'
+            text = 'Getting the program guide…'
         elif self._guide_line is None:
             text = 'Reading…'
         else:
@@ -223,7 +240,7 @@ class DirectSourcePage(QWidget):
             text = guide_line(total, total - missing)
         self.guide_row.description.setText(text)
         solve = not self._guiding and bool(self._guide_line) and self._guide_line[0] > 0
-        self.guide_btn.setText('Find &Guides…' if solve else 'TV &Guide Settings…')
+        self.guide_btn.setText('Find &Guides…' if solve else 'Program &Guide Settings…')
 
     def _guide_settings(self):
         source = self._opened
@@ -256,6 +273,8 @@ class DirectSourcePage(QWidget):
         self.stack.setCurrentWidget(self._page)
         self._say('')
         self.confirm.dismiss()
+        self.header.show_edit(False)
+        self.editor = None
         clear_layout(self._body)
         if source is None:
             return
@@ -268,28 +287,56 @@ class DirectSourcePage(QWidget):
         source = self._opened
         clear_layout(self._body)
         group = SettingsGroup('')
-        title, words = address_words(source)
-        edit = QPushButton('&Edit…')
-        edit.setAutoDefault(False)
-        describe(edit, f'Edit {source.name}', 'Change its name, address, account, updates or TV guide.')
-        edit.clicked.connect(self._edit)
-        group.add_row(SettingRow(title, words, edit))
+        title, self._address = address_words(source)
+        self.edit_btn = button_for('&Edit…', 'Change its address or login', self.edit)
+        self.address_row = SettingRow(title, ' ', self.edit_btn)
+        self.address_row.description.setTextFormat(Qt.TextFormat.PlainText)
+        self.badge = SubscriptionBadge()
+        self.address_row.add_below(self.badge)
+        self._show_address()
+        self.editor_box = QWidget()
+        self._editor_box = QVBoxLayout(self.editor_box)
+        self._editor_box.setContentsMargins(16, 14, 16, 14)
+        self.editor_box.hide()
+        # The form takes the place of the address.
+        place = QWidget()
+        both = QVBoxLayout(place)
+        both.setContentsMargins(0, 0, 0, 0)
+        both.addWidget(self.address_row)
+        both.addWidget(self.editor_box)
+        group.add_row(place)
         self.choose_btn = button_for('Se&lect Channels…', 'Pick which channels you want in your list', self._choose)
         self.channels_row = group.add_row(SettingRow('Channels', ' ', self.choose_btn))
-        every = source.update_every or self._host.playlist_updates()
-        label = next((label for value, label, _words in UPDATE_LABELS if value == every), 'Never')
-        group.add_row(SettingRow('Updated automatically', label, None))
         self.skipped_btn = button_for('&Details…', 'See which channels were left out, and why', self._show_skipped)
         self.skipped_row = group.add_row(SettingRow('Not played', ' ', self.skipped_btn))
         self._group = group
-        self.guide_btn = button_for('TV &Guide Settings…', 'See which channels have no TV guide, and choose one for them',
-                                    self._guide_settings, 'TV guide settings')
-        self.guide_row = group.add_row(SettingRow('TV guide', 'Reading…', self.guide_btn))
-        if source.max_streams:
-            group.add_row(SettingRow('Streams at a time', str(source.max_streams), None))
-        self.languages_btn = button_for('A&udio/Subtitle settings', 'Set preferred language for audio/subtitle for all its channels',
-                                        self._choose_languages)
-        self.languages_row = group.add_row(SettingRow('Languages', self._languages_words(source), self.languages_btn))
+        self.guide_btn = button_for('Program &Guide Settings…', 'See which channels have no program guide, and choose one for them',
+                                    self._guide_settings, 'Program guide settings')
+        self.guide_row = group.add_row(SettingRow('Program guide', 'Reading…', self.guide_btn))
+        self.languages = LanguageChoices(self._host)
+        self.languages.show_source(self._host.playlist_languages(source))
+        group.add_row(SettingRow('Languages', '', self.languages))
+        self.update_combo = QComboBox()
+        fill_updates(self.update_combo, self._host.playlist_updates())
+        self.update_combo.setCurrentIndex(max(self.update_combo.findData(source.update_every), 0))
+        describe(self.update_combo, 'Update automatically', 'Adds new channels and removes those that are gone')
+        self.update_combo.currentIndexChanged.connect(
+            lambda _index: self._keep('update_every', self.update_combo.currentData()))
+        group.add_row(SettingRow('Update automatically', 'Adds new channels and removes those that are gone', self.update_combo))
+        self.streams_input = None
+        if source.source_type == 'm3u':
+            self.streams_input = QSpinBox()
+            self.streams_input.setRange(0, 99)
+            self.streams_input.setSpecialValueText('No limit known')
+            self.streams_input.setValue(source.max_streams)
+            # Not at every digit of a number that is typed.
+            self.streams_input.setKeyboardTracking(False)
+            explain(self.streams_input, 'How many channels your provider lets you open at once', 'Streams limit')
+            self.streams_input.valueChanged.connect(lambda value: self._keep('max_streams', value))
+            group.add_row(SettingRow('Streams limit', 'How many your provider allows', self.streams_input))
+        elif source.max_streams:
+            # An account says so itself.
+            group.add_row(SettingRow('Streams limit', str(source.max_streams), None))
         shown = self._host._direct_source() is source
         self.saved_btn = button_for('&Open…', 'Your favorites, and channels that changed or are gone' if shown
                                     else 'Choose this source in the Source menu first', self._show_saved, 'Saved channels')
@@ -298,25 +345,11 @@ class DirectSourcePage(QWidget):
         self.saved_row = group.add_row(SettingRow('Saved channels', '', self.saved_btn))
         group.set_row_visible(self.saved_row, OFFERS_SAVED_CHANNELS)
         self._body.addWidget(group)
-
-    def _languages_words(self, source):
-        chosen = self._host.playlist_languages(source)
-        words = []
-        for key, kind in (('audio_language', 'sound'), ('subtitle_language', 'subtitles')):
-            code = chosen.get(key)
-            if code is not None:
-                name = 'off' if code == SUBTITLES_OFF else language_name(code) or 'automatic'
-                words.append(f'{kind}: {name}')
-        return ', '.join(words)[:1].upper() + ', '.join(words)[1:] if words else 'As in Settings'
+        self._wheel.guard(group)
 
     def _show_skipped(self):
         count, named = (self._found.get(self._opened.state_id) or {}).get('skipped', (0, []))
         show_skipped(self.window(), [SkippedEntry(*item) for item in named], count - len(named))
-
-    def _choose_languages(self):
-        source = self._opened
-        self._host.show_server_languages(self._host.playlist_languages(source))
-        self.languages_row.description.setText(self._languages_words(source))
 
     # What can be done -------------------------------------------------------
 
@@ -334,13 +367,64 @@ class DirectSourcePage(QWidget):
         except RuntimeError:
             pass
 
-    def _edit(self):
+    def _keep(self, key, value):
+        """One of the settings of the page, taken at once."""
+        setattr(self._opened, key, value)
+        self._host.direct_source_edited(self._opened)
+
+    def _rename(self, name):
         source = self._opened
-        if self._features.show_settings(source, self.window()):
-            self._stamps.pop(source.state_id, None)
-            self._fill_page()
-            self._follow()
-            self.edited.emit()
+        if source is None or name in ('', source.name):
+            return
+        others = [item for item in self._host.direct_sources() if item is not source]
+        if unique_name(others, name, source.server) != name:
+            self._say(f'Another playlist is already called {name}.')
+            return
+        self._keep('name', name)
+        self._sync()
+
+    # Its address ------------------------------------------------------------
+
+    def edit(self):
+        if self.editor is not None:
+            return
+        self._say('')
+        self.editor = PlaylistEditor(self._host, self._opened)
+        self.editor.saved.connect(self._edited)
+        self.editor.closed.connect(self.close_editor)
+        self._editor_box.addWidget(self.editor)
+        self._show_editor(True)
+        self.editor.form.location_input.setFocus()
+        bring_into_view(self.editor_box)
+
+    def _show_editor(self, on):
+        self.editor_box.setVisible(on)
+        self.address_row.setVisible(not on)
+        self._sync()
+
+    def close_editor(self):
+        """Leave the fields without keeping what was changed."""
+        if self.editor is None:
+            return
+        self.editor = None
+        clear_layout(self._editor_box)
+        self._show_editor(False)
+        self.edit_btn.setFocus()
+
+    def has_changes(self):
+        return self.editor is not None and self.editor.is_changed()
+
+    def _edited(self, new):
+        source = self._opened
+        self.editor = None
+        moved = self._features.save_edit(source, new)
+        self._stamps.pop(source.state_id, None)
+        self._fill_page()
+        if moved and not self._features.updating(source):
+            # The main window reads only the one it shows.
+            self._refresh()
+        self._follow()
+        self.edit_btn.setFocus()
 
     # Which channels are listed ----------------------------------------------
 

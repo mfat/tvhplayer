@@ -1,13 +1,13 @@
-"""Windows for direct playlists: settings, saved channels, choosing a guide and recordings."""
+"""Direct playlists: the form to edit one, and windows for saved channels, choosing a guide and recordings."""
 
 import os
 import time
 from datetime import datetime
 
-from PyQt6.QtCore import QDateTime, Qt, QTimer
+from PyQt6.QtCore import QDateTime, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDateTimeEdit, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QVBoxLayout,
+    QDateTimeEdit, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
 try:
@@ -15,13 +15,13 @@ try:
     from .core.library import CHANGED, DONE, FAILED, MISSED, MISSING, PENDING, RECORDING
     from .core.guide_grid import clock, day_label
     from .file_manager import show_in_file_manager
-    from .source_form import SourceForm, fill_updates
+    from .source_form import SourceForm
 except ImportError:
     from a11y import announce_label, buddy_label, describe, set_item_access
     from core.library import CHANGED, DONE, FAILED, MISSED, MISSING, PENDING, RECORDING
     from core.guide_grid import clock, day_label
     from file_manager import show_in_file_manager
-    from source_form import SourceForm, fill_updates
+    from source_form import SourceForm
 
 _ID = Qt.ItemDataRole.UserRole
 
@@ -39,71 +39,48 @@ def _buttons(layout, *buttons):
     return close
 
 
-class PlaylistSettingsDialog(QDialog):
-    """Everything about one direct playlist: where it is read from, its name, updates and guide."""
+class PlaylistEditor(QWidget):
+    """Where a direct playlist is read from, on its page in TV Sources. The rest is set there itself."""
 
-    def __init__(self, host, source, guide, own_guide, finds, parent=None):
+    # The source as it is to be, a copy.
+    saved = pyqtSignal(object)
+    closed = pyqtSignal()
+
+    def __init__(self, host, source, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f'Edit {source.name}')
-        self.setMinimumWidth(520)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
-        self.source_form = SourceForm(host, source, server={'name': 'TVHplayer', 'url': 'direct', 'direct': True},
-                                      parent=self)
-        # It stays what it is; another kind is another source.
-        self.source_form.kinds_row.hide()
-        self.name_input = self.source_form.name_input
-        layout.addWidget(self.source_form)
-        form = QFormLayout()
-        # The form has one too, but shows it only for a new source.
-        self.update_combo = QComboBox()
-        fill_updates(self.update_combo, host.playlist_updates())
-        self.update_combo.setCurrentIndex(max(self.update_combo.findData(source.update_every), 0))
-        describe(self.update_combo, description='When the playlist is read again to add new channels and remove old ones.')
-        form.addRow(buddy_label('&Update automatically:', self.update_combo), self.update_combo)
-        self.guide_input = QLineEdit(guide)
-        self.guide_input.setPlaceholderText('From the playlist' if own_guide else 'Web address or file')
-        describe(self.guide_input, 'TV guide', 'Web address or file of the TV guide for this playlist.')
-        form.addRow(buddy_label('TV &guide:', self.guide_input), self.guide_input)
-        self.find_check = QCheckBox('&Find free TV guides online for channels without one')
-        self.find_check.setChecked(finds)
-        form.addRow('', self.find_check)
-        self.streams_input = QSpinBox()
-        self.streams_input.setRange(0, 99)
-        self.streams_input.setSpecialValueText('No limit known')
-        self.streams_input.setValue(source.max_streams)
-        describe(self.streams_input, 'Streams at a time', 'How many channels your provider lets you open at once.')
-        if source.source_type == 'm3u':
-            # An account says so itself.
-            form.addRow(buddy_label('&Streams at a time:', self.streams_input), self.streams_input)
-        layout.addLayout(form)
-        self.status = QLabel()
-        self.status.setWordWrap(True)
-        self.status.hide()
-        layout.addWidget(self.status)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self._save)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        self.form = SourceForm(host, source, server={'name': 'TVHplayer', 'url': 'direct', 'direct': True}, parent=self)
+        layout.addWidget(self.form)
+        self.cancel_btn = QPushButton('Cancel')
+        self.save_btn = QPushButton('&Save')
+        self.save_btn.setProperty('primary', True)
+        row = QHBoxLayout()
+        row.addWidget(self.form.more_btn)
+        row.addStretch(1)
+        for button, slot in ((self.cancel_btn, self.closed.emit), (self.save_btn, self.save)):
+            button.setAutoDefault(False)
+            button.clicked.connect(lambda _checked=False, slot=slot: slot())
+            row.addWidget(button)
+        layout.addLayout(row)
+        for field in self.form.findChildren(QLineEdit):
+            field.returnPressed.connect(self.save)
+        self._before = self._texts()
 
-    def _save(self):
-        guide = self.guide_input.text().strip()
-        if guide and not guide.lower().startswith(('http://', 'https://')) and not os.path.isfile(guide):
-            self.status.show()
-            announce_label(self.status, 'Enter a web address or an existing file for the guide.')
-            self.guide_input.setFocus()
-        elif self.source_form.read() is not None:
-            # Otherwise the form said what is wrong.
-            self.accept()
+    def _texts(self):
+        return [field.text() for field in self.form.findChildren(QLineEdit)], self.form.user_agent()
 
-    def values(self):
-        """The source as it is to be, a copy, and the rest."""
-        request = self.source_form.read()
-        source = request.source
-        source.update_every = self.update_combo.currentData()
-        if source.source_type == 'm3u':
-            source.max_streams = self.streams_input.value()
-        return {'source': source, 'finds': self.find_check.isChecked(), 'guide': self.guide_input.text().strip()}
+    def is_changed(self):
+        return self._texts() != self._before
+
+    def save(self):
+        """Returns False when a field is wrong, which the form says."""
+        request = self.form.read()
+        if request is None:
+            return False
+        self.saved.emit(request.source)
+        return True
 
 
 class SavedChannelsDialog(QDialog):
@@ -215,9 +192,9 @@ class ChooseStationDialog(QDialog):
         self.shift_spin.setRange(-1440, 1440)
         self.shift_spin.setSingleStep(15)
         self.shift_spin.setSuffix(' min')
-        describe(self.shift_spin, 'Show programmes later by', "Use this when the guide's times are wrong for the channel.")
+        describe(self.shift_spin, 'Show programs later by', "Use this when the guide's times are wrong for the channel.")
         row = QHBoxLayout()
-        row.addWidget(buddy_label('Show programmes &later by:', self.shift_spin))
+        row.addWidget(buddy_label('Show programs &later by:', self.shift_spin))
         row.addWidget(self.shift_spin)
         row.addStretch(1)
         layout.addLayout(row)
@@ -273,7 +250,7 @@ class ChooseStationDialog(QDialog):
         name, self._shift = current
         if not self._touched and self.list.currentItem() is None:
             self._set_shift(self._shift)
-        announce_label(self.status, f'Now: {name}' if name else 'This channel has no programmes now.')
+        announce_label(self.status, f'Now: {name}' if name else 'This channel has no programs now.')
 
     def _shift_changed(self, _minutes):
         self._touched = True

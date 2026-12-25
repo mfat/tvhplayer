@@ -115,8 +115,9 @@ try:
     from .add_source import LOGO_BLUE, SOURCE_ICONS, AddSourceDialog, _Section as section_title, card as source_card, page_area
     from .playlist_dialogs import PlaylistJob, channel_count
     from .direct_source_page import DirectSourcePage
-    from .source_pages import ConfirmBar, button_for, color_button
-    from .settings_widgets import SettingRow, SettingsGroup, SlidingStack
+    from .source_form import reveal_button
+    from .source_pages import BAD_COLOR, ConfirmBar, TintedBar, button_for, danger_button
+    from .settings_widgets import SettingRow, SettingsGroup, SlidingStack, ToggleSwitch
     from .sources_panel import (
         DOT_ROLE, IPTV_TYPES, KIND_ROLE, REMOVED_SERVERS, TYPE_ROLE, LanguagesDialog, NetworksView, SourceHeader, TvSourceDelegate, _BackButton,
     )
@@ -241,8 +242,9 @@ except ImportError:
     from add_source import LOGO_BLUE, SOURCE_ICONS, AddSourceDialog, _Section as section_title, card as source_card, page_area
     from playlist_dialogs import PlaylistJob, channel_count
     from direct_source_page import DirectSourcePage
-    from source_pages import ConfirmBar, button_for, color_button
-    from settings_widgets import SettingRow, SettingsGroup, SlidingStack
+    from source_form import reveal_button
+    from source_pages import BAD_COLOR, ConfirmBar, TintedBar, button_for, danger_button
+    from settings_widgets import SettingRow, SettingsGroup, SlidingStack, ToggleSwitch
     from sources_panel import (
         DOT_ROLE, IPTV_TYPES, KIND_ROLE, REMOVED_SERVERS, TYPE_ROLE, LanguagesDialog, NetworksView, SourceHeader, TvSourceDelegate, _BackButton,
     )
@@ -2507,7 +2509,8 @@ class TvSourcesDialog(QDialog):
         self._loading = False
         self._supervisor = getattr(parent, 'builtin', None)
         self.setup_ui()
-        self.setMinimumSize(760, 480)
+        # Lower, the rows of a server's page are cut off above its networks.
+        self.setMinimumSize(760, 600)
         self.resize(1000, 700)
 
     def setup_ui(self):
@@ -2573,16 +2576,33 @@ class TvSourcesDialog(QDialog):
         self.header.set_icon('server', "TVHeadend server")
         self.server_title = self.header.title
         self.header.add_buttons(self.run_btn, self.more_btn)
+        self.header.renamed.connect(self._rename_server)
+        # Why it does not answer, with what can be done about it.
+        self.notice = TintedBar(BAD_COLOR)
+        self.retry_btn = button_for("Tr&y Again", "Connect to this server again", self._try_again)
+        self.notice.row.addWidget(self.retry_btn)
+        self.notice.hide()
+        self._notice_of = None
         self.edit_btn = button_for("&Edit…", "Change its name, address or login", self._open_connection)
         self.connection_group = SettingsGroup('')
-        self.address_row = self.connection_group.add_row(SettingRow("Address", " ", self.edit_btn))
+        self.address_row = SettingRow("Address", " ", self.edit_btn)
+        self.autostart = ToggleSwitch("Start with TVHplayer")
+        self.autostart.toggled.connect(self._autostart_toggled)
+        self.autostart_row = SettingRow("Start with TVHplayer", "When off, you start the server here yourself", self.autostart)
+        # The built-in server has no address to change, so it has the switch there.
+        first = QWidget()
+        either = QVBoxLayout(first)
+        either.setContentsMargins(0, 0, 0, 0)
+        either.addWidget(self.address_row)
+        either.addWidget(self.autostart_row)
+        self.connection_group.add_row(first)
         # Filled with what the networks know: either opens the guides or has them looked for here.
         self._guide_controls = QWidget()
         controls = QHBoxLayout(self._guide_controls)
         controls.setContentsMargins(0, 0, 0, 0)
-        self.guide_row = self.connection_group.add_row(SettingRow("TV guide", " ", self._guide_controls))
+        self.guide_row = self.connection_group.add_row(SettingRow("Program guide", " ", self._guide_controls))
         self.remove_btn = button_for("Re&move Source", "Remove this server from TVHplayer", self.remove_server)
-        color_button(self.remove_btn)
+        danger_button(self.remove_btn)
         self.confirm = ConfirmBar(self.remove_btn)
         self.confirm.confirmed.connect(self._remove_server)
         self.connection, detail = source_card()
@@ -2597,10 +2617,6 @@ class TvSourcesDialog(QDialog):
         editor.setContentsMargins(0, 0, 0, 0)
         editor.setSpacing(12)
         editor.addWidget(self._fields())
-        self.autostart = QCheckBox("Start &with TVHplayer")
-        explain(self.autostart, "When off, you start the server here yourself", "Start with TVHplayer")
-        self.autostart.toggled.connect(lambda _on: self._edited_something())
-        self._form.addRow("", self.autostart)
         line = QFrame()
         line.setObjectName('rowSeparator')
         line.setFrameShape(QFrame.Shape.HLine)
@@ -2642,7 +2658,8 @@ class TvSourcesDialog(QDialog):
             self.networks.busy_changed.connect(self._networks_busy)
             self.networks.languages_changed.connect(self._take_languages)
             self.networks.panel.networks_read.connect(lambda: self._count_channels(self._selected_server()))
-            self.networks.frame_list(self.header, self.connection_group, below=(remove,))
+            self.networks.frame_list(self.header, self.notice, self.connection_group, below=(remove,))
+            self.connection_group.add_row(SettingRow("Languages", '', self.networks.panel.languages))
             for control in (self.networks.panel.guide_btn, self.networks.panel.fill_check):
                 controls.addWidget(control)
             self.networks.panel.guide_said.connect(self._show_guide_line)
@@ -2651,7 +2668,7 @@ class TvSourcesDialog(QDialog):
             # Only the connection can be shown.
             self._unshown = QWidget(self)
             self._unshown.hide()
-            for part in (self.header, self.connection_group, remove):
+            for part in (self.header, self.notice, self.connection_group, remove):
                 part.setParent(self._unshown)
         self.parts.addWidget(self.connection_page)
         self.direct_page = None
@@ -2735,7 +2752,11 @@ class TvSourcesDialog(QDialog):
         self.password_input.setEchoMode(QLineEdit.EchoMode.Password)
         self.password_input.setPlaceholderText("Optional")
         describe(self.password_input, description="Password is hidden while you type.")
-        form.addRow(buddy_label("Pass&word:", self.password_input), self.password_input)
+        password_row = QHBoxLayout()
+        password_row.addWidget(self.password_input, 1)
+        password_row.addWidget(reveal_button(self.password_input))
+        form.addRow(buddy_label("Pass&word:", self.password_input), password_row)
+        self._password_row = password_row
         self._form = form
 
         self.name_input.textChanged.connect(lambda text: self._edit('name', text))
@@ -2800,7 +2821,7 @@ class TvSourcesDialog(QDialog):
             else:
                 name, kind = source.name, IPTV_TYPES.get(source.source_type, 'IPTV')
                 icon = 'playlist'
-                color, words = self.direct_page.state(source)
+                color, words = self.direct_page.state(source, in_list=True)
             if (item.text(), item.data(SERVER_STATUS_ROLE)) == (name, words):
                 continue
             self._fill_item(item, name, icon, kind, color, words)
@@ -2833,6 +2854,8 @@ class TvSourcesDialog(QDialog):
         self.remove_btn.setVisible(server is not None and not server.get('builtin') and self.confirm.isHidden())
         if server is None:
             self.run_btn.hide()
+            self.notice.hide()
+            self._notice_of = None
             self.header.show_state(REMOVED_SERVERS, '', STATUS_STOPPED, "Still have networks here")
         if self.networks is None:
             return
@@ -2944,14 +2967,15 @@ class TvSourcesDialog(QDialog):
             return f"http://127.0.0.1:{self._supervisor.http_port}"
         return server.get('url') or ''
 
-    def _status(self, server):
-        """Dot colour and words for a server's state, with its channels once it answered."""
+    def _status(self, server, in_list=False):
+        """Dot colour and words for a server's state, with its channels once it answered; ``in_list`` only those."""
         color, words = self._state(server)
         counted = self._channel_counts.get(server_connection_key(server)) if color == STATUS_CONNECTED else None
         if counted is None:
             return color, words
-        count = counted[0]
-        return color, f"{channel_count(count) if count else 'No channels yet'}, {words.lower()}"
+        channels = channel_count(counted[0]) if counted[0] else "No channels yet"
+        # The dot says there that it is connected.
+        return color, channels if in_list else f"{channels}, {words.lower()}"
 
     def _count_channels(self, server):
         """Ask a server that answers how many channels it has. Asked again meanwhile, the last answer counts."""
@@ -2990,7 +3014,8 @@ class TvSourcesDialog(QDialog):
     def _show_guide_line(self):
         panel = self.networks.panel
         self.guide_row.description.setText(panel.guide_text)
-        self.connection_group.set_row_visible(self.guide_row, bool(panel.guide_text))
+        # Nothing is known of the guide of a server that does not answer.
+        self.connection_group.set_row_visible(self.guide_row, bool(panel.guide_text) and not panel.is_explained())
 
     def _state(self, server):
         if server.get('builtin'):
@@ -3024,7 +3049,7 @@ class TvSourcesDialog(QDialog):
             return
         server = self.servers[row]
         name = server.get('name') or UNTITLED_SERVER
-        color, text = self._status(server)
+        color, text = self._status(server, in_list=True)
         self._fill_item(item, name, 'server', "TVHeadend", color, text)
 
     @staticmethod
@@ -3064,23 +3089,24 @@ class TvSourcesDialog(QDialog):
         if server is None:
             return
         name = server.get('name') or UNTITLED_SERVER
-        self.header.show_state(name, "TVHeadend", *self._status(server))
+        self.header.show_state(name, "TVHeadend", *self._status(server), can_rename=self._can_rename(server))
         self.back_btn.set_place(name)
         self.connection_group.setVisible(True)
-        self.address_row.title.setText("Start with TVHplayer" if server.get('builtin') else "Address")
-        self.address_row.description.setText(
-            ("Yes" if self._saved_autostart() else "No") if server.get('builtin') else server.get('url') or "Not set up yet")
+        self.address_row.description.setText(server.get('url') or "Not set up yet")
         self._sync_item(self.server_list.currentRow())
         shown = self.draft
         builtin = bool(server.get('builtin'))
+        self.address_row.setVisible(not builtin)
+        self.autostart_row.setVisible(builtin)
+        self.connection.setVisible(not builtin)
+        self._show_notice(server)
         if not builtin and id(shown) not in self.test_results and self._same_connection():
             result = self.test_results.get(id(server))
             if result is not None:
                 self.test_results[id(shown)] = result
         self.run_btn.setVisible(builtin)
-        for field in (self.name_input, self.url_input, self._protocol_row, self.username_input, self.password_input):
+        for field in (self.name_input, self.url_input, self._protocol_row, self.username_input, self._password_row):
             self._form.setRowVisible(field, not builtin)
-        self._form.setRowVisible(self.autostart, builtin)
         if builtin:
             self._form.setRowVisible(self.url_hint, False)
         self.test_btn.setVisible(not builtin)
@@ -3202,7 +3228,7 @@ class TvSourcesDialog(QDialog):
                 k: v for k, v in self.draft.items() if v is not None and k != 'url'} != {
                 k: v for k, v in self._edited.items() if v is not None and k != 'url'}:
             return True
-        return bool(self._edited.get('builtin')) and self.autostart.isChecked() != self._saved_autostart()
+        return False
 
     def edit_server(self):
         server = self._selected_server()
@@ -3217,9 +3243,44 @@ class TvSourcesDialog(QDialog):
             return
         (self.autostart if server.get('builtin') else self.name_input).setFocus()
 
-    def _edited_something(self):
-        if not self._loading and self.draft is not None:
-            self._refresh_selected()
+    def _autostart_toggled(self, on):
+        if not self._loading:
+            self.parent()._set_builtin_autostart(on)
+
+    def _can_rename(self, server):
+        return (self.networks is not None and not self._new and not server.get('builtin')
+                and not self.networks.panel.is_running())
+
+    def _rename_server(self, name):
+        server = self._selected_server()
+        if self._closed or server is None or name in ('', server.get('name')) or not self._can_rename(server):
+            return
+        # The fields are filled again with the new name.
+        self._drop_draft()
+        server['name'] = name
+        self._emit()
+        self._refresh_selected()
+
+    def _show_notice(self, server):
+        """Say on the page itself why the server does not answer, or what of it does not work."""
+        result = self.test_results.get(id(server)) or {}
+        if result.get('phase') == 'testing' and self._notice_of is server:
+            # The words stay while it is tried again, so nothing jumps.
+            self.retry_btn.setEnabled(False)
+            return
+        why = '' if server.get('builtin') else result.get('error') or ''
+        self.retry_btn.setEnabled(True)
+        self._notice_of = server if why else None
+        if why:
+            self.notice.say("Some things do not work" if result.get('ok') else "No connection", why)
+        self.notice.setVisible(bool(why))
+        if self.networks is not None:
+            self.networks.panel.set_explained(bool(why) and not result.get('ok'))
+            self._show_guide_line()
+
+    def _try_again(self):
+        self._test_server(self._selected_server(), asked=True)
+        self.networks.panel.try_again()
 
     def _edit(self, key, value):
         if self._loading or self.draft is None or self.draft.get('builtin'):
@@ -3259,8 +3320,6 @@ class TvSourcesDialog(QDialog):
         result = self.test_results.pop(id(draft), None)
         reconnect = draft.get('builtin') is not True and (
             self._unreachable(server) or server_connection_key(draft) != server_connection_key(server))
-        if draft.get('builtin') and self._supervisor is not None:
-            self.parent()._set_builtin_autostart(self.autostart.isChecked())
         server.clear()
         server.update(draft)
         self.draft = self._edited = None
@@ -3333,15 +3392,17 @@ class TvSourcesDialog(QDialog):
 
     def _leave_edit(self):
         """Ask about unsaved changes before something else is shown. False when the user stays."""
+        if self.direct_page is not None and self.direct_page.has_changes():
+            answer = self._ask_to_save(self.direct_page.page_title.text())
+            if answer == QMessageBox.StandardButton.Save:
+                return self.direct_page.editor.save()
+            if answer != QMessageBox.StandardButton.Discard:
+                return False
+            self.direct_page.close_editor()
         if self.draft is None:
             return True
         if self._is_dirty():
-            box = QMessageBox(QMessageBox.Icon.Question, "Save Changes?",
-                              f"Save the changes to {self.draft.get('name') or UNTITLED_SERVER}?",
-                              QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
-                              | QMessageBox.StandardButton.Cancel, self)
-            box.setDefaultButton(QMessageBox.StandardButton.Save)
-            answer = box.exec()
+            answer = self._ask_to_save(self.draft.get('name') or UNTITLED_SERVER)
             if answer == QMessageBox.StandardButton.Save:
                 row = self.server_list.currentRow()
                 if not self._save_from_elsewhere(row):
@@ -3353,6 +3414,13 @@ class TvSourcesDialog(QDialog):
                 return False
         self._drop_draft()
         return True
+
+    def _ask_to_save(self, name):
+        box = QMessageBox(QMessageBox.Icon.Question, "Save Changes?", f"Save the changes to {name}?",
+                          QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+                          | QMessageBox.StandardButton.Cancel, self)
+        box.setDefaultButton(QMessageBox.StandardButton.Save)
+        return box.exec()
 
     def _save_from_elsewhere(self, row):
         """Save the draft while the list has already gone to another row."""
@@ -10409,6 +10477,7 @@ class TVHeadendClient(QMainWindow):
 
     def _set_builtin_autostart(self, checked):
         self.config['builtin_autostart'] = bool(checked)
+        self.save_config()
 
     def open_builtin_web(self):
         supervisor = getattr(self, 'builtin', None)

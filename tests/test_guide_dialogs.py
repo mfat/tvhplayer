@@ -177,7 +177,7 @@ def test_the_window_lists_channels_without_a_guide(app, tmp_path):
     host, _location = _host(tmp_path, CHANNELS)
     dialog = dialogs.GuideDialog(host)
     assert _until(app, lambda: dialog.model.rowCount())
-    assert dialog.count_label.text() == '2 of 3 channels have no guide.'
+    assert dialog.count_label.text() == '2 of 3 channels have no program guide.'
     assert _shown(dialog) == ['E4 Extra\nNo guide', 'Something else\nNo guide']
     dialog.show_combo.setCurrentIndex(dialog.ALL)
     assert _shown(dialog)[0] == 'BBC ONE HD\nBBC One'
@@ -193,7 +193,7 @@ def test_the_window_lists_channels_without_a_guide(app, tmp_path):
     host.job.is_running = lambda: False
     host.job.finished.emit(None)
     assert dialog.status_label.text() == 'TV guide loaded for 1 of 2 channels.'
-    assert _until(app, lambda: dialog.count_label.text() == 'The channel has a guide.')
+    assert _until(app, lambda: dialog.count_label.text() == 'The channel has a program guide.')
     dialog.find_check.click()
     assert host.finds is False
     dialog.done(0)
@@ -224,7 +224,7 @@ def test_choosing_a_guide_for_one_channel(app, tmp_path):
     host, location = _host(tmp_path, CHANNELS)
     dialog = dialogs.ChooseGuideDialog(host, BUILTIN, 'c3', 'Something else')
     assert _until(app, lambda: dialog.guide_list.count())
-    assert _rows(dialog) == ['Choose for me\nNo guide found', 'No guide\nLeave this channel without programmes']
+    assert _rows(dialog) == ['Choose for me\nNo guide found', 'No guide\nLeave this channel without programs']
     dialog.search_edit.setText('dave')
     dialog._fill()
     assert _rows(dialog)[2:] == ['Dave\nMine']

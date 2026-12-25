@@ -8,7 +8,7 @@ import time
 from urllib.parse import urlsplit
 
 from PyQt6.QtCore import QEvent, QObject, QRectF, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPalette
+from PyQt6.QtGui import QColor, QFont, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -48,7 +48,7 @@ try:
     from .playlist_dialogs import ChannelChooser, SourceEditor, channel_count, found_text, group_count, health_details, health_text
     from .settings_widgets import SettingRow, SettingsGroup, ToggleSwitch
     from .source_form import PORTAL, XTREAM, fill_updates
-    from .two_line_list import status_dot
+    from .two_line_list import smaller_font, status_dot
 except ImportError:
     from a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast
     from add_source import ChoiceCard, DeviceRow, PlacePicker, ScanView, _Section, card, clear_layout, heading, page_area, run_unwatched, search_button, small, Calls
@@ -66,7 +66,7 @@ except ImportError:
     from playlist_dialogs import ChannelChooser, SourceEditor, channel_count, found_text, group_count, health_details, health_text
     from settings_widgets import SettingRow, SettingsGroup, ToggleSwitch
     from source_form import PORTAL, XTREAM, fill_updates
-    from two_line_list import status_dot
+    from two_line_list import smaller_font, status_dot
 
 OK_COLOR, BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, BAD_COLOR = '#2e8b57', '#2563eb', '#9ca3af', '#c77700', '#dc2626'
 # Looking for network tuners takes the server a few seconds.
@@ -112,6 +112,58 @@ class TintedBar(QFrame):
         painter.setPen(edge)
         painter.setBrush(fill)
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10)
+
+
+class SubscriptionBadge(QFrame):
+    """That a subscription runs, and until when. What needs attention is said elsewhere, so then it hides."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(10, 3, 10, 3)
+        row.setSpacing(7)
+        self._dot, self._title, self.words = QLabel(), QLabel('Subscription active'), QLabel('')
+        self._dot.setPixmap(status_dot(OK_COLOR))
+        font = smaller_font(self.font())
+        self.words.setFont(font)
+        font.setWeight(QFont.Weight.DemiBold)
+        self._title.setFont(font)
+        for label in (self._dot, self._title, self.words):
+            row.addWidget(label)
+        self._color()
+        self.hide()
+
+    def show_account(self, account):
+        """``account`` is what ``account_state`` says."""
+        state, words = account
+        if state == 'active':
+            # One that only is active has said so already.
+            words = '' if words == 'active' else words[:1].upper() + words[1:]
+            self.words.setText(words)
+            self.words.setVisible(bool(words))
+            self.setAccessibleName(f'Subscription active. {words}'.strip())
+        self.setVisible(state == 'active')
+
+    def _color(self):
+        dark = self.palette().color(QPalette.ColorRole.Window).lightness() < 128
+        for label in (self._title, self.words):
+            palette = QPalette()
+            palette.setColor(QPalette.ColorRole.WindowText, QColor('#a5e0bd' if dark else '#1a5c36'))
+            label.setPalette(palette)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:
+            self._color()
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        fill = QColor(OK_COLOR)
+        fill.setAlpha(50)
+        painter.setPen(QColor(OK_COLOR) if prefers_high_contrast() else Qt.GlobalColor.transparent)
+        painter.setBrush(fill)
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
 
 
 class ConfirmBar(TintedBar):
@@ -182,6 +234,12 @@ def color_button(button):
     for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
         palette.setColor(group, QPalette.ColorRole.ButtonText, QColor('#ff9a8c' if dark else '#a3281b'))
     button.setPalette(palette)
+
+
+def danger_button(button):
+    """The button at the end of a page that removes what the page is about: red all over, in a Qt style its words."""
+    color_button(button)
+    button.setProperty('danger', True)
 
 
 class WheelGuard(QObject):
@@ -737,9 +795,11 @@ class PlaylistParts(SourcePart):
         self.update_combo.currentIndexChanged.connect(lambda _index: self.update_chosen.emit(self.update_combo.currentData()))
         self.account_group.add_row(SettingRow(
             'Update automatically', 'Adds new channels and removes those that are gone', self.update_combo))
-        self.edit_btn = button_for('&Edit…', 'Change its name, address or login', self.edit)
+        self.edit_btn = button_for('&Edit…', 'Change its address or login', self.edit)
         self.account_row = self.account_group.add_row(SettingRow('Account', ' ', self.edit_btn))
         self.account_row.description.setTextFormat(Qt.TextFormat.PlainText)
+        self.badge = SubscriptionBadge()
+        self.account_row.add_below(self.badge)
         self.editor_box = QWidget()
         self._editor_box = QVBoxLayout(self.editor_box)
         self._editor_box.setContentsMargins(16, 14, 16, 14)
@@ -761,8 +821,9 @@ class PlaylistParts(SourcePart):
         self._show_health(health_text(source) if checked else '')
         title, words = address_words(source)
         self.account_row.title.setText(title)
-        account = account_state(vars(source), time.time())[1]
-        set_words(self.account_row, f'{_short(words)}\nSubscription: {account}' if account else _short(words))
+        state, account = account_state(vars(source), time.time())
+        self.badge.show_account((state, account))
+        set_words(self.account_row, f'{_short(words)}\nSubscription: {account}' if account and state != 'active' else _short(words))
         self.account_row.description.setToolTip(words if len(words) > len(_short(words)) else '')
         self.update_combo.blockSignals(True)
         self.update_combo.setCurrentIndex(max(self.update_combo.findData(source.update_every), 0))

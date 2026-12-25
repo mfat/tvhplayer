@@ -238,28 +238,23 @@ def test_online_guides_in_the_window(monkeypatch, tmp_path):
         tv.features.set_guide(tv.channel(3), key)
         tv.until(lambda: len(tv.window._now_next) == 4, 'the chosen guide')
         # Turned off, they go with the next update, which follows at once.
-        def off(dialog):
-            assert dialog.find_check.isChecked()
-            dialog.find_check.setChecked(False)
-            dialog.guide_input.setText(str(tv.xml))
-            return dialog.DialogCode.Accepted
+        source = tv.window._direct_source()
 
-        monkeypatch.setattr('tvhplayer.direct_features.PlaylistSettingsDialog.exec', off)
-        tv.features.show_settings()
+        def update(address, finds):
+            tv.features.set_own_address(source, address)
+            if finds != tv.window.finds_guides():
+                tv.features.set_finds(source, finds)
+            tv.features.update_guide(source, lambda _problem: None)
+
+        update(str(tv.xml), False)
         tv.until(lambda: not tv.features.guide.stations('casablanca') and
                  tv.features.guide.stations('station a'), 'only the chosen guide')
         assert not tv.window.finds_guides() and not tv.features.guide.stations('film4')
 
-        def nothing(dialog):
-            dialog.find_check.setChecked(not dialog.find_check.isChecked())
-            dialog.guide_input.setText('')
-            return dialog.DialogCode.Accepted
-
-        # A playlist with no guide of its own is left without any.
-        monkeypatch.setattr('tvhplayer.direct_features.PlaylistSettingsDialog.exec', nothing)
-        tv.features.show_settings()
+        update('', True)
         tv.until(lambda: tv.features.guide.stations('casablanca') or tv.features.guide.stations('film4'), 'online again')
-        tv.features.show_settings()
+        # A playlist with no guide of its own is left without any.
+        update('', False)
         tv.until(lambda: not tv.features.guide.stations() and not tv.window._now_next, 'no guide')
     finally:
         tv.close()

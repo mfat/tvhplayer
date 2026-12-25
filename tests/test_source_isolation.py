@@ -362,12 +362,9 @@ def test_editing_a_playlist_that_is_being_updated_reads_the_new_address(tv, monk
     assert fetched.wait(20)
     moved = playlist(tv.folder, 'B')
 
-    def edit(dialog):
-        dialog.source_form.location_input.setText(moved)
-        return dialog.DialogCode.Accepted
-
-    monkeypatch.setattr('tvhplayer.direct_features.PlaylistSettingsDialog.exec', edit)
-    assert tv.features.show_settings(source)
+    new = PlaylistSource.from_dict(source.to_dict())
+    new.location = moved
+    assert tv.features.save_edit(source, new)
     tv.until(lambda: answers, 'the list from the new address')
     assert source.last_updated > before
     go_on.set()

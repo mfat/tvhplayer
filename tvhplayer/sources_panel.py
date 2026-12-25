@@ -54,7 +54,7 @@ try:
     from .settings_widgets import SettingRow, SettingsGroup, SlidingStack
     from .source_pages import (
         BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, OtherSettings, PlaylistParts,
-        ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, color_button,
+        ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, danger_button,
     )
     from .two_line_list import STATUS_ROLE, on_enter, smaller_font, status_dot
 except ImportError:
@@ -79,7 +79,7 @@ except ImportError:
     from settings_widgets import SettingRow, SettingsGroup, SlidingStack
     from source_pages import (
         BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, OtherSettings, PlaylistParts,
-        ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, color_button,
+        ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, danger_button,
     )
     from two_line_list import STATUS_ROLE, on_enter, smaller_font, status_dot
 
@@ -155,7 +155,8 @@ class SourceDelegate(QStyledItemDelegate):
         self._icon(index.data(KIND_ROLE) or 'iptv', ink, selected).paint(
             painter, QRect(rect.left(), middle - self.ICON // 2, self.ICON, self.ICON))
         self._draw_arrow(painter, ink, rect)
-        painter.setPen(Qt.PenStyle.NoPen)
+        # On the color of a selected row the dot alone is hard to see.
+        painter.setPen(QPen(ink, 1.5) if selected else Qt.PenStyle.NoPen)
         painter.setBrush(QColor(index.data(DOT_ROLE) or IDLE_COLOR))
         painter.drawEllipse(rect.right() - self.DOT, middle - self.DOT // 2, self.DOT, self.DOT)
         rect.adjust(self.ICON + 12, 0, -self.DOT - 12, 0)
@@ -243,58 +244,6 @@ class _PageTitle(_Title):
         painter.drawText(room, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
 
 
-class SourceHeader(QWidget):
-    """The top of a source's page in TV Sources: its icon, name, type and state, and what can be done with it."""
-
-    def __init__(self, folder, parent=None):
-        super().__init__(parent)
-        self._folder = folder
-        row = QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(14)
-        tile, self._icon_box = card()
-        tile.setFixedSize(46, 46)
-        self._icon_box.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(tile)
-        words = QVBoxLayout()
-        words.setSpacing(0)
-        line = QHBoxLayout()
-        line.setSpacing(10)
-        self.title = _PageTitle('')
-        self.title.set_can_rename(False)
-        self.type_label = QLabel('')
-        self.type_label.setObjectName('rowDesc')
-        line.addWidget(self.title)
-        line.addWidget(self.type_label)
-        line.addStretch(1)
-        words.addLayout(line)
-        line = QHBoxLayout()
-        line.setSpacing(8)
-        self.dot_label, self.state_label = QLabel(), QLabel('')
-        self.state_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.state_label.setMinimumWidth(1)
-        line.addWidget(self.dot_label)
-        line.addWidget(self.state_label, 1)
-        words.addLayout(line)
-        row.addLayout(words, 1)
-
-    def add_buttons(self, *buttons):
-        for button in buttons:
-            self.layout().addWidget(button)
-
-    def set_icon(self, name, words):
-        clear_layout(self._icon_box)
-        self._icon_box.addWidget(SourceIcon(self._folder, name, words), 0, Qt.AlignmentFlag.AlignCenter)
-
-    def show_state(self, name, kind, color, words):
-        self.title.setText(name)
-        self.title.setAccessibleName(name)
-        self.type_label.setText(kind)
-        self.dot_label.setPixmap(status_dot(color))
-        if self.state_label.text() != words:
-            announce_label(self.state_label, words)
-
-
 class _TitleEdit(QLineEdit):
     """The name while it is changed, in the place of the title. ``ended`` says whether to keep it."""
 
@@ -316,6 +265,160 @@ class _TitleEdit(QLineEdit):
         super().focusOutEvent(event)
         if event.reason() not in (Qt.FocusReason.PopupFocusReason, Qt.FocusReason.ActiveWindowFocusReason):
             self.ended.emit(True)
+
+
+class SourceHeader(QWidget):
+    """The top of a page in TV Sources: icon, name, type and state, and what can be done with it.
+
+    A click on the name changes it, where ``show_name`` allows that; ``renamed`` has the new one.
+    """
+
+    rename_started = pyqtSignal()
+    renamed = pyqtSignal(str)
+
+    def __init__(self, folder, parent=None):
+        super().__init__(parent)
+        self._folder = folder
+        # What the field for the name says when it is emptied.
+        self.usual_name = ''
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(14)
+        tile, self._icon_box = card()
+        tile.setFixedSize(46, 46)
+        self._icon_box.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(tile)
+        words = QVBoxLayout()
+        words.setSpacing(0)
+        line = QHBoxLayout()
+        line.setSpacing(10)
+        self.title = _PageTitle('')
+        self.title.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        self.title.clicked.connect(self._start_rename)
+        self.title_edit = _TitleEdit()
+        self.title_edit.ended.connect(self._end_rename)
+        self.title_edit.hide()
+        self.type_label = QLabel('')
+        self.type_label.setObjectName('rowDesc')
+        line.addWidget(self.title)
+        line.addWidget(self.title_edit, 1)
+        line.addWidget(self.type_label)
+        line.addStretch(1)
+        words.addLayout(line)
+        line = QHBoxLayout()
+        line.setSpacing(8)
+        self.dot_label, self.state_label = QLabel(), QLabel('')
+        self.state_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.state_label.setMinimumWidth(1)
+        line.addWidget(self.dot_label)
+        line.addWidget(self.state_label, 1)
+        words.addLayout(line)
+        row.addLayout(words, 1)
+
+    def add_buttons(self, *buttons):
+        for button in buttons:
+            self.layout().addWidget(button)
+
+    def set_icon(self, name, words):
+        clear_layout(self._icon_box)
+        self._icon_box.addWidget(SourceIcon(self._folder, name, words), 0, Qt.AlignmentFlag.AlignCenter)
+
+    def show_name(self, name, can_rename=False):
+        self.title.setText(name)
+        self.title.setAccessibleName(name)
+        self.title.set_can_rename(can_rename)
+        cut = self.title.fontMetrics().horizontalAdvance(name) > self.title.width()
+        self.title.setToolTip('\n'.join(([name] if cut else []) + (['Click to rename'] if can_rename else [])))
+
+    def show_state(self, name, kind, color, words, can_rename=False):
+        self.show_name(name, can_rename)
+        self.type_label.setText(kind)
+        self.dot_label.setPixmap(status_dot(color))
+        if self.state_label.text() != words:
+            announce_label(self.state_label, words)
+
+    def show_edit(self, on):
+        self.title_edit.setVisible(on)
+        self.title.setVisible(not on)
+        self.type_label.setVisible(not on)
+
+    def _start_rename(self):
+        self.rename_started.emit()
+        self.title_edit.setFont(self.title.font())
+        self.title_edit.setFixedHeight(self.title.height())
+        self.title_edit.setText(self.title.text())
+        self.title_edit.setPlaceholderText(self.usual_name)
+        self.show_edit(True)
+        self.title_edit.setFocus()
+        self.title_edit.selectAll()
+
+    def _end_rename(self, keep):
+        if self.title_edit.isHidden():
+            # Hiding it takes its focus, which ends it once more.
+            return
+        name = ' '.join(self.title_edit.text().split())
+        focused = self.title_edit.hasFocus()
+        self.show_edit(False)
+        if focused:
+            self.title.setFocus()
+        if keep:
+            self.renamed.emit(name)
+
+
+class LanguageChoices(QWidget):
+    """The languages of sound and subtitles for the channels of one source. Taken at once.
+
+    ``show_source`` gets a server's settings, or those of a playlist from the main window's ``playlist_languages``.
+    """
+
+    changed = pyqtSignal()
+
+    def __init__(self, host, stacked=False, parent=None):
+        super().__init__(parent)
+        self._host, self._source = host, None
+        self.audio_combo, self.subtitles_combo = QComboBox(), QComboBox()
+        self._combos = {'audio_language': self.audio_combo, 'subtitle_language': self.subtitles_combo}
+        if stacked:
+            layout = QFormLayout(self)
+            layout.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        else:
+            layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        for key, label, extra in (('audio_language', 'A&udio:', []), ('subtitle_language', 'Su&btitles:', [(SUBTITLES_OFF, 'Off')])):
+            combo = self._combos[key]
+            combo.addItem('Default', None)
+            for code, name in [(LANGUAGE_AUTO, 'Automatic'), *extra, *language_choices()]:
+                combo.addItem(name, code)
+            describe(combo, description='For the channels of this source, from the next one you start.')
+            combo.currentIndexChanged.connect(lambda _index, key=key: self._keep(key))
+            if stacked:
+                layout.addRow(buddy_label(label, combo), combo)
+            else:
+                # Room for the usual choice; a longer name is cut short, and whole in the list.
+                combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+                combo.setMinimumContentsLength(12)
+                combo.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+                layout.addWidget(buddy_label(label, combo))
+                layout.addWidget(combo)
+        self._wheel = WheelGuard(self)
+        self._wheel.guard(self)
+
+    def show_source(self, source):
+        self._source = source
+        usual = getattr(self._host, 'config', None) or {}
+        for key, combo in self._combos.items():
+            own = (source or {}).get(key)
+            combo.blockSignals(True)
+            combo.setCurrentIndex(0 if own is None else max(combo.findData(own), 0))
+            combo.blockSignals(False)
+            in_settings = combo.itemText(max(combo.findData(usual.get(key) or LANGUAGE_AUTO), 1))
+            combo.setToolTip(f'Default: {in_settings}, as in Settings')
+
+    def _keep(self, key):
+        if self._source is not None:
+            self._host.set_server_language(self._source, key, self._combos[key].currentData())
+            self.changed.emit()
 
 
 class _BackButton(QToolButton):
@@ -378,6 +481,8 @@ class SourcesPanel(QWidget):
         self._new_name = ''
         # What the line about the guide says, and whether the server is asked how many have a programme on now.
         self.guide_text = ''
+        # Whether the window around it has those controls, and whether it says why the server does not answer.
+        self.framed = self._explained = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.stack = SlidingStack()
@@ -452,16 +557,16 @@ class SourcesPanel(QWidget):
         self.bottom = QWidget()
         row = QHBoxLayout(self.bottom)
         row.setContentsMargins(0, 0, 0, 0)
-        self.languages_btn = button_for('A&udio/Subtitle settings', 'Set preferred language for audio/subtitle for all its channels',
-                                        self._languages)
-        row.addWidget(self.languages_btn)
+        self.languages = LanguageChoices(self._host)
+        self.languages.changed.connect(self.languages_changed)
+        row.addWidget(self.languages)
         row.addStretch(1)
-        self.guide_btn = button_for('T&V Guide Settings…', 'See which channels have no TV guide, and choose one for them',
-                                    self._guide_settings, 'TV guide settings')
+        self.guide_btn = button_for('&Program Guide Settings…', 'See which channels have no program guide, and choose one for them',
+                                    self._guide_settings, 'Program guide settings')
         row.addWidget(self.guide_btn)
         # A server on another computer cannot be given a guide, so this app shows one beside its own.
-        self.fill_check = QCheckBox('Find missing TV &guides online')
-        explain(self.fill_check, 'Shows free TV guides here for its channels that have none', 'Find missing TV guides online')
+        self.fill_check = QCheckBox('Find missing program &guides online')
+        explain(self.fill_check, 'Shows free program guides here for its channels that have none', 'Find missing program guides online')
         self.fill_check.clicked.connect(self._fill_toggled)
         row.addWidget(self.fill_check)
         layout.addWidget(self.bottom)
@@ -475,45 +580,16 @@ class SourcesPanel(QWidget):
         self.back_btn = _BackButton(self.back)
         self.back_btn.set_place('All networks')
         layout.addWidget(self.back_btn, 0, Qt.AlignmentFlag.AlignLeft)
-        head = QHBoxLayout()
-        head.setSpacing(14)
-        tile, self._icon_box = card()
-        tile.setFixedSize(46, 46)
-        self._icon_box.setContentsMargins(0, 0, 0, 0)
-        head.addWidget(tile)
-        words = QVBoxLayout()
-        words.setSpacing(0)
-        line = QHBoxLayout()
-        line.setSpacing(10)
-        self.page_title = _PageTitle('')
-        self.page_title.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
-        self.page_title.clicked.connect(self._start_rename)
-        self.title_edit = _TitleEdit()
-        self.title_edit.ended.connect(self._end_rename)
-        self.title_edit.hide()
-        self.type_label = QLabel('')
-        self.type_label.setObjectName('rowDesc')
-        line.addWidget(self.page_title)
-        line.addWidget(self.title_edit, 1)
-        line.addWidget(self.type_label)
-        line.addStretch(1)
-        words.addLayout(line)
-        line = QHBoxLayout()
-        line.setSpacing(8)
-        self.dot_label = QLabel()
-        self.state_label = QLabel('')
-        self.state_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.state_label.setMinimumWidth(1)
-        line.addWidget(self.dot_label)
-        line.addWidget(self.state_label, 1)
-        words.addLayout(line)
-        head.addLayout(words, 1)
+        head = self.header = SourceHeader(getattr(self._host, 'icons_dir', ''))
+        self.page_title, self.title_edit, self.type_label = head.title, head.title_edit, head.type_label
+        self.dot_label, self.state_label = head.dot_label, head.state_label
+        head.rename_started.connect(lambda: self._say(''))
+        head.renamed.connect(self._rename)
         self.refresh_btn = button_for('&Refresh', 'Get the latest channels from your provider', self._refresh)
         self.stop_btn = button_for('S&top', 'Stop the update', self._stop)
         self.scan_btn = button_for('Sc&an…', 'Find new channels, or switch to another transmitter or region', self._scan)
-        for button in (self.refresh_btn, self.stop_btn, self.scan_btn):
-            head.addWidget(button)
-        layout.addLayout(head)
+        head.add_buttons(self.refresh_btn, self.stop_btn, self.scan_btn)
+        layout.addWidget(head)
         self.progress_bar = QProgressBar()
         self.progress_bar.setTextVisible(False)
         describe(self.progress_bar, 'Progress')
@@ -545,7 +621,7 @@ class SourcesPanel(QWidget):
         layout.addLayout(self._body)
         layout.addStretch(1)
         self.remove_btn = button_for('Re&move Network', 'Remove this network and all its channels', self._ask_remove)
-        color_button(self.remove_btn)
+        danger_button(self.remove_btn)
         layout.addWidget(self.remove_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.confirm = ConfirmBar(self.remove_btn)
         self.confirm.confirmed.connect(self._remove)
@@ -582,6 +658,7 @@ class SourcesPanel(QWidget):
         self._shown = shown
         self.show_list()
         self._server, self._orphans, self._message, self._action = server, orphans, message, action
+        self.languages.show_source(server)
         self._calls.drop()
         self._read, self._reading, self._read_error = ServerSources(), False, ''
         self._counted_guide = None
@@ -604,6 +681,20 @@ class SourcesPanel(QWidget):
         known = self._host.known_tuner_devices(self._server)
         places = self._host.source_places(self._server)
         self._calls.start(self._server, lambda admin: read_sources(admin, mine, known, places), self._server_read)
+
+    def set_explained(self, on):
+        """The window says above the list why the server does not answer, so the list need not."""
+        if on != self._explained:
+            self._explained = on
+            self._show_note()
+
+    def is_explained(self):
+        return self._explained
+
+    def try_again(self):
+        """Ask for the networks again, when they could not be read."""
+        if self._read_error:
+            self._try_again()
 
     def _try_again(self):
         self.read_server()
@@ -691,10 +782,13 @@ class SourcesPanel(QWidget):
                 text = 'Reading the networks…'
             elif self._read_error:
                 text = self._read_error
-                if text == UNREACHABLE:
+                if text == UNREACHABLE and self._explained:
+                    text = 'The networks appear here once the server answers.'
+                elif text == UNREACHABLE:
                     title = f"{self._server.get('name') or 'The server'} does not answer."
                     text = 'Check that it is on, and that its address is right.'
-                action = ('&Try Again', 'Ask the server for its networks again', self._try_again)
+                if not (self._explained and self._read_error == UNREACHABLE):
+                    action = ('&Try Again', 'Ask the server for its networks again', self._try_again)
             else:
                 title, text = 'No networks yet', 'Add one to get channels.'
         for label, words in ((self.note_title, title), (self.note_text, text)):
@@ -707,13 +801,14 @@ class SourcesPanel(QWidget):
             self._note_action = action[2]
         self._note_page.setVisible(not listed)
         self.source_list.setVisible(listed)
-        self.bottom.setVisible(self._server is not None)
+        self.bottom.setVisible(self._server is not None and not self.framed)
         self.guide_btn.setVisible(self._local)
         fills = getattr(self._host, 'server_guide', None)
         self.fill_check.setVisible(fills is not None and fills.offered(self._server))
         if fills is not None:
             self.fill_check.setChecked(fills.is_on(self._server))
-        self.add_btn.setVisible(self._server is not None and not self._message)
+        # Nothing can be added to a server that does not answer.
+        self.add_btn.setVisible(self._server is not None and not self._message and self._read_error != UNREACHABLE)
 
     def _state(self, source):
         """``(color, words)`` for the line under a source's name."""
@@ -810,9 +905,9 @@ class SourcesPanel(QWidget):
         self._say('')
         tuner, other = isinstance(source, TunerSource), isinstance(source, OtherSource)
         kind = self._kind(source)
-        clear_layout(self._icon_box)
-        self._icon_box.addWidget(SourceIcon(getattr(self._host, 'icons_dir', ''), kind, KIND_WORDS[kind]), 0,
-                                 Qt.AlignmentFlag.AlignCenter)
+        self.header.set_icon(kind, KIND_WORDS[kind])
+        # Emptied, an antenna, cable or dish is called by its place.
+        self.header.usual_name = source.usual_name() if tuner else ''
         self.origin_label.setVisible(other)
         if tuner:
             self.tuners = self._part(TunersCard(self._host, self._server, source))
@@ -902,7 +997,7 @@ class SourcesPanel(QWidget):
             words = self.page_status.text()
             self._opened = None
             self._new_name = ''
-            self._show_title_edit(False)
+            self.header.show_edit(False)
             for row in range(self.source_list.count()):
                 item = self.source_list.item(row)
                 source = next((source for source in self._read.tuners
@@ -929,13 +1024,7 @@ class SourcesPanel(QWidget):
         if source is None:
             return
         tuner, other = isinstance(source, TunerSource), isinstance(source, OtherSource)
-        name = self._new_name or source.name
-        self.page_title.setText(name)
-        self.page_title.setAccessibleName(name)
-        can_rename = self._can_rename(source)
-        self.page_title.set_can_rename(can_rename)
-        cut = self.page_title.fontMetrics().horizontalAdvance(name) > self.page_title.width()
-        self.page_title.setToolTip('\n'.join(([name] if cut else []) + (['Click to rename'] if can_rename else [])))
+        self.header.show_name(self._new_name or source.name, self._can_rename(source))
         self.type_label.setText(self._type(source))
         self._show_progress()
         self.remove_btn.setEnabled(not running)
@@ -1033,35 +1122,6 @@ class SourcesPanel(QWidget):
         # The editor has a field for the name too.
         return self.playlist.editor is None and self._server_of(source) is not None
 
-    def _show_title_edit(self, on):
-        self.title_edit.setVisible(on)
-        self.page_title.setVisible(not on)
-        self.type_label.setVisible(not on)
-
-    def _start_rename(self):
-        source = self._opened
-        self._say('')
-        self.title_edit.setFont(self.page_title.font())
-        self.title_edit.setFixedHeight(self.page_title.height())
-        self.title_edit.setText(source.name)
-        # Emptied, an antenna, cable or dish is called by its place.
-        self.title_edit.setPlaceholderText(source.usual_name() if isinstance(source, TunerSource) else '')
-        self._show_title_edit(True)
-        self.title_edit.setFocus()
-        self.title_edit.selectAll()
-
-    def _end_rename(self, keep):
-        if self.title_edit.isHidden():
-            # Hiding it takes its focus, which ends it once more.
-            return
-        name = ' '.join(self.title_edit.text().split())
-        focused = self.title_edit.hasFocus()
-        self._show_title_edit(False)
-        if focused:
-            self.page_title.setFocus()
-        if keep:
-            self._rename(name)
-
     def _rename(self, name):
         source, server = self._opened, self._server
         if isinstance(source, TunerSource):
@@ -1147,18 +1207,12 @@ class SourcesPanel(QWidget):
             self.stack.slide_to(self._page_view, back=True)
             self.back_btn.setFocus()
 
-    # The languages and the TV guide -------------------------------------------------------------
-
-    def _languages(self):
-        dialog = LanguagesDialog(self._host, self._server, self.window())
-        dialog.exec()
-        dialog.deleteLater()
-        self.languages_changed.emit()
+    # The TV guide -------------------------------------------------------------
 
     def _guides_read(self, channels, guides):
         """How many channels have no guide. ``guides`` is None when that is not known."""
         missing = guides is not None and len(guides) < len(channels)
-        self.guide_btn.setText('Find &Guides…' if missing else 'T&V Guide Settings…')
+        self.guide_btn.setText('Find &Guides…' if missing else '&Program Guide Settings…')
         self._say_guide('Reading…' if guides is None else guide_line(len(channels), len(guides)))
 
     def _say_guide(self, text):
@@ -1168,8 +1222,8 @@ class SourcesPanel(QWidget):
     def guide_counted(self, total, on_now):
         """What a server on another computer says of its own guide."""
         missing = max(total - on_now, 0)
-        text = 'No channels yet' if not total else 'All channels have programmes' if not missing else \
-            f'{missing:,} of {total:,} channels {"has" if missing == 1 else "have"} no programmes on the server'
+        text = 'No channels yet' if not total else 'All channels have programs' if not missing else \
+            f'{missing:,} of {total:,} channels {"has" if missing == 1 else "have"} no programs on the server'
         if missing and self.fill_check.isChecked():
             text += '. Free guides found online are shown for them here'
         self._counted_guide = total, on_now
@@ -1503,42 +1557,22 @@ class SourcesPanel(QWidget):
 
 
 class LanguagesDialog(QDialog):
-    """The languages of sound and subtitles for the channels of one source. Taken at once.
-
-    ``server`` is a server's settings, or those of a playlist from the main window's ``playlist_languages``.
-    """
+    """The languages of one source, from the Playback menu. In TV Sources they are on its page."""
 
     def __init__(self, host, server, parent=None):
         super().__init__(parent)
-        title = f"Audio/Subtitle settings for {server.get('name') or 'the server'}"
+        title = f"Languages for {server.get('name') or 'the server'}"
         self.setWindowTitle(title)
         self.setAccessibleName(title)
         self.setModal(True)
-        self.setMinimumWidth(440)
+        self.setMinimumWidth(400)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 16)
         layout.setSpacing(16)
-        self._host, self._server = host, server
-        self.same_check = QCheckBox('&Use the languages from Settings')
-        explain(self.same_check, 'Clear it to choose other ones for this source', 'Use the languages from Settings')
-        layout.addWidget(self.same_check)
-        form = QFormLayout()
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        self.audio_combo, self.subtitles_combo = QComboBox(), QComboBox()
-        self._combos = {'audio_language': self.audio_combo, 'subtitle_language': self.subtitles_combo}
-        for key, label, extra in (('audio_language', '&Audio:', []), ('subtitle_language', '&Subtitles:', [(SUBTITLES_OFF, 'Off')])):
-            combo = self._combos[key]
-            for code, name in [(LANGUAGE_AUTO, 'Automatic'), *extra, *language_choices()]:
-                combo.addItem(name, code)
-            self._show(key, server.get(key))
-            describe(combo, description="For the channels of this source, from the next one you start.")
-            combo.currentIndexChanged.connect(lambda _index, key=key: self._keep(key))
-            form.addRow(buddy_label(label, combo), combo)
-        self.same_check.setChecked(all(server.get(key) is None for key in self._combos))
-        self._sync()
-        self.same_check.toggled.connect(self._same_changed)
-        layout.addLayout(form)
+        self.languages = LanguageChoices(host, stacked=True)
+        self.audio_combo, self.subtitles_combo = self.languages.audio_combo, self.languages.subtitles_combo
+        self.languages.show_source(server)
+        layout.addWidget(self.languages)
         layout.addStretch(1)
         row = QHBoxLayout()
         row.addStretch(1)
@@ -1546,30 +1580,6 @@ class LanguagesDialog(QDialog):
         self.close_btn.clicked.connect(self.reject)
         row.addWidget(self.close_btn)
         layout.addLayout(row)
-
-    def _show(self, key, value):
-        """The language in use: the server's own, or without one that of Settings."""
-        combo = self._combos[key]
-        combo.blockSignals(True)
-        combo.setCurrentIndex(max(combo.findData(self._host.config.get(key) if value is None else value), 0))
-        combo.blockSignals(False)
-
-    def _keep(self, key):
-        self._host.set_server_language(self._server, key, self._combos[key].currentData())
-
-    def _same_changed(self, same):
-        for key in self._combos:
-            if same:
-                self._show(key, None)
-                self._host.set_server_language(self._server, key, None)
-            else:
-                # Those shown are the server's own from now on, also when Settings changes.
-                self._keep(key)
-        self._sync()
-
-    def _sync(self):
-        for combo in self._combos.values():
-            combo.setEnabled(not self.same_check.isChecked())
 
 
 class NetworksView(QWidget):
@@ -1653,6 +1663,8 @@ class NetworksView(QWidget):
 
     def frame_list(self, *above, below=()):
         """Put the rest of the server's page around the list, so that it leaves with it when a network is opened."""
+        self.panel.framed = True
+        self.panel.bottom.hide()
         layout = self.panel._list_view.layout()
         layout.setSpacing(14)
         layout.setContentsMargins(0, 0, 4, 0)
@@ -1666,7 +1678,7 @@ class NetworksView(QWidget):
         """Give the keyboard to the first thing there is to do."""
         panel = self.panel
         for widget in (panel.step_back_btn, panel.back_btn, panel.source_list, panel.note_btn, panel.add_btn,
-                       panel.languages_btn):
+                       panel.languages.audio_combo):
             if widget.isVisible() and widget.isEnabled():
                 widget.setFocus()
                 return

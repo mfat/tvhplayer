@@ -23,7 +23,7 @@ try:
     from .core.source_session import DirectSession, SourceClosed
     from .core.stalker_helper import PortalHelper
     from .direct_dialogs import (
-        ChooseStationDialog, PlanRecordingDialog, PlaylistSettingsDialog, RecordingsDialog, SavedChannelsDialog,
+        ChooseStationDialog, PlanRecordingDialog, RecordingsDialog, SavedChannelsDialog,
         recording_file_name,
     )
     from .direct_recordings import DirectRecordings, busy_message
@@ -37,7 +37,7 @@ except ImportError:
     from core.source_session import DirectSession, SourceClosed
     from core.stalker_helper import PortalHelper
     from direct_dialogs import (
-        ChooseStationDialog, PlanRecordingDialog, PlaylistSettingsDialog, RecordingsDialog, SavedChannelsDialog,
+        ChooseStationDialog, PlanRecordingDialog, RecordingsDialog, SavedChannelsDialog,
         recording_file_name,
     )
     from direct_recordings import DirectRecordings, busy_message
@@ -738,9 +738,11 @@ class DirectFeatures(QObject):
 
         self.workers.in_turn(choose, chosen)
 
-    def guide_words(self, source):
-        chosen = (self.host.config.get('direct_guides') or {}).get(source.state_id)
-        return 'This source uses a guide of your own.' if chosen else 'This source uses the guide of its provider, if there is one.'
+    def guide_words(self, source, provided):
+        """Where the guide of a playlist comes from. ``provided`` is whether its provider names one."""
+        if self.own_address(source):
+            return 'This source uses a guide of your own.'
+        return 'Program guide comes from your IPTV provider.' if provided else 'Your IPTV provider has no program guide.'
 
     def updating(self, source):
         """What an update of the playlist is doing, or ''."""
@@ -868,29 +870,10 @@ class DirectFeatures(QObject):
         if self.source is not None:
             self._show('saved', SavedChannelsDialog(self, self.host))
 
-    def show_settings(self, source=None, parent=None):
-        """Edit a playlist, or the one shown. Returns whether it was."""
-        source = source or self.host._direct_source()
-        if source is None:
-            return False
-        shown = self.source is not None and self.source.state_id == source.state_id
-        guides = self.host.config.setdefault('direct_guides', {})
-        own = self.catalog.details.get('guide', '') if shown else source.source_type != 'm3u'
-        dialog = PlaylistSettingsDialog(self.host, source, guides.get(source.state_id, ''), bool(own),
-                                        self.host.finds_guides(), parent or self.host)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return False
-        values = dialog.values()
-        guide, finds, new = values['guide'], values['finds'], values['source']
-        searches_change = finds != self.host.finds_guides()
-        if searches_change:
-            self.host.set_finds_guides(finds)
-        if guide:
-            guides[source.state_id] = guide
-        else:
-            guides.pop(source.state_id, None)
+    def save_edit(self, source, new):
+        """Take the name, address and login of ``new``. Returns whether it is read from somewhere else now."""
         moved = (new.location, new.request_headers) != (source.location, source.request_headers)
-        for name in ('name', 'location', 'request_headers', 'update_every', 'max_streams'):
+        for name in ('name', 'location', 'request_headers'):
             setattr(source, name, getattr(new, name))
         # What is being read is from the old address or with the old login.
         update = self._updates.pop(source.state_id, None) if moved else None
@@ -900,27 +883,7 @@ class DirectFeatures(QObject):
         if update is not None:
             # The main window reads the one it shows by itself.
             self.update_source(source, update[2])
-        if not moved:
-            self._guide_edited(source, guide, searches_change, finds)
-        # Reading it from its new address brings the guide along.
-        return True
-
-    def _guide_edited(self, source, guide, searches_change, finds):
-        if self.source is not None and self.source.state_id == source.state_id:
-            if self._guide_stop is not None:
-                self._guide_stop.set()
-                self._guide_stop = None
-            if not searches_change or finds:
-                self._refresh_guide(force=bool(guide) or searches_change)
-                return
-
-            def erased(_result, _error):
-                self.host.show_direct_programmes({})
-                self._refresh_guide(force=True)
-                self.reload_guide_view()
-
-            # What came from the internet goes at once, also when nothing takes its place.
-            self.workers.in_turn(self.guide.erase, self._for_source(erased))
+        return moved
 
     # The end
 

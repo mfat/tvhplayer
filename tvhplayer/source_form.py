@@ -6,7 +6,8 @@ import json
 from dataclasses import dataclass
 from typing import Optional
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QComboBox,
@@ -15,6 +16,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QRadioButton,
     QToolButton,
@@ -45,11 +47,22 @@ KINDS = (
     (XTREAM, '&Xtream Codes', 'You have a server address, a user name and a password'),
     (PORTAL, 'S&talker portal', 'You have a portal address and a MAC address'),
 )
-# Agents of common players, for providers that serve only known apps.
-USER_AGENT_PRESETS = (
-    'VLC/3.0.21 LibVLC/3.0.21',
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
-    'Chrome/131.0.0.0 Safari/537.36',
+# What common players and browsers call themselves, for providers that serve only known apps. An address saved with
+# one of these is shown by its name, so keep the old words when adding a newer version.
+USER_AGENTS = (
+    ('VLC', 'VLC/3.0.21 LibVLC/3.0.21'),
+    ('Kodi', 'Kodi/21.2 (X11; Linux x86_64) LibreELEC/12.0 App_Bitness/64 Version/21.2-Git:21.2-Omega'),
+    ('Firefox', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0'),
+    ('Chrome', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
+               'Chrome/131.0.0.0 Safari/537.36'),
+)
+# The choice to type one, which no provider can ask for by this name.
+CUSTOM = '\n'
+COMMON_HEADERS = (
+    ('Referer', 'https://example.com/', 'The web page the stream is played from'),
+    ('Origin', 'https://example.com', 'The website, without the page'),
+    ('Cookie', 'name=value', 'Keeps you signed in to a website'),
+    ('Authorization', 'Bearer TOKEN', 'An access token from your provider'),
 )
 PORTAL_NOTE = 'The channels play and record while TVHplayer is open.'
 DEVICE_NOTE = (
@@ -95,6 +108,28 @@ def _field(label, *widgets):
     return box
 
 
+def reveal_button(field):
+    """Shows what is typed in a password field, until it is pressed again."""
+    button = QPushButton('Show')
+    button.setCheckable(True)
+    button.setAutoDefault(False)
+
+    def toggled(on):
+        field.setEchoMode(QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password)
+        button.setText('Hide' if on else 'Show')
+        explain(button, 'Cover the password again' if on else 'See the password as it is typed',
+                'Hide password' if on else 'Show password')
+
+    toggled(False)
+    # As wide with either word, so that the field stays as it is.
+    width = button.sizeHint().width()
+    button.setText('Hide')
+    button.setMinimumWidth(max(width, button.sizeHint().width()))
+    button.setText('Show')
+    button.toggled.connect(toggled)
+    return button
+
+
 def _pair(*boxes):
     """Two fields side by side, equally wide."""
     row = QWidget()
@@ -103,7 +138,8 @@ def _pair(*boxes):
     grid.setHorizontalSpacing(14)
     grid.setVerticalSpacing(12)
     for index, box in enumerate(boxes):
-        grid.addWidget(box, index // 2, index % 2)
+        # Level at the top, also when one says under it what is wrong.
+        grid.addWidget(box, index // 2, index % 2, Qt.AlignmentFlag.AlignTop)
     grid.setColumnStretch(0, 1)
     grid.setColumnStretch(1, 1)
     return row
@@ -118,6 +154,8 @@ class SourceForm(QWidget):
         super().__init__(parent)
         self._host = host
         self.source = PlaylistSource.from_dict(source.to_dict()) if source is not None else None
+        # The field that is wrong, with the words under it.
+        self._wrong = None
         self._server = server
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -157,9 +195,10 @@ class SourceForm(QWidget):
         self.username_input = QLineEdit()
         self.password_input = QLineEdit()
         self.password_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.reveal_btn = reveal_button(self.password_input)
         self.login_box = _pair(
             _field(buddy_label('Us&er name:', self.username_input), self.username_input),
-            _field(buddy_label('Pass&word:', self.password_input), self.password_input))
+            _field(buddy_label('Pass&word:', self.password_input), self.password_input, self.reveal_btn))
         layout.addWidget(self.login_box)
 
         self.portal_note = QLabel(PORTAL_NOTE)
@@ -178,11 +217,11 @@ class SourceForm(QWidget):
         if source is None:
             layout.addWidget(_pair(name_box, update_box))
         else:
-            # The page of the source has its kind, and sets its updates itself.
+            # The page of the source has its kind, name and updates, and sets them itself.
             self.kinds_row.hide()
-            update_box.setParent(self)
-            update_box.hide()
-            layout.insertWidget(0, name_box)
+            for box in (name_box, update_box):
+                box.setParent(self)
+                box.hide()
 
         self.more_btn = QToolButton()
         self.more_btn.setText('More &Options')
@@ -193,21 +232,33 @@ class SourceForm(QWidget):
         explain(self.more_btn, 'For providers that ask for extra details', 'More options')
         layout.addWidget(self.more_btn, 0, Qt.AlignmentFlag.AlignLeft)
 
-        # Editable, with common players' agents for providers that accept only those.
         self.user_agent_combo = QComboBox()
-        self.user_agent_combo.setEditable(True)
-        self.user_agent_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.user_agent_combo.addItems(['', *USER_AGENT_PRESETS])
-        self.user_agent_combo.setMinimumContentsLength(8)
-        self.user_agent_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.user_agent_input = self.user_agent_combo.lineEdit()
-        self.user_agent_input.setPlaceholderText('Optional')
-        describe(self.user_agent_combo, description='Type one, or pick a common player.')
+        for name, agent in (('Default', ''), *USER_AGENTS, ('Custom…', CUSTOM)):
+            self.user_agent_combo.addItem(name, agent)
+        describe(self.user_agent_combo, description='Which app the provider is told it talks to.')
+        self.user_agent_input = QLineEdit()
+        self.user_agent_input.setPlaceholderText('Type a user agent')
+        describe(self.user_agent_input, 'Custom user agent')
         self.headers_input = QLineEdit()
         self.headers_input.setPlaceholderText('{"Referer":"https://example.com/"}')
+        self.headers_btn = QToolButton()
+        self.headers_btn.setText('?')
+        self.headers_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.headers_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.headers_btn.setStyleSheet('QToolButton::menu-indicator { image: none; }')
+        explain(self.headers_btn, 'Add a common header, then change its value', 'Common headers')
+        menu = QMenu(self.headers_btn)
+        for name, value, words in COMMON_HEADERS:
+            # The words stand where other menus have the keys.
+            action = menu.addAction(f'{name}\t{words}')
+            action.triggered.connect(lambda _checked=False, name=name, value=value: self._add_header(name, value))
+        self.headers_btn.setMenu(menu)
+        agent_box = _field(buddy_label('User a&gent:', self.user_agent_combo), self.user_agent_combo)
+        agent_box.layout().addWidget(self.user_agent_input)
         self.web_box = _pair(
-            _field(buddy_label('User a&gent:', self.user_agent_combo), self.user_agent_combo),
-            _field(buddy_label('Ot&her headers:', self.headers_input), self.headers_input))
+            agent_box, _field(buddy_label('Ot&her headers:', self.headers_input), self.headers_input, self.headers_btn))
+        self.user_agent_combo.currentIndexChanged.connect(self._agent_chosen)
+        self.user_agent_input.hide()
         layout.addWidget(self.web_box)
 
         self.serial_input, self.device_input, self.device2_input = QLineEdit(), QLineEdit(), QLineEdit()
@@ -230,6 +281,8 @@ class SourceForm(QWidget):
         self.status_label.setWordWrap(True)
         self.status_label.hide()
         layout.addWidget(self.status_label)
+        for field in self.findChildren(QLineEdit):
+            field.textEdited.connect(lambda _text, field=field: self._corrected(field))
 
         self.kind_radios[self.source.source_type if self.source is not None else PLAYLIST].setChecked(True)
         if self.source is not None:
@@ -237,6 +290,47 @@ class SourceForm(QWidget):
         self.kind_group.buttonToggled.connect(lambda _button, on: self._sync() if on else None)
         self.more_btn.toggled.connect(lambda _on: self._sync())
         self.set_server(server)
+
+    def user_agent(self):
+        """What the provider is told, or '' for the app's own."""
+        agent = self.user_agent_combo.currentData()
+        return self.user_agent_input.text().strip() if agent == CUSTOM else agent
+
+    def set_user_agent(self, agent):
+        known = self.user_agent_combo.findData(agent)
+        self.user_agent_input.setText('' if known >= 0 else agent)
+        self.user_agent_combo.setCurrentIndex(known if known >= 0 else self.user_agent_combo.findData(CUSTOM))
+
+    def _agent_chosen(self):
+        custom = self.user_agent_combo.currentData() == CUSTOM
+        if self._wrong is self.user_agent_input:
+            self.say('')
+        self.user_agent_input.setVisible(custom)
+        if custom and self.isVisible():
+            self.user_agent_input.setFocus()
+
+    def _add_header(self, name, value):
+        """Add a header to those typed, with its value selected to be typed over. One that is there keeps its own."""
+        try:
+            headers = json.loads(self.headers_input.text().strip() or '{}')
+            if not isinstance(headers, dict):
+                raise ValueError
+        except ValueError:
+            self._bad_headers()
+            return
+        there = next((key for key in headers if key.lower() == name.lower()), name)
+        value = headers.setdefault(there, value)
+        self.headers_input.setText(json.dumps(headers, separators=(',', ':'), ensure_ascii=False))
+        self._corrected(self.headers_input)
+        self.headers_input.setFocus()
+        # The value stands behind its name as it is written there.
+        written = json.dumps(value, ensure_ascii=False)
+        lead = f'{json.dumps(there, ensure_ascii=False)}:'
+        start = self.headers_input.text().index(lead + written) + len(lead)
+        self.headers_input.setSelection(start + 1, max(len(written) - 2, 0))
+
+    def _bad_headers(self):
+        return self.say('Write the other headers as in the example: {"Referer":"https://example.com/"}', self.headers_input)
 
     def kind(self):
         return next((kind for kind, radio in self.kind_radios.items() if radio.isChecked()), PLAYLIST)
@@ -308,10 +402,10 @@ class SourceForm(QWidget):
         else:
             self.location_input.setText(source.location)
         headers = dict(source.request_headers)
-        self.user_agent_input.setText(headers.pop('User-Agent', ''))
+        self.set_user_agent(headers.pop('User-Agent', ''))
         self.headers_input.setText(json.dumps(headers, separators=(',', ':')) if headers else '')
-        self.more_btn.setChecked(any(field.text() for field in (
-            self.user_agent_input, self.headers_input, self.serial_input, self.device_input, self.device2_input)))
+        self.more_btn.setChecked(bool(self.user_agent()) or any(field.text() for field in (
+            self.headers_input, self.serial_input, self.device_input, self.device2_input)))
 
     def _browse(self):
         path, _filter = QFileDialog.getOpenFileName(
@@ -320,15 +414,52 @@ class SourceForm(QWidget):
         if path:
             self.location_input.setText(path)
 
-    def say(self, message, field=None):
-        """Show ``message`` under the fields, and go to the one it is about."""
+    def say(self, message, field=None, failed=False):
+        """Show ``message`` at the end, in red when something ``failed``.
+
+        With the ``field`` that is wrong it stands in red under that one, which gets the focus.
+        """
+        layout = self.layout() if field is None else field.parentWidget().layout()
+        if self.status_label.parentWidget() is not layout.parentWidget():
+            layout.addWidget(self.status_label)
+        self._mark(field)
+        self._bad = field is not None or failed
+        self._color_words()
         self.status_label.setVisible(bool(message))
         announce_label(self.status_label, message)
         if field is not None:
-            if field in (self.headers_input, self.user_agent_combo):
+            if field in (self.headers_input, self.user_agent_input):
                 self.more_btn.setChecked(True)
             field.setFocus()
         return None
+
+    def _mark(self, field):
+        """Give the field that is wrong a red edge, and the last one its own again."""
+        for one, wrong in ((self._wrong, False), (field, True)):
+            if one is not None:
+                one.setProperty('wrong', wrong)
+                one.update()
+        self._wrong = field
+
+    def _color_words(self):
+        palette = QPalette()
+        if self._bad:
+            dark = self.palette().color(QPalette.ColorRole.Window).lightness() < 128
+            palette.setColor(QPalette.ColorRole.WindowText, QColor('#ff9a8c' if dark else '#a3281b'))
+        self.status_label.setPalette(palette)
+
+    _bad = False
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange and self._bad:
+            # Light or dark was changed while something is wrong.
+            self._color_words()
+
+    def _corrected(self, field):
+        """What was wrong is being put right."""
+        if field is self._wrong:
+            self.say('')
 
     def _location(self):
         """The address with the account in it, or None once told what is missing."""
@@ -357,11 +488,10 @@ class SourceForm(QWidget):
         try:
             headers = normalize_request_headers(json.loads(self.headers_input.text().strip() or '{}'), strict=True)
         except ValueError:
-            return self.say('Write the other headers as in the example: {"Referer":"https://example.com/"}',
-                            self.headers_input)
-        agent = self.user_agent_input.text().strip()
+            return self._bad_headers()
+        agent = self.user_agent()
         if '\r' in agent or '\n' in agent:
-            return self.say('The user agent must be one line.', self.user_agent_combo)
+            return self.say('The user agent must be one line.', self.user_agent_input)
         if agent:
             headers['User-Agent'] = agent
         return normalize_request_headers(headers)
@@ -379,7 +509,7 @@ class SourceForm(QWidget):
         server = self.server()
         if server is None:
             return self.say('This playlist\'s server is no longer available.' if self.source is not None
-                            else 'Add a server first.')
+                            else 'Add a server first.', failed=True)
         key, where = server_key(server), server.get('name', 'this server')
         sources = self._host.direct_sources() if server.get('direct') else self._host.playlist_sources()
         if self.source is not None:

@@ -7252,7 +7252,7 @@ def test_the_playback_menu_leads_to_the_servers_languages(monkeypatch, tmp_path)
             self.show()
             for _ in range(4):
                 app.processEvents()
-            shown.append((self.windowTitle(), self.focusWidget() is self.same_check))
+            shown.append((self.windowTitle(), self.focusWidget() is self.audio_combo))
             self.reject()
 
     try:
@@ -7265,7 +7265,7 @@ def test_the_playback_menu_leads_to_the_servers_languages(monkeypatch, tmp_path)
         item = next(action for action in menu.actions() if 'guages' in action.text())
         assert item.text() == 'Lan&guages for R&&D…'
         item.trigger()
-        assert shown == [('Audio/Subtitle settings for R&D', True)]
+        assert shown == [('Languages for R&D', True)]
     finally:
         window.close()
         app.processEvents()
@@ -7346,7 +7346,7 @@ SAYS_IT_ALL = {
     'Cancel', 'Close', 'Save', 'Save and Connect', 'Back', 'Next', 'Add', 'Add Channels', 'OK',
     'Use this network', 'Rescan', 'Antenna, cable or satellite', 'IPTV', 'Antenna', 'Cable', 'Satellite',
     'Also add encrypted channels, which need a subscription card', 'Don’t open setup automatically',
-    'Switch to another transmitter or region',
+    'Switch to another transmitter or region', 'Start with TVHplayer',
 }
 # Words for programmers, which say nothing to the people who use the app.
 JARGON = re.compile(
