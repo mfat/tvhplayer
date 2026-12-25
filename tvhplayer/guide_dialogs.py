@@ -299,8 +299,8 @@ def guide_line(total, have):
     if not total:
         return 'No channels yet'
     if not missing:
-        return 'All channels have a guide' if total > 1 else 'The channel has a guide'
-    return f'{missing:,} of {total:,} channels {"has" if missing == 1 else "have"} no guide'
+        return 'All channels have a program guide' if total > 1 else 'The channel has a program guide'
+    return f'{missing:,} of {total:,} channels {"has" if missing == 1 else "have"} no program guide'
 
 
 class GuidedChannel:
@@ -356,7 +356,7 @@ class GuideDialog(QDialog):
         self._guides = {}
         self._servers = [server] if server is not None else list(host.guide_servers())
         self._loader = _Loader(self, host, self._loaded, self._status)
-        title = f"TV Guide for {server.get('name') or 'the Server'}" if server is not None else 'TV Guide Settings'
+        title = f"Program Guide for {server.get('name') or 'the Server'}" if server is not None else 'Program Guide Settings'
         self.setWindowTitle(title)
         self.setModal(True)
         self.setMinimumSize(520, 520)
@@ -385,7 +385,7 @@ class GuideDialog(QDialog):
         self.sources_btn = QPushButton('&My Guides…')
         self.update_btn = QPushButton('&Update Now')
         explain(self.sources_btn, 'See the guides in use, add your own or remove one')
-        explain(self.update_btn, 'Get the latest programmes')
+        explain(self.update_btn, 'Get the latest programs')
         top = QHBoxLayout()
         top.addWidget(self.count_label, 1)
         top.addWidget(self.sources_btn)
@@ -415,8 +415,8 @@ class GuideDialog(QDialog):
         describe(self.channel_list, 'Channels')
         layout.addWidget(self.channel_list, 1)
 
-        self.choose_btn = QPushButton('&Choose Guide…')
-        explain(self.choose_btn, 'Pick the TV guide for the selected channel')
+        self.choose_btn = QPushButton('Manuall&y Select Guide…')
+        explain(self.choose_btn, 'Pick the program guide for the selected channel')
         row = QHBoxLayout()
         row.addWidget(self.choose_btn)
         row.addStretch(1)
@@ -467,7 +467,7 @@ class GuideDialog(QDialog):
         self._status('')
         server = self._server()
         if server is None:
-            self.count_label.setText('A TV guide needs a server on this computer.')
+            self.count_label.setText('A program guide needs a server on this computer.')
             self._sync()
             return
         self.count_label.setText('Reading the channels…')
@@ -620,9 +620,9 @@ class ChooseGuideDialog(QDialog):
         self.shift_spin.setRange(-1440, 1440)
         self.shift_spin.setSingleStep(15)
         self.shift_spin.setSuffix(' min')
-        describe(self.shift_spin, 'Show programmes later by', 'Use this when the guide\'s times are wrong for the channel.')
+        describe(self.shift_spin, 'Show programs later by', 'Use this when the guide\'s times are wrong for the channel.')
         row = QHBoxLayout()
-        row.addWidget(buddy_label('Show programmes &later by:', self.shift_spin))
+        row.addWidget(buddy_label('Show programs &later by:', self.shift_spin))
         row.addWidget(self.shift_spin)
         row.addStretch(1)
         layout.addLayout(row)
@@ -684,7 +684,7 @@ class ChooseGuideDialog(QDialog):
         automatic = assign([self._channel], self._index, {}).get(self._uuid)
         self._add('Choose for me', automatic.channel.name if automatic is not None else 'No guide found',
                   self.AUTOMATIC, automatic.shift if automatic is not None else 0)
-        self._add('No guide', 'Leave this channel without programmes', self.NO_GUIDE)
+        self._add('No guide', 'Leave this channel without programs', self.NO_GUIDE)
         region = channel_country(self._channel)
         text = self.search_edit.text().strip()
         found = {}
@@ -692,7 +692,7 @@ class ChooseGuideDialog(QDialog):
         if not text or text.casefold() == own:
             for suggestion in self._index.suggest(self._channel, region):
                 found[suggestion.channel.source, suggestion.channel.id] = suggestion.channel, suggestion.shift
-        # The country's own guides first; one without programmes is no use.
+        # The country's own guides first; one without programs is no use.
         matches = sorted(self._index.search(text, 400), key=lambda guide: id_country(guide.id) != region)
         for guide in matches:
             found.setdefault((guide.source, guide.id), (guide, 0))
@@ -829,7 +829,7 @@ class MyGuidesDialog(QDialog):
         if source is None:
             return
         answer = QMessageBox.question(
-            self, 'Remove Guide?', f'Stop using {source.label()}? Channels that use it lose their programmes.',
+            self, 'Remove Guide?', f'Stop using {source.label()}? Channels that use it lose their programs.',
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         )
         if answer == QMessageBox.StandardButton.Yes:

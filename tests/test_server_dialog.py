@@ -661,19 +661,18 @@ def test_builtin_server_page(ui):
     assert dialog.open_web_action.isEnabled()
     assert dialog.server_list.item(0).data(ui.SERVER_STATUS_ROLE) == "Running"
 
-    assert dialog.autostart.isChecked() and dialog.test_btn.isHidden()
-    assert not dialog._form.isRowVisible(dialog.url_input) and dialog._form.isRowVisible(dialog.autostart)
-    dialog.autostart.setChecked(False)
-    assert window.config['builtin_autostart'] is True
+    # Its one setting is a switch on the page, taken at once.
+    assert dialog.autostart.isChecked() and not dialog.autostart_row.isHidden() and dialog.address_row.isHidden()
     applied = []
     dialog.applied.connect(applied.append)
-    dialog.save_btn.click()
-    assert len(applied) == 1
-    assert window.config['builtin_autostart'] is False
-    dialog.edit_server()
+    dialog.autostart.setChecked(False)
+    assert window.config['builtin_autostart'] is False and not dialog._is_dirty() and applied == []
+    dialog.server_list.setCurrentRow(1)
+    assert dialog.autostart_row.isHidden() and not dialog.address_row.isHidden()
+    dialog.server_list.setCurrentRow(0)
+    assert not dialog.autostart.isChecked()
     dialog.autostart.setChecked(True)
-    dialog.cancel_btn.click()
-    assert window.config['builtin_autostart'] is False
+    assert window.config['builtin_autostart'] is True
 
     dialog.remove_server()
     assert len(dialog.servers) == 2

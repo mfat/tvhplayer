@@ -463,10 +463,12 @@ def _focus_ring(painter, rect, radius):
     _box(painter, rect, radius, None, halo, 3)
 
 
-def _field(painter, rect, fill, focused):
-    """Text fields, dropdowns and number boxes: a thin edge, a thicker accent one with focus."""
+def _field(painter, rect, fill, focused, wrong=False):
+    """Text fields, dropdowns and number boxes: a thin edge, a thicker accent one with focus, and red when ``wrong``."""
     radius = _radius(rect, 4, 14)
-    if focused and _organic:
+    if wrong:
+        _box(painter, rect, radius, fill, QColor('#ff9a8c' if color('base').lightness() < 128 else '#a3281b'), 2 if focused else 1)
+    elif focused and _organic:
         _box(painter, rect, radius, fill)
         _focus_ring(painter, rect, radius)
         _box(painter, QRectF(rect).adjusted(2, 2, -2, -2), max(0, radius - 2), None, color('accent'))
@@ -688,6 +690,18 @@ def _typed(option):
 
 def _primary(widget):
     return isinstance(widget, QPushButton) and bool(widget.property('primary'))
+
+
+# Of a button that removes something, light and dark alike: white can be read on it.
+DANGER, DANGER_HOVER = '#dc3545', '#bb2d3b'
+
+
+def _danger(widget):
+    return isinstance(widget, QPushButton) and bool(widget.property('danger'))
+
+
+def _wrong(widget):
+    return widget is not None and bool(widget.property('wrong'))
 
 
 # What the look sets on widgets themselves ------------------------------------
@@ -1010,7 +1024,8 @@ class ThemeStyle(QProxyStyle):
             if not isinstance(option, QStyleOptionFrame) or option.lineWidth <= 0:
                 return False
             read_only = isinstance(widget, QLineEdit) and widget.isReadOnly()
-            _field(painter, option.rect, color('read_only' if read_only else 'base'), state & State.State_HasFocus)
+            _field(painter, option.rect, color('read_only' if read_only else 'base'), state & State.State_HasFocus,
+                   _wrong(widget))
         elif element == PE.PE_PanelItemViewItem:
             if not (state & State.State_Selected and isinstance(widget, QAbstractItemView)
                     and isinstance(option, QStyleOptionViewItem)):
@@ -1071,6 +1086,11 @@ class ThemeStyle(QProxyStyle):
             if _organic and enabled and state & State.State_Sunken:
                 fill = QColor(_blend(colors['primary'], colors['on_accent'], 0.80))
             edge = color('primary_off' if not enabled else 'primary_edge')
+        elif _danger(widget):
+            fill = QColor(DANGER_HOVER if state & (State.State_MouseOver | State.State_Sunken) else DANGER)
+            if not enabled:
+                fill = QColor(_blend(DANGER, colors['base'], 0.4))
+            edge = color('ink') if focused else fill
         elif _organic:
             checked = enabled and bool(state & State.State_On)
             fill = (color('pressed') if enabled and state & (State.State_Sunken | State.State_On) else
@@ -1133,11 +1153,13 @@ class ThemeStyle(QProxyStyle):
             option.features = features & ~QStyleOptionButton.ButtonFeature.Flat
             super().drawControl(element, option, painter, widget)
             option.features = features
-        elif element == CE.CE_PushButtonLabel and _primary(widget) and isinstance(option, QStyleOptionButton):
+        elif (element == CE.CE_PushButtonLabel and (_primary(widget) or _danger(widget))
+              and isinstance(option, QStyleOptionButton)):
             label = QStyleOptionButton(option)
             label.palette = QPalette(option.palette)
             for group in ALL:
-                label.palette.setColor(group, QPalette.ColorRole.ButtonText, color('on_accent'))
+                label.palette.setColor(group, QPalette.ColorRole.ButtonText,
+                                       QColor('#ffffff') if _danger(widget) else color('on_accent'))
             super().drawControl(element, label, painter, widget)
         elif element == CE.CE_HeaderSection and isinstance(option, QStyleOptionHeader):
             r = option.rect

@@ -36,11 +36,12 @@ class PlaylistGuideDialog(QDialog):
         # The last question asked for the channels; older answers do not count.
         self._asked = None
         self._channels, self._names = [], {}
+        self._provided = None
         # Whether an update ran since this opened, so that what is still missing was looked for.
         self._looked = False
         self._problem = ''
         self._busy = False
-        title = f'TV Guide for {source.name}'
+        title = f'Program Guide for {source.name}'
         self.setWindowTitle(title)
         self.setAccessibleName(title)
         self.setModal(True)
@@ -54,7 +55,7 @@ class PlaylistGuideDialog(QDialog):
         self.count_label.setFont(font)
         self.count_label.setWordWrap(True)
         self.update_btn = QPushButton('&Update Now')
-        explain(self.update_btn, 'Get the latest programmes, and look for guides again')
+        explain(self.update_btn, 'Get the latest programs, and look for guides again')
         row = QHBoxLayout()
         row.addWidget(self.count_label, 1)
         row.addWidget(self.update_btn)
@@ -92,8 +93,8 @@ class PlaylistGuideDialog(QDialog):
         self.channel_list.setEditTriggers(QListView.EditTrigger.NoEditTriggers)
         describe(self.channel_list, 'Channels')
         layout.addWidget(self.channel_list, 1)
-        self.choose_btn = QPushButton('&Choose Guide…')
-        explain(self.choose_btn, 'Pick the TV guide for the selected channel')
+        self.choose_btn = QPushButton('Manuall&y Select Guide…')
+        explain(self.choose_btn, 'Pick the program guide for the selected channel')
         row = QHBoxLayout()
         row.addWidget(self.choose_btn)
         row.addStretch(1)
@@ -149,6 +150,7 @@ class PlaylistGuideDialog(QDialog):
                 self._say(problem)
                 return
             self._channels = [GuidedChannel(key, name) for key, name, _station in state.channels]
+            self._provided = state.location
             self._names = {key: station for key, _name, station in state.channels if station is not None}
             total, have = len(self._channels), len(self._names)
             announce_label(self.count_label, guide_line(total, have) + '.')
@@ -164,7 +166,7 @@ class PlaylistGuideDialog(QDialog):
 
     def _advise(self):
         """What can be done about the channels without a guide."""
-        self.from_label.setText(self._features.guide_words(self._source))
+        self.from_label.setText(self._features.guide_words(self._source, self._provided))
         self.provider_btn.setVisible(bool(self._features.own_address(self._source)))
         if self._busy:
             return
@@ -177,7 +179,7 @@ class PlaylistGuideDialog(QDialog):
         elif self._looked:
             self._say('No free guide was found for these channels. Choose one yourself, or use another guide.')
         else:
-            self._say('Update Now looks for free guides for these channels. You can also choose one yourself.')
+            self._say('Click Update Now to fetch missing guides. Or use manual matching.')
 
     def _say(self, text):
         if self.status_label.text() != text:
@@ -202,7 +204,8 @@ class PlaylistGuideDialog(QDialog):
 
     def _sync(self):
         self.choose_btn.setEnabled(self._current() is not None)
-        for button in (self.update_btn, self.another_btn, self.provider_btn, self.find_check):
+        # The search can be turned off while it runs, which ends it.
+        for button in (self.update_btn, self.another_btn, self.provider_btn):
             button.setEnabled(not self._busy)
 
     def _follow(self):
@@ -212,7 +215,7 @@ class PlaylistGuideDialog(QDialog):
         self._busy = busy
         self.progress_bar.setVisible(busy)
         if busy:
-            self._say('Getting the TV guide. The first time takes a minute or two…')
+            self._say('Getting the program guide. The first time takes a minute or two…')
         else:
             self._read()
         self._sync()
@@ -224,7 +227,7 @@ class PlaylistGuideDialog(QDialog):
             if self._closed:
                 return
             self._looked = not problem
-            self._problem = f'The TV guide could not be updated. {problem}' if problem else ''
+            self._problem = f'The program guide could not be updated. {problem}' if problem else ''
             self._follow()
             self._read()
 

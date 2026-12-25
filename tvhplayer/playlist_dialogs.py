@@ -997,6 +997,7 @@ class SourceEditor(QWidget):
         self.save_btn = QPushButton('&Save')
         self.save_btn.setProperty('primary', True)
         row = QHBoxLayout()
+        row.addWidget(self.form.more_btn)
         row.addWidget(self.details_btn)
         row.addStretch(1)
         row.addWidget(self.close_btn)
@@ -1015,6 +1016,7 @@ class SourceEditor(QWidget):
 
     def _set_running(self, running):
         self.form.setEnabled(not running)
+        self.form.more_btn.setEnabled(not running)
         self.save_btn.setEnabled(not running)
         self.progress_bar.setVisible(running)
 
@@ -1078,7 +1080,7 @@ class SourceEditor(QWidget):
 
     def _failed(self, message):
         self._set_running(False)
-        self.form.say(message)
+        self.form.say(message, failed=True)
         self.running_changed.emit()
 
     def cancel(self):

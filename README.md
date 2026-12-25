@@ -37,9 +37,9 @@ Without a server, playlists, accounts and portals also have:
 - **Favorites.** Right-click a channel and choose **Add to Favorites**, then choose **Favorites** in the **Group** menu.
 - **Only the channels you want.** **Select Channels…** on the playlist's page in **File → TV Sources…** leaves out the others, also after updates.
 - **Your own names and numbers.** Right-click a channel and choose **Rename…** or **Change Number…**.
-- **A TV guide**, from the playlist or your provider, and from free guides online for channels without one. **Edit…** on the playlist's page in **File → TV Sources…** takes another address. **Choose Guide…** on a channel gives it another channel of that guide, or moves its times.
+- **A TV guide**, from the playlist or your provider, and from free guides online for channels without one. **Program guide** on the playlist's page in **File → TV Sources…** takes another address. **Choose Guide…** on a channel gives it another channel of that guide, or moves its times.
 - **Recordings** on this computer, now, from the guide, or at a time you set under **View → Recordings**. Programmes from the guide start a little early and end late, as set under **Settings → Recordings**. TVHplayer has to be open for a planned recording.
-- **Automatic updates**, under **Edit…** on the same page. **File → TV Sources…** lists all your playlists and servers, to refresh, edit or remove them.
+- **Automatic updates**, on the same page. **File → TV Sources…** lists all your playlists and servers, to refresh, edit or remove them.
 
 If your provider removes a channel you saved or gives its place to another, TVHplayer tells you and does not guess.
 

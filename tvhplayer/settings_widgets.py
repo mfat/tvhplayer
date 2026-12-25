@@ -264,6 +264,8 @@ class SettingRow(QWidget):
         # window of its own, which on Wayland leaves GNOME showing a busy cursor.
         if not description:
             self.description.hide()
+            # Alone, the title is level with its control.
+            grid.setRowStretch(0, 1)
         grid.addWidget(self.title, 0, 0)
         grid.addWidget(self.description, 1, 0)
         grid.setColumnStretch(0, 1)
@@ -275,6 +277,14 @@ class SettingRow(QWidget):
             else:
                 grid.addWidget(control, 0, 1, 2, 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.control = control
+
+    def add_below(self, widget):
+        """Put a widget under the description, with the control level with the middle of all."""
+        grid = self.layout()
+        grid.addWidget(widget, 2, 0, Qt.AlignmentFlag.AlignLeft)
+        if self.control is not None:
+            grid.removeWidget(self.control)
+            grid.addWidget(self.control, 0, 1, 3, 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
     def mousePressEvent(self, event):
         # Clicking anywhere on a switch row flips the switch, like clicking a checkbox label.
