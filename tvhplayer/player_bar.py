@@ -26,9 +26,11 @@ from PyQt6.QtWidgets import (
 )
 
 try:
+    from . import ui_theme
     from .a11y import button_stylesheet, describe, keys_text, prefers_high_contrast, with_keys
     from .squeeze import SqueezeRow
 except ImportError:
+    import ui_theme
     from a11y import button_stylesheet, describe, keys_text, prefers_high_contrast, with_keys
     from squeeze import SqueezeRow
 
@@ -110,12 +112,25 @@ class IconToolButton(QToolButton):
 
     def changeEvent(self, event):
         super().changeEvent(event)
-        if event.type() == QEvent.Type.PaletteChange:
+        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.StyleChange):
             self._paint_icon()
 
     def _paint_icon(self):
-        color = self.palette().color(QPalette.ColorRole.ButtonText).name()
-        self.setIcon(file_icon(self._path, color, self.iconSize().width()))
+        size = self.iconSize().width()
+        icon = file_icon(self._path, self.palette().color(QPalette.ColorRole.ButtonText).name(), size)
+        if self.property('filledWhenOn'):
+            # On the color of a selection, which can be as dark as the usual ink.
+            ink = (ui_theme.color('selected_ink') if ui_theme.is_active()
+                   else self.palette().color(QPalette.ColorRole.HighlightedText))
+            on = file_icon(self._path, ink.name(), size).pixmap(QSize(size, size))
+            for mode in (QIcon.Mode.Normal, QIcon.Mode.Active, QIcon.Mode.Selected):
+                icon.addPixmap(on, mode, QIcon.State.On)
+        self.setIcon(icon)
+
+    def fill_when_on(self):
+        """Filled as a selected row for as long as it is checked."""
+        self.setProperty('filledWhenOn', True)
+        self._paint_icon()
 
 
 def _icon_label(markup, color, size):

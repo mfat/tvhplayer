@@ -1245,6 +1245,8 @@ def test_go_to_playing_channel_switches_to_its_server(monkeypatch, tmp_path):
         window.fetch_channels()
         _wait_for_channels(app, window)
         window.play_channel_by_data(lineups['http://home.example:9981'][1])
+        # Choosing another server before the stream's address is known stops the channel.
+        _wait_until(app, lambda: window._resolving is None, 'the address of the stream')
         app.processEvents()
 
         window.server_combo.setCurrentIndex(1)

@@ -2,7 +2,7 @@
 
 import re
 
-from PyQt6.QtCore import QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QListView, QStyledItemDelegate, QVBoxLayout, QWidget,
@@ -42,7 +42,8 @@ class ViewButton(IconToolButton):
         painter.drawRoundedRect(box, 4, 4)
         mode = QIcon.Mode.Normal if self.isEnabled() else QIcon.Mode.Disabled
         self.icon().paint(painter, QRect(QPoint(0, 0), self.iconSize()).translated(
-            (self.width() - self.iconSize().width()) // 2, (self.height() - self.iconSize().height()) // 2), mode=mode)
+            (self.width() - self.iconSize().width()) // 2, (self.height() - self.iconSize().height()) // 2),
+            mode=mode, state=QIcon.State.On if self.isChecked() else QIcon.State.Off)
 
 
 class ViewRail(QWidget):
@@ -65,6 +66,7 @@ class ViewRail(QWidget):
         ):
             button = ViewButton(icons_dir / icon, 22)
             button.setCheckable(True)
+            button.fill_when_on()
             button.setFixedSize(38, 38)
             button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             describe(button, name)
@@ -97,10 +99,15 @@ class GroupList(QListView):
     """The channel groups. ``combo``, which is never shown, holds them and the chosen one."""
 
     WIDTH = 104
+    # Many playlists begin their groups' names alike, such as with a country.
+    WIDEST = 190
+    # Enough to know how long the names are; a playlist can have thousands.
+    MEASURED = 200
 
     def __init__(self, combo, parent=None):
         super().__init__(parent)
         self._combo = combo
+        self._fitted = None
         self.setObjectName('channelGroups')
         self.setItemDelegate(GroupDelegate(self))
         # A playlist can have thousands of groups: only those in view are measured.
@@ -109,7 +116,6 @@ class GroupList(QListView):
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setFixedWidth(max(self.WIDTH, self.fontMetrics().averageCharWidth() * 14))
         describe(self, "Groups", "Show only the channels in one group.")
         self.setMouseTracking(True)
         self.entered.connect(lambda index: self.setToolTip(str(index.data() or '')))
@@ -122,9 +128,27 @@ class GroupList(QListView):
         if self.model() is not model:
             self.setModel(model)
             self.selectionModel().currentChanged.connect(self._chosen)
+        self._fit()
         index = model.index(self._combo.currentIndex(), 0)
         if index != self.currentIndex():
             self.setCurrentIndex(index)
+
+    def _fit(self):
+        """As wide as the longest name, within bounds, and the same again only when the groups are others."""
+        model, metrics = self._combo.model(), self.fontMetrics()
+        names = [_COUNT.sub('', str(model.index(row, 0).data() or '')) for row in range(min(model.rowCount(), self.MEASURED))]
+        if names == self._fitted:
+            return
+        self._fitted = names
+        longest = max((metrics.horizontalAdvance(name) for name in names), default=0)
+        room = 28 + self.verticalScrollBar().sizeHint().width()
+        self.setFixedWidth(max(self.WIDTH, min(self.WIDEST, longest + room)))
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange and self.model() is not None:
+            self._fitted = None
+            self._fit()
 
     def _chosen(self, index, _old):
         # While the groups are filled in, rows come and go: that is no choice.

@@ -199,7 +199,7 @@ class QualityMeter(QToolButton):
 def menu_button(menu, icons_dir):
     """A button for the app's menu, at the end of a view's top row. F10 opens it, as it does a menu bar."""
     button = IconToolButton(icons_dir / 'menu.svg', 18)
-    button.setProperty('filledWhenOn', True)
+    button.fill_when_on()
     button.setCheckable(True)
     describe(button, "Menu", "Opens the menu. Keyboard: F10.")
     button.setToolTip("Menu (F10)")
@@ -235,7 +235,7 @@ class PlayerToolbar(QWidget):
         self.sidebar_btn = IconToolButton(icons_dir / 'sidebar.svg', 18)
         self.sidebar_btn.setCheckable(True)
         self.sidebar_btn.setChecked(True)
-        self.sidebar_btn.setProperty('filledWhenOn', True)
+        self.sidebar_btn.fill_when_on()
         describe(self.sidebar_btn, "Channel sidebar", "Shows or hides the channel list.")
         self.sidebar_btn.setToolTip("Show or hide the channel sidebar")
         layout.addWidget(self.sidebar_btn)

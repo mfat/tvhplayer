@@ -5258,7 +5258,7 @@ class TVHeadendClient(QMainWindow):
         server_layout.addWidget(self.plan_btn)
         self.search_btn = IconToolButton(self.icons_dir / 'search.svg', 18)
         self.search_btn.setCheckable(True)
-        self.search_btn.setProperty('filledWhenOn', True)
+        self.search_btn.fill_when_on()
         self.search_btn.toggled.connect(self._toggle_search)
         describe(self.search_btn, "Search channels and programs", "Shows or hides the search box.")
         self.search_btn.setToolTip(keys_text("Search channels and programs (Ctrl+F)"))

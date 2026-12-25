@@ -117,3 +117,51 @@ def test_a_saved_channel_list_width_gets_room_for_the_groups_once(monkeypatch, t
     finally:
         window.close()
         app.processEvents()
+
+
+def test_long_group_names_get_room_up_to_a_limit(monkeypatch, tmp_path):
+    from PyQt6.QtWidgets import QComboBox
+
+    from tvhplayer.sidebar import GroupList
+
+    app, _ui, window, _names = _server_window(monkeypatch, tmp_path)
+    try:
+        combo = QComboBox()
+        combo.addItems(['TV'])
+        groups = GroupList(combo)
+        assert groups.width() == GroupList.WIDTH
+        combo.clear()
+        combo.addItems(['TV', 'USA LOCAL WEST (1,204)'])
+        groups.follow()
+        middle = groups.width()
+        assert GroupList.WIDTH < middle < GroupList.WIDEST
+        combo.addItems(['A name longer than anybody would want to read beside the channels'])
+        groups.follow()
+        assert groups.width() == GroupList.WIDEST
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_selected_button_has_an_icon_that_shows_on_its_color(monkeypatch, tmp_path):
+    from PyQt6.QtGui import QIcon
+
+    from tvhplayer import ui_theme
+
+    app, _ui, window, _names = _server_window(monkeypatch, tmp_path)
+    try:
+        ui_theme.apply(app, 'Organic')
+        _settle(app)
+        button = window.view_rail.buttons['channels']
+
+        def ink(state):
+            image = button.icon().pixmap(button.iconSize(), QIcon.Mode.Normal, state).toImage()
+            points = [image.pixelColor(x, y) for x in range(image.width()) for y in range(image.height())]
+            return max(points, key=lambda color: color.alpha()).lightness()
+
+        assert abs(ink(QIcon.State.On) - ui_theme.color('selected').lightness()) > 80
+        assert ink(QIcon.State.On) != ink(QIcon.State.Off)
+    finally:
+        ui_theme.apply(app, 'Fusion')
+        window.close()
+        app.processEvents()
