@@ -9,6 +9,7 @@ with another. They are found by country: no channel is ever looked up there.
 """
 
 import os
+import time
 import uuid
 from contextlib import closing
 
@@ -20,6 +21,7 @@ from .guide_feeds import (
     GuideCache, GuideError, GuideSource, _elements, build_index, open_guide, parse_time, wanted_programmes,
 )
 from .guide_match import GuideIndex, ServerChannel, assign
+from .guide_policy import GuideLog, GuidePolicy, remove_leftovers
 from .guide_update import GuideSearch, refresh_sources, search_guides
 from .iptv_catalog import fold
 
@@ -31,7 +33,7 @@ EXTEND_BY = 3600
 # How long a country without other guides is not looked at again.
 SEARCH_SECONDS = 7 * 24 * 3600
 # Before 26 December 2026 the guides of smaller countries were turned down: those are looked at again.
-SEARCHED_SINCE = 1798234806
+SEARCHED_SINCE = 1798236759
 # Channels the countries and guides are chosen by.
 SAMPLE = 20000
 NO_PROGRAMMES = 'The guide has no programmes for the coming days.'
@@ -146,8 +148,15 @@ class _Fresh:
 class _Online:
     """The free guides for the channels of a source."""
 
-    def __init__(self, db, source, options, now, own, cancelled):
+    def __init__(self, db, source, options, now, own, cancelled, progress=lambda _state: None, log=lambda _text: None):
         self.cache = GuideCache(options['cache'])
+        self._progress, self._log = progress, log
+        # Its address, when the user asked for one guide to be read again.
+        self._renew = options.get('renew') or ''
+        policy = options.get('policy') or GuidePolicy()
+        freed = remove_leftovers(options['cache'])
+        if freed:
+            log(f'Deleted {freed / 1e6:,.0f} MB of unfinished downloads')
         self.sources, self.searched = [], {}
         # (channel, rank, station key, minutes later)
         self.bindings = []
@@ -162,7 +171,7 @@ class _Online:
                 break
         # Guides found for one source are there for all.
         self.sources = [GuideSource(location, 'shared', name=name) for location, name in
-                        db.execute('SELECT location,name FROM feed WHERE online ORDER BY location')]
+                        db.execute('SELECT location,name FROM feed WHERE online ORDER BY location') if policy.allows(location)]
         self._refresh(self.sources)
         recent = {code: when for code, when in db.execute(
             'SELECT code,searched FROM country WHERE source=?', (source,)) if 0 <= now - when < SEARCH_SECONDS
@@ -170,12 +179,14 @@ class _Online:
         self.index = build_index(self.cache, self.sources)
         found, searched = search_guides(
             self.cache, {'url': 'shared'}, self.sources, sample, assign(sample, self.index, {}), {},
-            GuideSearch(tuple(recent)), lambda _text: None, cancelled)
+            GuideSearch(tuple(recent), policy.removed, policy.services, policy.countries),
+            lambda text: progress((text, 0, 0)), cancelled, log=log)
         self.searched = {**recent, **dict.fromkeys(searched, int(now))}
         if found:
             self._refresh(found)
             self.sources += found
             self.index = build_index(self.cache, self.sources)
+        progress(('Matching channels…', 0, 0))
         for batch in channels.lists():
             if cancelled():
                 raise PlaylistError(STOPPED)
@@ -221,8 +232,17 @@ class _Online:
     def _refresh(self, sources):
         """Download what is old. The built-in server uses the same copies, so its downloads count too."""
         for source in sources:
-            source.updated = self.version(source.location)
-        refresh_sources(self.cache, sources, cancelled=self._cancelled, now=self._now)
+            source.updated = 0 if source.location == self._renew else self.version(source.location)
+        doing = ['']
+
+        def status(text):
+            doing[0] = text
+            self._progress((text, 0, 0))
+
+        failed = refresh_sources(self.cache, sources, status=status, cancelled=self._cancelled, now=self._now,
+                                 progress=lambda done, total: self._progress((doing[0], done, total)))
+        for name, problem in failed.items():
+            self._log(f'{name}: {problem}')
 
     def version(self, location):
         try:
@@ -235,8 +255,16 @@ def update_source(path, job, cancelled, progress):
     """Bring one source's guide up to date. ``job`` is made by ``SourceGuide.refresh``."""
     source, location, now, problem = job['source'], job['location'], job['now'], job['problem']
     options, own = job['online'], job['own']
+    log = GuideLog(job.get('log', ''))
+    log.begin()
+    began = time.monotonic()
+    log(f"Update of the guide for {job.get('name') or 'a playlist'}")
+    if problem:
+        log(f"The provider's guide: {problem}")
+    elif not location:
+        log('The provider names no guide')
     with closing(connect(path)) as db:
-        fresh = _Fresh(db, now, cancelled, progress)
+        fresh = _Fresh(db, now, cancelled, lambda count: progress(('Reading programs…', 0, 0)))
         ends = {}
         if job['download']:
             try:
@@ -249,15 +277,18 @@ def update_source(path, job, cancelled, progress):
                 # Half a guide is none.
                 db.execute('DROP TABLE temp.fresh')
                 db.execute('DROP TABLE temp.fresh_station')
-                fresh = _Fresh(db, now, cancelled, progress)
+                fresh = _Fresh(db, now, cancelled, lambda count: progress(('Reading programs…', 0, 0)))
+                log(f"The provider's guide: {problem}")
         read = bool(ends)
+        if job['download']:
+            log(f"The provider's guide has programs for {len(ends):,} channels")
         if not read:
             if options is None:
                 raise PlaylistError(problem or NO_PROGRAMMES)
             # What it said last time still holds for as long as it goes.
             ends = {key[13:]: last for key, last in db.execute(
                 'SELECT key,last FROM station WHERE feed=? AND last>?', (own, now))} if own else {}
-        online = _Online(db, source, options, now, ends, cancelled) if options is not None else None
+        online = _Online(db, source, options, now, ends, cancelled, progress, log) if options is not None else None
         picked = [key for key in options['assigned'] if '|' in key] if options is not None else []
         versions, renewed = {}, []
         if online is not None:
@@ -295,6 +326,9 @@ def update_source(path, job, cancelled, progress):
             if db.in_transaction:
                 db.execute('ROLLBACK')
             raise
+        if online is not None:
+            log(f'{len({item[0] for item in online.bindings}):,} channels have an online guide, from {len(online.sources)} guides')
+        log(f'Finished in {time.monotonic() - began:.0f} s')
 
 
 def _read_online(db, source, online, picked, fresh, versions):

@@ -200,6 +200,13 @@ The page of a server in **Menu → TV Sources…** says how many of its channels
 - **Find guides for my channels automatically** turns the search on or off.
 - **My Guides…** lists the guides in use. You can add your own by its web address or from a file, remove one, or change how often it is updated. A guide you remove is not added again.
 
+For a playlist, **Online Guides…** in its **Program Guide** window, or **Settings → Channels → Online TV guides**, shows where these guides come from: the free services iptv-epg.org and epgshare01. They are asked for the guides of countries. Your channels and playlists are not sent to them. There you can:
+
+- turn a service off, or leave out a country
+- see which guides are used and by how many channels, update one, or remove one so that it is not added again
+- follow an update and stop it. The first one for a long playlist can take ten minutes, and has to finish before the programs show.
+- choose **Show Log** to see what the last updates found, and **Copy Log** to send it with a bug report
+
 Playlists and portals that come with their own guide need nothing else. If a guide cannot be downloaded, or has far fewer programmes than before, the last good copy stays in use.
 
 A server on another computer cannot take a guide from TVHplayer. Its own guide grabbers are set up in its web interface.

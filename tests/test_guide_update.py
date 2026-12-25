@@ -438,7 +438,7 @@ def _searched(tmp_path, channels, choices=None, search=None, candidates=(), prob
 
     seen = {}
 
-    def find(missing, _text, fetch_summary, status, cancelled, known, countries):
+    def find(missing, _text, fetch_summary, status, cancelled, known, countries, services):
         seen.update(missing=[channel.uuid for channel in missing], known=known, countries=countries)
         return list(candidates), list(problems)
 

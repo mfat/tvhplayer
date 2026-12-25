@@ -22,6 +22,7 @@ from .guide_feeds import (
     CHANNEL_PREFIX, GuideCache, GuideError, GuideSource, build_index, fetch_text, find_guides, guide_channel_id,
     guide_countries, write_server_guide,
 )
+from .guide_policy import ALL_SERVICES, guide_country
 from .guide_match import Assignment, Choice, ServerChannel, assign
 from .xmltv import send_guide, usable_socket
 
@@ -146,13 +147,17 @@ class GuideSearch:
     skip_countries: tuple = ()
     # Guides the user removed.
     skip_guides: tuple = ()
+    services: tuple = ALL_SERVICES
+    # Countries the user does not want.
+    off_countries: tuple = ()
 
 
 # A guide is a large download: not for a channel or two of many.
 MIN_FOUND = 3
 
 
-def search_guides(cache, server, sources, channels, assignments, choices, search, status, cancelled, find=find_guides):
+def search_guides(cache, server, sources, channels, assignments, choices, search, status, cancelled, find=find_guides,
+                  log=lambda _text: None):
     """``(new sources, countries looked at)`` for channels without a guide.
 
     A site that fails raises nothing, but then no country counts as looked at.
@@ -160,9 +165,10 @@ def search_guides(cache, server, sources, channels, assignments, choices, search
     missing = [channel for channel in channels
                if channel.uuid not in assignments and channel.uuid not in choices and not channel.broadcast]
     # Those looked at lately are left out first: the biggest ones kept the others from their turn.
-    countries = guide_countries(missing, skip=search.skip_countries)
-    if not countries:
+    countries = guide_countries(missing, skip={*search.skip_countries, *search.off_countries})
+    if not countries or not search.services:
         return [], []
+    log(f"Looking for guides for {len(missing):,} channels in {', '.join(country.upper() for country in countries)}")
     known = {source.location for source in sources} | set(search.skip_guides)
     downloaded = []
 
@@ -174,12 +180,19 @@ def search_guides(cache, server, sources, channels, assignments, choices, search
         return summary
 
     candidates, problems = find(missing, fetch_text, fetch_summary, status=status, cancelled=cancelled,
-                                 known=known, countries=countries)
+                                 known=known, countries=countries, services=search.services)
     if cancelled():
         return [], []
     chosen = [candidate for candidate in candidates
               if candidate.recommended and candidate.matched >= min(MIN_FOUND, len(missing))]
     locations = {candidate.location for candidate in chosen}
+    for candidate in candidates:
+        log(f"{candidate.name}: has {candidate.matched:,} of them, {'used' if candidate.location in locations else 'not needed'}")
+    for problem in problems:
+        log(problem)
+    without = set(countries) - {guide_country(candidate.location) for candidate in candidates}
+    if without:
+        log(f"No guide was found for {', '.join(sorted(code.upper() for code in without))}")
     for location in downloaded:
         if location not in locations:
             cache.forget(location)

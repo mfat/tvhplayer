@@ -18,6 +18,8 @@ from PyQt6.QtWidgets import QDialog, QMessageBox
 try:
     from .core.direct_playlist import DirectPlaylist
     from .core.guide_grid import RECORDING, SCHEDULED
+    from .core.guide_policy import policy_of
+    from .core.logs import log_dir
     from .core.iptv_catalog import CatalogChannels
     from .core.library import Library
     from .core.epg import MAX_CHANNELS, Epg, remove_old_files
@@ -32,6 +34,8 @@ try:
 except ImportError:
     from core.direct_playlist import DirectPlaylist
     from core.guide_grid import RECORDING, SCHEDULED
+    from core.guide_policy import policy_of
+    from core.logs import log_dir
     from core.iptv_catalog import CatalogChannels
     from core.library import Library
     from core.epg import MAX_CHANNELS, Epg, remove_old_files
@@ -208,6 +212,8 @@ class DirectFeatures(QObject):
         # Every guide this app reads itself, for all playlists.
         self.epg = Epg(Path(host.config_dir) / 'epg.sqlite3')
         self.workers = Workers(self)
+        self.guide_log = str(log_dir() / 'guides.log')
+        self._guide_state, self._renew = {}, {}
         self.workers.in_turn(lambda: remove_old_files(self.directory))
         # Opens the channels of portals played directly. It needs no server.
         self.portals = PortalHelper()
@@ -424,15 +430,14 @@ class DirectFeatures(QObject):
         # Only the playlist's own address is the provider's; its headers are no one else's business.
         headers = source.request_headers if location == self.catalog.details.get('guide') else {}
 
-        online = None
-        if self.host.finds_guides():
-            online = {'channels': CatalogChannels(self.directory, source), 'cache': str(self.host.guide_cache().folder),
-                      'assigned': sorted(self.assigned().values())}
+        online = self._online(source, self.assigned())
+        told = self._guide_told(source)
 
         def refresh():
             if not force and guide.is_fresh(location, headers):
                 return False
-            problem = guide.refresh(location, headers, stop.is_set, portal_guide=self.portals.write_guide, online=online)
+            problem = guide.refresh(location, headers, stop.is_set, portal_guide=self.portals.write_guide, online=online,
+                                    progress=told, log=self.guide_log, name=source.name)
             if problem:
                 print(f"Debug: The playlist's own guide could not be read: {problem}")
             return True
@@ -450,6 +455,36 @@ class DirectFeatures(QObject):
             self._guide_updated(source, str(error) if error is not None else '')
 
         self.workers.apart(refresh, refreshed)
+
+    def _online(self, source, assigned):
+        """What the process that reads guides is told of the online ones, or None when they are not wanted."""
+        if not self.host.finds_guides():
+            return None
+        return {'channels': CatalogChannels(self.directory, source), 'cache': str(self.host.guide_cache().folder),
+                'assigned': sorted(assigned.values()), 'policy': policy_of(self.host.config), 'renew': self._renew.pop(source.state_id, '')}
+
+    def _guide_told(self, source):
+        """Keeps the last thing an update said it is doing. Called on its thread, and read by the windows."""
+        def told(state):
+            if isinstance(state, tuple):
+                self._guide_state[source.state_id] = state
+        self._guide_state.pop(source.state_id, None)
+        return told
+
+    def guide_doing(self, source):
+        """``(what, bytes done, bytes in all)`` of the update that runs, or None."""
+        return self._guide_state.get(source.state_id) if self.guide_updating(source) else None
+
+    def renew_guide(self, source, location, done):
+        """Download one online guide again."""
+        self._renew[source.state_id] = location
+        self.update_guide(source, done)
+
+    def stop_guide(self, source):
+        """End an update. What was downloaded whole is kept for the next."""
+        if self.guide_updating(source):
+            self._stop_guide(source)
+            self._guide_updated(source, '')
 
     # The guide of any playlist, for its page in TV Sources
 
@@ -516,7 +551,8 @@ class DirectFeatures(QObject):
             return
         stop = self._guide_stops[source.state_id] = threading.Event()
         own, directory, library, guide = self.own_address(source), self.directory, self.library, self.epg.source(source.state_id)
-        finds, cache, portals = self.host.finds_guides(), str(self.host.guide_cache().folder), self.portals
+        finds, portals, told = self.host.finds_guides(), self.portals, self._guide_told(source)
+        online_for = self._online
 
         def update():
             with DirectPlaylist(directory, source, False).open() as db:
@@ -526,10 +562,9 @@ class DirectFeatures(QObject):
                 # What an earlier guide said is no longer wanted.
                 guide.erase()
                 return
-            online = {'channels': CatalogChannels(directory, source), 'cache': cache,
-                      'assigned': sorted(assigned_in(library.channels(source.state_id)).values())} if finds else None
+            online = online_for(source, assigned_in(library.channels(source.state_id)))
             guide.refresh(location, {} if own else source.request_headers, stop.is_set,
-                          portal_guide=portals.write_guide, online=online)
+                          portal_guide=portals.write_guide, online=online, progress=told, log=self.guide_log, name=source.name)
 
         def updated(_result, error):
             if self._guide_stops.get(source.state_id) is not stop:

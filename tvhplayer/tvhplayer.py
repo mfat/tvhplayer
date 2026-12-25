@@ -46,6 +46,7 @@ try:
     from .server_guide import ServerGuide
     from .detached_player import DetachedPlayer, places_windows
     from .mini_player import MiniPlayer
+    from .online_guides import OnlineGuidesDialog
     from .reminders import Reminders
     from .round_corners import RoundCorners
     from .split_player import SplitPlayer
@@ -78,6 +79,7 @@ try:
     from .core.cast_profiles import AUTO_PROFILE
     from .core.guide_feeds import GuideCache, GuideSource
     from .core.guide_match import Choice
+    from .core.guide_policy import clean_policy, policy_of
     from .core.guide_update import GuideSearch
     from .core.xmltv import is_local_server
     from .core.logs import SERVER_LOG, configure_logging, log_dir
@@ -190,6 +192,7 @@ except ImportError:
     from server_guide import ServerGuide
     from detached_player import DetachedPlayer, places_windows
     from mini_player import MiniPlayer
+    from online_guides import OnlineGuidesDialog
     from reminders import Reminders
     from round_corners import RoundCorners
     from split_player import SplitPlayer
@@ -222,6 +225,7 @@ except ImportError:
     from core.cast_profiles import AUTO_PROFILE
     from core.guide_feeds import GuideCache, GuideSource
     from core.guide_match import Choice
+    from core.guide_policy import clean_policy, policy_of
     from core.guide_update import GuideSearch
     from core.xmltv import is_local_server
     from core.logs import SERVER_LOG, configure_logging, log_dir
@@ -10036,6 +10040,19 @@ class TVHeadendClient(QMainWindow):
     def finds_guides(self):
         return bool(self.config['find_guides'])
 
+    def online_guides(self):
+        """The services, guides and countries the user allows, as core.guide_policy has them."""
+        return self.config['online_guides']
+
+    def set_online_guides(self, saved):
+        self.config['online_guides'] = clean_policy(saved)
+        self.save_config()
+
+    def show_online_guides(self, source=None, parent=None):
+        dialog = OnlineGuidesDialog(self.direct, source or self._direct_source(), parent or self)
+        dialog.exec()
+        dialog.deleteLater()
+
     def set_finds_guides(self, on):
         self.config['find_guides'] = bool(on)
         self.save_config()
@@ -10048,7 +10065,8 @@ class TVHeadendClient(QMainWindow):
         now = time.time()
         seen = (self.config['guide_searches'].get(key) or {}).items()
         recent = () if asked else tuple(country for country, when in seen if 0 <= now - when < GUIDE_SEARCH_SECONDS)
-        return GuideSearch(recent, tuple(self.config['guides_removed'].get(key) or ()))
+        policy = policy_of(self.config)
+        return GuideSearch(recent, (*(self.config['guides_removed'].get(key) or ()), *policy.removed), policy.services, policy.countries)
 
     def guide_search_done(self, server, report):
         """Keep the guides an update found, unless the search was turned off meanwhile."""

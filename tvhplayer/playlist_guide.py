@@ -102,7 +102,13 @@ class PlaylistGuideDialog(QDialog):
         self.find_check = QCheckBox('&Find guides for my channels automatically')
         explain(self.find_check, 'Looks for free guides on the internet')
         self.find_check.setChecked(features.host.finds_guides())
-        layout.addWidget(self.find_check)
+        self.online_btn = QPushButton('&Online Guides…')
+        explain(self.online_btn, 'See which guides are used, and choose where they may come from')
+        self.online_btn.clicked.connect(self._show_online)
+        row = QHBoxLayout()
+        row.addWidget(self.find_check, 1)
+        row.addWidget(self.online_btn)
+        layout.addLayout(row)
         self.status_label = QLabel('')
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
@@ -210,17 +216,26 @@ class PlaylistGuideDialog(QDialog):
 
     def _follow(self):
         busy = self._features.guide_updating(self._source)
+        doing = self._features.guide_doing(self._source)
+        if busy and doing is not None:
+            self._say(f'{doing[0]} This can take several minutes.')
         if busy == self._busy:
             return
         self._busy = busy
         self.progress_bar.setVisible(busy)
         if busy:
-            self._say('Getting the program guide. The first time takes a minute or two…')
+            self._say('Getting the program guide. This can take several minutes.')
         else:
             self._read()
         self._sync()
 
     # What can be done
+
+    def _show_online(self):
+        self._features.host.show_online_guides(self._source, self)
+        # Guides may be used no longer.
+        self._follow()
+        self._read()
 
     def update_guide(self):
         def updated(problem):

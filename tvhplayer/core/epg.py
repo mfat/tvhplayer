@@ -139,6 +139,41 @@ class Epg:
         """``key`` gives a channel's key, as hexadecimal, where that is not the end of its uuid."""
         return SourceGuide(self, source_id, key or (lambda channel: channel.uuid.partition('-')[2]))
 
+    def online(self):
+        """``([(address, name, when read, channels that use it)], codes of the countries looked at)``, of every source."""
+        with self.reading() as db:
+            if db is None:
+                return [], []
+            used = dict(db.execute('''SELECT substr(station,1,12),count(*) FROM
+                (SELECT DISTINCT source,channel,station FROM binding) GROUP BY 1'''))
+            feeds = [(location, name, version, used.get(key, 0)) for key, location, name, version in db.execute(
+                'SELECT key,location,name,version FROM feed WHERE online ORDER BY name')]
+            return feeds, [code for code, in db.execute('SELECT DISTINCT code FROM country ORDER BY code')]
+
+    def drop_online(self, unwanted):
+        """Stop using the online guides whose address is ``unwanted(address)``, for every source."""
+        if not self.path.exists():
+            return
+        with closing(connect(self.path)) as db:
+            db.execute('BEGIN IMMEDIATE')
+            try:
+                for key, location in db.execute('SELECT key,location FROM feed WHERE online').fetchall():
+                    if unwanted(location):
+                        db.execute('DELETE FROM binding WHERE substr(station,1,12)=?', (key,))
+                        db.execute('DELETE FROM chosen WHERE substr(station,1,12)=?', (key,))
+                tidy(db)
+                db.execute('COMMIT')
+            except BaseException:
+                if db.in_transaction:
+                    db.execute('ROLLBACK')
+                raise
+
+    def search_again(self):
+        """Look at every country again with the next update, as more may be found now."""
+        if self.path.exists():
+            with closing(connect(self.path)) as db:
+                db.execute('DELETE FROM country')
+
     @contextmanager
     def reading(self):
         """A snapshot, or None when there is nothing yet."""
@@ -199,7 +234,7 @@ class SourceGuide:
     # Updating
 
     def refresh(self, location, headers=None, cancelled=lambda: False, progress=lambda count: None, now=None,
-                portal_guide=None, online=None):
+                portal_guide=None, online=None, log='', name=''):
         """Read the source's own guide again, and online ones for what it lacks. What there was stays on failure.
 
         ``location`` is '' for a source without one. ``portal_guide(state_id,
@@ -217,6 +252,7 @@ class SourceGuide:
         try:
             try:
                 if location:
+                    progress(("Downloading the provider's guide…", 0, 0))
                     self._fetch(location, part, headers, cancelled, portal_guide)
             except GuideError as error:
                 if online is None or cancelled():
@@ -225,7 +261,7 @@ class SourceGuide:
                 part.unlink(missing_ok=True)
             run_process(update_source, (str(self.epg.path), {
                 'source': self.source_id, 'location': location, 'own': feed_key(location, headers), 'download': str(part) if part.exists() else '',
-                'problem': problem, 'now': int(now or time.time()), 'online': online,
+                'log': log, 'name': name, 'problem': problem, 'now': int(now or time.time()), 'online': online,
             }), cancelled, progress, FAILED)
             return problem
         finally:

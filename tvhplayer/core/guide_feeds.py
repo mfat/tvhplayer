@@ -14,6 +14,7 @@ and links each TV channel to its guide channel.
 from __future__ import annotations
 
 import gzip
+import html
 import hashlib
 import json
 import lzma
@@ -32,6 +33,7 @@ from xml.sax.saxutils import escape, quoteattr
 import requests
 
 from .dns_errors import dns_problem
+from .guide_policy import ALL_SERVICES, EPGSHARE, IPTV_EPG
 from .guide_match import (
     Assignment, GuideChannel, GuideIndex, ServerChannel, assign, channel_country, id_country,
 )
@@ -236,7 +238,100 @@ class GuideSummary:
 
 
 
+_TAG = re.compile(rb'<(programme|channel)\b([^>]*)>')
+_ATTRIBUTE = re.compile(rb"""([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+_DISPLAY_NAME = re.compile(rb'<display-name\b[^>]*>(.*?)</display-name>', re.DOTALL)
+_STAMP = re.compile(rb'\s*(\d{8,14})\s*([^\s]*)')
+
+
+def _said(value: bytes) -> str:
+    text = value.decode('utf-8', 'replace')
+    if text.startswith('<![CDATA['):
+        return text[9:].partition(']]>')[0].strip()
+    return html.unescape(text).strip()
+
+
 def summarize(path: str, cancelled: Callable[[], bool] = lambda: False) -> GuideSummary:
+    """Read a whole guide file: its channels, and how many programmes each has.
+
+    Only the tags are looked at, as text. Making an element of each of a
+    country's million programmes took minutes. A guide in another encoding is
+    read that way, and so is one that is not whole, to find what is wrong.
+    """
+    summary = GuideSummary()
+    # The latest stop of each channel by time zone: texts in one zone compare as the times do.
+    latest: Dict[bytes, Dict[bytes, bytes]] = {}
+    counts: Dict[bytes, int] = {}
+    names: Dict[bytes, List[str]] = {}
+    order: Dict[bytes, None] = {}
+    try:
+        with open_guide(path) as handle:
+            buffer = handle.read(_CHUNK)
+            encoding = _ENCODING.match(buffer[:500])
+            if encoding and encoding.group(1).decode('ascii', 'replace').lower().replace('_', '-') not in (
+                    'utf-8', 'utf8', 'us-ascii', 'ascii') or not re.search(rb'<tv[\s>]', buffer[:200000]):
+                return _summarize_slowly(path, cancelled)
+            ended = b''
+            while buffer:
+                if cancelled():
+                    raise GuideError('Stopped.')
+                position = 0
+                chunk = handle.read(_CHUNK)
+                for match in _TAG.finditer(buffer):
+                    kind, said = match.groups()
+                    end = match.end()
+                    if kind == b'channel':
+                        close = -1 if said.endswith(b'/') else buffer.find(b'</channel>', end)
+                        if close < 0 and not said.endswith(b'/') and chunk:
+                            position = match.start()
+                            break
+                        found = {name: double or single for name, double, single in _ATTRIBUTE.findall(said)}
+                        ident = found.get(b'id')
+                        if ident:
+                            order.setdefault(ident)
+                            listed = names.setdefault(ident, [])
+                            for text in map(_said, _DISPLAY_NAME.findall(buffer, end, close) if close > 0 else ()):
+                                if text and text not in listed:
+                                    listed.append(text)
+                        position = max(end, close)
+                        continue
+                    position = end
+                    found = {name: double or single for name, double, single in _ATTRIBUTE.findall(said)}
+                    ident, start = found.get(b'channel'), _STAMP.match(found.get(b'start', b''))
+                    if not ident:
+                        continue
+                    order.setdefault(ident)
+                    if start is None:
+                        continue
+                    summary.programmes += 1
+                    counts[ident] = counts.get(ident, 0) + 1
+                    summary.no_zone += not start.group(2)
+                    stop = _STAMP.match(found.get(b'stop', b'')) or start
+                    zones, digits = latest.setdefault(ident, {}), stop.group(1).ljust(14, b'0')
+                    if digits > zones.get(stop.group(2), b''):
+                        zones[stop.group(2)] = digits
+                ended = (ended + buffer)[-200:]
+                if not chunk:
+                    break
+                # What may be a tag that is cut off at the end of what was read, or a channel whose names follow.
+                cut = position if buffer.startswith(b'<channel', position) else buffer.rfind(b'<', position)
+                buffer = (buffer[cut:] if cut >= 0 else b'') + chunk
+    except (OSError, EOFError, lzma.LZMAError) as exc:
+        raise GuideError(NOT_A_GUIDE) from exc
+    if b'</tv>' not in ended:
+        # Cut short, or no guide at all.
+        return _summarize_slowly(path, cancelled)
+    for ident in order:
+        stops = [parse_time((digits + b' ' * bool(zone) + zone).decode('ascii', 'replace'))[0]
+                 for zone, digits in latest.get(ident, {}).items()]
+        info = summary.channels.setdefault(_said(ident), {'names': [], 'programmes': 0, 'last': 0})
+        info['names'] += [name for name in names.get(ident, ()) if name not in info['names']]
+        info['programmes'] += counts.get(ident, 0)
+        info['last'] = max([info['last'], *(stop for stop in stops if stop)])
+    return summary
+
+
+def _summarize_slowly(path: str, cancelled: Callable[[], bool] = lambda: False) -> GuideSummary:
     """Read a whole guide file: its channels, and how many programmes each has."""
     summary = GuideSummary()
     with open_guide(path) as handle:
@@ -582,8 +677,9 @@ def fetch_text(url: str) -> str:
 
 EPGSHARE_FOLDER = 'https://epgshare01.online/epgshare01/'
 IPTV_EPG_FILE = 'https://iptv-epg.org/files/epg-{code}.xml.gz'
-# Countries searched at a time, the ones most channels are from. The next ones have their turn with the next update.
-MAX_COUNTRIES = 12
+# Countries searched at a time, the ones most channels are from. Others have their turn with the next update.
+# One takes seconds, and a provider's list can have channels of forty.
+MAX_COUNTRIES = 50
 # A guide has to add this many channels at most, however long the list: a country can have few of thousands.
 FAIR_SHARE = 10
 _EPGSHARE_FILE = re.compile(r'epg_ripper_([A-Za-z0-9_.-]+?)\.xml\.gz')
@@ -659,6 +755,7 @@ def find_guides(
     cancelled: Callable[[], bool] = lambda: False,
     known: Iterable[str] = (),
     countries: Optional[List[str]] = None,
+    services: Iterable[str] = ALL_SERVICES,
 ) -> Tuple[List[Candidate], List[str]]:
     """Free guides that hold these channels, best first, and what failed.
 
@@ -685,7 +782,7 @@ def find_guides(
 
     status('Looking for TV guides…')
     try:
-        files = epgshare_files(fetch_text(EPGSHARE_FOLDER), countries)
+        files = epgshare_files(fetch_text(EPGSHARE_FOLDER), countries) if EPGSHARE in services else []
     except Exception:
         files = []
         problems.append('epgshare01 could not be reached.')
@@ -695,6 +792,7 @@ def find_guides(
         location = f'{EPGSHARE_FOLDER}epg_ripper_{name}.xml.gz'
         if location in known:
             continue
+        status(f'Checking epgshare01 {name}…')
         try:
             listed = channels_in_list(fetch_text(f'{EPGSHARE_FOLDER}epg_ripper_{name}.txt'), location)
         except Exception:
@@ -702,13 +800,14 @@ def find_guides(
             continue
         offer(f'epgshare01 {name}', location, listed)
 
-    for country in countries:
+    for country in countries if IPTV_EPG in services else ():
         if cancelled():
             return candidates, problems
         code = iptv_epg_code(country)
         location = IPTV_EPG_FILE.format(code=code)
         if location in known:
             continue
+        status(f'Checking iptv-epg.org {code.upper()}…')
         try:
             summary = fetch_summary(location)
         except GuideError as exc:

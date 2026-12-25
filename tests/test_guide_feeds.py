@@ -346,12 +346,13 @@ def _of(country, count, start=0):
 
 def test_countries_that_were_looked_at_leave_their_place_to_others():
     """The biggest four kept theirs, so that no smaller country was ever looked at."""
-    from tvhplayer.core.guide_feeds import MAX_COUNTRIES, guide_countries
+    from tvhplayer.core.guide_feeds import guide_countries
     codes = [f'{a}{b}' for a in 'BC' for b in 'EFGHIJKLMN']
     channels = [channel for size, code in enumerate(codes) for channel in _of(code, 60 - size)]
-    first = guide_countries(channels)
-    assert first == [code.lower() for code in codes[:MAX_COUNTRIES]]
-    assert guide_countries(channels, skip=first) == [code.lower() for code in codes[MAX_COUNTRIES:]]
+    first = guide_countries(channels, 12)
+    assert first == [code.lower() for code in codes[:12]]
+    assert guide_countries(channels, 12, first) == [code.lower() for code in codes[12:]]
+    assert len(guide_countries(channels)) == 20
     assert guide_countries(channels, skip=[code.lower() for code in codes]) == []
 
 

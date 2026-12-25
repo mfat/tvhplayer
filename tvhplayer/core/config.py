@@ -24,6 +24,7 @@ from .player import (
 )
 from .playlist_sync import UPDATE_NEVER, PlaylistSource, clean_updates, valid_state_id
 from .recents import clean_recents
+from .guide_policy import clean_policy
 from .reminders import clean_reminders
 from .teams import clean_favorites
 from .suggestions import FAVORITES, RECENTS, clean_positions, clean_sources
@@ -193,6 +194,8 @@ def default_config():
         # Look for free guides for channels that have none, and what is known of that per server:
         # when each country was looked at, and the guides the user removed.
         'find_guides': True,
+        # Services, guides and countries of online guides: see core/guide_policy.py.
+        'online_guides': clean_policy(None),
         'guide_searches': {},
         'guides_removed': {},
         # Tuners the user has seen, by server; another one is offered as new.
@@ -291,6 +294,7 @@ def _normalize(data):
     cfg['suggestions'] = cfg.get('suggestions') is not False
     cfg['suggest_from'] = clean_sources(cfg.get('suggest_from'))
     cfg['recording_positions'] = clean_positions(cfg.get('recording_positions'))
+    cfg['online_guides'] = clean_policy(cfg.get('online_guides'))
     cfg['look_up_shows'] = cfg.get('look_up_shows') is True
     cfg['teams'] = clean_favorites(cfg.get('teams'))
     cfg['reminders'] = clean_reminders(cfg.get('reminders'))

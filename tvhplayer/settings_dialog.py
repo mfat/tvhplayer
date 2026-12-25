@@ -77,6 +77,7 @@ SUGGEST_HELP = 'Shows that are on now or start within 30 minutes.'
 TEAMS_HELP = 'Today’s matches are suggested from all your channels.'
 LOOK_UP_HELP = ('Finds a picture and a description when the program guide has none. '
                 'Only the name of the show is sent, to TVmaze.')
+ONLINE_GUIDES_HELP = 'Free TV guides from the internet, for channels whose provider has none.'
 # More groups than these are found by typing: a playlist can have hundreds.
 GROUP_CHIPS = 8
 FAST_START_HELP = 'Shows the picture sooner. It may be less smooth at first.'
@@ -464,6 +465,11 @@ class SettingsDialog(QDialog):
         self.updates_combo.currentIndexChanged.connect(
             lambda _index: host.set_playlist_updates(self.updates_combo.currentData()))
         imported.add_row(SettingRow('&Update playlists', PLAYLIST_UPDATES_HELP, self.updates_combo))
+        self.guides_btn = QPushButton('Mana&ge…')
+        describe(self.guides_btn, 'Manage online guides', ONLINE_GUIDES_HELP)
+        self.guides_btn.setToolTip('See which guides are used, and choose where they may come from')
+        self.guides_btn.clicked.connect(lambda: host.show_online_guides(None, self))
+        imported.add_row(SettingRow('Online TV guides', ONLINE_GUIDES_HELP, self.guides_btn))
         self.hide_check = ToggleSwitch('Hide channels that do not work')
         self.hide_check.setChecked(host.hides_dead_channels())
         describe(self.hide_check, description=HIDE_HELP)
