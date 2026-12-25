@@ -4372,9 +4372,10 @@ def test_tv_guide_opens_from_the_view_menu_at_the_selected_channel(monkeypatch, 
         window._channels = channels
         monkeypatch.setattr(window, 'selected_channel', lambda: channels[1])
         monkeypatch.setattr(window, '_server_requests_ready', lambda: False)
+        window.show()
         guide_action.trigger()
         guide = window._guide
-        assert isinstance(guide, guide_view.GuideWindow)
+        assert isinstance(guide, guide_view.GuidePane)
         assert guide.isVisible()
         assert [channel.name for channel in guide.grid.channels] == ['Alpha', 'Bravo']
         assert guide.grid.current_channel().name == 'Bravo'
@@ -4385,6 +4386,9 @@ def test_tv_guide_opens_from_the_view_menu_at_the_selected_channel(monkeypatch, 
         assert window.guide_btn.accessibleName() == 'Program Guide'
         assert window.guide_btn.text() == ''
         window.selected_channel = lambda: channels[0]
+        window.guide_btn.click()
+        assert guide.grid.current_channel().name == 'Bravo'
+        window.view_rail.buttons['channels'].click()
         window.guide_btn.click()
         assert window._guide is guide
         assert guide.grid.current_channel().name == 'Alpha'

@@ -1,0 +1,82 @@
+"""The picture in a corner of the guide, with the few controls it needs there."""
+
+from PyQt6.QtCore import QSize, pyqtSignal
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout
+
+try:
+    from .a11y import button_stylesheet, describe
+    from .player_bar import file_icon
+except ImportError:
+    from a11y import button_stylesheet, describe
+    from player_bar import file_icon
+
+INK = '#ededed'
+
+
+class MiniPlayer(QFrame):
+    """Holds the player's picture while another view fills the window.
+
+    The picture stays in the same window, so its graphics context, and with it
+    what is playing, goes on without a break.
+    """
+
+    play_clicked = pyqtSignal()
+    mute_clicked = pyqtSignal()
+    open_clicked = pyqtSignal()
+
+    def __init__(self, icons_dir, parent=None):
+        super().__init__(parent)
+        self._icons_dir = icons_dir
+        self.setObjectName('miniPlayer')
+        self.setAccessibleName("Mini player")
+        self.setStyleSheet('#miniPlayer { background: #000000; }')
+        self.setFixedSize(284, 160)
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(0, 0, 0, 0)
+        self._layout.setSpacing(0)
+        strip = QFrame()
+        strip.setObjectName('miniStrip')
+        strip.setStyleSheet('#miniStrip { background: #151616; }')
+        strip.setFixedHeight(36)
+        row = QHBoxLayout(strip)
+        row.setContentsMargins(6, 0, 6, 0)
+        row.setSpacing(4)
+        self.play_btn = self._button(self.play_clicked)
+        self.mute_btn = self._button(self.mute_clicked)
+        self.open_btn = self._button(self.open_clicked)
+        self._show(self.open_btn, 'open_in_main.svg', "Open in main window")
+        row.addWidget(self.play_btn)
+        row.addWidget(self.mute_btn)
+        row.addStretch(1)
+        row.addWidget(self.open_btn)
+        self._layout.addWidget(strip)
+        self.picture = None
+        self.set_playing(False)
+        self.set_muted(False)
+
+    def _button(self, signal):
+        button = QPushButton()
+        button.setFixedSize(32, 32)
+        button.setIconSize(QSize(22, 22))
+        button.setStyleSheet(button_stylesheet(
+            "background: transparent; border: none; border-radius: 6px; }"
+            " QPushButton:hover { background: rgba(255,255,255,20);", radius=6))
+        button.clicked.connect(lambda _checked: signal.emit())
+        return button
+
+    def _show(self, button, icon, words):
+        button.setIcon(file_icon(self._icons_dir / icon, INK, 22))
+        describe(button, words)
+        button.setToolTip(words)
+
+    def hold(self, picture):
+        self.picture = picture
+        picture.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._layout.insertWidget(0, picture, 1)
+        picture.show()
+
+    def set_playing(self, playing):
+        self._show(self.play_btn, 'stop_circle.svg' if playing else 'play_circle.svg', "Stop" if playing else "Play")
+
+    def set_muted(self, muted):
+        self._show(self.mute_btn, 'volume_off.svg' if muted else 'volume_up.svg', "Unmute" if muted else "Mute")

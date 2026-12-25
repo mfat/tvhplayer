@@ -2,7 +2,7 @@
 
 import time
 
-from PyQt6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer
+from PyQt6.QtCore import QPoint, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QFontMetrics, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QStyle, QStyleOptionToolButton, QStylePainter, QToolButton,
@@ -10,11 +10,9 @@ from PyQt6.QtWidgets import (
 )
 
 try:
-    from . import ui_theme
     from .a11y import describe
     from .player_bar import IconToolButton
 except ImportError:
-    import ui_theme
     from a11y import describe
     from player_bar import IconToolButton
 
@@ -198,6 +196,33 @@ class QualityMeter(QToolButton):
                          Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.quality.text)
 
 
+def menu_button(menu, icons_dir):
+    """A button for the app's menu, at the end of a view's top row. F10 opens it, as it does a menu bar."""
+    button = IconToolButton(icons_dir / 'menu.svg', 18)
+    button.setProperty('filledWhenOn', True)
+    button.setCheckable(True)
+    describe(button, "Menu", "Opens the menu. Keyboard: F10.")
+    button.setToolTip("Menu (F10)")
+    button.setShortcut("F10")
+    button.menu_closed = 0.0
+
+    def opened():
+        # The press that closed the menu is also a click on the button.
+        if time.monotonic() - button.menu_closed < 0.2:
+            button.setChecked(False)
+            return
+        button.setChecked(True)
+        menu.popup(button.mapToGlobal(QPoint(button.width() - menu.sizeHint().width(), button.height() + 6)))
+
+    def closed():
+        button.menu_closed = time.monotonic()
+        button.setChecked(False)
+
+    button.clicked.connect(opened)
+    menu.aboutToHide.connect(closed)
+    return button
+
+
 class PlayerToolbar(QWidget):
     """``status_label`` holds the app's last message, shown for a while over what is playing."""
 
@@ -234,30 +259,7 @@ class PlayerToolbar(QWidget):
         self._message_timer.timeout.connect(self._message_over)
 
     def add_menu(self, menu, icons_dir):
-        """The app's menu, at the end of the row. F10 opens it, as it does a menu bar."""
-        self.menu_btn = IconToolButton(icons_dir / 'menu.svg', 18)
-        self.menu_btn.setProperty('filledWhenOn', True)
-        self.menu_btn.setCheckable(True)
-        describe(self.menu_btn, "Menu", "Opens the menu. Keyboard: F10.")
-        self.menu_btn.setToolTip("Menu (F10)")
-        self.menu_btn.setShortcut("F10")
-        self._menu_closed = 0.0
-
-        def opened():
-            # The press that closed the menu is also a click on the button.
-            if time.monotonic() - self._menu_closed < 0.2:
-                self.menu_btn.setChecked(False)
-                return
-            self.menu_btn.setChecked(True)
-            menu.popup(self.menu_btn.mapToGlobal(
-                QPoint(self.menu_btn.width() - menu.sizeHint().width(), self.menu_btn.height() + 6)))
-
-        def closed():
-            self._menu_closed = time.monotonic()
-            self.menu_btn.setChecked(False)
-
-        self.menu_btn.clicked.connect(opened)
-        menu.aboutToHide.connect(closed)
+        self.menu_btn = menu_button(menu, icons_dir)
         self.layout().addWidget(self.menu_btn)
 
     def message_shown(self):

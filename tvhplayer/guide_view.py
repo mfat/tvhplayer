@@ -11,13 +11,12 @@ from __future__ import annotations
 import threading
 import time
 
-from PyQt6.QtCore import QAbstractListModel, QByteArray, QModelIndex, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPainterPath, QPalette, QPen
+from PyQt6.QtCore import QAbstractListModel, QEvent, QModelIndex, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPainterPath, QPalette, QPen, QStandardItemModel
 from PyQt6.QtWidgets import (
     QAbstractScrollArea,
     QApplication,
     QComboBox,
-    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -31,13 +30,14 @@ from PyQt6.QtWidgets import (
     QSplitter,
     QToolTip,
     QVBoxLayout,
+    QWidget,
 )
 
 try:
     from .a11y import announce, announce_label, buddy_label, describe, prefers_high_contrast
     from .core.backend import create_backend
     from .core.channel_edit import number_text
-    from .core.channel_info import channel_icon_reference, channel_key, channels_in_tag, tag_channel_counts
+    from .core.channel_info import channel_icon_reference, channel_key, channels_in_tag, progress as event_progress, tag_channel_counts
     from .core.dvr import GRID_LIMIT
     from .core.guide_grid import (
         ANY_TIME,
@@ -73,7 +73,7 @@ except ImportError:
     from a11y import announce, announce_label, buddy_label, describe, prefers_high_contrast
     from core.backend import create_backend
     from core.channel_edit import number_text
-    from core.channel_info import channel_icon_reference, channel_key, channels_in_tag, tag_channel_counts
+    from core.channel_info import channel_icon_reference, channel_key, channels_in_tag, progress as event_progress, tag_channel_counts
     from core.dvr import GRID_LIMIT
     from core.guide_grid import (
         ANY_TIME,
@@ -107,8 +107,8 @@ except ImportError:
     from player_bar import RECORD_RED
 
 GRID_HELP = (
-    "Programmes by channel and time. Arrow keys move between programmes, Home goes back to now, "
-    "Enter watches the channel, Ctrl+R records the programme, and Shift+F10 opens more actions. "
+    "Programs by channel and time. Arrow keys move between programs, Home goes back to now, "
+    "Enter watches the channel, Ctrl+R records the program, and Shift+F10 opens more actions. "
     "Type a channel name or number to jump to it."
 )
 TICK_MS = 30000
@@ -526,7 +526,7 @@ class GuideGrid(QAbstractScrollArea):
             announce(self, "TV guide, no channels")
             return
         if self._event is None:
-            announce(self, f"{channel.name}, no programme information")
+            announce(self, f"{channel.name}, no program information")
             return
         announce(self, cell_description(channel.name, self._event, int(time.time()), self.state_of(self._event)))
 
@@ -578,6 +578,14 @@ class GuideGrid(QAbstractScrollArea):
                 self._refocus()
                 return
         QApplication.beep()
+
+    def event(self, event):
+        # Ctrl+R records the programme here, not the channel being watched.
+        if (event.type() == QEvent.Type.ShortcutOverride and event.key() == Qt.Key.Key_R
+                and event.modifiers() == Qt.KeyboardModifier.ControlModifier):
+            event.accept()
+            return True
+        return super().event(event)
 
     def keyPressEvent(self, event):
         key = event.key()
@@ -745,7 +753,7 @@ class GuideGrid(QAbstractScrollArea):
                 painter.setFont(small)
                 painter.setPen(palette.color(QPalette.ColorRole.PlaceholderText))
                 painter.drawText(QRectF(self.CHANNEL_WIDTH + 8, y, width - self.CHANNEL_WIDTH - 16, self.row_height),
-                                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "No programme information")
+                                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "No program information")
             if row == self._row and self._event is None and self.hasFocus():
                 anchor_x = max(self._x(slot_start(self._anchor)), self.CHANNEL_WIDTH)
                 painter.setPen(QPen(highlight, 2))
@@ -907,22 +915,21 @@ class GuideGrid(QAbstractScrollArea):
         painter.drawLine(QPointF(0, self.ruler_height - 0.5), QPointF(width, self.ruler_height - 0.5))
 
 
-class GuideWindow(QDialog):
-    """The guide in its own window, so the picture keeps playing beside it.
+class GuidePane(QWidget):
+    """The guide, a view of the main window. The picture goes on in a corner of it.
 
     ``host`` is the main window. The guide reads its channels, groups,
     logos, and recordings, and asks it to play and record.
     """
 
+    # Escape was pressed: back to the channels.
+    left = pyqtSignal()
+
     def __init__(self, host, parent=None):
         super().__init__(parent)
         self.host = host
-        self.setWindowFlag(Qt.WindowType.Window, True)
-        self.setWindowTitle("TV Guide")
-        self.setModal(False)
-        self.setAccessibleName("TV Guide")
-        self.setAccessibleDescription("Programmes on every channel, with buttons to watch and record.")
-        self.resize(1100, 680)
+        self.setAccessibleName("Program Guide")
+        self.setAccessibleDescription("Programs on every channel, with buttons to watch and record.")
         self._server = _NO_SERVER_YET
         self._fetch = None
         self._queue = []
@@ -931,53 +938,60 @@ class GuideWindow(QDialog):
         self._overrides = {}
         # Programmes whose recording is being changed on the server.
         self._changing = set()
+        # Whether the group list is the main window's own, as for a playlist.
+        self._shares_groups = False
 
         layout = QVBoxLayout(self)
-        bar = QHBoxLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        self.bar = bar = QHBoxLayout()
+        bar.setSpacing(6)
         self.tag_combo = QComboBox()
-        self.tag_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.tag_combo.currentIndexChanged.connect(self._on_group_chosen)
         describe(self.tag_combo, description="Show only the channels in one group.")
         self.tag_label = buddy_label("&Group:", self.tag_combo)
         bar.addWidget(self.tag_label)
         bar.addWidget(self.tag_combo)
-        bar.addStretch(1)
+        self.find_box = QLineEdit()
+        self.find_box.setPlaceholderText("Channel, program or person")
+        self.find_box.setClearButtonEnabled(True)
+        self.find_box.setMinimumWidth(90)
+        self.find_box.textChanged.connect(self._on_search_typed)
+        self.find_box.returnPressed.connect(self._enter_results)
+        describe(self.find_box, "Search the guide",
+                 "Finds channels, and programs by name, description or the people in them.")
+        bar.addWidget(self.find_box, 1)
+        self.when_combo = QComboBox()
+        for label, value in SEARCH_TIMES:
+            self.when_combo.addItem(label, value)
+        describe(self.when_combo, "When the program is on")
+        self.type_combo = QComboBox()
+        for label, value in SEARCH_TYPES:
+            self.type_combo.addItem(label, value)
+        describe(self.type_combo, "Type of program")
+        for combo in (self.when_combo, self.type_combo):
+            combo.currentIndexChanged.connect(lambda _index: self._search_soon(0))
+            bar.addWidget(combo)
         self.day_combo = QComboBox()
         self.day_combo.activated.connect(self._on_day_chosen)
         describe(self.day_combo, description="Move the guide to another day, at the same time of day.")
         bar.addWidget(buddy_label("&Day:", self.day_combo))
         bar.addWidget(self.day_combo)
+        # Long names are cut short: the window can be narrower than all of them.
+        for combo, width in ((self.tag_combo, 150), (self.when_combo, 122), (self.type_combo, 150), (self.day_combo, 114)):
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(3)
+            combo.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            combo.setMaximumWidth(width)
+            combo.view().setMinimumWidth(combo.view().sizeHintForColumn(0) + 30)
+            bar.setStretchFactor(combo, 1)
+        bar.setStretchFactor(self.find_box, 3)
         self.now_btn = QPushButton("&Now")
         self.now_btn.clicked.connect(self.go_to_now)
         describe(self.now_btn, "Now", "Go back to what is on now. Keyboard: Home in the guide.")
         bar.addWidget(self.now_btn)
-        self.reload_btn = QPushButton("&Reload")
-        self.reload_btn.clicked.connect(self.reload)
-        describe(self.reload_btn, "Reload", "Read the guide from the server again.")
-        bar.addWidget(self.reload_btn)
         layout.addLayout(bar)
 
-        search = QHBoxLayout()
-        self.find_box = QLineEdit()
-        self.find_box.setPlaceholderText("Channel, programme or person")
-        self.find_box.setClearButtonEnabled(True)
-        self.find_box.textChanged.connect(self._on_search_typed)
-        self.find_box.returnPressed.connect(self._enter_results)
-        describe(self.find_box, "Search", "Finds channels, and programmes by name, description or the people in them.")
-        search.addWidget(buddy_label("S&earch:", self.find_box))
-        search.addWidget(self.find_box, 1)
-        self.when_combo = QComboBox()
-        for label, value in SEARCH_TIMES:
-            self.when_combo.addItem(label, value)
-        describe(self.when_combo, "When the programme is on")
-        self.type_combo = QComboBox()
-        for label, value in SEARCH_TYPES:
-            self.type_combo.addItem(label, value)
-        describe(self.type_combo, "Type of programme")
-        for combo in (self.when_combo, self.type_combo):
-            combo.currentIndexChanged.connect(lambda _index: self._search_soon(0))
-            search.addWidget(combo)
-        layout.addLayout(search)
         self._search = None
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
@@ -1010,7 +1024,7 @@ class GuideWindow(QDialog):
         self.results_list.selectionModel().currentChanged.connect(lambda index, _old: self._show_result(index))
         self.results_list.clicked.connect(self._show_result)
         self.results_list.activated.connect(lambda _index: self.grid.setFocus(Qt.FocusReason.OtherFocusReason))
-        describe(self.results_list, "Programmes found")
+        describe(self.results_list, "Programs found")
         self.results_label = QLabel()
         self.results_label.setWordWrap(True)
         self.results_panel = QFrame()
@@ -1028,20 +1042,35 @@ class GuideWindow(QDialog):
         layout.addWidget(self.splitter, 1)
 
         details = QFrame()
-        details.setFrameShape(QFrame.Shape.StyledPanel)
-        details.setAccessibleName("Programme details")
+        details.setObjectName('groupCard')
+        details.setAccessibleName("Program details")
         # Spare height goes to the grid.
         details.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-        details_layout = QHBoxLayout(details)
+        self.details_layout = QHBoxLayout(details)
+        self.details_layout.setContentsMargins(16, 10, 10, 10)
+        self.details_layout.setSpacing(24)
         text_column = QVBoxLayout()
-        self.channel_label = QLabel()
+        text_column.setSpacing(4)
         self.title_label = QLabel()
         title_font = QFont(self.title_label.font())
-        title_font.setBold(True)
-        title_font.setPointSizeF(title_font.pointSizeF() * 1.25)
+        title_font.setWeight(QFont.Weight.DemiBold)
+        title_font.setPointSizeF(title_font.pointSizeF() * 1.2)
         self.title_label.setFont(title_font)
-        self.title_label.setWordWrap(True)
+        self.channel_label = QLabel()
+        channel_font = QFont(self.channel_label.font())
+        channel_font.setWeight(QFont.Weight.DemiBold)
+        self.channel_label.setFont(channel_font)
         self.timing_label = QLabel()
+        for label in (self.title_label, self.channel_label, self.timing_label):
+            # What the guide says is text, and a long title must not widen the window.
+            label.setTextFormat(Qt.TextFormat.PlainText)
+        self.title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.timing_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 1000)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedSize(260, 4)
+        describe(self.progress, "How far the program has got")
         # Give long EPG descriptions their own scrollable, selectable view.
         # Unlike a QLabel nested in a fixed-height scroll area, QPlainTextEdit
         # supports wheel and keyboard scrolling of long wrapped descriptions.
@@ -1050,39 +1079,51 @@ class GuideWindow(QDialog):
         self.description_text.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.description_text.setTabChangesFocus(True)
         self.description_text.setFrameShape(QFrame.Shape.NoFrame)
-        self.description_text.setFixedHeight(QFontMetrics(self.font()).lineSpacing() * 6 + 12)
-        self.description_text.setAccessibleName("Programme description")
-        self.description_text.setAccessibleDescription("Full programme description; scroll for additional text.")
+        self.description_text.setMaximumWidth(600)
+        # In line with the title over it.
+        self.description_text.document().setDocumentMargin(0)
+        self.description_text.setFixedHeight(QFontMetrics(self.font()).lineSpacing() * 3 + 10)
+        self.description_text.setAccessibleName("Program description")
+        self.description_text.setAccessibleDescription("Full program description; scroll for additional text.")
         for label, name in (
             (self.channel_label, "Channel"),
-            (self.title_label, "Programme"),
+            (self.title_label, "Program"),
             (self.timing_label, "Time"),
         ):
             label.setAccessibleDescription(name)
-        text_column.addWidget(self.channel_label)
         text_column.addWidget(self.title_label)
-        text_column.addWidget(self.timing_label)
+        when = QHBoxLayout()
+        when.setSpacing(12)
+        when.addWidget(self.channel_label)
+        when.addWidget(self.timing_label, 1)
+        text_column.addLayout(when)
+        text_column.addWidget(self.progress)
         text_column.addWidget(self.description_text)
-        self.status_label = QLabel()
-        self.status_label.setWordWrap(True)
-        text_column.addWidget(self.status_label)
-        details_layout.addLayout(text_column, 1)
-        buttons = QVBoxLayout()
+        text_column.addStretch(1)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(6)
         self.watch_btn = QPushButton("&Watch")
         self.watch_btn.clicked.connect(lambda: self._watch(self.grid.current_channel(), self.grid.current_event()))
         self.record_btn = QPushButton("Re&cord")
         self.record_btn.clicked.connect(lambda: self.toggle_recording(self.grid.current_channel(), self.grid.current_event()))
+        self.record_btn.setMinimumWidth(134)
         self.series_btn = QPushButton("Record &Series")
         self.series_btn.clicked.connect(lambda: self.record_series(self.grid.current_event()))
         describe(self.series_btn, "Record series", "Record every episode of this series on the server.")
         for button in (self.watch_btn, self.record_btn, self.series_btn):
-            button.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
             buttons.addWidget(button)
-        buttons.addStretch(1)
-        close_btn = QPushButton("Close")
-        close_btn.clicked.connect(self.close)
-        buttons.addWidget(close_btn)
-        details_layout.addLayout(buttons)
+        # What came of a click, beside the buttons, for a while.
+        self.status_label = QLabel()
+        self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
+        buttons.addSpacing(6)
+        buttons.addWidget(self.status_label, 1)
+        self._status_timer = QTimer(self)
+        self._status_timer.setSingleShot(True)
+        self._status_timer.setInterval(8000)
+        self._status_timer.timeout.connect(self.status_label.clear)
+        text_column.addLayout(buttons)
+        self.details_layout.addLayout(text_column, 1)
         layout.addWidget(details)
         # Enter belongs to the grid and the find box, never to a default button.
         for button in self.findChildren(QPushButton):
@@ -1095,7 +1136,6 @@ class GuideWindow(QDialog):
         logo_loader = getattr(host, 'logo_loader', None)
         if logo_loader is not None:
             logo_loader.loaded.connect(lambda *_: self.grid.viewport().update())
-        self._restore_geometry()
         self.channels_changed()
 
     # ------------------------------------------------------------ host
@@ -1241,7 +1281,7 @@ class GuideWindow(QDialog):
             return
         text = self.find_box.text().strip()
         start, end = search_span(self.when_combo.currentData(), int(time.time()))
-        uuid = self.tag_combo.currentData() or ''
+        uuid = '' if self._shares_groups else self.tag_combo.currentData() or ''
         tag = next((tag for tag in self._host_tags() if tag.uuid == uuid), None)
         self._search = ProgrammeSearch(server, EpgQuery(
             title=(text if self._native() is not None else literal(text)) or None, fulltext=True if text else None, channel_tag=tag if uuid else None,
@@ -1260,18 +1300,18 @@ class GuideWindow(QDialog):
         self._search = None
         if events is None:
             self.results.show([])
-            announce_label(self.results_label, "Could not search the programmes. Try again in a moment.")
+            announce_label(self.results_label, "Could not search the programs. Try again in a moment.")
             return
         channels = {channel_key(channel): channel for channel in self._host_channels()}
         found = [(channels[key], event) for key, event in ((self.grid.data.key_for(event), event) for event in events)
                  if key in channels]
         self.results.show(found[:MAX_RESULTS])
         if not found:
-            message = "No programmes found."
+            message = "No programs found."
         elif len(events) > MAX_RESULTS:
-            message = f"The first {len(self.results.results)} programmes. Search for more words to find others."
+            message = f"The first {len(self.results.results)} programs. Search for more words to find others."
         else:
-            message = "1 programme" if len(found) == 1 else f"{len(found)} programmes"
+            message = "1 program" if len(found) == 1 else f"{len(found)} programs"
         announce_label(self.results_label, message)
 
     def _show_result(self, index):
@@ -1297,7 +1337,11 @@ class GuideWindow(QDialog):
             channel, event = self.results.results[index.row()]
             self._show_menu(channel, event, self.results_list.viewport().mapToGlobal(position))
 
-    def _on_group_chosen(self, _index):
+    def _on_group_chosen(self, index):
+        if self._shares_groups:
+            # The window reads the group's channels, and channels_changed follows.
+            self.host.tag_combo.setCurrentIndex(index)
+            return
         self._apply_channels()
         self._search_soon(0)
 
@@ -1337,7 +1381,7 @@ class GuideWindow(QDialog):
         self._queue = []
         self.grid.message = f"Could not load the guide: {message}"
         self.grid.viewport().update()
-        self._status(f"Could not load the guide: {message}. Press Reload to try again.")
+        self._status(f"Could not load the guide: {message}. Press F5 to try again.")
 
     def _on_finished(self, fetch):
         fetch.deleteLater()
@@ -1354,12 +1398,33 @@ class GuideWindow(QDialog):
         statusbar = getattr(self.host, 'statusbar', None)
         if statusbar is not None:
             statusbar.showMessage(message)
+        self.show_message(message)
+
+    def show_message(self, message):
+        """A message of the app, while this view hides where they are shown otherwise."""
         announce_label(self.status_label, message)
+        self.status_label.setToolTip(message)
+        self._status_timer.start()
 
     # ------------------------------------------------------------ channels and days
 
     def _refresh_tags(self):
         combo = self.tag_combo
+        if self._native() is not None and hasattr(self.host, 'tag_combo'):
+            # A playlist's groups are read page by page: this is the same list, and the same choice.
+            combo.blockSignals(True)
+            combo.setModel(self.host.tag_combo.model())
+            combo.setCurrentIndex(self.host.tag_combo.currentIndex())
+            combo.blockSignals(False)
+            self._shares_groups = True
+            combo.show()
+            self.tag_label.show()
+            return
+        if self._shares_groups:
+            combo.blockSignals(True)
+            combo.setModel(QStandardItemModel(combo))
+            combo.blockSignals(False)
+            self._shares_groups = False
         tags = self._host_tags()
         channels = self._host_channels()
         wanted = combo.currentData()
@@ -1383,7 +1448,7 @@ class GuideWindow(QDialog):
 
     def _apply_channels(self, *_args, all_channels=False):
         channels = self._host_channels()
-        uuid = self.tag_combo.currentData() or ''
+        uuid = '' if self._shares_groups else self.tag_combo.currentData() or ''
         if uuid:
             for tag in self._host_tags():
                 if tag.uuid == uuid:
@@ -1449,8 +1514,6 @@ class GuideWindow(QDialog):
             # Hours old: what has ended is gone, and what was read may have changed.
             self._restart()
         self.show()
-        self.raise_()
-        self.activateWindow()
         self.grid.focus_channel(channel)
         self.grid.setFocus(Qt.FocusReason.OtherFocusReason)
 
@@ -1486,6 +1549,7 @@ class GuideWindow(QDialog):
             self.title_label.setText("")
             self.timing_label.setText(self._error and f"Could not load the guide: {self._error}" or "")
             self._set_description("")
+            self.progress.hide()
             for button in (self.watch_btn, self.record_btn, self.series_btn):
                 button.setEnabled(False)
             return
@@ -1493,9 +1557,10 @@ class GuideWindow(QDialog):
         number = f"{number}  " if number else ""
         self.channel_label.setText(f"{number}{channel.name}")
         self.watch_btn.setEnabled(True)
-        describe(self.watch_btn, f"Watch {channel.name}", "Play this channel now in the main window.")
+        describe(self.watch_btn, f"Watch {channel.name}", "Play this channel now.")
         if event is None:
-            self.title_label.setText("No programme information")
+            self.title_label.setText("No program information")
+            self.progress.hide()
             self.timing_label.setText(self._error and f"Could not load the guide: {self._error}" or "")
             self._set_description("")
             self.record_btn.setText("Re&cord")
@@ -1509,6 +1574,10 @@ class GuideWindow(QDialog):
         elif state == SCHEDULED:
             timing += " · Recording scheduled"
         self.title_label.setText(event.title or "No title")
+        self.title_label.setToolTip(event.title)
+        done = event_progress(event, now) if event.start <= now < event.stop else None
+        self.progress.setVisible(done is not None)
+        self.progress.setValue(round(1000 * (done or 0)))
         self.timing_label.setText(timing)
         text = "\n\n".join(part for part in (event.subtitle, event.description) if part)
         self._set_description(text or "No description.")
@@ -1518,10 +1587,10 @@ class GuideWindow(QDialog):
             describe(self.record_btn, "Stop recording", "Stop this recording and keep what was recorded.")
         elif state == SCHEDULED:
             self.record_btn.setText("&Cancel Recording")
-            describe(self.record_btn, "Cancel recording", "Cancel the recording scheduled for this programme.")
+            describe(self.record_btn, "Cancel recording", "Cancel the recording scheduled for this program.")
         else:
             self.record_btn.setText("Re&cord")
-            describe(self.record_btn, "Record", "Record this programme. Keyboard: Ctrl+R in the guide.")
+            describe(self.record_btn, "Record", "Record this program. Keyboard: Ctrl+R in the guide.")
         self.record_btn.setEnabled(event.event_id is not None and (bool(state) or not ended))
         self.series_btn.setEnabled(bool(event.serieslink_uri) and event.event_id is not None and not ended)
 
@@ -1557,7 +1626,7 @@ class GuideWindow(QDialog):
                 native.toggle(channel, event)
             return
         state = self._state(event)
-        title = event.title or "the programme"
+        title = event.title or "the program"
         if state:
             entry = self._entry_for(event)
             if entry is None:
@@ -1624,7 +1693,7 @@ class GuideWindow(QDialog):
 
     def _show_menu(self, channel, event, position):
         menu = QMenu(self)
-        menu.setAccessibleName("Programme actions")
+        menu.setAccessibleName("Program actions")
         watch = menu.addAction(f"Watch {channel.name}")
         watch.triggered.connect(lambda: self._watch(channel, event))
         if event is not None and event.event_id is not None:
@@ -1656,38 +1725,11 @@ class GuideWindow(QDialog):
             self.grid.setFocus(Qt.FocusReason.OtherFocusReason)
             event.accept()
             return
-        super().keyPressEvent(event)
-
-    # ------------------------------------------------------------ window
-
-    def _restore_geometry(self):
-        config = getattr(self.host, 'config', None) or {}
-        saved = (config.get('guide_window') or {}).get('geometry') if isinstance(config.get('guide_window'), dict) else None
-        if saved:
-            try:
-                self.restoreGeometry(QByteArray.fromHex(saved.encode('ascii')))
-                # The saved size has the app's own frame in it, if it draws one.
-                self.setProperty('geometryRestored', True)
-            except Exception:
-                pass
-
-    def _save_geometry(self):
-        config = getattr(self.host, 'config', None)
-        if config is None:
+        if event.key() == Qt.Key.Key_Escape:
+            self.left.emit()
+            event.accept()
             return
-        config['guide_window'] = {'geometry': bytes(self.saveGeometry().toHex()).decode('ascii')}
-        save = getattr(self.host, 'save_config', None)
-        if callable(save):
-            save()
-
-    def done(self, result):
-        # Escape and Close hide the window; the guide read so far is kept.
-        self._save_geometry()
-        super().done(result)
-
-    def closeEvent(self, event):
-        self._save_geometry()
-        super().closeEvent(event)
+        super().keyPressEvent(event)
 
     def shutdown(self):
         self._search_timer.stop()

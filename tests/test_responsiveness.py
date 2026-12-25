@@ -576,7 +576,7 @@ def _tv_guide(monkeypatch, ui, window, backend):
                      event_id=2, serieslink_uri='crid://weather')
     window._dvr_entries = [DvrEntry(uuid='run', title='Headlines', channel_name='News', start=now - 600,
                                     duration=1200, status='Running', sched_status='recording', htsp_id=7)]
-    guide = guide_view.GuideWindow(window)
+    guide = guide_view.GuidePane(window)
     return guide_view, guide, channel, on_now, later
 
 

@@ -135,7 +135,7 @@ def test_guide_window_reads_spans_moves_by_keyboard_and_records(monkeypatch):
     monkeypatch.setattr(guide_view, 'create_backend', lambda server: backend)
     host = _Host([alpha, bravo, charlie, hidden], [ChannelTag(uuid='news', name='News')], backend)
 
-    window = guide_view.GuideWindow(host)
+    window = guide_view.GuidePane(host)
     grid = window.grid
     try:
         window.show_channel(alpha)
@@ -161,7 +161,7 @@ def test_guide_window_reads_spans_moves_by_keyboard_and_records(monkeypatch):
         assert grid.current_event().title == 'Bravo Show'
         _key(grid, Qt.Key.Key_Down)
         assert grid.current_event() is None
-        assert window.title_label.text() == 'No programme information'
+        assert window.title_label.text() == 'No program information'
         assert not window.record_btn.isEnabled()
         _key(grid, Qt.Key.Key_Up)
         _key(grid, Qt.Key.Key_Up)
@@ -207,7 +207,6 @@ def test_guide_window_reads_spans_moves_by_keyboard_and_records(monkeypatch):
         assert [channel.name for channel in grid.channels] == ['Charlie']
 
         window.close()
-        assert 'geometry' in host.config['guide_window']
     finally:
         window.shutdown()
         window.deleteLater()
@@ -226,7 +225,7 @@ def test_guide_window_reports_a_failed_read_until_reload(monkeypatch):
     backend = _Broken([])
     monkeypatch.setattr(guide_view, 'create_backend', lambda server: backend)
     host = _Host([Channel(uuid='a', name='Alpha', number=1)], [], backend)
-    window = guide_view.GuideWindow(host)
+    window = guide_view.GuidePane(host)
     try:
         window.show_channel(None)
         assert _wait(app, lambda: window._error)
@@ -239,7 +238,7 @@ def test_guide_window_reports_a_failed_read_until_reload(monkeypatch):
         window.reload()
         assert not window._error
         assert _wait(app, lambda: window.grid.data.loaded)
-        assert window.title_label.text() == 'No programme information'
+        assert window.title_label.text() == 'No program information'
     finally:
         window.shutdown()
         window.deleteLater()
@@ -261,7 +260,7 @@ def test_long_description_is_scrollable_without_refresh_jumping(monkeypatch):
     )
     backend = _Backend([event])
     monkeypatch.setattr(guide_view, 'create_backend', lambda server: backend)
-    window = guide_view.GuideWindow(_Host([channel], [], backend))
+    window = guide_view.GuidePane(_Host([channel], [], backend))
     try:
         window.show()
         window.show_channel(channel)
@@ -318,7 +317,7 @@ def _search_window(monkeypatch, events, tags=()):
     monkeypatch.setattr(guide_view, 'create_backend', lambda server: backend)
     channels = [Channel(uuid='a', name='Alpha', number=1), Channel(uuid='b', name='Bravo', number=2),
                 Channel(uuid='off', name='Disabled', number=4, enabled=False)]
-    window = guide_view.GuideWindow(_Host(channels, list(tags), backend))
+    window = guide_view.GuidePane(_Host(channels, list(tags), backend))
     return window, backend
 
 
@@ -347,7 +346,7 @@ def test_programmes_are_found_and_shown_in_the_guide(monkeypatch):
         assert _wait(app, lambda: window.results.results)
         # Soonest first; nothing from a channel that is not shown.
         assert _titles(window) == ['Quiz', 'Who? (Live)']
-        assert window.results_label.text() == '2 programmes'
+        assert window.results_label.text() == '2 programs'
         window.results_list.setCurrentIndex(window.results.index(1))
         assert window.grid.current_channel().name == 'Bravo'
         assert _wait(app, lambda: window.grid.current_event() is not None)
@@ -371,7 +370,7 @@ def test_searching_by_time_type_and_group(monkeypatch):
     try:
         window.show_channel()
         window.type_combo.setCurrentIndex(window.type_combo.findText('Sport'))
-        assert _wait(app, lambda: window.results_label.text() == 'No programmes found.')
+        assert _wait(app, lambda: window.results_label.text() == 'No programs found.')
         query = backend.searches()[-1]
         assert (query.title, query.fulltext, query.content_type, query.starts_before) == (None, None, 0x40, None)
         window.when_combo.setCurrentIndex(window.when_combo.findData(TOMORROW))

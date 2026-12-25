@@ -644,8 +644,10 @@ class DirectFeatures(QObject):
     def reload_guide_view(self, opening=False):
         """Read which channels the guide window shows. Without that window there is nothing to do."""
         window = getattr(self.host, '_guide', None)
-        if self.catalog is None or not (opening or window is not None and window.isVisible()):
-            self.view = None if window is None or not window.isVisible() else self.view
+        # Not whether it is on screen: the app can be in the tray with the guide open.
+        shown_now = window is not None and self.host.guide_is_shown()
+        if self.catalog is None or not (opening or shown_now):
+            self.view = self.view if shown_now else None
             return
         self._view_number += 1
         number, guide, catalog, source = self._view_number, self.guide, self.catalog, self.source

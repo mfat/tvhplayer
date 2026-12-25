@@ -32,7 +32,7 @@ def test_the_button_opens_one_menu(monkeypatch, tmp_path):
         # A click on the button while the menu is open closes it, and does not open it again.
         button.click()
         assert not window.main_menu.isVisible() and not button.isChecked()
-        window.player_toolbar._menu_closed -= 1
+        button.menu_closed -= 1
         button.click()
         assert window.main_menu.isVisible()
         window.main_menu.close()

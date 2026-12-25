@@ -44,7 +44,8 @@ try:
     from .direct_features import DirectFeatures
     from .direct_recordings import busy_message
     from .server_guide import ServerGuide
-    from .player_toolbar import NoticeButton, PlayerToolbar
+    from .mini_player import MiniPlayer
+    from .player_toolbar import NoticeButton, PlayerToolbar, menu_button
     from .sidebar import GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
     from .core.filled_guide import is_filled, record_programme
     from .core.builtin_server import (
@@ -138,7 +139,7 @@ try:
     from .core.tvh_admin import TvhAdmin
     from .core.conflicts import conflict_key, find_conflicts, read_tuner_use
     from .core.picons import STYLE_DARK, STYLE_LIGHT, PiconIndex, default_picon_dir, download_pack
-    from .guide_view import GuideWindow
+    from .guide_view import GuidePane
     from .core.channel_info import (
         DENSITIES,
         channel_icon_reference,
@@ -175,7 +176,8 @@ except ImportError:
     from direct_features import DirectFeatures
     from direct_recordings import busy_message
     from server_guide import ServerGuide
-    from player_toolbar import NoticeButton, PlayerToolbar
+    from mini_player import MiniPlayer
+    from player_toolbar import NoticeButton, PlayerToolbar, menu_button
     from sidebar import GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
     from core.filled_guide import is_filled, record_programme
     from core.builtin_server import (
@@ -269,7 +271,7 @@ except ImportError:
     from core.tvh_admin import TvhAdmin
     from core.conflicts import conflict_key, find_conflicts, read_tuner_use
     from core.picons import STYLE_DARK, STYLE_LIGHT, PiconIndex, default_picon_dir, download_pack
-    from guide_view import GuideWindow
+    from guide_view import GuidePane
     from core.channel_info import (
         DENSITIES,
         channel_icon_reference,
@@ -5291,6 +5293,7 @@ class TVHeadendClient(QMainWindow):
         self._playback_server = None
         self._show_playing_on_load = False
         self._playing_event = None
+        self._view, self._guide, self.mini_player = VIEW_CHANNELS, None, None
         self._video_menu = None
         self.cast_manager = CastManager(self, known_profiles=self.config.get('cast_auto_profiles'))
 
@@ -5467,7 +5470,7 @@ class TVHeadendClient(QMainWindow):
         self.reload_channels_action = QAction("&Reload Channel List", self)
         self.reload_channels_action.setShortcut("F5")
         self.reload_channels_action.setStatusTip("Read the channels from the selected source again")
-        self.reload_channels_action.triggered.connect(lambda: self.fetch_channels(keep_place=True))
+        self.reload_channels_action.triggered.connect(self._reload_view)
 
         self.add_source_action = QAction("&Add TV Source…", self)
         self.add_source_action.setShortcut("Ctrl+I")
@@ -5838,7 +5841,10 @@ class TVHeadendClient(QMainWindow):
         views = QHBoxLayout()
         views.setSpacing(8)
         views.addWidget(self.view_rail)
-        views.addWidget(self.splitter, 1)
+        # The channels beside the player; the guide joins them when it is first opened.
+        self.view_stack = QStackedWidget()
+        self.view_stack.addWidget(self.splitter)
+        views.addWidget(self.view_stack, 1)
         layout.addLayout(views)
         self.main_layout = layout
         
@@ -5894,6 +5900,8 @@ class TVHeadendClient(QMainWindow):
         def custom_show_message(message, timeout=0):
             announce_label(self.status_label, message)
             self.player_toolbar.message_shown()
+            if self._view == VIEW_GUIDE and message:
+                self._guide.show_message(message)
         self.statusbar.showMessage = custom_show_message
         
         self.direct.recordings.load()
@@ -5962,7 +5970,7 @@ class TVHeadendClient(QMainWindow):
             self.setTabOrder(first, second)
 
     def _show_sidebar(self, on):
-        self.view_rail.setVisible(on)
+        self.view_rail.setVisible(on or self._view == VIEW_GUIDE)
         self.left_pane.setVisible(on)
         self.config['sidebar_visible'] = bool(on)
 
@@ -6053,14 +6061,71 @@ class TVHeadendClient(QMainWindow):
             self.search_box.clear()
 
     def _choose_view(self, view):
-        # The guide and the recordings still have windows of their own.
-        self.view_rail.show_view(VIEW_CHANNELS)
-        if view == VIEW_GUIDE:
-            self.show_guide()
-        elif view == VIEW_RECORDINGS:
+        # The guide opens once its channels are known, or says why it cannot;
+        # the recordings still have a window of their own.
+        self.view_rail.show_view(self._view)
+        if view == VIEW_CHANNELS:
+            self.show_view(VIEW_CHANNELS)
+        elif view == VIEW_GUIDE:
+            if self._view != VIEW_GUIDE:
+                self.show_guide()
+        else:
             self.show_dvr_status()
 
+    def _reload_view(self):
+        self.fetch_channels(keep_place=True)
+        if self._view == VIEW_GUIDE:
+            self._guide.reload()
+
+    def show_view(self, view):
+        """Fill the window with the channels and the player, or with the guide, which takes the picture along."""
+        if view == self._view:
+            return
+        self._view = view
+        guide = view == VIEW_GUIDE
+        self.setUpdatesEnabled(False)
+        try:
+            # Within one window the picture keeps its graphics context, so nothing starts again.
+            if guide:
+                self.mini_player.hold(self.player_container)
+                self.view_stack.setCurrentWidget(self._guide)
+            else:
+                self.right_layout.insertWidget(self.right_layout.indexOf(self.player_toolbar) + 1, self.player_container, 1)
+                self.player_container.show()
+                self.view_stack.setCurrentWidget(self.splitter)
+            self.view_rail.show_view(view)
+            # The way back from the guide shows even while the channel list is hidden.
+            self.view_rail.setVisible(guide or self.player_toolbar.sidebar_btn.isChecked())
+        finally:
+            self.setUpdatesEnabled(True)
+        if not guide:
+            target = self.channel_list if self.channel_list.isVisible() else self.video_frame
+            target.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def guide_is_shown(self):
+        return self._view == VIEW_GUIDE
+
+    def _guide_pane(self):
+        if getattr(self, '_guide', None) is None:
+            self._guide = guide = GuidePane(self, self.view_stack)
+            guide.left.connect(lambda: self.show_view(VIEW_CHANNELS))
+            if self.main_menu is not None:
+                guide.bar.addWidget(menu_button(self.main_menu, self.icons_dir))
+            self.mini_player = mini = MiniPlayer(self.icons_dir)
+            mini.play_clicked.connect(self.toggle_playback)
+            mini.mute_clicked.connect(self.toggle_mute)
+            mini.open_clicked.connect(lambda: self.show_view(VIEW_CHANNELS))
+            mini.set_muted(self.mute_btn.isChecked())
+            guide.details_layout.addWidget(mini, 0, Qt.AlignmentFlag.AlignTop)
+            self.view_stack.addWidget(guide)
+            self._sync_play_button()
+        return self._guide
+
     def _focus_search(self):
+        if self._view == VIEW_GUIDE:
+            self._guide.find_box.setFocus(Qt.FocusReason.ShortcutFocusReason)
+            self._guide.find_box.selectAll()
+            return
         self.player_toolbar.sidebar_btn.setChecked(True)
         self.search_btn.setChecked(True)
         self.search_box.setFocus(Qt.FocusReason.ShortcutFocusReason)
@@ -6270,9 +6335,10 @@ class TVHeadendClient(QMainWindow):
 
     def open_guide_window(self, channel):
         if getattr(self, '_guide', None) is None:
-            self._guide = GuideWindow(self, self)
+            self._guide_pane()
         else:
             self._guide.channels_changed()
+        self.show_view(VIEW_GUIDE)
         self._guide.show_channel(channel)
 
     def direct_playback(self, source_id):
@@ -6664,6 +6730,7 @@ class TVHeadendClient(QMainWindow):
         table, model = self.channel_list, self.channel_model
         if self.is_fullscreen:
             self.toggle_fullscreen()
+        self.show_view(VIEW_CHANNELS)
         self.player_toolbar.sidebar_btn.setChecked(True)
         index = model.index(row, COL_NAME)
         table.setCurrentIndex(index)
@@ -7952,6 +8019,11 @@ class TVHeadendClient(QMainWindow):
         print(f"Debug: Recording error: {error}")
         self.statusbar.showMessage(f"Recording error: {error}")
 
+    def _show_muted(self, muted):
+        self.controls_bar.set_muted(muted)
+        if getattr(self, 'mini_player', None) is not None:
+            self.mini_player.set_muted(muted)
+
     def toggle_playback(self):
         """The Play/Stop button and P: stop what plays, or play the selected channel."""
         if self._playback_active or self._awaiting_playback:
@@ -7960,11 +8032,10 @@ class TVHeadendClient(QMainWindow):
             self.play_channel_by_data(self.selected_channel())
 
     def _sync_play_button(self):
-        bar = getattr(self, 'controls_bar', None)
-        if bar is not None:
-            bar.set_playing(
-                bool(getattr(self, '_playback_active', False) or getattr(self, '_awaiting_playback', False))
-            )
+        playing = bool(getattr(self, '_playback_active', False) or getattr(self, '_awaiting_playback', False))
+        for bar in (getattr(self, 'controls_bar', None), getattr(self, 'mini_player', None)):
+            if bar is not None:
+                bar.set_playing(playing)
 
     def _timeshift_state(self):
         """The player's ``Timeshift`` while a channel plays here, else None.
@@ -8764,7 +8835,7 @@ class TVHeadendClient(QMainWindow):
         self._update_mute_button(muted)
 
     def _update_mute_button(self, muted):
-        self.controls_bar.set_muted(muted)
+        self._show_muted(muted)
         label = "Unmute" if muted else "Mute"
         describe(self.mute_btn, label, "Turn sound on or off. Keyboard: M.")
         self.mute_btn.setToolTip(f"{label} (M)")
@@ -8951,8 +9022,12 @@ class TVHeadendClient(QMainWindow):
             widget.setVisible(on)
 
     def _enter_fullscreen(self):
+        # The picture fills the window from its place over the controls, and goes back to the guide after.
+        view = self._view
+        self.show_view(VIEW_CHANNELS)
         handles = self._splitter_handles()
         self._pre_fullscreen_state = {
+            'view': view,
             'geometry': self.saveGeometry(),
             'splitter': self.splitter.saveState(),
             'right_margins': self.right_layout.contentsMargins(),
@@ -9047,6 +9122,8 @@ class TVHeadendClient(QMainWindow):
             self._protect_video_surface(self._playback_active)
         self.is_fullscreen = False
         self._pre_fullscreen_state = None
+        if state.get('view') == VIEW_GUIDE and self._guide is not None:
+            self.show_view(VIEW_GUIDE)
 
     def _sync_fullscreen_ui(self):
         if hasattr(self, 'fullscreen_action'):
@@ -9181,7 +9258,7 @@ class TVHeadendClient(QMainWindow):
             action("Volume &Up", lambda: self._adjust_volume(5), "Ctrl+Up"),
             action("Volume Do&wn", lambda: self._adjust_volume(-5), "Ctrl+Down"),
             None,
-            action("&Record on Server", lambda: self.start_recording(), "Ctrl+R"),
+            action("&Record on Server", self._record_from_key, "Ctrl+R"),
             action("Stop Server R&ecording", lambda: self.stop_recording(), "Ctrl+E"),
             action(
                 "Record on This &Computer",
@@ -9192,6 +9269,13 @@ class TVHeadendClient(QMainWindow):
             None,
         ]
         self._record_items = self.playback_actions[-5:-1]
+
+    def _record_from_key(self):
+        """Ctrl+R in the guide is about the program chosen there, wherever in the guide the focus is."""
+        if self._view == VIEW_GUIDE:
+            self._guide.toggle_recording(self._guide.grid.current_channel(), self._guide.grid.current_event())
+        else:
+            self.start_recording()
 
     def _fill_playback_menu(self, menu):
         """Playback commands, then Stream Profile, Audio Track, Subtitles, and Deinterlace for the stream playing now."""
@@ -9695,7 +9779,7 @@ class TVHeadendClient(QMainWindow):
         else:
             self.player.set_muted(not is_muted)
         
-        self.controls_bar.set_muted(not is_muted)
+        self._show_muted(not is_muted)
         if not is_muted:  # Switching to muted
             describe(self.mute_btn, "Unmute", "Turn sound on. Keyboard: M. The button stays pressed while muted.")
             self.mute_btn.setToolTip("Unmute (M)")
@@ -12045,8 +12129,8 @@ class TVHeadendClient(QMainWindow):
         if self._direct_source():
             self.direct.show_guide(channel)
             return
-        if getattr(self, '_guide', None) is None:
-            self._guide = GuideWindow(self, self)
+        self._guide_pane()
+        self.show_view(VIEW_GUIDE)
         self._guide.show_channel(channel)
 
     def _guide_channels_changed(self):

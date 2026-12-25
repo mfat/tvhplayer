@@ -148,7 +148,7 @@ def test_the_playlists_guide_in_the_list_and_the_guide_window(tv):
     now = {tv.channel(row).name: tv.window._now_next.get(tv.channel(row).uuid) for row in range(5)}
     assert now['TV A'].now.title == 'a0' and now['TV A'].next.title == 'a1' and now['TV E'] is None
     tv.window.show_guide(tv.channel(1))
-    tv.until(lambda: getattr(tv.window, '_guide', None) is not None and tv.window._guide.isVisible(), 'guide')
+    tv.until(lambda: getattr(tv.window, '_guide', None) is not None and tv.window.guide_is_shown(), 'guide')
     guide = tv.window._guide
     assert [channel.name for channel in guide.grid.channels] == ['TV A', 'TV B', 'TV C']
     tv.until(lambda: guide.grid.current_event() is not None, 'programmes in the guide')
@@ -396,7 +396,7 @@ def test_moving_the_guide_of_a_channel(tv):
     tv.until(lambda: tv.window._now_next[uuid].now is None, 'the moved guide')
     assert tv.window._now_next[uuid].next.title == 'a-1'
     tv.window.show_guide(tv.channel(0))
-    tv.until(lambda: getattr(tv.window, '_guide', None) is not None and tv.window._guide.isVisible(), 'guide')
+    tv.until(lambda: getattr(tv.window, '_guide', None) is not None and tv.window.guide_is_shown(), 'guide')
     grid = tv.window._guide.grid
     tv.until(lambda: any(event.title == 'a1' for event in grid.data.events(uuid)), 'the guide window')
     moved = next(event for event in grid.data.events(uuid) if event.title == 'a1')
