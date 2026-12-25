@@ -218,7 +218,7 @@ def test_the_guide_address_of_an_m3u_is_kept(tmp_path):
     assert direct.details == {'guide': 'https://g.invalid/a.xml.gz'}
     path.write_bytes('#EXTM3U\n#EXTINF:-1,Ä\nhttps://test.invalid/1\n'.encode('latin-1'))
     assert [channel.name for channel in direct.get_channels()] == ['Ä']
-    assert direct.details == {}
+    assert direct.details == {'guide': ''}
 
 
 def test_only_old_leftover_downloads_are_removed(tmp_path, provider):

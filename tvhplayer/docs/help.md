@@ -16,7 +16,7 @@ Choose **File → TV Sources…** and click it to see its status, and to start o
 
 ### TV sources
 
-A TV source is anything that has channels: a playlist, an Xtream Codes account, a Stalker portal or a Tvheadend server. **File → TV Sources…**, or the button beside the **Source** menu, lists them all with their type. Click one to see its page. On the page of a server, **Networks** lists where its channels come from, and **Edit…** changes its name, address and login.
+A TV source is anything that has channels: a playlist, an Xtream Codes account, a Stalker portal or a Tvheadend server. **File → TV Sources…**, or the button beside the **Source** menu, lists them all with their type. Click one to see its page. On the page of a server, **Networks** lists where its channels come from, and **Edit…** changes its address and login. Click the name at the top of a page to change it. The other settings of a page are taken at once.
 
 ### Connecting to your own Tvheadend server
 
@@ -27,7 +27,7 @@ A TV source is anything that has channels: a playlist, an Xtream Codes account, 
 5. Enter your Tvheadend username and password, if the server asks for one.
 6. Click **Save and Connect**. A server that is off can be saved too.
 
-Servers are checked when this window opens. Where a server's channels come from, and its languages for sound and subtitles, are under **Networks**. **Connected** means the connection checks passed; it does not guarantee playback. **Partly connected** means live TV works but the server address does not answer. When a server **cannot be reached**, **Edit…** on its page says why, and lets you correct it. **⋯** duplicates a server, and **Remove Source** removes it from TVHplayer. Pick a server in the **Source** menu above the channel list to load its channels; TVHplayer starts on the server you used last.
+Servers are checked when this window opens. Where a server's channels come from is under **Networks**. **Connected** means the connection checks passed; it does not guarantee playback. **Partly connected** means live TV works but the server address does not answer. When a server **cannot be reached**, **Edit…** on its page says why, and lets you correct it. **⋯** duplicates a server, and **Remove Source** removes it from TVHplayer. Pick a server in the **Source** menu above the channel list to load its channels; TVHplayer starts on the server you used last.
 
 ### Setting up channels
 
@@ -72,7 +72,7 @@ To start the channel you watched last whenever TVHplayer starts, turn on **Setti
 
 The **Playback** menu, also at the bottom of the right-click menu on the picture, lists the playing channel's sound tracks (for example another language or audio description) and its subtitles, DVB and teletext subtitles included.
 
-To always start with your language, choose it under **Settings → Playback → Languages**. Each source can have its own: choose **Languages for** it in the **Playback** menu, or **Audio/Subtitle settings** in **File → TV Sources…**. It applies from the next channel you start. A track you pick from the menu holds until you change the channel.
+To always start with your language, choose it under **Settings → Playback → Languages**. Each source can have its own: choose **Languages for** it in the **Playback** menu, or **Languages** on its page in **File → TV Sources…**. It applies from the next channel you start. A track you pick from the menu holds until you change the channel.
 
 Under **Playback → Subtitles**, **Position** moves subtitles up, **Timing** shows them earlier or later for this channel, and **Text Size** changes text subtitles; DVB subtitles are pictures and keep their size.
 
@@ -124,12 +124,12 @@ These need a login that may change the server's settings. The built-in server al
 
 - **Favorites:** right-click a channel and choose **Add to Favorites**. Choose **Favorites** in the **Group** menu to see them.
 - **Names and numbers:** right-click a channel and choose **Rename…** or **Change Number…**. They stay when the playlist is read again. **Use the Provider's Name and Number** undoes both.
-- **TV guide:** it comes with the playlist when the provider has one. For channels without one, TVHplayer looks for free guides online by country; the first time takes a minute or two, and not every channel is found. A guide that ends within a few days is carried on with another in the same way. The playlist's page in **File → TV Sources…** says how many channels have no guide. **Find Guides…** there lists them, looks for guides again, and lets you choose one for a channel, use a guide of your own, or turn the search off. If a channel shows no programmes, or the wrong ones, right-click it and choose **Choose Guide…**. **Show programmes later by** there moves them when the times are off; use a minus sign for earlier. Recordings already planned keep their times. The guide window lists the first 500 channels with programmes in the group you chose; choose another group to see others.
+- **TV guide:** it comes with the playlist when the provider has one. For channels without one, TVHplayer looks for free guides online by country; the first time takes a minute or two, and not every channel is found. A guide that ends within a few days is carried on with another in the same way. The playlist's page in **File → TV Sources…** says how many channels have no guide. **Find Guides…** there lists them, looks for guides again, and lets you choose one for a channel, use a guide of your own, or turn the search off. If a channel shows no programmes, or the wrong ones, right-click it and choose **Choose Guide…**. **Show programs later by** there moves them when the times are off; use a minus sign for earlier. Recordings already planned keep their times. The guide window lists the first 500 channels with programmes in the group you chose; choose another group to see others.
 - **Recording:** use **Record**, or press Record on a programme in the guide. **View → Recordings** lists your recordings, and **Plan a Recording…** there records the selected channel at a time you set. TVHplayer has to be open and the computer awake. If a stream stops, the recording goes on in a second file. A programme from the guide is recorded with extra minutes before and after, as set under **Settings → Recordings**. When your provider has no stream left for the next programme, the extra minutes end when it begins.
 - **Several streams:** if your provider allows only some streams at a time, a planned recording comes before the channel you are watching.
 - **Channels that change:** when a favorite, or a channel you renamed or plan to record, is gone from the playlist or has become another channel, TVHplayer says so and does not guess. Nothing is recorded from it. Add the right channel to your favorites, or plan the recording again.
 - **Fewer channels:** **Select Channels…** on the playlist's page in **File → TV Sources…** lets you pick the groups and channels you want. The others are left out of the channel list, the search and the TV guide, and can be selected again at any time. New channels and groups from your provider are shown, except in a group you left out entirely. A favorite you leave out stays under **Favorites**.
-- **Managing them:** **File → TV Sources…** lists your playlists, with the number of channels and when each was updated. Click one to refresh it or remove it. **Edit…** changes its name, address, password, updates and TV guide; your favorites and recordings stay.
+- **Managing them:** **File → TV Sources…** lists your playlists, with the number of channels. Click one to see when it was updated, and to refresh or remove it. **Edit…** changes its address and login, and **Update automatically** when it is read again; your favorites and recordings stay.
 
 ### Adding IPTV channels
 
@@ -138,7 +138,7 @@ You can add internet TV channels from a playlist, an Xtream Codes provider or a 
 1. Choose **File → Add TV Source…** (Ctrl+I), then **IPTV** and **Next**. The channels are added to TVHplayer itself. To put them on a Tvheadend server, which can record them and share them with your other devices, choose it under **Add channels to**.
 2. Choose **Playlist** and paste its web address or pick a file, or choose **Xtream Codes** and enter the server address, user name and password.
 3. For a Stalker portal, choose **Stalker portal** and enter the portal address and MAC address your provider gave you. Under **More Options**, fill in the serial number and device IDs only if this account already uses them in another app. A portal can be added to TVHplayer itself or to the built-in server, not to a server elsewhere. Its channels play while TVHplayer is open.
-4. If the provider requires them, add its user agent and other headers under **More Options**. These are used both to fetch the channel list and to open its streams; headers attached to an individual playlist entry take precedence. If a provider accepts only well-known players, pick VLC or Chrome from the **User agent** list.
+4. If the provider requires them, choose its user agent and add other headers under **More Options**. **?** there adds the common ones. These are used both to fetch the channel list and to open its streams; headers attached to an individual playlist entry take precedence. If a provider accepts only well-known players, pick VLC or Chrome from the **User agent** list.
 5. Click **Next**, choose the groups and channels you want, and click **Add Channels**. Some playlists have channels that only a Tvheadend server may be able to play, such as multicast streams. TVHplayer says how many it left out, and **Details…** names them.
 
 The rest of this section is about channels on a server; see [Playlists, accounts and portals](#playlists-accounts-and-portals) for the others. The channels appear in the channel list when they are added. Their streams are not tested. To find channels that do not work, choose **Settings → Channels → Check channels now**.
@@ -147,7 +147,7 @@ The server keeps the channels, so TVHplayer does not read the playlist again by 
 
 - **Refresh** reads the playlist again now: new channels are added, channels that left the playlist are removed, and existing channel addresses are updated. Previous queued stream checks for this playlist are stopped; existing channels are not automatically retested. Use **Settings → Channels → Check channels now** when you want to test them.
 - **Select Channels…** changes which of its channels are on the server.
-- **Edit…** changes the playlist's name, address, Xtream Codes server, username, password, user agent, or other headers. Changes are saved at once, also while the playlist is being updated or the server is off. A new password or new headers are written into the playlist's channels on the server without reading the playlist again, as soon as it can be reached; use **Settings → Channels → Check channels now** to test the channels with them. A new address or username, for example when your provider moves to a new domain, is read from there and the existing channels are updated without retesting every stream, keeping their recordings and guide. If the new address does not work, nothing is changed.
+- **Edit…** changes the playlist's address, Xtream Codes server, username, password, user agent, or other headers. Changes are saved at once, also while the playlist is being updated or the server is off. A new password or new headers are written into the playlist's channels on the server without reading the playlist again, as soon as it can be reached; use **Settings → Channels → Check channels now** to test the channels with them. A new address or username, for example when your provider moves to a new domain, is read from there and the existing channels are updated without retesting every stream, keeping their recordings and guide. If the new address does not work, nothing is changed.
 - **Settings → Channels → Update playlists** reads your playlists again by themselves, from every 6 hours to every week or when TVHplayer starts, while TVHplayer is open. **Update automatically**, on the page of a playlist, gives that one its own choice. The built-in server is not started just for this.
 - While channels are checked or a playlist is updated, the status bar and the list say how far it has got. Click it in the status bar to open that playlist.
 - If your provider uses Xtream Codes accounts, as many M3U links do, the list says when a subscription has expired or is about to, and the status bar warns you. Other playlists do not tell when they end.
@@ -156,15 +156,15 @@ The server keeps the channels, so TVHplayer does not read the playlist again by 
 
 ### TV guide for internet channels
 
-After you import channels, TVHplayer looks for free TV guides for them by itself and keeps them up to date while it runs. The first time takes a few minutes, because a country's guide is a large download. This works for the built-in server and any other server running on this computer. For a server on another computer, turn on **Find missing TV guides online** on its page in **File → TV Sources…**. The page says how many channels have no programmes on the server. TVHplayer then shows programmes for its channels that have none, on this computer only. It says how many it found: broadcasters of some countries are in no free guide. You can record them, but not as a series, and if the times change the recording does not follow.
+After you import channels, TVHplayer looks for free TV guides for them by itself and keeps them up to date while it runs. The first time takes a few minutes, because a country's guide is a large download. This works for the built-in server and any other server running on this computer. For a server on another computer, turn on **Find missing program guides online** on its page in **File → TV Sources…**. The page says how many channels have no programmes on the server. TVHplayer then shows programmes for its channels that have none, on this computer only. It says how many it found: broadcasters of some countries are in no free guide. You can record them, but not as a series, and if the times change the recording does not follow.
 
 A channel gets a guide by itself when a guide has the same channel for its country. TVHplayer reads the country from the channel's group or name, such as "UK SPORT" or "UK: BBC One". When no country is given it does not guess, because channels in different countries often share a name.
 
-To give a channel a guide yourself, right-click it and choose **Choose Guide…**. Pick one from the list, or search for another name. Some channels are listed by region, such as "ITV1 London". **Show programmes later by** moves the times, for example 60 minutes for a "+1" channel.
+To give a channel a guide yourself, right-click it and choose **Choose Guide…**. Pick one from the list, or search for another name. Some channels are listed by region, such as "ITV1 London". **Show programs later by** moves the times, for example 60 minutes for a "+1" channel.
 
-The page of a server in **File → TV Sources…** says how many of its channels have no guide. To see them, choose **Find Guides…** there, or **TV Guide Settings…** when all have one:
+The page of a server in **File → TV Sources…** says how many of its channels have no guide. To see them, choose **Find Guides…** there, or **Program Guide Settings…** when all have one:
 
-- **Choose Guide…** picks a guide for the selected channel.
+- **Manually Select Guide…** picks a guide for the selected channel.
 - **Update Now** downloads the guides again and looks for new ones.
 - **Find guides for my channels automatically** turns the search on or off.
 - **My Guides…** lists the guides in use. You can add your own by its web address or from a file, remove one, or change how often it is updated. A guide you remove is not added again.
@@ -257,7 +257,7 @@ Press F1 (**Help → Keyboard Shortcuts**) for the full list. The most used ones
 ## Troubleshooting
 
 - **A channel will not start**: read the reason on the picture or in the status bar. **No free adapter** means every tuner is busy; a weak signal shows while the channel starts.
-- **Cannot connect to a server**: check that Tvheadend is running and reachable, and that the address includes `http://` and the port. **Edit…** on its page in **File → TV Sources…** says what went wrong, and **Test Connection** tries again.
+- **Cannot connect to a server**: check that Tvheadend is running and reachable, and that the address includes `http://` and the port. Its page in **File → TV Sources…** says what went wrong, and **Try Again** there connects again.
 - **Built-in server problems**: open its log on its page in **File → TV Sources…**, under **⋯ → Server Log**.
 - **Imported channels are missing**: when **Settings → Channels → Hide channels that do not work** is on (it is off by default), channels that fail the stream test are hidden. Turn it off to see them all, or **Check channels now** to test them again.
 - **A channel is faded and says Not working**: its stream failed the server's last test after an import or **Check channels now**. Right-click it and choose **Test Stream Again** to have the server try it now; the mark goes away when it works. To stop marking channels, turn off **Settings → Channels → Mark channels that do not work**.

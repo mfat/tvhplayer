@@ -264,21 +264,14 @@ def test_settings_and_removal(tv, manager, monkeypatch):
     tv.features.toggle_favorite(tv.channel(1))
     tv.settle()
 
-    def edit(dialog):
-        dialog.name_input.setText('  My   TV ')
-        dialog.guide_input.setText('')
-        dialog.update_combo.setCurrentIndex(dialog.update_combo.findData('daily'))
-        dialog.streams_input.setValue(2)
-        assert not dialog.find_check.isChecked()
-        # Every setting can be seen, not only set from here.
-        dialog.show()
-        for field in (dialog.name_input, dialog.update_combo, dialog.guide_input, dialog.streams_input,
-                      dialog.find_check, dialog.source_form.location_input):
-            assert field.isVisible()
-        return dialog.DialogCode.Accepted
-
-    monkeypatch.setattr('tvhplayer.direct_features.PlaylistSettingsDialog.exec', edit)
-    tv.features.show_settings()
+    page = manager().direct_page
+    page.page_title.clicked.emit()
+    page.header.title_edit.setText('  My   TV ')
+    page.header.title_edit.ended.emit(True)
+    page.update_combo.setCurrentIndex(page.update_combo.findData('daily'))
+    page.streams_input.setValue(2)
+    # The guide has a window of its own, where its address is.
+    tv.features.set_own_address(tv.window._direct_source(), '')
     tv.settle()
     saved = json.loads(json.dumps(tv.window.config['direct_playlists'][0]))
     assert (saved['name'], saved['update_every'], saved['max_streams']) == ('My TV', 'daily', 2)
@@ -483,7 +476,9 @@ def test_the_window_lists_servers_and_direct_playlists(tv, manager):
     tv.until(lambda: all('channels' in words for _name, words in lines(dialog)[1:]), 'lists')
     (server, _words), (home, first), (other, last) = lines(dialog)
     assert (server, home, other) == ('Remote', 'Home', 'Other')
-    assert first.startswith('5 channels, updated today at') and last.startswith('2 channels')
+    # Short enough to be read whole; the page says when.
+    assert (first, last) == ('5 channels', '2 channels')
+    assert dialog.direct_page.state_label.text().startswith('Updated today at')
     dialog.server_list.setCurrentRow(0)
     assert dialog.pages.currentWidget() is dialog.server_page and dialog.server_title.text() == 'Remote'
     assert dialog.parts.currentWidget() is dialog.networks and dialog.networks.panel._server['name'] == 'Remote'
@@ -750,10 +745,10 @@ def test_servers_say_how_many_channels_they_have(tv, manager, monkeypatch):
     for test in list(tests):
         test.done.emit(test._token, True, 5, '')
     tv.until(lambda: len(closed) == 2, 'the answers')
-    tv.until(lambda: lines(dialog)[0][1] == '42 channels, connected', 'the count')
+    tv.until(lambda: lines(dialog)[0][1] == '42 channels', 'the count')
     assert dialog.header.state_label.text() == '42 channels, connected'
     assert dialog.guide_row.isVisible() and dialog.networks.panel.fill_check.isVisible()
-    assert dialog.guide_row.description.text() == '12 of 42 channels have no programmes on the server'
+    assert dialog.guide_row.description.text() == '12 of 42 channels have no programs on the server'
     # One that does not say is connected all the same.
     assert lines(dialog)[1][1] == 'Connected' and ('Remote', 'http') in asked
     # A scan or an import changed them. Of two answers the last one counts.
@@ -764,7 +759,7 @@ def test_servers_say_how_many_channels_they_have(tv, manager, monkeypatch):
     dialog.networks.panel.networks_read.emit()
     tv.until(lambda: len(asked) == 4, 'the third question')
     hold.set()
-    tv.until(lambda: lines(dialog)[0][1] == '44 channels, connected', 'the new count')
+    tv.until(lambda: lines(dialog)[0][1] == '44 channels', 'the new count')
     tv.until(lambda: len(closed) == 4, 'the connections')
     # An answer that comes after the window is closed changes nothing.
     hold.clear()
@@ -775,7 +770,7 @@ def test_servers_say_how_many_channels_they_have(tv, manager, monkeypatch):
     hold.set()
     tv.until(lambda: len(closed) == 5, 'its end')
     tv.app.processEvents()
-    assert lines(dialog)[0][1] == '44 channels, connected'
+    assert lines(dialog)[0][1] == '44 channels'
 
 
 def test_leaving_the_connection_of_a_server(tv, manager, monkeypatch):
@@ -865,15 +860,15 @@ def test_a_playlist_that_is_not_shown_is_updated_and_removed(tv, manager, monkey
     page.refresh_btn.click()
     assert tv.features.updating(source) and page.stop_btn.isVisible()
     tv.settle()
-    tv.until(lambda: page.state_label.text().startswith('1 channel, '), 'the update')
-    assert lines(dialog)[1][1] == page.state_label.text()
+    tv.until(lambda: lines(dialog)[1][1] == '1 channel', 'the update')
+    assert page.state_label.text().startswith('Updated today at') and page.channels_row.description.text() == '1 channel'
     assert tv.window._direct_source().name == 'Home' and len(tv.names()) == 5
     # One that fails says why and keeps the list.
     (tv.folder / 'Other.m3u').unlink()
     page.refresh_btn.click()
     tv.until(lambda: page.page_status.text(), 'the reason')
     assert 'playlist file' in page.page_status.text()
-    tv.until(lambda: page.state_label.text().startswith('1 channel, '), 'its list')
+    tv.until(lambda: lines(dialog)[1][1] == '1 channel', 'its list')
     dialog.remove_server()
     page.confirm.confirmed.emit()
     tv.settle()
@@ -913,11 +908,11 @@ def test_channels_of_a_playlist_are_selected(tv, manager):
     tv.settle()
     dialog = manager()
     page = dialog.direct_page
-    tv.until(lambda: page.channels_row.description.text() == 'All 5', 'the count')
+    tv.until(lambda: page.channels_row.description.text() == '5 channels', 'the count')
     # A, C and E are Even; B and D are Odd.
     choose(tv, page, 'TV A', 'TV B', 'TV D')
     assert tv.names() == ['TV C', 'TV E'] and page.step is None and page.stack.currentWidget() is page._page
-    tv.until(lambda: page.channels_row.description.text() == '2 of 5 selected', 'the new count')
+    tv.until(lambda: page.channels_row.description.text() == '2 of 5 channels selected', 'the new count')
     tv.until(lambda: lines(dialog)[0][1].startswith('2 channels'), 'the line in the list')
     combo = tv.window.tag_combo
     # A group without any is not offered. A favorite is one the user chose by itself, so it stays there.
@@ -948,7 +943,7 @@ def test_all_channels_can_be_selected_again(tv, manager):
     choose(tv, page, 'TV A', 'TV B', 'TV D')
     assert len(tv.names()) == 2
     choose(tv, page)
-    tv.until(lambda: page.channels_row.description.text() == 'All 5', 'the count')
+    tv.until(lambda: page.channels_row.description.text() == '5 channels', 'the count')
     assert tv.names() == ['TV A', 'TV B', 'TV C', 'TV D', 'TV E']
 
 
@@ -992,7 +987,7 @@ def test_channels_are_selected_for_a_playlist_that_is_not_watched(tv, manager):
     dialog = manager()
     dialog.server_list.setCurrentRow(1)
     choose(tv, dialog.direct_page, 'X')
-    tv.until(lambda: lines(dialog)[1][1].startswith('1 channel,'), 'the count')
+    tv.until(lambda: lines(dialog)[1][1] == '1 channel', 'the count')
     assert len(tv.names()) == 5
     dialog.done(0)
     tv.window.server_combo.setCurrentIndex(1)
@@ -1033,20 +1028,19 @@ def test_editing_where_a_playlist_is_read_from(tv, manager, monkeypatch):
     moved = tv.folder / 'moved.m3u'
     moved.write_text(tv.file.read_text() + '#EXTINF:-1 tvg-id="F",TV F\nhttps://t.invalid/F\n')
 
-    def edit(dialog):
-        assert not dialog.source_form.kinds_row.isVisible() and dialog.source_form.location_input.text() == str(tv.file)
-        dialog.source_form.location_input.setText('')
-        dialog._save()
-        assert not dialog.result() and 'address' in dialog.source_form.status_label.text()
-        dialog.source_form.location_input.setText(str(moved))
-        dialog.name_input.setText('Moved')
-        return dialog.DialogCode.Accepted
-
-    monkeypatch.setattr('tvhplayer.direct_features.PlaylistSettingsDialog.exec', edit)
     state_id = tv.source.state_id
-    panel._edit()
+    panel.edit_btn.click()
+    form = panel.editor.form
+    assert panel.address_row.isHidden() and not form.kinds_row.isVisible() and form.location_input.text() == str(tv.file)
+    form.location_input.setText('')
+    panel.editor.save_btn.click()
+    assert panel.editor is not None and 'address' in form.status_label.text()
+    form.location_input.setText(str(moved))
+    assert not form.name_input.isVisible()
+    panel.editor.save_btn.click()
+    assert panel.editor is None and not panel.address_row.isHidden()
     tv.settle()
-    assert len(tv.names()) == 6 and panel.page_title.text() == 'Moved'
+    assert len(tv.names()) == 6 and panel.page_title.text() == 'Home'
     source, = tv.window.direct_sources()
     # The same playlist to the user: its favorites stay.
     assert source.state_id == state_id and tv.features.is_favorite(tv.channel(0))
@@ -1236,17 +1230,10 @@ def test_a_playlist_has_languages_of_its_own(tv, manager, monkeypatch):
     chosen = []
     monkeypatch.setattr(tv.player, 'set_languages', lambda *codes: chosen.append(codes), raising=False)
 
-    def use(dialog):
-        assert dialog.windowTitle() == 'Audio/Subtitle settings for Other' and dialog.same_check.isChecked()
-        dialog.same_check.click()
-        dialog.audio_combo.setCurrentIndex(dialog.audio_combo.findData('fr'))
-
-    monkeypatch.setattr(tv.ui.LanguagesDialog, 'exec', use)
     page = manager().direct_page
-    assert page.languages_row.description.text() == 'As in Settings'
-    page.languages_btn.click()
-    assert page.languages_row.description.text() == 'Sound: French, subtitles: off'
-    assert window.config['playlist_languages'] == {source.state_id: {'audio_language': 'fr', 'subtitle_language': 'off'}}
+    assert [combo.currentText() for combo in (page.languages.audio_combo, page.languages.subtitles_combo)] == ['Default'] * 2
+    page.languages.audio_combo.setCurrentText('French')
+    assert window.config['playlist_languages'] == {source.state_id: {'audio_language': 'fr'}}
     # Settings changes the other playlist only.
     window.config['audio_language'] = 'it'
     window.play_channel_by_data(tv.channel(0))
@@ -1351,7 +1338,7 @@ def test_channels_are_picked_while_a_playlist_is_added(tv, manager):
     assert wizard.closed and [source.name for source in tv.window.direct_sources()] == ['Mixed'] and not tv.features._prepared
     # The page of the playlist says the same, and names them.
     page = manager().direct_page
-    tv.until(lambda: page.channels_row.description.text() == '1 of 2 selected', 'the count')
+    tv.until(lambda: page.channels_row.description.text() == '1 of 2 channels selected', 'the count')
     assert page.skipped_row.isVisible() and page.skipped_row.description.text().startswith('2 channels are of a kind')
 
 
@@ -1421,3 +1408,325 @@ def test_a_playlist_that_is_not_added_after_all_leaves_nothing(tv, monkeypatch):
     release.set()
     tv.settle()
     assert not tv.window.direct_sources() and not tv.features._prepared and saved(source) is None
+
+
+def test_what_is_changed_in_an_address_is_not_lost(tv, manager, monkeypatch):
+    tv.add(guide=False)
+    second(tv)
+    dialog = manager()
+    page = dialog.direct_page
+    asked = []
+    button = tv.ui.QMessageBox.StandardButton
+    answers = [button.Cancel, button.Discard, button.Save, button.Save]
+    monkeypatch.setattr(tv.ui.QMessageBox, 'exec', lambda box: asked.append(box.text()) or answers.pop(0))
+    # Nothing was changed, so nothing is asked.
+    page.edit()
+    dialog.server_list.setCurrentRow(0)
+    assert not asked and page.editor is None and page.page_title.text() == 'Home'
+    dialog.server_list.setCurrentRow(1)
+    page.edit()
+    page.edit()
+    assert page._editor_box.count() == 1
+    page.editor.form.location_input.setText('typed')
+    dialog.server_list.setCurrentRow(0)
+    assert asked == ['Save the changes to Other?'] and dialog.server_list.currentRow() == 1
+    assert page.editor.form.location_input.text() == 'typed'
+    dialog.server_list.setCurrentRow(0)
+    assert page.page_title.text() == 'Home' and lines(dialog)[1][0] == 'Other'
+    dialog.server_list.setCurrentRow(1)
+    page.edit()
+    # One that cannot be kept stays open.
+    page.editor.form.location_input.setText('')
+    dialog.reject()
+    assert dialog.isVisible() and page.editor is not None
+    moved = tv.folder / 'moved.m3u'
+    moved.write_text((tv.folder / 'Other.m3u').read_text())
+    page.editor.form.location_input.setText(str(moved))
+    dialog.reject()
+    assert not dialog.isVisible() and tv.window.direct_sources()[1].location == str(moved) and not answers
+    tv.settle()
+
+
+def test_a_playlist_that_is_not_watched_is_read_from_its_new_address(tv, manager):
+    tv.add(guide=False)
+    source = second(tv)
+    tv.window.server_combo.setCurrentIndex(0)
+    tv.settle()
+    dialog = manager()
+    dialog.server_list.setCurrentRow(1)
+    page = dialog.direct_page
+    moved = tv.folder / 'moved.m3u'
+    moved.write_text('#EXTM3U\n#EXTINF:-1,Z\nhttps://o.invalid/Z\n')
+    page.edit()
+    page.editor.form.location_input.setText(str(moved))
+    page.editor.save_btn.click()
+    assert tv.features.updating(source)
+    tv.settle()
+    tv.until(lambda: lines(dialog)[1][1] == '1 channel', 'its new channels')
+    # One that does not work says so. The channels of the old address are not taken for its own.
+    page.edit()
+    page.editor.form.location_input.setText(str(tv.folder / 'gone.m3u'))
+    page.editor.save_btn.click()
+    tv.until(lambda: page.page_status.text(), 'the reason')
+    tv.until(lambda: lines(dialog)[1][1] == 'No channels yet', 'the list')
+    assert tv.window._direct_source().name == 'Home' and len(tv.names()) == 5
+
+
+def rename(header, name, keep=True):
+    header.title.clicked.emit()
+    header.title_edit.setText(name)
+    header.title_edit.ended.emit(keep)
+
+
+def test_playlists_and_servers_are_renamed_by_their_title(tv, manager):
+    tv.add(guide=False)
+    second(tv)
+    remote(tv, 'Remote')
+    dialog = manager()
+    page = dialog.direct_page
+    rename(page.header, 'Films')
+    assert page.page_title.text() == lines(dialog)[2][0] == 'Films' and tv.window.server_combo.itemText(2) == 'Films'
+    for name, keep in (('Series', False), ('  ', True)):
+        rename(page.header, name, keep)
+        assert page.page_title.text() == 'Films' and not page.page_status.text()
+    rename(page.header, 'Home')
+    assert page.page_title.text() == 'Films' and 'already called Home' in page.page_status.text()
+    # Not while its address is being changed.
+    page.edit()
+    assert 'rename' not in page.page_title.toolTip()
+    page.close_editor()
+    assert 'rename' in page.page_title.toolTip()
+    dialog.server_list.setCurrentRow(0)
+    rename(dialog.header, 'Attic')
+    assert dialog.server_title.text() == lines(dialog)[0][0] == tv.window.servers[0]['name'] == 'Attic'
+    assert not dialog._is_dirty() and dialog.name_input.text() == 'Attic'
+    assert tv.window._direct_source().name == 'Films'
+
+
+def test_the_page_says_why_a_server_does_not_answer(tv, manager, monkeypatch):
+    remote(tv, 'Remote', 'Second')
+    tests = []
+    monkeypatch.setattr(tv.ui, 'SHOW_TEST_MS', 0)
+    dialog = manager()
+    monkeypatch.setattr(tv.ui.ConnectionTest, 'start', lambda test: tests.append(test))
+    monkeypatch.setattr(dialog, '_count_channels', lambda _server: None)
+    dialog.test_results.clear()
+    for server in dialog.servers:
+        dialog._test_server(server)
+    panel = dialog.networks.panel
+    panel._server_read(None, 'The server cannot be reached.')
+    # Until the connection says more, the list says it.
+    assert dialog.notice.isHidden() and panel.note_btn.isVisible() and panel.add_btn.isHidden()
+    tests[0].done.emit(tests[0]._token, False, 5, 'Nothing answers there.')
+    assert dialog.notice.isVisible() and dialog.notice.text.text() == 'Nothing answers there.'
+    # Said once, with one button.
+    assert panel.note_btn.isHidden() and dialog.guide_row.isHidden()
+    dialog.retry_btn.click()
+    dialog.retry_btn.click()
+    assert len(tests) == 3 and dialog.notice.isVisible() and not dialog.retry_btn.isEnabled()
+    # What is said of one server is not shown for another.
+    dialog.server_list.setCurrentRow(1)
+    assert dialog.notice.isHidden()
+    dialog.server_list.setCurrentRow(0)
+    tests[2].done.emit(tests[2]._token, True, 5, '')
+    tv.app.processEvents()
+    tv.until(lambda: dialog.notice.isHidden(), 'the connection')
+    assert dialog.retry_btn.isEnabled() and dialog.guide_row.isVisible()
+    # One that came late changes nothing.
+    dialog.done(0)
+    tests[1].done.emit(tests[1]._token, False, 5, 'Late.')
+    assert dialog.notice.isHidden()
+    tv.settle()
+    tv.server_calls.clear()
+
+
+def account(tv, manager, kind='xc', **known):
+    from tvhplayer.source_form import portal_location, xtream_playlist_url
+    location = xtream_playlist_url('http://x.invalid:8080', 'alex', 'secret') if kind == 'xc' else \
+        portal_location('http://p.invalid/c/', '00:1A:79:12:34:56', '', '', '', '', '')
+    source = PlaylistSource('Account', location, 'direct', source_type=kind)
+    source.account_checked = time.time()
+    for key, value in known.items():
+        setattr(source, key, value)
+    tv.window._direct_sources = [source]
+    tv.window._fill_source_picker(0)
+    page = manager().direct_page
+    page.window().show()
+    return source, page
+
+
+@pytest.mark.parametrize('kind, field, typed, words', [
+    ('xc', 'password_input', '', 'Enter the password'), ('xc', 'username_input', '', 'Enter the user name'),
+    ('xc', 'location_input', '', 'Enter the server address'), ('stalker', 'mac_input', '00:1A', 'Enter the MAC address'),
+    ('xc', 'headers_input', '{', 'Write the other headers')])
+def test_what_is_wrong_is_said_under_its_field(tv, manager, kind, field, typed, words):
+    from PyQt6.QtGui import QPalette
+    source, page = account(tv, manager, kind)
+    before = source.location
+    page.edit()
+    form = page.editor.form
+    field = getattr(form, field)
+    field.setText(typed)
+    page.editor.save_btn.click()
+    tv.app.processEvents()
+    label = form.status_label
+    ink = label.palette().color(QPalette.ColorRole.WindowText)
+    assert label.isVisible() and label.text().startswith(words) and ink.red() > ink.blue() + 50
+    assert label.parentWidget() is field.parentWidget() and field.property('wrong')
+    gap = label.mapTo(form, label.rect().topLeft()).y() - field.mapTo(form, field.rect().bottomLeft()).y()
+    assert 0 < gap < 20
+    # It stays readable when the window turns dark.
+    dark = QPalette(form.palette())
+    dark.setColor(QPalette.ColorRole.Window, tv.ui.QColor('#202326'))
+    form.setPalette(dark)
+    assert label.palette().color(QPalette.ColorRole.WindowText).lightness() > 150
+    form.setPalette(QPalette())
+    # It goes once that field is changed, and not for another one.
+    form.name_input.textEdited.emit('x')
+    assert label.isVisible()
+    field.textEdited.emit('x')
+    assert label.isHidden() and not field.property('wrong') and source.location == before
+    # What is no mistake in a field stands at the end, as other words do.
+    form.say('Reading…')
+    assert label.parentWidget() is form
+    assert label.palette().color(QPalette.ColorRole.WindowText) == form.palette().color(QPalette.ColorRole.WindowText)
+
+
+def test_a_password_is_shown_only_when_asked(tv, manager):
+    _source, page = account(tv, manager)
+    page.edit()
+    form = page.editor.form
+    hidden, plain = form.password_input.EchoMode.Password, form.password_input.EchoMode.Normal
+    assert form.password_input.echoMode() == hidden and form.reveal_btn.accessibleName() == 'Show password'
+    width = form.reveal_btn.width()
+    form.reveal_btn.click()
+    tv.app.processEvents()
+    assert form.password_input.echoMode() == plain and form.reveal_btn.text() == 'Hide' and form.reveal_btn.width() == width
+    form.reveal_btn.click()
+    assert form.password_input.echoMode() == hidden and not page.has_changes()
+    form.reveal_btn.click()
+    page.close_editor()
+    page.edit()
+    assert page.editor.form.password_input.echoMode() == hidden
+
+
+def test_the_page_says_until_when_a_subscription_runs(tv, manager):
+    source, page = account(tv, manager, expires=time.time() + 86400 * 200, account_status='active')
+    badge, words = page.badge, page.address_row.description
+    assert badge.isVisible() and badge.words.text().startswith('Expires on 20') and 'secret' not in words.text()
+    assert badge.accessibleName().startswith('Subscription active. Expires on 20')
+    # The top says it when it needs attention; not twice.
+    source.expires = time.time() + 86400 * 2.5
+    page._found[source.state_id] = {'channels': 5, 'all': 5}
+    page._sync()
+    assert badge.isHidden() and page.state_label.text() == 'Expires in 2 days'
+    source.expires = 0.0
+    page._sync()
+    assert badge.isVisible() and badge.words.text() == 'Does not expire'
+    source.expires, source.account_status = 0.0, ''
+    page._sync()
+    assert badge.isHidden()
+
+
+def test_a_common_header_is_added_to_those_typed(tv, manager):
+    source, page = account(tv, manager)
+    page.edit()
+    form = page.editor.form
+    form.more_btn.setChecked(True)
+    add = {action.text().split('\t')[0]: action for action in form.headers_btn.menu().actions()}
+    assert list(add) == ['Referer', 'Origin', 'Cookie', 'Authorization']
+    add['Referer'].trigger()
+    assert form.headers_input.text() == '{"Referer":"https://example.com/"}'
+    # Its value can be typed over at once.
+    assert form.headers_input.selectedText() == 'https://example.com/'
+    form.headers_input.setText('{"referer":"https://mine.example/"}')
+    add['Cookie'].trigger()
+    assert form.headers_input.text() == '{"referer":"https://mine.example/","Cookie":"name=value"}'
+    assert form.headers_input.selectedText() == 'name=value'
+    # What is there already keeps its value, however it is written.
+    add['Referer'].trigger()
+    assert form.headers_input.text().count('eferer') == 1 and form.headers_input.selectedText() == 'https://mine.example/'
+    # What cannot be read is not lost.
+    for broken in ('{"Referer":', '["a"]', '{"Origin":{"a":1}}', '{"Origin":5}'):
+        form.headers_input.setText(broken)
+        add['Origin'].trigger()
+        assert form.headers_input.text() == broken and form.status_label.text().startswith('Write the other headers')
+    form.headers_input.setText('')
+    add['Origin'].trigger()
+    assert form.status_label.isHidden() and page.has_changes()
+    page.editor.save_btn.click()
+    assert source.request_headers == {'Origin': 'https://example.com'}
+    tv.settle()
+
+
+def test_the_user_agent_is_chosen_by_name(tv, manager):
+    from tvhplayer.source_form import USER_AGENTS
+    source, page = account(tv, manager)
+    source.request_headers = {'User-Agent': 'Old App'}
+    page.edit()
+    form = page.editor.form
+    combo = form.user_agent_combo
+    assert [combo.itemText(n) for n in range(combo.count())] == ['Default', 'VLC', 'Kodi', 'Firefox', 'Chrome', 'Custom…']
+    # One that is on no list is kept as it was typed.
+    assert combo.currentText() == 'Custom…' and form.user_agent_input.text() == 'Old App' and form.more_btn.isChecked()
+    assert form.user_agent_input.isVisible() and not page.has_changes()
+    combo.setCurrentText('Kodi')
+    assert form.user_agent_input.isHidden() and page.has_changes()
+    page.editor.save_btn.click()
+    assert source.request_headers == {'User-Agent': dict(USER_AGENTS)['Kodi']}
+    page.edit()
+    form = page.editor.form
+    assert form.user_agent_combo.currentText() == 'Kodi'
+    form.user_agent_combo.setCurrentText('Default')
+    page.editor.save_btn.click()
+    assert source.request_headers == {}
+    tv.settle()
+
+
+def test_renaming_a_server_does_not_lose_what_was_typed_in_its_connection(tv, manager, monkeypatch):
+    remote(tv, 'Remote')
+    dialog = manager()
+    dialog.edit_btn.click()
+    dialog.username_input.setText('alex')
+    # Delete shows the page of the server to ask there; the fields are as they were.
+    dialog.remove_server()
+    dialog.confirm.keep_btn.click()
+    assert dialog._is_dirty() and dialog.header.isVisible()
+    # An address that is not finished yet stands in the way of nothing.
+    dialog.url_input.setText('http://')
+    monkeypatch.setattr(tv.ui.QMessageBox, 'exec', lambda _box: pytest.fail('asked'))
+    rename(dialog.header, 'Attic')
+    assert dialog.server_title.text() == tv.window.servers[0]['name'] == dialog.name_input.text() == 'Attic'
+    assert (tv.window.servers[0].get('username') or '', tv.window.servers[0]['url']) == ('', 'http://remote.invalid:9981')
+    assert (dialog.username_input.text(), dialog.url_input.text()) == ('alex', 'http://') and dialog._is_dirty()
+    dialog.url_input.setText('http://remote.invalid:9981')
+    assert dialog.save_edit()
+    assert (tv.window.servers[0]['name'], tv.window.servers[0]['username']) == ('Attic', 'alex')
+    tv.settle()
+    tv.server_calls.clear()
+
+
+def test_the_password_of_the_next_server_is_not_shown(tv, manager):
+    remote(tv, 'Remote', 'Second')
+    for server in tv.window.servers:
+        server['password'] = f"secret of {server['name']}"
+    dialog = manager()
+    field = dialog.password_input
+    hidden = field.EchoMode.Password
+    dialog.edit_btn.click()
+    dialog.reveal_btn.click()
+    assert field.echoMode() == field.EchoMode.Normal
+    # Typing leaves it as it is.
+    dialog.username_input.setText('alex')
+    assert field.echoMode() == field.EchoMode.Normal
+    dialog.cancel_edit()
+    assert field.echoMode() == hidden
+    dialog.reveal_btn.click()
+    dialog.server_list.setCurrentRow(1)
+    assert field.text() == 'secret of Second' and field.echoMode() == hidden and dialog.reveal_btn.text() == 'Show'
+    dialog.reveal_btn.click()
+    dialog.add_server()
+    assert field.echoMode() == hidden
+    dialog.cancel_edit()
+    tv.settle()
+    tv.server_calls.clear()

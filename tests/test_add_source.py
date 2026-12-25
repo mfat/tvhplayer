@@ -1808,39 +1808,26 @@ def test_every_source_shows_its_type(tvh):
     panel.close_down()
 
 
-def test_the_languages_of_a_server_are_set_where_its_sources_are(tvh, monkeypatch):
+def test_the_languages_of_a_server_are_set_where_its_sources_are(tvh):
     host = Manager(dict(SERVER, audio_language='fr'), OTHER)
     host.config = {'audio_language': 'de', 'subtitle_language': 'off'}
-    changes = []
+    changes, told = [], []
     host.set_server_language = lambda server, key, value: changes.append((server['name'], key, value))
-    shown = []
-
-    def use(window):
-        combos = window.audio_combo, window.subtitles_combo
-        shown.append((window.windowTitle(), window.same_check.isChecked(), *[combo.currentText() for combo in combos]))
-        assert all(combo.isEnabled() is not window.same_check.isChecked() for combo in combos)
-        window.same_check.click()
-        shown.append((window.same_check.isChecked(), *[combo.currentText() for combo in combos]))
-        if not window.same_check.isChecked():
-            window.subtitles_combo.setCurrentText('Automatic')
-        window.reject()
-
-    monkeypatch.setattr(sources_panel.LanguagesDialog, 'exec', use)
     dialog = Shown(host)
-    button = dialog.panel.languages_btn
-    assert button.text().replace('&', '') == 'Audio/Subtitle settings'
-    assert button.toolTip() == 'Set preferred language for audio/subtitle for all its channels'
-    button.click()
+    languages = dialog.panel.languages
+    dialog.view.languages_changed.connect(lambda: told.append(True))
+    combos = languages.audio_combo, languages.subtitles_combo
+    assert [combo.currentText() for combo in combos] == ['French', 'Default']
+    assert [combo.toolTip() for combo in combos] == ['Default: German, as in Settings', 'Default: Off, as in Settings']
+    # Showing another server changes nothing.
     dialog.view.show_server(OTHER)
-    button.click()
-    # The languages in use are shown, whether they come from Settings or not.
-    assert shown == [
-        ('Audio/Subtitle settings for Living Room', False, 'French', 'Off'), (True, 'German', 'Off'),
-        ('Audio/Subtitle settings for Office', True, 'German', 'Off'), (False, 'German', 'Off')]
-    # Taken at once.
-    assert changes == [
-        ('Living Room', 'audio_language', None), ('Living Room', 'subtitle_language', None),
-        ('Office', 'audio_language', 'de'), ('Office', 'subtitle_language', 'off'), ('Office', 'subtitle_language', '')]
+    assert [combo.currentText() for combo in combos] == ['Default'] * 2 and changes == []
+    # Each is taken at once, and by itself.
+    combos[1].setCurrentText('Automatic')
+    combos[0].setCurrentText('Italian')
+    combos[0].setCurrentText('Default')
+    assert changes == [('Office', 'subtitle_language', ''), ('Office', 'audio_language', 'it'), ('Office', 'audio_language', None)]
+    assert len(told) == 3
     dialog.reject()
 
 
@@ -1902,7 +1889,7 @@ def test_the_buttons_of_the_window_are_whole_at_its_smallest(tvh, monkeypatch):
     panel = dialog.panel
     _until(lambda: panel.source_list.count())
     dialog.resize(dialog.minimumSizeHint())
-    for button in (panel.add_btn, panel.languages_btn, panel.guide_btn):
+    for button in (panel.add_btn, panel.languages.subtitles_combo, panel.guide_btn):
         _until(lambda: button.isVisible() and button.mapTo(dialog, button.rect().topRight()).x() < dialog.width() - 5)
         assert button.width() >= button.sizeHint().width()
     dialog.reject()

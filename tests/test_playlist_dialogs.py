@@ -12,7 +12,7 @@ import tvhplayer.add_source as add_source  # noqa: E402
 import tvhplayer.playlist_dialogs as dialogs  # noqa: E402
 import tvhplayer.source_pages as source_pages  # noqa: E402
 import tvhplayer.sources_panel as sources_panel  # noqa: E402
-from tvhplayer.source_form import USER_AGENT_PRESETS  # noqa: E402
+from tvhplayer.source_form import USER_AGENTS  # noqa: E402
 from tvhplayer.two_line_list import STATUS_ROLE  # noqa: E402
 from tvhplayer.core.errors import TvhAuthError  # noqa: E402
 from tvhplayer.core.playlist_sync import PlaylistSource, same_source, source_key  # noqa: E402
@@ -268,6 +268,11 @@ class AddIptv:
         return self.window.next_btn
 
 
+def set_agent(dialog, agent):
+    dialog.user_agent_combo.setCurrentText('Custom…')
+    dialog.user_agent_input.setText(agent)
+
+
 def edit_source(host, source):
     dialog = dialogs.SourceEditor(host, source)
     dialog.is_closed = False
@@ -412,7 +417,7 @@ def test_xtream_provider_and_headers_reuse_the_playlist_pipeline(app, monkeypatc
     dialog.location_input.setText('https://provider.example:8080')
     dialog.username_input.setText('user')
     dialog.password_input.setText('secret')
-    dialog.user_agent_input.setText('Provider App')
+    set_agent(dialog, 'Provider App')
     dialog.headers_input.setText('{"Referer":"https://provider.example/"}')
     _run(app, dialog)
     assert loaded == [(
@@ -450,7 +455,7 @@ def test_xtream_settings_rotate_password_without_duplicating_source(app, monkeyp
     assert dialog.form.kinds_row.isHidden() and dialog.form.kind() == 'xc'
     assert dialog.username_input.isEnabled() and dialog.location_input.isEnabled()
     dialog.password_input.setText('new')
-    dialog.user_agent_input.setText('New App')
+    set_agent(dialog, 'New App')
     _run(app, dialog)
     # Never imported, it has no channels to change, and saving does not import it.
     assert loaded == [] and dialog.is_closed
@@ -1330,14 +1335,16 @@ def test_refresh_says_when_no_chosen_channel_is_left(app, tmp_path):
 
 
 def test_user_agent_offers_common_players_and_still_takes_typed_text(app):
-    dialog = AddIptv(FakeHost([BUILTIN], current=BUILTIN))
-    combo = dialog.user_agent_combo
-    assert combo.itemText(0) == ''
-    assert [combo.itemText(i) for i in range(1, combo.count())] == list(USER_AGENT_PRESETS)
-    combo.setCurrentIndex(1)
-    assert dialog.user_agent_input.text() == 'VLC/3.0.21 LibVLC/3.0.21'
-    dialog.user_agent_input.setText('My App')
-    assert combo.currentText() == 'My App'
+    form = AddIptv(FakeHost([BUILTIN], current=BUILTIN)).window.form
+    combo = form.user_agent_combo
+    assert combo.currentText() == 'Default' and form.user_agent() == '' and form.user_agent_input.isHidden()
+    for name, agent in USER_AGENTS:
+        combo.setCurrentText(name)
+        assert form.user_agent() == agent
+    combo.setCurrentText('Custom…')
+    assert form.user_agent() == '' and not form.user_agent_input.isHidden()
+    form.user_agent_input.setText(' My App ')
+    assert form.user_agent() == 'My App'
 
 
 def test_edit_saves_new_agent_and_password_into_channels_without_reading_the_playlist(app, monkeypatch):
@@ -1359,7 +1366,7 @@ def test_edit_saves_new_agent_and_password_into_channels_without_reading_the_pla
     dialog.location_input.setText('http://provider.example')
     dialog.username_input.setText('user')
     dialog.password_input.setText('old')
-    dialog.user_agent_input.setText('Old App')
+    set_agent(dialog, 'Old App')
     _run(app, dialog)
     assert len(loaded) == 1
     imported = PlaylistSource.from_dict(host.stored[-1])
@@ -1677,7 +1684,7 @@ def test_an_edit_is_saved_at_once_whatever_the_server_does(app, monkeypatch):
     # The server is off; what it still has is remembered from the first edit on.
     host.reachable = False
     dialog = edit()
-    dialog.user_agent_input.setText('VLC')
+    set_agent(dialog, 'VLC')
     dialog.import_btn.click()
     assert dialog.status_label.text() == (
         'Saved. The channels take the changes once Built-in Server can be reached.')
@@ -1724,8 +1731,9 @@ def test_a_playlist_is_renamed_by_its_title(app):
     rename('Football')
     assert window.page_title.text() == 'Football' and window.status_label.text() == 'Saved.'
     assert sorted(item['name'] for item in host.stored) == ['Films', 'Football'] and host.stored[-1]['muxes'] == {'a': 'm'}
-    # Its editor has a field for the name, so there is only one place to type it.
+    # The title is the one place for it, but not while the account is being changed.
     window.playlist.edit()
+    assert window.playlist.editor.form.name_input.parentWidget().isHidden()
     assert not window._can_rename(window._opened) and 'rename' not in window.page_title.toolTip()
     window.close_down()
 
@@ -1846,7 +1854,9 @@ def test_an_account_that_ends_is_pointed_out(app, days, status, title, primary):
     window = open_page(panel(host))
     assert window.notice.title.text().startswith(title) and window.notice.isHidden() is (not title)
     account = window.playlist.account_row.description.text()
-    assert account.startswith('http://provider.example:8080, user me\nSubscription: ') and 'secret' not in account
+    assert account.startswith('http://provider.example:8080, user me') and 'secret' not in account
+    # Said once: green while it runs, in words when not.
+    assert window.playlist.badge.isHidden() is ('Subscription: ' in account) is bool(title)
     if title:
         assert bool(window.notice_btn.property('primary')) is primary
         window.notice_btn.click()
@@ -2194,3 +2204,17 @@ def test_a_refused_portal_says_what_to_check_and_can_be_tried_again(portal_host,
     assert window.page is window.wait_page
     _until(app, lambda: window.page is page)
     window.reject()
+
+
+def test_the_badge_of_a_subscription_follows_the_time_on_an_open_page(app):
+    host = FakeHost([BUILTIN], current=BUILTIN)
+    source = PlaylistSource('TV', dialogs_url('me', 'secret'), 'builtin', source_type='xc', account_status='active')
+    source.expires, source.account_checked = time.time() + 86400 * 90, time.time()
+    host.stored = [source.to_dict()]
+    window = open_page(panel(host))
+    assert not window.playlist.badge.isHidden()
+    window._opened.expires = time.time() + 86400 * 2.5
+    window._follow_busy()
+    assert window.playlist.badge.isHidden() and not window.notice.isHidden()
+    assert 'Subscription: expires in 2 days' in window.playlist.account_row.description.text()
+    window.close_down()
