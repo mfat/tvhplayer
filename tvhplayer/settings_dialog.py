@@ -39,6 +39,7 @@ try:
     from .core.player import hardware_decoding_choices
     from .core.playlist_sync import UPDATE_LABELS
     from .core.suggestions import FAVORITES, GROUP, RECENTS
+    from .core.teams import MOST_FAVORITES, find_known
     from .ui_theme import accent_choices, accent_swatch, style_names, window_color_choices, window_swatch
     from .settings_widgets import Chip, ChipRow, FindField, SettingRow, SettingsGroup, SettingsNav, SettingsPage, ToggleSwitch
 except ImportError:
@@ -52,6 +53,7 @@ except ImportError:
     from core.player import hardware_decoding_choices
     from core.playlist_sync import UPDATE_LABELS
     from core.suggestions import FAVORITES, GROUP, RECENTS
+    from core.teams import MOST_FAVORITES, find_known
     from ui_theme import accent_choices, accent_swatch, style_names, window_color_choices, window_swatch
     from settings_widgets import Chip, ChipRow, FindField, SettingRow, SettingsGroup, SettingsNav, SettingsPage, ToggleSwitch
 
@@ -72,6 +74,7 @@ MARK_HELP = (
 )
 PLAY_HELP = 'When this is off, the player offers your last channel instead.'
 SUGGEST_HELP = 'Shows that are on now or start within 30 minutes.'
+TEAMS_HELP = 'Today’s matches are suggested from all your channels.'
 # More groups than these are found by typing: a playlist can have hundreds.
 GROUP_CHIPS = 8
 FAST_START_HELP = 'Shows the picture sooner. It may be less smooth at first.'
@@ -339,13 +342,38 @@ class SettingsDialog(QDialog):
         self.suggest_chips = ChipRow('Suggest shows from', field)
         self._suggest_row = group.add_row(SettingRow('Suggest shows from', ' ', self.suggest_chips, stacked=True))
         self._show_suggest_from()
+        field = FindField(lambda text: find_known(text, host.favorite_teams()), 'Add a team or league')
+        field.picked.connect(self._add_team)
+        self.team_chips = ChipRow('Favorite teams and leagues', field)
+        self._team_row = group.add_row(SettingRow('Favorite teams and leagues', TEAMS_HELP, self.team_chips, stacked=True))
+        self._show_teams()
         self._suggest_row.setEnabled(self.suggest_check.isChecked())
+        self._team_row.setEnabled(self.suggest_check.isChecked())
 
         def switched(on):
             host.set_shows_suggestions(on)
             self._suggest_row.setEnabled(on)
+            self._team_row.setEnabled(on)
 
         self.suggest_check.toggled.connect(switched)
+
+    def _show_teams(self):
+        chips, names = [], self._host.favorite_teams()
+        for name in names:
+            chip = Chip(name, drop=True)
+            chip.clicked.connect(lambda _checked, name=name: self._drop_team(name))
+            chips.append(chip)
+        self.team_chips.field.setEnabled(len(names) < MOST_FAVORITES)
+        self.team_chips.show_chips(chips)
+
+    def _add_team(self, name):
+        self._host.set_favorite_teams([*self._host.favorite_teams(), name])
+        self._show_teams()
+        self.team_chips.field.setFocus()
+
+    def _drop_team(self, name):
+        self._host.set_favorite_teams([other for other in self._host.favorite_teams() if other != name])
+        self._show_teams()
 
     def _find_groups(self, text):
         chosen, text = self._host.suggests_from(), text.casefold()

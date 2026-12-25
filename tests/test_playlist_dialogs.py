@@ -771,6 +771,9 @@ def test_settings_toggle_hiding_and_check_now(app, monkeypatch):
         def suggestion_groups(self):
             return []
 
+        def favorite_teams(self):
+            return []
+
         from tvhplayer.core.player import HARDWARE_DECODING_DEFAULT
 
         decoder = HARDWARE_DECODING_DEFAULT

@@ -13,22 +13,25 @@ try:
     from .core.channel_info import channel_key, channels_in_tag
     from .core.proxy import configure_session
     from .core.suggestions import (
-        FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, is_on, left_words, starts_words, suggest,
+        FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, Show, is_on, left_words, starts_words, suggest,
     )
     from .core.urls import http_auth
     from .start_screen import Card, StartState, Words
+    from .team_matches import TeamMatches, match_line
 except ImportError:
     from core import recording_rows
     from core.channel_edit import favourites_tag
     from core.channel_info import channel_key, channels_in_tag
     from core.proxy import configure_session
     from core.suggestions import (
-        FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, is_on, left_words, starts_words, suggest,
+        FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, Show, is_on, left_words, starts_words, suggest,
     )
     from core.urls import http_auth
     from start_screen import Card, StartState, Words
+    from team_matches import TeamMatches, match_line
 
 PLAYLIST_SECONDS = 60
+MOST_MATCHES = 3
 PICTURE_SIZE = QSize(288, 162)
 MOST_PICTURE_BYTES = 6 * 1024 * 1024
 KEPT_PICTURES = 40
@@ -66,6 +69,7 @@ class StartOffers(QObject):
         super().__init__(window)
         self.window = window
         self.broken = None
+        self.teams = TeamMatches(window, self.refresh)
         self._server = self._members = None, {}
         self._playlist = None, {}, {}, {}
         self._reading, self._read_at, self._wanted = False, 0.0, None
@@ -83,11 +87,13 @@ class StartOffers(QObject):
     def show_suggestion_settings(self):
         self.window.show_settings().show_page('Playback')
 
-    def has_reminder(self, _show):
-        return False
+    def has_reminder(self, show):
+        return self.window.reminders.has(self.window._channels_server, channel_key(show.channel), show.title, show.start)
 
-    def toggle_reminder(self, _show):
-        pass
+    def toggle_reminder(self, show):
+        self.window.reminders.toggle(self.window._channels_server, channel_key(show.channel), show.channel.name,
+                                     show.title, show.start, show.stop)
+        self.refresh()
 
     def watch_suggested(self, show):
         self.window.play_channel_by_data(show.channel)
@@ -121,14 +127,16 @@ class StartOffers(QObject):
         if settings:
             liked = self._liked(known, now_next, groups, last, recents)
             found = suggest(liked, last, channel_key, now)
-            sections = [part for part in (("On now", found.on_now, False), ("Starting soon", found.soon, True)) if part[1]]
+            games = [Show(match.title, match_line(match), match.channels[0], match.start, match.stop, match.event)
+                     for match in self.teams.shown(now)[:MOST_MATCHES]]
+            sections = [part for part in (("Your teams", games), ("On now", found.on_now), ("Starting soon", found.soon)) if part[1]]
 
         def when(show, remind):
             if remind:
                 return starts_words(show.start, time.time())
             return left_words(show, int(time.time())), False
 
-        state = StartState(sections=sections, when=when, settings=settings, reminds=self.can_remind())
+        state = StartState(sections=sections, when=when, settings=settings, reminds=True)
         if self.broken is not None and self.broken[1] == window._channels_server:
             channel, _server, words = self.broken
             state.card = Card('Stopped', channel.name, words, 'Try Again',
@@ -150,9 +158,6 @@ class StartOffers(QObject):
             state.words = Words("Choose a channel to start watching", text)
             state.settings = settings and bool(sections)
         return state
-
-    def can_remind(self):
-        return False
 
     def _about(self, event):
         """The description and picture that the guide has. Without a picture there is no empty place for one."""
@@ -272,6 +277,7 @@ class StartOffers(QObject):
             if window._closing or wanted != self._wanted:
                 return
             self._playlist = source.state_id, *result
+            window.reminders.guide_changed(window._channels_server, result[1])
             self.refresh()
 
         features.workers.apart(read, done)

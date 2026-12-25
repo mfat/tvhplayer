@@ -76,6 +76,10 @@ The **Split player** button over the player adds another pane. Double-click a ch
 
 The player offers the channel you watched last, and shows that are on now or start within 30 minutes on your favorite and recent channels. Click one that is on to watch it. In **Settings → Playback → Suggestions** choose groups to suggest from too, or turn this off. When a channel stopped by itself, the reason shows there with **Try Again**.
 
+**Remind Me**, beside a show that has not started, tells you a minute before it does: with a button over the player that plays it, and with a notification while you use another app. TVHplayer has to be running for that.
+
+Add your teams and leagues in **Settings → Playback → Favorite teams and leagues**, and their matches of today are suggested from all your channels. They come from the TV guide, so a match shows only when the guide names both sides, in the title or the line under it.
+
 In the recordings view the player shows the selected recording. One you did not watch to its end can be resumed where you left it, or started over.
 
 To start the channel you watched last whenever TVHplayer starts, turn on **Settings → Playback → Play the last channel when TVHplayer starts**.

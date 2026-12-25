@@ -140,8 +140,8 @@ def test_the_last_channel_and_shows_on_liked_channels(server):
     assert _rows(screen) == [('Match', 'Sport · Favorite'), ('Cartoon', 'Kids · Recent'),
                              ('New Film', 'Film · Favorite'), ('Weather', 'News · Last watched')]
     assert screen._rows[2][0].when.text().startswith('Starts in 0')
-    # Reminders have their own step: no button that does nothing.
-    assert all(row.remind_btn is None for row, _show, _remind in screen._rows)
+    # What is on is watched with a click, and has no button.
+    assert [row.remind_btn is not None for row, _show, _remind in screen._rows] == [False, False, True, True]
     widgets['main'].click()
     screen._rows[1][0].click()
     # What only begins later cannot be watched yet.

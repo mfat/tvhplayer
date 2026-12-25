@@ -1,5 +1,6 @@
 """What the player shows while nothing plays: the last channel, shows to watch, or a recording to go on with."""
 
+import time
 from pathlib import Path
 
 from PyQt6.QtCore import QEvent, QSize, Qt, QTimer, pyqtSignal
@@ -272,7 +273,7 @@ class StartScreen(QWidget):
             self._add(self._card(state.card))
         else:
             self._add(self._words(state.words))
-        for title, shows, remind in state.sections:
+        for title, shows in state.sections:
             section = QWidget()
             column = QVBoxLayout(section)
             column.setContentsMargins(0, 0, 0, 0)
@@ -281,6 +282,8 @@ class StartScreen(QWidget):
             heading.setContentsMargins(12, 0, 12, 0)
             column.addWidget(heading)
             for show in shows:
+                # One that is on can be watched, and one to come can only be waited for.
+                remind = state.is_ahead(show)
                 row = ShowRow(None if remind else lambda show=show: self.host.watch_suggested(show),
                               (lambda show=show: self.host.toggle_reminder(show)) if remind and state.reminds else None)
                 row.title.setText(show.title)
@@ -407,9 +410,13 @@ class StartState:
     def __init__(self, card=None, words=None, sections=(), settings=False, reminds=False, when=None):
         self.card, self.words, self.sections, self.settings, self.reminds = card, words, list(sections), settings, reminds
         self.when = when or (lambda show, remind: ('', False))
+        self.now = time.time()
 
     def shape(self):
         """The same as long as only times and texts of the same shows change."""
         return (self.card is not None and self.card.bad, self.card is None and (self.words.title, self.words.button),
-                tuple((title, remind, tuple((show.title, show.line, show.start) for show in shows))
-                      for title, shows, remind in self.sections), self.settings, self.reminds)
+                tuple((title, tuple((show.title, show.line, show.start, self.is_ahead(show)) for show in shows))
+                      for title, shows in self.sections), self.settings, self.reminds)
+
+    def is_ahead(self, show):
+        return show.start > self.now

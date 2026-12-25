@@ -424,6 +424,36 @@ class SourceGuide:
                 if (entry := found.get(channel_key(channel))) is not None
                 and any(event is not None and words in fold(event.title) for event in (entry.now, entry.next))]
 
+    def speaking_of(self, open_catalog, revision, patterns, start, stop, assigned=None, shifts=None, cancelled=lambda: False,
+                    limit=2000):
+        """The programmes of all channels between ``start`` and ``stop`` that have one of ``patterns``, as for LIKE.
+
+        SQL does the looking, without a call into Python for each of the day's programmes.
+        """
+        said = ' OR '.join(f'p.{column} LIKE ?' for _pattern in patterns for column in ('title', 'subtitle', 'description'))
+        values = tuple(pattern for pattern in patterns for _ in range(3))
+        if not patterns:
+            return []
+        with self.epg.reading() as db:
+            if db is None:
+                return []
+            own = self._own(db)
+            db.set_progress_handler(lambda: int(cancelled()), 5000)
+            # Half a day more, as a channel can show its guide some hours later.
+            stations = {row[0] for row in db.execute(
+                f'''SELECT DISTINCT s.key FROM station s CROSS JOIN programme p ON p.station=s.id
+                    WHERE p.start>? AND p.start<? AND ({said})''', (start - 36 * 3600, stop + 12 * 3600, *values))}
+            db.set_progress_handler(None, 0)
+        if not stations:
+            return []
+        picked = {key: station for key, station in (assigned or {}).items()
+                  if (station if '|' in station else f'{own}|{station}') in stations}
+        with open_catalog() as catalog:
+            channels = catalog.with_guide(revision, self.epg.path, own, None, picked, '', MAX_CHANNELS, stations)
+        wanted = self.wanted(channels, assigned, shifts)
+        with self.epg.reading() as db:
+            return self._events(db, wanted, start, stop, f'AND ({said})', values, limit) if db else []
+
     def now_next(self, wanted, now=None):
         """``{channel key: NowNext}``, as the channel list shows them."""
         now = int(now or time.time())

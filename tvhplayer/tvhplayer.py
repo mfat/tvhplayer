@@ -46,9 +46,11 @@ try:
     from .server_guide import ServerGuide
     from .detached_player import DetachedPlayer, places_windows
     from .mini_player import MiniPlayer
+    from .reminders import Reminders
     from .split_player import SplitPlayer
     from .core.recording_rows import look_at_files
     from .core.suggestions import clean_sources, keep_position
+    from .core.teams import clean_favorites
     from .recording_tasks import RecordingTasks
     from .start_offers import StartOffers
     from .start_screen import StartScreen
@@ -187,9 +189,11 @@ except ImportError:
     from server_guide import ServerGuide
     from detached_player import DetachedPlayer, places_windows
     from mini_player import MiniPlayer
+    from reminders import Reminders
     from split_player import SplitPlayer
     from core.recording_rows import look_at_files
     from core.suggestions import clean_sources, keep_position
+    from core.teams import clean_favorites
     from recording_tasks import RecordingTasks
     from start_offers import StartOffers
     from start_screen import StartScreen
@@ -4280,6 +4284,7 @@ class TVHeadendClient(QMainWindow):
         self.split = SplitPlayer(self, self.video_frame, self._make_pane_player)
 
         splash_path = Path(self.icons_dir) / 'playerbg.svg'
+        self.reminders = Reminders(self)
         self.start = StartOffers(self)
         self.idle_splash = StartScreen(self.start, splash_path, self.player_container)
 
@@ -4433,8 +4438,15 @@ class TVHeadendClient(QMainWindow):
         self._playlist_watch.timeout.connect(self._show_playlist_activity)
         self._show_playlist_warning()
 
+        # A program that is about to begin. A click plays it.
+        self.reminder_notice = NoticeButton()
+        self.reminder_notice.setVisible(False)
+        self.reminder_notice.clicked.connect(self._watch_reminded)
+        self.reminder_notice.setToolTip("Watch it now")
+        self.reminders.changed.connect(self._show_reminder)
+        self._watch_on_load = None
         self.status_label = self.player_toolbar.status_label
-        for notice in (self.space_warning, self.playlist_warning, self.playlist_activity):
+        for notice in (self.reminder_notice, self.space_warning, self.playlist_warning, self.playlist_activity):
             self.player_toolbar.notices.addWidget(notice)
         self.player_toolbar.layout().addWidget(self.recording_indicator)
         if self.main_menu is not None:
@@ -5608,6 +5620,7 @@ class TVHeadendClient(QMainWindow):
         if result is not None:
             self._now_next = result
             self._now_next_loaded = True
+            self.reminders.guide_changed(key, result)
             self._update_programme_cells()
 
     def _update_programme_cells(self):
@@ -6532,6 +6545,64 @@ class TVHeadendClient(QMainWindow):
         if self._play_on_start:
             self._play_on_start = False
             self._play_last_channel(fetch.key)
+
+        self._watch_loaded()
+
+    def _show_reminder(self):
+        notice = self.reminders.notice()
+        self.reminder_notice.setVisible(notice is not None)
+        if notice is not None:
+            self.reminder_notice.setText(notice[0])
+            describe(self.reminder_notice, notice[0], "Plays the channel it is on.")
+        self.start.refresh()
+
+    def _watch_reminded(self):
+        notice = self.reminders.notice()
+        if notice is not None:
+            self.reminders.take(notice[1])
+            self.watch_on(notice[1].source, notice[1].channel, notice[1].name)
+
+    def watch_on(self, source, key, name):
+        """Play a channel of any source, whose list is shown first."""
+        self._watch_on_load = source, key, name
+        if source == self._channels_server and self._channel_fetch is None:
+            self._watch_loaded()
+            return
+        keys = [server_key(server) for server in self.servers]
+        keys.extend(self._source_info(item).key for item in self._direct_sources)
+        if source not in keys:
+            self._watch_on_load = None
+            self.statusbar.showMessage(f"The source of {name} is no longer among your TV sources.")
+        elif self.server_combo.currentIndex() != keys.index(source):
+            self.server_combo.setCurrentIndex(keys.index(source))
+        elif self._channel_fetch is None:
+            self.fetch_channels()
+
+    def _watch_loaded(self):
+        """The channel asked for by watch_on, now that its list is here. Another list drops the wish."""
+        wanted, self._watch_on_load = self._watch_on_load, None
+        if wanted is None or wanted[0] != self._channels_server:
+            return
+        _source, key, name = wanted
+
+        def play(channel, _error=None):
+            if self._closing or wanted[0] != self._channels_server:
+                return
+            if channel is None:
+                self.statusbar.showMessage(f"{name} is no longer in the channel list.")
+            else:
+                self.play_channel_by_data(channel)
+
+        catalog = self._catalog
+        if not catalog:
+            play(next((channel for channel in self._channels if channel is not None and channel_key(channel) == key), None))
+            return
+
+        def find():
+            with catalog.open() as reader:
+                return reader.channel(catalog.revision, key)
+
+        self.direct.workers.apart(find, play)
 
     def _play_last_channel(self, server):
         last = self.config['last_channel']
@@ -9324,6 +9395,7 @@ class TVHeadendClient(QMainWindow):
             if timer is not None:
                 timer.stop()
         self.tasks.update_timer.stop()
+        self.reminders.stop()
         try:
             self.player.begin_shutdown()
         except (OSError, RuntimeError) as error:
@@ -10119,6 +10191,14 @@ class TVHeadendClient(QMainWindow):
 
     def set_suggests_from(self, chosen):
         self.config['suggest_from'] = clean_sources(chosen)
+        self.save_config()
+        self.start.refresh()
+
+    def favorite_teams(self):
+        return self.config['teams']
+
+    def set_favorite_teams(self, names):
+        self.config['teams'] = clean_favorites(names)
         self.save_config()
         self.start.refresh()
 

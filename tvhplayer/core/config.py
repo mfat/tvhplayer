@@ -24,6 +24,8 @@ from .player import (
 )
 from .playlist_sync import UPDATE_NEVER, PlaylistSource, clean_updates, valid_state_id
 from .recents import clean_recents
+from .reminders import clean_reminders
+from .teams import clean_favorites
 from .suggestions import FAVORITES, RECENTS, clean_positions, clean_sources
 from .recorder import DEFAULT_FORMAT, RECORDING_FORMATS
 from .urls import pin_http_port
@@ -97,6 +99,10 @@ def default_config():
         # Shows to watch while nothing plays, and which channels they are from.
         'suggestions': True,
         'suggest_from': [FAVORITES, RECENTS],
+        # Teams and leagues whose matches are suggested.
+        'teams': [],
+        # Programs to be told of before they begin.
+        'reminders': [],
         # How far recordings were watched: [seconds, length] by recording.
         'recording_positions': {},
         # The window of the detached player. It never opens by itself.
@@ -283,6 +289,8 @@ def _normalize(data):
     cfg['suggestions'] = cfg.get('suggestions') is not False
     cfg['suggest_from'] = clean_sources(cfg.get('suggest_from'))
     cfg['recording_positions'] = clean_positions(cfg.get('recording_positions'))
+    cfg['teams'] = clean_favorites(cfg.get('teams'))
+    cfg['reminders'] = clean_reminders(cfg.get('reminders'))
     size = cfg.get('detached_size')
     sized = isinstance(size, list) and len(size) == 2 and all(type(side) is int and 200 <= side <= 16384 for side in size)
     cfg['detached_size'] = size if sized else None
