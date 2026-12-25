@@ -394,7 +394,9 @@ class Catalog:
             revision = uuid.uuid4().hex
             self.db.execute('INSERT INTO meta VALUES(?,?,?,?)', (revision, self.fingerprint, size, indexed))
             said = dict(details(), skipped=skipped, skipped_names=json.dumps(reasons) if reasons else '')
-            self.db.executemany('INSERT INTO detail VALUES(?,?)', [(k, str(v)) for k, v in said.items() if v])
+            # That there is no guide is kept too: without the line nobody knows, as in a list saved before this was.
+            self.db.executemany('INSERT INTO detail VALUES(?,?)',
+                                [(k, str(v or '')) for k, v in said.items() if v or k == 'guide'])
             self.db.execute(f'PRAGMA user_version={self.version}')
         return revision
 

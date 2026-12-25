@@ -10,6 +10,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QDialog, QMessageBox
@@ -96,11 +97,12 @@ class GuideView:
 
 @dataclass
 class GuideState:
-    """``channels`` as ``SourceGuide.coverage`` gives them; ``location`` is the guide that comes with the source."""
+    """``channels`` as ``SourceGuide.coverage`` gives them; ``location`` is the guide that comes with the source,
+    '' when there is none, and None when the list was saved before that was kept."""
 
     channels: list
     never_read: bool
-    location: str
+    location: Optional[str]
 
     def line(self):
         """``(how many channels have no guide, all channels)``."""
@@ -463,7 +465,7 @@ class DirectFeatures(QObject):
             with playlist.open() as db:
                 info, details = db.info(), db.details()
             channels = guide.coverage(playlist.open, info[0], assigned_in(library.channels(source.state_id))) if info else []
-            return GuideState(channels, guide.info() is None, details.get('guide', ''))
+            return GuideState(channels, guide.info() is None, details.get('guide'))
 
         self.workers.apart(read, lambda state, error: done(state, str(error) if error is not None else ''))
 
@@ -739,9 +741,11 @@ class DirectFeatures(QObject):
         self.workers.in_turn(choose, chosen)
 
     def guide_words(self, source, provided):
-        """Where the guide of a playlist comes from. ``provided`` is whether its provider names one."""
+        """Where the guide of a playlist comes from. ``provided`` is the ``location`` of its ``GuideState``."""
         if self.own_address(source):
             return 'This source uses a guide of your own.'
+        if provided is None:
+            return 'This source uses the guide of its provider, if there is one.'
         return 'Program guide comes from your IPTV provider.' if provided else 'Your IPTV provider has no program guide.'
 
     def updating(self, source):

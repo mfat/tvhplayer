@@ -313,7 +313,8 @@ class SourceForm(QWidget):
         """Add a header to those typed, with its value selected to be typed over. One that is there keeps its own."""
         try:
             headers = json.loads(self.headers_input.text().strip() or '{}')
-            if not isinstance(headers, dict):
+            if not isinstance(headers, dict) or not all(isinstance(item, str) for item in headers.values()):
+                # Save would not take them either.
                 raise ValueError
         except ValueError:
             self._bad_headers()

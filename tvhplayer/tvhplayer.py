@@ -3255,8 +3255,9 @@ class TvSourcesDialog(QDialog):
         server = self._selected_server()
         if self._closed or server is None or name in ('', server.get('name')) or not self._can_rename(server):
             return
-        # The fields are filled again with the new name.
-        self._drop_draft()
+        # The fields are filled again with the new name, so what was typed in them is kept or given up first.
+        if not self._leave_edit():
+            return
         server['name'] = name
         self._emit()
         self._refresh_selected()

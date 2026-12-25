@@ -189,3 +189,10 @@ def test_the_window_says_what_can_be_done_about_missing_guides(tv, manager, guid
     page.guide_btn.click()
     dialog = guides[-1]
     tv.until(lambda: dialog.status_label.text() == 'Click Update Now to fetch missing guides. Or use manual matching.', 'the advice')
+
+
+def test_a_list_saved_before_the_guide_was_noted_does_not_say_there_is_none(tv):
+    source = tv.source
+    assert tv.window.direct.guide_words(source, None) == 'This source uses the guide of its provider, if there is one.'
+    assert tv.window.direct.guide_words(source, '') == 'Your IPTV provider has no program guide.'
+    assert tv.window.direct.guide_words(source, 'http://g.invalid/x') == 'Program guide comes from your IPTV provider.'

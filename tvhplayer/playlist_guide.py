@@ -36,7 +36,7 @@ class PlaylistGuideDialog(QDialog):
         # The last question asked for the channels; older answers do not count.
         self._asked = None
         self._channels, self._names = [], {}
-        self._provided = False
+        self._provided = None
         # Whether an update ran since this opened, so that what is still missing was looked for.
         self._looked = False
         self._problem = ''
@@ -150,7 +150,7 @@ class PlaylistGuideDialog(QDialog):
                 self._say(problem)
                 return
             self._channels = [GuidedChannel(key, name) for key, name, _station in state.channels]
-            self._provided = bool(state.location)
+            self._provided = state.location
             self._names = {key: station for key, _name, station in state.channels if station is not None}
             total, have = len(self._channels), len(self._names)
             announce_label(self.count_label, guide_line(total, have) + '.')

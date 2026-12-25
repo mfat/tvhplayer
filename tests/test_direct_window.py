@@ -1647,7 +1647,7 @@ def test_a_common_header_is_added_to_those_typed(tv, manager):
     add['Referer'].trigger()
     assert form.headers_input.text().count('eferer') == 1 and form.headers_input.selectedText() == 'https://mine.example/'
     # What cannot be read is not lost.
-    for broken in ('{"Referer":', '["a"]'):
+    for broken in ('{"Referer":', '["a"]', '{"Origin":{"a":1}}', '{"Origin":5}'):
         form.headers_input.setText(broken)
         add['Origin'].trigger()
         assert form.headers_input.text() == broken and form.status_label.text().startswith('Write the other headers')
@@ -1681,3 +1681,23 @@ def test_the_user_agent_is_chosen_by_name(tv, manager):
     page.editor.save_btn.click()
     assert source.request_headers == {}
     tv.settle()
+
+
+def test_renaming_a_server_does_not_lose_what_was_typed_in_its_connection(tv, manager, monkeypatch):
+    remote(tv, 'Remote')
+    dialog = manager()
+    dialog.edit_btn.click()
+    dialog.username_input.setText('alex')
+    # Delete shows the page of the server to ask there; the fields are as they were.
+    dialog.remove_server()
+    dialog.confirm.keep_btn.click()
+    assert dialog._is_dirty() and dialog.header.isVisible()
+    button = tv.ui.QMessageBox.StandardButton
+    answers = [button.Cancel, button.Save]
+    monkeypatch.setattr(tv.ui.QMessageBox, 'exec', lambda _box: answers.pop(0))
+    rename(dialog.header, 'Attic')
+    assert dialog.username_input.text() == 'alex' and tv.window.servers[0]['name'] == 'Remote'
+    rename(dialog.header, 'Attic')
+    assert (tv.window.servers[0]['name'], tv.window.servers[0]['username']) == ('Attic', 'alex') and not answers
+    tv.settle()
+    tv.server_calls.clear()
