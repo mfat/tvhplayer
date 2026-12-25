@@ -1,6 +1,6 @@
-"""Which channels of a playlist have a TV guide, and what can be done for the others.
+"""Which channels of a playlist, or of a server on another computer, have a TV guide, and what can be done for the others.
 
-``GuideDialog`` is the same for the channels of a server.
+``GuideDialog`` is the same for the channels of a server on this computer.
 """
 
 from PyQt6.QtCore import QTimer
@@ -27,8 +27,14 @@ class PlaylistGuideDialog(QDialog):
     """The channels of ``source`` without a guide. ``features`` is the main window's ``direct``."""
 
     MISSING, ALL = 0, 1
+    WITHOUT = 'Channels without a guide'
+    # What can be done about them: when none are looked for, after a search, and before it.
+    OFF = 'Let TVHplayer find free guides below, or choose one for a channel yourself.'
+    LOOKED = 'No free guide was found for these channels. Choose one yourself, or use another guide.'
+    LOOK = 'Update Now looks for free guides for these channels. You can also choose one yourself.'
+    count_words = staticmethod(guide_line)
 
-    def __init__(self, features, source, parent=None):
+    def __init__(self, features, source, parent=None, name=''):
         super().__init__(parent)
         self._features, self._source = features, source
         self._guide = features.guide_of(source)
@@ -40,7 +46,7 @@ class PlaylistGuideDialog(QDialog):
         self._looked = False
         self._problem = ''
         self._busy = False
-        title = f'TV Guide for {source.name}'
+        title = f'TV Guide for {name or source.name}'
         self.setWindowTitle(title)
         self.setAccessibleName(title)
         self.setModal(True)
@@ -74,7 +80,7 @@ class PlaylistGuideDialog(QDialog):
 
         row = QHBoxLayout()
         self.show_combo = QComboBox()
-        self.show_combo.addItems(['Channels without a guide', 'All channels'])
+        self.show_combo.addItems([self.WITHOUT, 'All channels'])
         describe(self.show_combo, 'Show')
         row.addWidget(buddy_label('Sh&ow:', self.show_combo))
         row.addWidget(self.show_combo)
@@ -100,7 +106,7 @@ class PlaylistGuideDialog(QDialog):
         layout.addLayout(row)
         self.find_check = QCheckBox('&Find guides for my channels automatically')
         explain(self.find_check, 'Looks for free guides on the internet')
-        self.find_check.setChecked(features.host.finds_guides())
+        self.find_check.setChecked(features.finds(source))
         layout.addWidget(self.find_check)
         self.status_label = QLabel('')
         self.status_label.setWordWrap(True)
@@ -151,7 +157,7 @@ class PlaylistGuideDialog(QDialog):
             self._channels = [GuidedChannel(key, name) for key, name, _station in state.channels]
             self._names = {key: station for key, _name, station in state.channels if station is not None}
             total, have = len(self._channels), len(self._names)
-            announce_label(self.count_label, guide_line(total, have) + '.')
+            announce_label(self.count_label, self.count_words(total, have) + '.')
             if total and have == total and self.show_combo.currentIndex() == self.MISSING:
                 self.show_combo.setCurrentIndex(self.ALL)
             self._fill()
@@ -173,11 +179,11 @@ class PlaylistGuideDialog(QDialog):
         elif len(self._names) == len(self._channels):
             self._say('')
         elif not self.find_check.isChecked():
-            self._say('Let TVHplayer find free guides below, or choose one for a channel yourself.')
+            self._say(self.OFF)
         elif self._looked:
-            self._say('No free guide was found for these channels. Choose one yourself, or use another guide.')
+            self._say(self.LOOKED)
         else:
-            self._say('Update Now looks for free guides for these channels. You can also choose one yourself.')
+            self._say(self.LOOK)
 
     def _say(self, text):
         if self.status_label.text() != text:
@@ -234,7 +240,7 @@ class PlaylistGuideDialog(QDialog):
 
     def _choose(self):
         channel = self._current()
-        if channel is None:
+        if channel is None or self._guide is None:
             return
 
         def found(listed, problem):
@@ -268,7 +274,50 @@ class PlaylistGuideDialog(QDialog):
     def done(self, result):
         self._closed = True
         self._asked = None
-        self._guide.changed = None
+        if self._guide is not None:
+            self._guide.changed = None
         self._timer.stop()
         self._filter_timer.stop()
         super().done(result)
+
+
+class ServerFeatures:
+    """What ``PlaylistGuideDialog`` asks, answered for a server on another computer by ``ServerGuide``."""
+
+    def __init__(self, server_guide):
+        self._guides = server_guide
+        self.finds, self.guide_state = server_guide.is_on, server_guide.state
+        self.guide_updating, self.update_guide = server_guide.updating, server_guide.update
+        self.set_finds = server_guide.set_on
+
+    def guide_of(self, _server):
+        """None: a guide cannot be chosen for one channel."""
+
+    def can_find(self, server, _state):
+        return self._guides.is_on(server)
+
+    def own_address(self, _server):
+        return ''
+
+    def guide_words(self, _server):
+        return 'Guides found online are shown on this computer only.'
+
+
+class ServerGuideDialog(PlaylistGuideDialog):
+    """The channels without programmes of a server that cannot be given a guide."""
+
+    WITHOUT = 'Channels without programmes'
+    OFF = 'TVHplayer can look for free guides for these channels.'
+    LOOKED = 'No free guide was found for these channels.'
+    LOOK = 'Update Now looks for free guides for these channels.'
+
+    def __init__(self, server_guide, server, parent=None):
+        super().__init__(ServerFeatures(server_guide), server, parent, name=server.get('name') or 'the Server')
+        self.another_btn.hide()
+        self.choose_btn.hide()
+
+    @staticmethod
+    def count_words(total, have):
+        missing = total - have
+        return 'No channels yet' if not total else 'All channels have programmes' if not missing else \
+            f'{missing:,} of {total:,} channels {"has" if missing == 1 else "have"} no programmes'

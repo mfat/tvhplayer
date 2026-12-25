@@ -53,10 +53,15 @@ class ServerChannels:
             yield [(bytes.fromhex(key), name, '', '', group) for key, name, group in self.rows[start:start + size]]
 
 
-def channels_without_guide(channels, tags, now_events) -> ServerChannels:
-    """``now_events`` is what the server has on now. A channel with nothing on has no guide, or a hole in it."""
+def without_programmes(channels, now_events) -> list:
+    """The channels that none of ``now_events`` is on."""
     has = {str(event.channel_uuid) for event in now_events}
     names = {event.channel_name for event in now_events if not event.channel_uuid}
+    return [channel for channel in channels if str(channel.uuid) not in has and channel.name not in names]
+
+
+def channels_without_guide(channels, tags, now_events) -> ServerChannels:
+    """``now_events`` is what the server has on now. A channel with nothing on has no guide, or a hole in it."""
     groups = {}
     for tag in tags:
         for ident in (tag.uuid, str(tag.htsp_id) if tag.htsp_id is not None else ''):
@@ -65,8 +70,7 @@ def channels_without_guide(channels, tags, now_events) -> ServerChannels:
     return ServerChannels([
         (server_channel_key(channel), channel.name,
          next((groups[str(ident)] for ident in channel.tag_ids if str(ident) in groups), ''))
-        for channel in channels
-        if channel.enabled and server_channel_key(channel) and str(channel.uuid) not in has and channel.name not in names])
+        for channel in without_programmes(channels, now_events) if channel.enabled and server_channel_key(channel)])
 
 
 class FilledBackend:
