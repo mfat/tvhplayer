@@ -97,6 +97,14 @@ class MpvPlayer(Player):
         self._surface = surface
         surface.bind(self)
 
+    def detach(self):
+        """Give the video widget back its graphics, in the UI thread. The player can then be closed in another."""
+        surface, self._surface = self._surface, None
+        if surface is not None:
+            surface.release()
+            # Painted once more, it would ask the player that is closing for new graphics.
+            surface.bind(None)
+
     def create_render_context(self, get_proc_address, wl_display=None):
         """Called by the video widget with its OpenGL context current.
 

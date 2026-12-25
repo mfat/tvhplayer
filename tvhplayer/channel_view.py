@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 import requests
-from PyQt6.QtCore import QAbstractTableModel, QEvent, QItemSelectionModel, QModelIndex, QObject, QRect, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QAbstractTableModel, QEvent, QItemSelectionModel, QMimeData, QModelIndex, QObject, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QImage, QPainter, QPalette, QPen, QPixmap, QRegion
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -196,6 +196,11 @@ def row_height(density, line_spacing, two_line=False):
     return max(text, logo.height()) + padding
 
 
+DRAGGED = Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsDragEnabled
+# A channel dragged to the player. Which one is in the model: it stays in this app.
+CHANNEL_MIME = 'application/x-tvhplayer-channel'
+
+
 class ChannelTableModel(QAbstractTableModel):
     """The channel list as a table, worked out cell by cell as the view asks.
 
@@ -213,6 +218,7 @@ class ChannelTableModel(QAbstractTableModel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.pages = None
+        self.dragged = None
         self._channels = []
         self._keys = []
         self._logo_refs = []
@@ -256,6 +262,19 @@ class ChannelTableModel(QAbstractTableModel):
         if role == _DISPLAY and orientation == Qt.Orientation.Horizontal:
             return COLUMN_TITLES.get(section)
         return None
+
+    def flags(self, index):
+        return DRAGGED if index.isValid() else Qt.ItemFlag.NoItemFlags
+
+    def mimeTypes(self):
+        return [CHANNEL_MIME]
+
+    def mimeData(self, indexes):
+        self.dragged = self.channel_at(indexes[0].row()) if indexes else None
+        data = QMimeData()
+        if self.dragged is not None:
+            data.setData(CHANNEL_MIME, str(self.dragged.uuid or '').encode())
+        return data
 
     def data(self, index, role=_DISPLAY):
         if not index.isValid():
@@ -901,6 +920,7 @@ class ChannelGrid(QAbstractItemView):
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setTabKeyNavigation(False)
+        self.setDragEnabled(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setProperty('cards', True)
         self.viewport().setBackgroundRole(QPalette.ColorRole.Window)
@@ -1053,6 +1073,8 @@ class ChannelTableView(QTableView):
         # Tab and Shift+Tab leave the list; the arrow keys move between cells.
         # Otherwise keyboard and screen reader users are trapped inside it.
         self.setTabKeyNavigation(False)
+        # To the player, which plays it.
+        self.setDragEnabled(True)
         rows = self.verticalHeader()
         # Every row is one height, so a long list needs no measuring.
         rows.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)

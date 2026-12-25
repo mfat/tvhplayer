@@ -267,7 +267,7 @@ def test_a_playlists_shows_come_from_its_own_guide(tv):  # noqa: F811
     source = tv.window._channels_server
     tv.window.config['recent_channels'] = {source: [channel_key(tv.channel(0))]}
     screen = tv.window.idle_splash
-    tv.until(lambda: (tv.window.start.refresh(), screen._rows)[1], 'suggestions')
+    tv.until(lambda: (tv.window.start.refresh(), screen._rows and 'name' in screen.card_widgets)[1], 'suggestions')
     assert screen.card_widgets['name'].text() == 'TV A' and screen.card_widgets['line'].text().startswith('a0 · until ')
     assert sorted(_rows(screen)[:2]) == [('b0', 'TV B · Favorite'), ('c0', 'TV C · Favorite')]
     # A group, by name.

@@ -107,6 +107,9 @@ class Player(ABC):
     def attach(self, window_id):
         """Draw video into this native window id, or the video widget for libmpv."""
 
+    def detach(self):
+        """Stop drawing. Call in the UI thread before ``close`` in another."""
+
     @abstractmethod
     def play(self, url: str, headers=None, start: float = 0):
         """Open ``url`` and start playback."""

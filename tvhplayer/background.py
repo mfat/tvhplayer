@@ -190,6 +190,7 @@ class BackgroundMode(QObject):
         window._play_on_start = False
         window.stop_playback()
         window.attach_player()
+        window.split.close_others()
         self._hidden_windows = [w for w in QApplication.topLevelWidgets()
                                 if w is not window and w.isVisible() and window.isAncestorOf(w)]
         for child in self._hidden_windows:

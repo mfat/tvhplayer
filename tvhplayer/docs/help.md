@@ -68,6 +68,10 @@ Press F or F11 for fullscreen and Escape to leave it. Right-click the picture fo
 
 The **Detach the player** button under the picture gives the player a window of its own, and the channels spread over the main window. **Put Player Back**, or closing the player's window, brings it back. What you watch goes on all the while. **Keep on top** keeps it over other windows; on Wayland, use the menu of the window for that, where the desktop has it.
 
+### Watching several channels at once
+
+The **Split player** button over the player adds another pane. Double-click a channel to play it in the selected pane, or drag a channel to any pane. The selected pane has a blue edge: it is the one you hear, and the one the buttons, recording and the menu are for. Click another to select it, and close one with the ✕ in its corner. Up to nine channels can play. Each needs a tuner or a stream of its own, so a provider or the tuners may allow fewer.
+
 ### When nothing is playing
 
 The player offers the channel you watched last, and shows that are on now or start within 30 minutes on your favorite and recent channels. Click one that is on to watch it. In **Settings → Playback → Suggestions** choose groups to suggest from too, or turn this off. When a channel stopped by itself, the reason shows there with **Try Again**.

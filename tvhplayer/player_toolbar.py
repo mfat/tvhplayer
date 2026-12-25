@@ -262,6 +262,10 @@ class PlayerToolbar(QWidget):
         layout.addLayout(self.notices)
         self.meter = QualityMeter()
         layout.addWidget(self.meter)
+        self.split_btn = IconToolButton(icons_dir / 'split.svg', 18)
+        describe(self.split_btn, "Split player", "Plays another channel beside this one.")
+        self.show_split_room(True, '')
+        layout.addWidget(self.split_btn)
         self._message_timer = QTimer(self)
         self._message_timer.setSingleShot(True)
         self._message_timer.setInterval(MESSAGE_MS)
@@ -270,6 +274,11 @@ class PlayerToolbar(QWidget):
     def add_menu(self, menu, icons_dir):
         self.menu_btn = menu_button(menu, icons_dir)
         self.layout().addWidget(self.menu_btn)
+
+    def show_split_room(self, room, why):
+        if self.split_btn.isEnabled() != room or self.split_btn.toolTip() != (why or "Add a player pane"):
+            self.split_btn.setEnabled(room)
+            self.split_btn.setToolTip(why or "Add a player pane")
 
     def lie_beside_the_list(self, on):
         """Over the lists while the player is in a window of its own: there is no sidebar to hide then."""

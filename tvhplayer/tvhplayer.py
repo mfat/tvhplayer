@@ -46,6 +46,7 @@ try:
     from .server_guide import ServerGuide
     from .detached_player import DetachedPlayer, places_windows
     from .mini_player import MiniPlayer
+    from .split_player import SplitPlayer
     from .core.recording_rows import look_at_files
     from .core.suggestions import clean_sources, keep_position
     from .recording_tasks import RecordingTasks
@@ -186,6 +187,7 @@ except ImportError:
     from server_guide import ServerGuide
     from detached_player import DetachedPlayer, places_windows
     from mini_player import MiniPlayer
+    from split_player import SplitPlayer
     from core.recording_rows import look_at_files
     from core.suggestions import clean_sources, keep_position
     from recording_tasks import RecordingTasks
@@ -3804,6 +3806,7 @@ class TVHeadendClient(QMainWindow):
         self._awaiting_playback = False
         self._playback_channel = None
         self._playback_server = None
+        self._stream = None
         self._show_playing_on_load = False
         self._playing_event = None
         # The row of the recording that plays, instead of a channel.
@@ -3821,10 +3824,7 @@ class TVHeadendClient(QMainWindow):
         print(f"Debug: Initializing the {self.engine} playback engine")
         try:
             self.player = self._new_player()
-            self.player.set_deinterlace(self.config['deinterlace'])
-            self.player.set_fast_start(self.config['fast_channel_start'])
-            self.player.set_subtitle_look(self.config['subtitle_scale'], self.config['subtitle_position'])
-            self.player.set_hardware_decoding(self.config['hardware_decoding'])
+            self._set_up_player(self.player)
             self._apply_timeshift_store()
             print("Debug: Media player created successfully")
         except Exception as e:
@@ -3851,16 +3851,22 @@ class TVHeadendClient(QMainWindow):
             # Started by each new picture: the stats say little before a stream has run a moment.
             self.hw_check_timer = QTimer(self)
             self.hw_check_timer.setSingleShot(True)
-            self.hw_check_timer.timeout.connect(self.player.log_stats)
+            self.hw_check_timer.timeout.connect(lambda: self.player.log_stats())
             # Again later: dropped frames that keep rising mean playback cannot keep up.
             self.hw_check_late_timer = QTimer(self)
             self.hw_check_late_timer.setSingleShot(True)
-            self.hw_check_late_timer.timeout.connect(self.player.log_stats)
+            self.hw_check_late_timer.timeout.connect(lambda: self.player.log_stats())
             print(f"Debug: Hardware acceleration configured for {self.engine}")
         except Exception as e:
             print(f"Warning: Could not configure hardware acceleration: {str(e)}")
             print("Continuing without hardware acceleration")
     
+    def _set_up_player(self, player):
+        player.set_deinterlace(self.config['deinterlace'])
+        player.set_fast_start(self.config['fast_channel_start'])
+        player.set_subtitle_look(self.config['subtitle_scale'], self.config['subtitle_position'])
+        player.set_hardware_decoding(self.config['hardware_decoding'])
+
     def setup_paths(self):
         """Setup application paths for resources"""
         if getattr(sys, 'frozen', False):
@@ -4251,6 +4257,7 @@ class TVHeadendClient(QMainWindow):
         self.player_toolbar = PlayerToolbar(self.icons_dir)
         self.player_toolbar.sidebar_btn.toggled.connect(self._show_sidebar)
         self.player_toolbar.put_back_btn.clicked.connect(self.attach_player)
+        self.player_toolbar.split_btn.clicked.connect(lambda: self.split.add())
         self.right_layout.addWidget(self.player_toolbar)
         # How well the stream comes in. One stream is judged at a time, and an
         # answer about an earlier one is dropped.
@@ -4268,18 +4275,9 @@ class TVHeadendClient(QMainWindow):
         player_layout.setSpacing(0)
 
         self.video_frame = self._new_video_surface()
-        self.video_frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.video_frame.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        # Pointer movement brings back the floating bar in fullscreen.
-        self.video_frame.setMouseTracking(True)
-        describe(
-            self.video_frame,
-            "Video player",
-            f"Playback picture. F or {FULLSCREEN_KEY} toggles fullscreen, Escape leaves fullscreen, "
-            "M mutes, P plays, and Ctrl+. stops. Shift+F10 opens the playback menu.",
-        )
-        self.video_frame.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.video_frame.customContextMenuRequested.connect(self.show_video_context_menu)
+        self._set_up_surface(self.video_frame)
+        # Its first pane has that picture. More come with Split Player.
+        self.split = SplitPlayer(self, self.video_frame, self._make_pane_player)
 
         splash_path = Path(self.icons_dir) / 'playerbg.svg'
         self.start = StartOffers(self)
@@ -4292,7 +4290,8 @@ class TVHeadendClient(QMainWindow):
             "Shown from the moment a channel is opened until the picture starts",
         )
 
-        player_layout.addWidget(self.video_frame)
+        player_layout.addWidget(self.split.view)
+        self.player_container.setAcceptDrops(True)
         self.player_container.installEventFilter(self)
         self.right_layout.addWidget(self.player_container, 1)
         self._set_idle_splash(True)
@@ -4454,9 +4453,6 @@ class TVHeadendClient(QMainWindow):
 
         # Connect channel list double click to play
 
-        # Add event filter to video frame for double-click
-        self.video_frame.installEventFilter(self)
-
         self.search_box = QLineEdit()
         self.search_box.setPlaceholderText("Channel or program")
         self.search_box.textChanged.connect(self.filter_channels)
@@ -4507,6 +4503,50 @@ class TVHeadendClient(QMainWindow):
         for first, second in zip(order, order[1:]):
             self.setTabOrder(first, second)
 
+    def _set_up_surface(self, surface):
+        surface.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        surface.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        # Pointer movement brings back the floating bar in fullscreen.
+        surface.setMouseTracking(True)
+        self._describe_surface(surface, "Video player")
+        surface.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        surface.customContextMenuRequested.connect(self.show_video_context_menu)
+        # A double click fills the screen, a click chooses the pane.
+        surface.installEventFilter(self)
+
+    @staticmethod
+    def _describe_surface(surface, name):
+        describe(
+            surface,
+            name,
+            f"Playback picture. F or {FULLSCREEN_KEY} toggles fullscreen, Escape leaves fullscreen, "
+            "M mutes, P plays, and Ctrl+. stops. Shift+F10 opens the playback menu.",
+        )
+
+    def _make_pane_player(self):
+        # Without timeshift on disk, whose size is meant for one player.
+        player, surface = self._new_player(), self._new_video_surface()
+        self._set_up_player(player)
+        self._set_up_surface(surface)
+        return player, surface
+
+    def pane_selected(self):
+        """Another pane is the one that is controlled: show how it is doing."""
+        self._jump = self._adjacent = self._pending_play_row = None
+        self._timeshift_shown = None
+        self._protect_video_surface(self._playback_active)
+        if self._awaiting_playback:
+            self.playback_spinner.set_caption(STARTING)
+            if self._recording_on is None and self._playback_server == self._channels_server:
+                self._watch_start()
+        self._mark_playing_channel()
+        self._sync_record_controls()
+        self.start.refresh()
+        self.sync_split_button()
+
+    def sync_split_button(self):
+        self.player_toolbar.show_split_room(*self.split.room())
+
     def _show_sidebar(self, on):
         self.view_rail.setVisible(on or self._view == VIEW_GUIDE)
         self.left_pane.setVisible(on)
@@ -4538,6 +4578,7 @@ class TVHeadendClient(QMainWindow):
                 details = event.title + until
                 span = (event.start, event.stop) if event.start and event.stop else None
         self.controls_bar.set_program(span)
+        self.sync_split_button()
         name, recorded = channel.name if channel is not None else '', self._recording_on
         if recorded is not None:
             name, details = recorded.title, ' · '.join(filter(None, (recorded.channel, recorded.when(int(time.time())))))
@@ -4641,6 +4682,7 @@ class TVHeadendClient(QMainWindow):
             if guide:
                 if self.detached is None:
                     self.mini_player.hold(self.player_container)
+                    self.split.show_alone(True)
                 self.view_stack.setCurrentWidget(self._guide)
             elif was_guide:
                 if self.detached is None:
@@ -4663,6 +4705,7 @@ class TVHeadendClient(QMainWindow):
         if self.right_layout.indexOf(self.player_toolbar) >= 0:
             self.right_layout.insertWidget(0, self.player_toolbar)
         self.player_container.show()
+        self.split.show_alone(False)
 
     def detach_player(self):
         """Give the player a window of its own. What plays goes on: the graphics context stays the same."""
@@ -4679,6 +4722,7 @@ class TVHeadendClient(QMainWindow):
         self.setUpdatesEnabled(False)
         try:
             window.hold(self.player_container, self.controls_bar)
+            self.split.show_alone(False)
             self._spread_lists(True)
         finally:
             self.setUpdatesEnabled(True)
@@ -4704,6 +4748,7 @@ class TVHeadendClient(QMainWindow):
             self._spread_lists(False)
             if self._view == VIEW_GUIDE:
                 self.mini_player.hold(self.player_container)
+                self.split.show_alone(True)
             else:
                 self._hold_picture()
             self.right_layout.addWidget(self.controls_bar)
@@ -5094,11 +5139,14 @@ class TVHeadendClient(QMainWindow):
         self._guide.show_channel(channel)
 
     def direct_playback(self, source_id):
-        """Streams of a playlist that are being watched: 0 or 1."""
-        on = self._playback_active or self._awaiting_playback
-        return int(bool(on and self._playback_server == 'direct:' + source_id))
+        """How many streams of a playlist are being watched."""
+        return self.split.playing_from('direct:' + source_id)
 
     def stop_for_recording(self, item, limit):
+        words = f'{busy_message(limit)} {item.title} is being recorded.'
+        if self.split.stop_one_of('direct:' + item.source, words):
+            # One that is not listened to goes first.
+            return
         self.stop_playback()
         self._show_playback_problem(f'{busy_message(limit)} {item.title} is being recorded.')
 
@@ -6875,8 +6923,12 @@ class TVHeadendClient(QMainWindow):
         self.statusbar.showMessage(f"Starting: {row.title}")
 
         def begin(address, error=None):
-            if self._closing or generation != self._play_generation:
+            pane = self.split.started_as(generation)
+            if self._closing or pane is None:
                 # Something else was chosen, or playback stopped, meanwhile.
+                return
+            if pane is not self.split.selected:
+                self.split.play_behind(pane, address, None, error, start)
                 return
             if error is not None:
                 self._leave_recording()
@@ -6908,6 +6960,12 @@ class TVHeadendClient(QMainWindow):
             if keep_position(self.config['recording_positions'], self._recording_place, at.seconds, at.length):
                 self._position_kept = time.monotonic()
                 self.save_config()
+
+    def keep_position_of(self, place, at):
+        """Of a recording in a pane that is not selected. ``at`` is None once it was seen to its end."""
+        seconds, length = (at.seconds, at.length) if at is not None else (0, 0)
+        if place is not None and keep_position(self.config['recording_positions'], place, seconds, length):
+            self.save_config()
 
     def _leave_recording(self):
         self._keep_position()
@@ -7099,6 +7157,10 @@ class TVHeadendClient(QMainWindow):
         """Show the logo overlay only when nothing is playing."""
         if not hasattr(self, 'idle_splash'):
             return
+        self.split.show()
+        if self.split.split and not self.cast_manager.is_connected:
+            # Each pane says for itself that nothing plays in it.
+            visible = False
         if visible:
             self.idle_splash.setGeometry(self.player_container.rect())
             self._sync_cast_caption()
@@ -7136,7 +7198,7 @@ class TVHeadendClient(QMainWindow):
             return
         if visible:
             already = spinner.isVisible() and not spinner.showing_problem()
-            spinner.setGeometry(self.player_container.rect())
+            spinner.setGeometry(self.split.picture_rect())
             spinner.set_running(True)
             if not already:
                 announce(spinner, "Starting playback")
@@ -7150,6 +7212,8 @@ class TVHeadendClient(QMainWindow):
         ``watch`` follows the server's status meanwhile; a cast device reports its own.
         """
         self._awaiting_playback = True
+        self.split.selected.problem = ''
+        self.split.sound_here()
         if hasattr(self, '_splash_idle_timer'):
             self._splash_idle_timer.stop()
         self._set_idle_splash(True)
@@ -7318,6 +7382,9 @@ class TVHeadendClient(QMainWindow):
         self.start.refresh()
         spinner = getattr(self, 'playback_spinner', None)
         if spinner is None:
+            return
+        if self.split.show_problem(text):
+            spinner.set_running(False)
             return
         if self.idle_splash.isVisible() and self.idle_splash.shows_problem():
             spinner.set_running(False)
@@ -7713,8 +7780,10 @@ class TVHeadendClient(QMainWindow):
 
     def _on_cast_connected(self, _uuid, name):
         manager = self.cast_manager
+        # A TV plays one channel.
+        self.split.close_others()
         if not self._cast_target:
-            self._cast_saved_audio = (self.config['volume'], self.player.is_muted())
+            self._cast_saved_audio = (self.config['volume'], self.split.heard.is_muted())
         self._cast_target = True
         self._sync_cast_button()
         self._refill_cast_menu()
@@ -7745,8 +7814,8 @@ class TVHeadendClient(QMainWindow):
             self.volume_slider.blockSignals(True)
             self.volume_slider.setValue(volume)
             self.volume_slider.blockSignals(False)
-            self.player.set_volume(volume)
-            self.player.set_muted(muted)
+            self.split.heard.set_volume(volume)
+            self.split.heard.set_muted(muted)
             self._update_mute_button(muted)
         self.statusbar.showMessage("Chromecast disconnected" if was_casting else "Not casting")
 
@@ -7808,12 +7877,7 @@ class TVHeadendClient(QMainWindow):
         self._splash_idle_timer.timeout.connect(self._show_splash_if_idle)
         self._player_callback.connect(lambda fn: fn())
         try:
-            self.player.set_handlers(
-                self._on_playback_started,
-                self._on_playback_stopped,
-                self._player_callback.emit,
-                on_error=self._on_playback_failed,
-            )
+            self.split.listen(self.split.selected, self._player_callback.emit)
         except Exception as e:
             print(f"Debug: Could not attach playback events: {e}")
 
@@ -8059,7 +8123,7 @@ class TVHeadendClient(QMainWindow):
         menu.setAccessibleName("Playback")
         channel = self.selected_channel()
         playing = bool(self.player and self.player.is_playing())
-        muted = bool(self.player and self.player.is_muted())
+        muted = bool(self.player and self.split.heard.is_muted())
         text_color = menu.palette().color(QPalette.ColorRole.WindowText).name()
 
         def tinted(name):
@@ -8303,7 +8367,8 @@ class TVHeadendClient(QMainWindow):
     def _set_subtitle_look(self, key, value):
         self.config[key] = value
         self.save_config()
-        self.player.set_subtitle_look(self.config['subtitle_scale'], self.config['subtitle_position'])
+        for player in self.split.players():
+            player.set_subtitle_look(self.config['subtitle_scale'], self.config['subtitle_position'])
 
     def _languages_for(self, server):
         """``(audio, subtitles)`` to play this source's channels with: its own, or those in Settings."""
@@ -8324,6 +8389,9 @@ class TVHeadendClient(QMainWindow):
     def set_deinterlace(self, mode):
         self.config['deinterlace'] = mode
         self.save_config()
+        for player in self.split.players():
+            if player is not self.player:
+                player.set_deinterlace(mode)
         if self.player.set_deinterlace(mode):
             return
         # The engine starts over for this one; play the channel again.
@@ -8520,7 +8588,7 @@ class TVHeadendClient(QMainWindow):
             # Between two receivers: the slider is neither's, nor this computer's.
             return
         else:
-            self.player.set_volume(value)
+            self.split.heard.set_volume(value)
             self.config['volume'] = value
         self._show_on_picture(f"Volume {value}")
 
@@ -8554,12 +8622,24 @@ class TVHeadendClient(QMainWindow):
                 idle_splash.setGeometry(player_container.rect())
             spinner = getattr(self, 'playback_spinner', None)
             if spinner is not None:
-                spinner.setGeometry(player_container.rect())
+                # Once the panes have their places in it too.
+                QTimer.singleShot(0, lambda: self._closing or spinner.setGeometry(self.split.picture_rect()))
+                if not self.split.split:
+                    spinner.setGeometry(player_container.rect())
                 if spinner.isVisible():
                     spinner.raise_()
             return False
-        video_frame = getattr(self, 'video_frame', None)
-        if video_frame is not None and obj is video_frame:
+        if (obj is player_container and player_container is not None and event.type() in (
+                QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.DragLeave, QEvent.Type.Drop)):
+            if self.split.dragged(event):
+                return True
+        split = getattr(self, 'split', None)
+        pane = split.of(obj) if split is not None else None
+        if pane is not None:
+            if event.type() == QEvent.Type.MouseButtonPress or (
+                    event.type() == QEvent.Type.FocusIn
+                    and event.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason)):
+                split.select(pane)
             if event.type() == QEvent.Type.MouseMove and self.is_fullscreen:
                 self.floating_bar.poke()
             if event.type() == QEvent.Type.MouseButtonDblClick:
@@ -8654,11 +8734,11 @@ class TVHeadendClient(QMainWindow):
         """Toggle audio mute state"""
         print("Debug: Toggling mute")
         casting = self.cast_manager.is_connected
-        is_muted = self.cast_manager.is_muted if casting else self.player.is_muted()
+        is_muted = self.cast_manager.is_muted if casting else self.split.heard.is_muted()
         if casting:
             self.cast_manager.set_muted(not is_muted)
         else:
-            self.player.set_muted(not is_muted)
+            self.split.heard.set_muted(not is_muted)
         
         self._show_muted(not is_muted)
         if not is_muted:  # Switching to muted
@@ -9229,6 +9309,7 @@ class TVHeadendClient(QMainWindow):
             return
         # Its window goes with this one, and next time the player is in here.
         self.attach_player()
+        self.split.close_others()
         self._closing = True
         self._shutdown_started_at = time.monotonic()
         # Stop foreground work before waiting for the backend. A queued stream
@@ -9335,6 +9416,7 @@ class TVHeadendClient(QMainWindow):
             self._shutdown_step('Chromecast', self.cast_manager.close)
         if getattr(self, 'player', None) is not None:
             self._shutdown_step('mpv', self.player.close)
+            self._shutdown_step('panes', self.split.finish)
         if not self._shutdown_step('settings flush', self.config_store.flush, timeout=30):
             print("Debug: The settings were still being saved when TVHplayer closed")
         self._close_resources_done = True
@@ -10047,7 +10129,8 @@ class TVHeadendClient(QMainWindow):
         return self.config['hardware_decoding']
 
     def set_hardware_decoding(self, mode):
-        self.player.set_hardware_decoding(mode)
+        for player in self.split.players():
+            player.set_hardware_decoding(mode)
         self.config['hardware_decoding'] = mode
         self.save_config()
 
@@ -10066,7 +10149,8 @@ class TVHeadendClient(QMainWindow):
         """Applies the next time a channel starts."""
         self.config['fast_channel_start'] = bool(on)
         self.save_config()
-        self.player.set_fast_start(bool(on))
+        for player in self.split.players():
+            player.set_fast_start(bool(on))
 
     def timeshift_on_disk(self):
         return self.config['timeshift_on_disk']
@@ -10088,7 +10172,8 @@ class TVHeadendClient(QMainWindow):
     def _apply_timeshift_store(self):
         on = self.config['timeshift_on_disk']
         folder = str(default_cache_dir() / 'timeshift') if on else None
-        self.player.set_timeshift_store(folder, self.config['timeshift_gb'] * 1024 ** 3)
+        split = getattr(self, 'split', None)
+        (split.panes[0].player if split is not None else self.player).set_timeshift_store(folder, self.config['timeshift_gb'] * 1024 ** 3)
 
     def uses_live_resize(self):
         """The picture changes size while a divider moves. Off before Qt 6.11 until chosen."""
@@ -11164,9 +11249,13 @@ class TVHeadendClient(QMainWindow):
                 self.statusbar.showMessage("Disconnect the Chromecast to play channels from this source.")
                 return
             source = self._direct_source()
-            if source and source.max_streams and self.direct.recordings.recording_count(source.state_id) >= source.max_streams:
-                self.statusbar.showMessage(f'{busy_message(source.max_streams)} A recording is using it.')
-                return
+            if source and source.max_streams:
+                recorded = self.direct.recordings.recording_count(source.state_id)
+                watched = self.split.playing_from(self._channels_server, but=self.split.selected)
+                if recorded + watched >= source.max_streams:
+                    using = 'A recording' if recorded else 'Another pane'
+                    self.statusbar.showMessage(f'{busy_message(source.max_streams)} {using} is using it.')
+                    return
             self._play_generation += 1
             self.start.broken = None
             self._leave_recording()
@@ -11227,8 +11316,13 @@ class TVHeadendClient(QMainWindow):
         def address_ready(stream, error):
             self._server_calls.discard(job)
             job.deleteLater()
-            if self._closing or generation != self._play_generation or self._playback_channel is not channel:
+            pane = self.split.started_as(generation)
+            if self._closing or pane is None or self.split.state(pane, '_playback_channel') is not channel:
                 # Another channel was chosen, or playback stopped, meanwhile.
+                return
+            if pane is not self.split.selected:
+                self.split.play_behind(pane, stream.url if stream is not None else None,
+                                       stream.headers if stream is not None else None, error)
                 return
             try:
                 if session.closed and self._catalog and self._catalog.owns(channel):
@@ -11250,8 +11344,7 @@ class TVHeadendClient(QMainWindow):
     def _play_stream(self, channel, stream_url, scroll=True, headers=None):
         """Hand the channel's stream address to the player."""
         self._watch_stream_log()
-        self._stream = {'path': stream_path(stream_url), 'name': channel.name, 'started': False,
-                        'scrambled': '', 'dns': [], 'failed_at': None}
+        self._stream = self.new_stream(channel, stream_url)
         self._show_playback_wait()
         self._mark_playing_channel(scroll=scroll)
         self.player.set_languages(*self._languages_for(self._watched_languages()))
@@ -11260,6 +11353,11 @@ class TVHeadendClient(QMainWindow):
         else:
             self.player.play(stream_url)
         self.statusbar.showMessage(f"Starting: {channel.name}")
+
+    @staticmethod
+    def new_stream(channel, address):
+        return {'path': stream_path(address), 'name': channel.name, 'started': False,
+                'scrambled': '', 'dns': [], 'failed_at': None}
 
     def _playback_start_failed(self, error):
         print(f"Debug: Error in play_channel: {error}")

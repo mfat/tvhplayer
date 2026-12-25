@@ -534,7 +534,7 @@ def test_same_window_fullscreen_hides_chrome(monkeypatch, tmp_path):
 
         assert fake_player.mouse_input is False
         assert fake_player.key_input is False
-        assert window.video_frame.parent() is window.player_container
+        assert window.player_container.isAncestorOf(window.video_frame)
         assert 'background-image' not in window.video_frame.styleSheet()
         assert window.idle_splash.isVisible()
         assert window.left_pane.isVisible()
@@ -547,7 +547,7 @@ def test_same_window_fullscreen_hides_chrome(monkeypatch, tmp_path):
         app.processEvents()
 
         assert window.is_fullscreen
-        assert window.video_frame.parent() is window.player_container
+        assert window.player_container.isAncestorOf(window.video_frame)
         assert window.idle_splash.isVisible()
         assert not window.left_pane.isVisible()
         # The controls float over the picture as an in-window overlay.
@@ -685,7 +685,7 @@ def test_video_context_menu_and_double_click(monkeypatch, tmp_path):
         app.processEvents()
         assert consumed is True
         assert window.is_fullscreen
-        assert window.video_frame.parent() is window.player_container
+        assert window.player_container.isAncestorOf(window.video_frame)
         assert 'background-image' not in window.video_frame.styleSheet()
 
         window._protect_video_surface(True)

@@ -1,0 +1,452 @@
+"""Several channels at once: the panes of the player, each with an mpv of its own.
+
+The main window plays in one pane, the selected one, as it does with a single
+player: its attributes in ``STATE`` are that pane's. Selecting another pane
+puts them away with the old one and brings the new one's. The other panes
+play on without sound, and what they report comes here.
+"""
+
+import threading
+
+from PyQt6.QtCore import QEvent, QObject, QRect, Qt, QTimer, pyqtSignal
+from PyQt6.QtWidgets import QLabel, QToolButton, QWidget
+
+try:
+    from .a11y import describe
+    from .channel_view import CHANNEL_MIME
+    from .direct_recordings import busy_message
+    from .player_bar import svg_icon
+except ImportError:
+    from a11y import describe
+    from channel_view import CHANNEL_MIME
+    from direct_recordings import busy_message
+    from player_bar import svg_icon
+
+MOST = 9
+GAP = 2
+EDGE = '#3584e4'
+# A channel in the background that shows no picture for this long does not work.
+GIVE_UP_MS = 45000
+CLOSE_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 12 12" fill="none" '
+             'stroke="{c}" stroke-width="1.5" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg>')
+IDLE = {
+    'player': None, 'video_frame': None, '_playback_channel': None, '_playback_server': None, '_playback_active': False,
+    '_awaiting_playback': False, '_stream': None, '_recording_on': None, '_held_position': None, '_recording_place': None,
+    '_position_kept': 0.0, '_playing_event': None, '_play_generation': 0, '_resolving': None,
+}
+STATE = tuple(IDLE)
+
+
+class Pane(QWidget):
+    """One picture, with words in its place while there is none."""
+
+    closed = pyqtSignal(object)
+
+    def __init__(self, serial, player, surface):
+        super().__init__()
+        self.player, self.surface = player, surface
+        # What the main window knows of this pane while another one is selected. Each
+        # pane counts its starts from a number of its own, so no two are alike.
+        self.state = dict(IDLE, player=player, video_frame=surface, _play_generation=serial * 10 ** 6)
+        self.problem = ''
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        surface.setParent(self)
+        self.words = QLabel(self)
+        self.words.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.words.setTextFormat(Qt.TextFormat.PlainText)
+        self.words.setWordWrap(True)
+        self.words.setMargin(24)
+        self.words.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.words.hide()
+        self.close_btn = QToolButton(self)
+        self.close_btn.setIcon(svg_icon(CLOSE_SVG, '#ededed', 12))
+        self.close_btn.setFixedSize(24, 24)
+        self.close_btn.setStyleSheet(
+            'QToolButton { background: #2b2d2e; border: 1px solid #2b2d2e; border-radius: 4px; }'
+            ' QToolButton:hover { background: #45484b; } QToolButton:focus { border-color: #8db8ea; }')
+        self.close_btn.setToolTip("Close pane")
+        self.close_btn.clicked.connect(lambda: self.closed.emit(self))
+        self.close_btn.hide()
+        self.edge = 0
+        self.show_edge(False, False)
+
+    def show_edge(self, split, lit):
+        self.edge = 2 if split else 0
+        self.setStyleSheet('Pane { background: %s; }' % (EDGE if lit else '#000000'))
+        self.close_btn.setVisible(split)
+        self._place()
+
+    def say(self, text, over=False):
+        self.words.setText(text)
+        self.words.setStyleSheet('color: #ededed; background: %s;' % ('rgba(0,0,0,150)' if over else '#000000'))
+        self.words.setVisible(bool(text))
+        self.words.raise_()
+        self.close_btn.raise_()
+
+    def _place(self):
+        inside = self.rect().adjusted(self.edge, self.edge, -self.edge, -self.edge)
+        self.surface.setGeometry(inside)
+        self.words.setGeometry(inside)
+        self.close_btn.move(self.width() - 30, 6)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place()
+
+
+class PaneGrid(QWidget):
+    """Lays the panes out so that the pictures are as large as they can be."""
+
+    def __init__(self):
+        super().__init__()
+        self.panes, self.alone = [], None
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet('PaneGrid { background: #2b2d2e; }')
+
+    def columns(self):
+        count, width, height = max(1, len(self.panes)), max(1, self.width()), max(1, self.height())
+
+        def picture(columns):
+            rows = -(-count // columns)
+            return min(width / columns / 16, height / rows / 9)
+
+        return max(range(1, count + 1), key=lambda columns: (round(picture(columns), 3), -columns))
+
+    def arrange(self):
+        """With ``alone``, only that pane is seen, as in the corner of the guide."""
+        shown = [self.alone] if self.alone in self.panes else self.panes
+        for pane in self.panes:
+            pane.setVisible(pane in shown)
+        if len(shown) == 1:
+            shown[0].setGeometry(self.rect())
+            return
+        columns = self.columns()
+        rows = -(-len(shown) // columns)
+        for number, pane in enumerate(shown):
+            row, column = divmod(number, columns)
+            left, right = self._cut(self.width(), columns, column)
+            top, bottom = self._cut(self.height(), rows, row)
+            pane.setGeometry(QRect(left, top, right - left, bottom - top))
+
+    @staticmethod
+    def _cut(length, parts, part):
+        room = length + GAP
+        return room * part // parts, room * (part + 1) // parts - GAP
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.arrange()
+
+
+class SplitPlayer(QObject):
+    """``host`` is the main window; ``make`` gives a player and its surface, ready to use."""
+
+    def __init__(self, host, surface, make):
+        super().__init__(host)
+        self.host, self._make = host, make
+        self.view = PaneGrid()
+        self._serial = 0
+        self.panes = self.view.panes
+        self.selected = self.sounding = self._new_pane(host.player, surface)
+        self._over = None
+        self._closing = set()
+
+    # What there is
+
+    @property
+    def split(self):
+        return len(self.panes) > 1
+
+    def players(self):
+        return [pane.player for pane in self.panes]
+
+    @property
+    def heard(self):
+        """The player that has the sound, which the volume and Mute are for."""
+        return self.sounding.player
+
+    def of(self, surface):
+        return next((pane for pane in self.panes if pane.surface is surface), None)
+
+    def state(self, pane, name):
+        return getattr(self.host, name) if pane is self.selected else pane.state[name]
+
+    def is_busy(self, pane):
+        return bool(self.state(pane, '_playback_active') or self.state(pane, '_awaiting_playback'))
+
+    def started_as(self, generation):
+        """The pane that waits for the answer asked as start ``generation``, or None when it plays something else by now."""
+        return next((pane for pane in self.panes if self.state(pane, '_play_generation') == generation), None)
+
+    def playing_from(self, source, but=None):
+        return sum(1 for pane in self.panes if pane is not but and self.is_busy(pane)
+                   and self.state(pane, '_playback_server') == source)
+
+    def picture_rect(self):
+        """The selected picture's place in the player."""
+        if not self.split:
+            return self.view.rect()
+        surface = self.selected.surface
+        return QRect(surface.mapTo(self.view, surface.rect().topLeft()), surface.size())
+
+    def room(self):
+        """``(whether another pane fits, why not)``."""
+        host = self.host
+        if host.cast_manager.is_connected:
+            return False, "Not while a TV plays the channel"
+        source = host._direct_source()
+        limit = source.max_streams if source is not None and source.max_streams else MOST
+        recording = host.direct.recordings.recording_count(source.state_id) if source is not None else 0
+        if len(self.panes) + recording >= min(limit, MOST):
+            if limit >= MOST:
+                return False, f"{MOST} panes at most"
+            return False, busy_message(limit).rstrip('.')
+        return True, ''
+
+    # Panes that come and go
+
+    def _new_pane(self, player, surface):
+        pane = Pane(self._serial, player, surface)
+        self._serial += 1
+        pane.closed.connect(self.close)
+        pane.watch = QTimer(pane)
+        pane.watch.setSingleShot(True)
+        pane.watch.setInterval(GIVE_UP_MS)
+        pane.watch.timeout.connect(lambda: self._failed(pane))
+        self.panes.append(pane)
+        pane.setParent(self.view)
+        self.view.arrange()
+        return pane
+
+    def listen(self, pane, schedule):
+        """What the pane's mpv reports goes to the window while it is selected."""
+        host = self.host
+        pane.player.set_handlers(
+            lambda: host._on_playback_started() if pane is self.selected else self._started(pane),
+            lambda: host._on_playback_stopped() if pane is self.selected else self._stopped(pane),
+            schedule,
+            on_error=lambda: host._on_playback_failed() if pane is self.selected else self._failed(pane),
+        )
+
+    def add(self):
+        if not self.room()[0]:
+            return
+        player, surface = self._make()
+        pane = self._new_pane(player, surface)
+        player.attach(surface)
+        player.set_muted(True)
+        self.listen(pane, self.host._player_callback.emit)
+        surface.show()
+        self.select(pane)
+
+    def select(self, pane):
+        host, old = self.host, self.selected
+        if pane is old or pane not in self.panes:
+            return
+        host._stop_start_watch()
+        host._set_playback_spinner(False)
+        old.state = {name: getattr(host, name) for name in STATE}
+        old.problem = host.start.broken[2] if host.start.broken is not None else old.problem
+        host.start.broken = None
+        if old.state['_awaiting_playback']:
+            old.watch.start()
+        pane.watch.stop()
+        self.selected = pane
+        for name, value in pane.state.items():
+            setattr(host, name, value)
+        if self.is_busy(pane):
+            self.sound_here()
+        self.view.alone = pane if self.view.alone is not None else None
+        self.show()
+        host.pane_selected()
+
+    def close(self, pane):
+        if not self.split or pane not in self.panes:
+            return
+        host = self.host
+        place = self.panes.index(pane)
+        if pane is self.selected:
+            host.stop_playback()
+            self.select(self.panes[place - 1 if place else 1])
+        elif pane.state['_recording_on'] is not None:
+            host.keep_position_of(pane.state['_recording_place'], pane.player.position())
+        pane.watch.stop()
+        self.panes.remove(pane)
+        if pane is self.sounding:
+            self.sound_here()
+        pane.hide()
+        self._put_away(pane)
+        if not self.split:
+            self.sound_here()
+        self.show()
+        host.pane_selected()
+
+    def _put_away(self, pane):
+        """Its graphics go here, where they were made. mpv may take a while to end, which nobody waits for."""
+        player = pane.player
+        player.set_handlers(None, None, None)
+        try:
+            player.stop()
+            player.detach()
+        except (OSError, RuntimeError) as error:
+            print(f'Debug: Could not stop the player of a pane: {error}')
+        pane.deleteLater()
+
+        def end():
+            try:
+                player.close()
+            except Exception as error:
+                print(f'Debug: Could not close the player of a pane: {error}')
+            self._closing.discard(threading.current_thread())
+
+        thread = threading.Thread(target=end, name='pane-player', daemon=True)
+        self._closing.add(thread)
+        thread.start()
+
+    def close_others(self):
+        """Only the selected pane stays, as before a Chromecast takes over or the window goes."""
+        for pane in [pane for pane in self.panes if pane is not self.selected]:
+            self.close(pane)
+
+    def finish(self, timeout=5):
+        for thread in list(self._closing):
+            thread.join(timeout)
+
+    # Sound
+
+    def sound_here(self):
+        """The selected pane is heard, and no other."""
+        self.sounding = self.selected
+        for pane in self.panes:
+            if pane is not self.sounding:
+                pane.player.set_muted(True)
+        if self.host.cast_manager.is_connected:
+            return
+        self.heard.set_volume(self.host.config['volume'])
+        self.heard.set_muted(self.host.mute_btn.isChecked())
+
+    # Panes that are not selected
+
+    def play_behind(self, pane, address, headers=None, error=None, start=0):
+        """The address of what was asked for before another pane was selected."""
+        pane.state['_resolving'] = None
+        if error is not None:
+            print(f'Debug: Could not start a pane: {error}')
+            self._failed(pane)
+            return
+        host = self.host
+        pane.player.set_languages(*host._languages_for(host._watched_languages()))
+        more = {name: value for name, value in (('headers', headers), ('start', start)) if value}
+        pane.player.play(address, **more)
+        channel = pane.state['_playback_channel']
+        if channel is not None:
+            pane.state['_stream'] = host.new_stream(channel, address)
+
+    def _started(self, pane):
+        pane.watch.stop()
+        pane.state.update(_awaiting_playback=False, _playback_active=True)
+        if pane.state['_stream'] is not None:
+            pane.state['_stream']['started'] = True
+        pane.problem = ''
+        self.show()
+
+    def _failed(self, pane):
+        if pane is self.selected or not self.is_busy(pane):
+            return
+        channel, row = pane.state['_playback_channel'], pane.state['_recording_on']
+        name = channel.name if channel is not None else row.title if row is not None else 'This'
+        self._end(pane, f'{name} does not play right now.')
+
+    def _stopped(self, pane):
+        # As with one player, a channel's output may go for a moment; a recording comes to its end.
+        if pane.state['_recording_on'] is not None and pane.state['_playback_active'] and not pane.player.is_playing():
+            self.host.keep_position_of(pane.state['_recording_place'], None)
+            self._end(pane, f"{pane.state['_recording_on'].title} has ended")
+
+    def _end(self, pane, words):
+        pane.watch.stop()
+        kept = pane.state['_play_generation'] + 1
+        pane.state = dict(IDLE, player=pane.player, video_frame=pane.surface, _play_generation=kept)
+        pane.player.stop()
+        pane.problem = words
+        if pane is self.sounding:
+            self.sound_here()
+        self.show()
+
+    def stop_one_of(self, source, words):
+        """End a pane in the background that plays from ``source``. False when there is none."""
+        for pane in self.panes:
+            if pane is not self.selected and self.is_busy(pane) and pane.state['_playback_server'] == source:
+                self._end(pane, words)
+                return True
+        return False
+
+    # What is seen
+
+    def show(self):
+        split = self.split
+        for number, pane in enumerate(self.panes, start=1):
+            chosen = pane is self.selected
+            pane.show_edge(split, pane is self._over if self._over is not None else chosen)
+            channel = self.state(pane, '_playback_channel')
+            name = channel.name if channel is not None else ''
+            pane.close_btn.setAccessibleName(f'Close pane {number}')
+            if split:
+                describe(pane.surface, f"Pane {number}: {name or 'nothing playing'}")
+            pane.say(*self._words(pane, chosen, name))
+        self.view.arrange()
+
+    def _words(self, pane, chosen, name):
+        dragged = self.host.channel_model.dragged
+        if pane is self._over and dragged is not None:
+            return f'Play {dragged.name} here', self.is_busy(pane)
+        if not self.split:
+            return '', False
+        if self.is_busy(pane):
+            waiting = self.state(pane, '_awaiting_playback')
+            return (f'Starting: {name}' if waiting and not chosen else ''), False
+        return pane.problem or ("Double-click a channel or drag it here" if chosen else "Drag a channel here"), False
+
+    def show_problem(self, text):
+        """In the selected pane. False with one pane, where the whole player says it."""
+        self.selected.problem = text
+        if self.split:
+            self.show()
+        return self.split
+
+    def show_alone(self, on):
+        self.view.alone = self.selected if on else None
+        self.view.arrange()
+
+    # A channel dragged here
+
+    def dragged(self, event):
+        """True when the event was about a channel that is dragged over the player."""
+        kind = event.type()
+        if kind == QEvent.Type.DragLeave:
+            self._over = None
+            self.show()
+            return True
+        if not event.mimeData().hasFormat(CHANNEL_MIME) or self.host.channel_model.dragged is None:
+            return False
+        pane = next((pane for pane in self.panes if pane.isVisible()
+                     and pane.geometry().contains(event.position().toPoint())), self.selected)
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+        if kind != QEvent.Type.Drop:
+            if pane is not self._over:
+                self._over = pane
+                self.show()
+            return True
+        self._over = None
+        self.show()
+        channel, self.host.channel_model.dragged = self.host.channel_model.dragged, None
+
+        def play():
+            if pane in self.panes and not self.host._closing:
+                self.select(pane)
+                self.host.play_channel_by_data(channel)
+
+        # The list still has the mouse until the drop is over.
+        QTimer.singleShot(0, play)
+        return True
