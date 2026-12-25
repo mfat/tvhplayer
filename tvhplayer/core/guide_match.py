@@ -10,6 +10,7 @@ follow Headendarr's matcher (Apache 2.0, Josh Sunnex).
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -19,12 +20,12 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 _QUALITY_WORDS = {
     'hd', 'fhd', 'uhd', 'sd', 'hq', 'lq', '4k', '8k', 'hevc', 'h264', 'h265',
     '2160p', '1080p', '1080i', '720p', '576p', '576i', '540p', '480p', '360p',
-    'backup', 'repuesto', 'raw',
+    'backup', 'repuesto', 'raw', 'vip',
 }
 # iptv-org feeds that differ only in picture quality.
 _QUALITY_FEEDS = {'', 'sd', 'hd', 'fhd', 'uhd', '4k'}
 # "UK: BBC One", "UK| BBC One", "|UK| BBC One", "[UK] BBC One", "(UK) BBC One", "UK - BBC One".
-_REGION_PREFIX = re.compile(r'^\s*(?:[\[(|]\s*[^\])|]{1,6}\s*[\])|]|[A-Z]{2,4}\s*[:|]|[A-Z]{2}\s+-\s)\s*')
+_REGION_PREFIX = re.compile(r'^\s*(?:EX[-_]YU\s*[:|]|[\[(|]\s*[^\])|]{1,6}\s*[\])|]|[A-Z]{2,4}\s*[:|]|[A-Z]{2}\s+-\s)\s*')
 _PLUS_ONE = re.compile(r'(?:\+\s*1|\bplus\s*1)\s*$')
 _WORDS = re.compile(r'[^\W_]+')
 # Some guides number a country's files: ``CNN.us2``.
@@ -66,7 +67,9 @@ def clean_name(name: str) -> Tuple[str, bool]:
         if stripped == text or not stripped.strip():
             break
         text = stripped
-    text = text.casefold().replace('&', ' and ')
+    # Guides write La Séptima where providers write LA SEPTIMA.
+    text = unicodedata.normalize('NFKD', text).casefold().replace('ı', 'i')
+    text = ''.join(char for char in text if not unicodedata.combining(char)).replace('&', ' and ')
     plus_one = bool(_PLUS_ONE.search(text))
     if plus_one:
         text = _PLUS_ONE.sub('', text)
@@ -166,6 +169,8 @@ class GuideIndex:
         self._by_key: Dict[Tuple[str, str], GuideChannel] = {}
         self._by_name: Dict[str, List[Tuple[GuideChannel, bool]]] = {}
         self._by_word: Dict[str, set] = {}
+        # US stations by call sign and network.
+        self._stations: Dict[Tuple[str, str], GuideChannel] = {}
         for channel in self.channels:
             self._by_key[(channel.source, channel.id)] = channel
             key = normalize_id(channel.id)
@@ -180,6 +185,10 @@ class GuideIndex:
                     entries.append((channel, plus_one))
                 for key in _word_keys(words):
                     self._by_word.setdefault(key, set()).add(words)
+                if id_country(channel.id) == 'us' and channel.programmes and not plus_one:
+                    sign, networks = call_sign(name), _NETWORKS.intersection(words.split())
+                    if sign and len(networks) == 1:
+                        self._stations.setdefault((sign, *networks), channel)
         for matches in self._by_id.values():
             matches.sort(key=lambda ch: (rank.get(ch.source, len(rank)), -ch.programmes))
 
@@ -200,6 +209,11 @@ class GuideIndex:
         # A guide of the "+1" channel itself needs no shift; then the first source, then the fullest guide.
         found.sort(key=lambda match: (match[1], self._rank.get(match[0].source, len(self._rank)), -match[0].programmes))
         return found
+
+    def station(self, name: str) -> Optional[GuideChannel]:
+        """The US station with the call sign and network in ``name``, however its town is written."""
+        sign, networks = call_sign(name), _NETWORKS.intersection(clean_name(name)[0].split())
+        return self._stations.get((sign, *networks)) if sign and len(networks) == 1 else None
 
     def search(self, text: str, limit: int = 50) -> List[GuideChannel]:
         """Guide channels whose ID or name contains ``text``, for picking one by hand."""
@@ -284,10 +298,21 @@ _COUNTRY_NAMES = {
     'switzerland': 'ch', 'netherlands': 'nl', 'nederland': 'nl', 'belgium': 'be', 'italy': 'it', 'italia': 'it',
     'spain': 'es', 'españa': 'es', 'portugal': 'pt', 'poland': 'pl', 'polska': 'pl', 'turkey': 'tr', 'türkiye': 'tr',
     'greece': 'gr', 'romania': 'ro', 'sweden': 'se', 'norway': 'no', 'denmark': 'dk', 'finland': 'fi',
+    # Three letters, as in sports or as ISO has them.
+    'mex': 'mx', 'arg': 'ar', 'srb': 'rs', 'cro': 'hr', 'hrv': 'hr', 'swe': 'se', 'sws': 'ch', 'sui': 'ch', 'che': 'ch',
+    'rus': 'ru', 'saf': 'za', 'rsa': 'za', 'zaf': 'za', 'ukr': 'ua', 'uru': 'uy', 'ury': 'uy', 'bra': 'br', 'bih': 'ba',
+    'por': 'pt', 'prt': 'pt', 'esp': 'es', 'fra': 'fr', 'ita': 'it', 'pol': 'pl', 'tur': 'tr', 'gre': 'gr', 'grc': 'gr',
+    'nor': 'no', 'den': 'dk', 'dnk': 'dk', 'fin': 'fi', 'hun': 'hu', 'cze': 'cz', 'svk': 'sk', 'svn': 'si', 'bul': 'bg',
+    'bgr': 'bg', 'rou': 'ro', 'chl': 'cl', 'col': 'co', 'per': 'pe', 'ned': 'nl', 'nld': 'nl', 'bel': 'be', 'aut': 'at',
+    'deu': 'de', 'aus': 'au', 'can': 'ca', 'irl': 'ie', 'isr': 'il', 'jpn': 'jp', 'kor': 'kr', 'alb': 'al', 'mkd': 'mk',
     'canada': 'ca', 'australia': 'au', 'india': 'in', 'ind': 'in', 'ireland': 'ie', 'brazil': 'br', 'brasil': 'br',
 }
 # Codes that are mostly something else in front of a name.
-_NOT_COUNTRIES = {'tv', 'hd', 'sd', 'my', 'to'}
+_NOT_COUNTRIES = {'tv', 'hd', 'sd', 'my', 'to', 'ex'}
+# Each station has one of its own. Names have them in capitals.
+_CALL_SIGN = re.compile(r'\b([KW][A-Z]{2,3})\b(?:-(?:TV|DT|LD|CD))?')
+_NOT_SIGNS = frozenset('WEST WAR WARS WEB WILD WIN WINE WINGS WOLF WOOD WORK WOW KEY KID KIDS KICK KING KISS'.split())
+_NETWORKS = frozenset({'abc', 'cbs', 'nbc', 'fox', 'cw', 'pbs', 'mytv', 'telemundo', 'univision'})
 _FIRST_WORDS = re.compile(r'[^\W\d_]+(?: [^\W\d_]+)?')
 
 
@@ -311,8 +336,17 @@ def channel_country(channel: ServerChannel) -> str:
     """The one country the channel's name, or else its groups, name; empty when none or several."""
     prefix = _REGION_PREFIX.match(channel.name)
     own = named_country(prefix.group()) if prefix else ''
+    if own == 'ar' and any((group or '').casefold().startswith('arab') for group in channel.groups):
+        # AR is Argentina, and what providers write in front of Arabic channels.
+        return ''
     countries = {own} if own else {named_country(group) for group in channel.groups} - {''}
     return countries.pop() if len(countries) == 1 else ''
+
+
+def call_sign(name: str) -> str:
+    """The call sign of a US station in its name, such as WPBF, or ''."""
+    signs = set(_CALL_SIGN.findall(name or '')) - _NOT_SIGNS
+    return signs.pop().casefold() if len(signs) == 1 else ''
 
 
 def name_match(channel: ServerChannel, index: GuideIndex) -> Optional[Assignment]:
@@ -326,6 +360,10 @@ def name_match(channel: ServerChannel, index: GuideIndex) -> Optional[Assignment
     for guide, shift in index.same_name(channel.name):
         if id_country(guide.id) == region:
             return Assignment(guide, shift, 'name')
+    if region == 'us':
+        guide = index.station(channel.name)
+        if guide is not None:
+            return Assignment(guide, 0, 'name')
     return None
 
 
