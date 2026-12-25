@@ -270,6 +270,7 @@ class PlayerBar(SqueezeRow):
         layout.addLayout(middle)
         layout.addLayout(right, 1)
         self._parts = left, middle, right
+        self._fullscreen_only = []
 
         self.prev_btn = self._channel_button('skip_previous.svg', "Previous channel", "Ctrl+PgUp")
         self.back_btn = self._icon_button('replay_10.svg')
@@ -608,7 +609,30 @@ class PlayerBar(SqueezeRow):
         else:
             self.setStyleSheet(f"#player_bar {{ background: {BAR_BACKGROUND}; }}")
 
+    def add_fullscreen_title(self, title):
+        """Beside the volume, only while the bar floats over the picture."""
+        self._fullscreen_only.append(title)
+        left = self._parts[0]
+        # Nearly all of the room there: what is left of it only keeps the buttons in the middle.
+        left.insertWidget(left.count() - 1, title, 50)
+        title.hide()
+
+    def add_fullscreen_button(self, button):
+        self._fullscreen_only.append(button)
+        button.setFixedHeight(32)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        button.setStyleSheet(button_stylesheet(
+            "background: transparent; border: none; border-radius: 6px; }"
+            " QPushButton:hover { background: rgba(255,255,255,20);",
+            radius=6,
+        ))
+        self._parts[2].insertWidget(1, button)
+        button.hide()
+
     def set_floating(self, floating):
+        for widget in self._fullscreen_only:
+            widget.setVisible(bool(floating))
         self._floating = bool(floating)
         self._apply_background()
 
@@ -932,6 +956,8 @@ class FloatingBar(QWidget):
         self.hide()
         self._window = window
         self._bar = None
+        # Something else the bar opens, and stays for.
+        self.also_open = None
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setAccessibleName("Player controls")
@@ -985,6 +1011,8 @@ class FloatingBar(QWidget):
         if self._bar is None:
             return
         menus = (self._bar.record_menu, self._bar.stop_menu, self._bar.speed_menu)
+        if self.also_open is not None:
+            menus += (self.also_open,)
         if self.underMouse() or any(menu.isVisible() for menu in menus):
             self._hide_timer.start(FLOATING_HIDE_MS)
             return

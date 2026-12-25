@@ -196,3 +196,31 @@ def test_the_channel_of_a_recording_is_shown(world, monkeypatch):
     window.show_recordings_channel(row)
     (name, matches), = asked
     assert name == 'City' and matches(world.ui.Channel(uuid='c', name='City'))
+
+
+def test_fullscreen_has_the_title_and_the_recordings_in_its_bar(world):
+    from tvhplayer.core.channel_info import NowNext, channel_key
+    from tvhplayer.core.models import EpgEvent
+
+    window, now = world.window, int(time.time())
+    channel = world.ui.Channel(uuid='a', name='City News', number=1)
+    window._channels, window._channels_server, window._playback_server = [channel], 's', 's'
+    window._playback_channel, window._playback_active = channel, True
+    window._now_next = {channel_key(channel): NowNext(EpgEvent(start=now - 9, stop=now + 900, title='Evening Report'), None)}
+    window._mark_playing_channel()
+    world.answer(_entry('One', -5, now=now, sched_status='recording'))
+    title, button = window.fullscreen_title, window.fullscreen_recordings
+    assert not title.isVisibleTo(window.controls_bar) and not button.isVisibleTo(window.controls_bar)
+    window.toggle_fullscreen()
+    window.floating_bar.poke()
+    world.app.processEvents()
+    assert title.isVisible() and title.name == 'City News' and title.details.startswith('Evening Report')
+    assert button.accessibleName() == '1 recording under way'
+    button.click()
+    assert world.popup.isVisible() and world.popup.geometry().bottom() <= button.mapToGlobal(button.rect().topLeft()).y()
+    # The bar stays while the popup over it is open.
+    window.floating_bar._hide_if_idle()
+    assert window.floating_bar.isVisible()
+    world.popup.all_btn.click()
+    assert not window.is_fullscreen and window.recordings_pane.isVisible()
+    assert not title.isVisibleTo(window.controls_bar) and not button.isVisibleTo(window.controls_bar)

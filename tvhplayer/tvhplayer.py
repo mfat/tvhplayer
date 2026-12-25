@@ -49,7 +49,7 @@ try:
     from .recording_tasks import RecordingTasks
     from .recordings_popup import RecordingsButton, RecordingsPopup
     from .recordings_view import RecordingsPane
-    from .player_toolbar import NoticeButton, PlayerToolbar, menu_button
+    from .player_toolbar import NoticeButton, NowPlaying, PlayerToolbar, menu_button
     from .sidebar import GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
     from .core.filled_guide import is_filled, record_programme
     from .core.builtin_server import (
@@ -184,7 +184,7 @@ except ImportError:
     from recording_tasks import RecordingTasks
     from recordings_popup import RecordingsButton, RecordingsPopup
     from recordings_view import RecordingsPane
-    from player_toolbar import NoticeButton, PlayerToolbar, menu_button
+    from player_toolbar import NoticeButton, NowPlaying, PlayerToolbar, menu_button
     from sidebar import GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
     from core.filled_guide import is_filled, record_programme
     from core.builtin_server import (
@@ -680,7 +680,7 @@ class RecordingDurationDialog(QDialog):
         self.preset_buttons = {}
         options = []
         if self._event is not None:
-            options.append(('prog', "This programme", f"Record until {self._event.title} ends"))
+            options.append(('prog', "This program", f"Record until {self._event.title} ends"))
         for key, label, minutes in self.PRESETS:
             options.append((key, label, f"Record for {format_minutes(minutes)}"))
         options.append(('custom', "Custom", "Choose the length in steps of 15 minutes"))
@@ -741,6 +741,7 @@ class RecordingDurationDialog(QDialog):
         summary_layout.addWidget(dot)
         self.summary_label = QLabel()
         self.summary_label.setTextFormat(Qt.TextFormat.RichText)
+        self.summary_label.setWordWrap(True)
         summary_layout.addWidget(self.summary_label, 1)
         layout.addWidget(summary)
 
@@ -755,15 +756,14 @@ class RecordingDurationDialog(QDialog):
         cancel = buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
         self.record_btn = buttons.addButton(" &Record", QDialogButtonBox.ButtonRole.AcceptRole)
         self.record_btn.setIcon(QIcon(status_dot(
-            theme_color('on_accent').name() if not contrast else STATUS_UNREACHABLE, 10)))
+            '#ffffff' if not contrast else STATUS_UNREACHABLE, 10)))
         self.record_btn.setDefault(True)
         if not contrast:
             self.record_btn.setStyleSheet(
-                f"QPushButton {{ background: {theme_color('primary').name()}; "
-                f"color: {theme_color('on_accent').name()}; font-weight: 600; "
-                f"border: 1px solid {theme_color('primary_edge').name()}; "
+                "QPushButton { background: #dc3545; color: #ffffff; font-weight: 600; border: 1px solid #dc3545; "
                 f"border-radius: {15 if is_organic() else 3}px; "
                 "min-width: 96px; min-height: 28px; padding: 0 10px; } "
+                "QPushButton:hover { background: #c82f3e; } "
                 "QPushButton:focus { border: 2px solid palette(highlight); }"
             )
         describe(cancel, "Cancel")
@@ -4397,6 +4397,10 @@ class TVHeadendClient(QMainWindow):
         self.right_layout.addWidget(self.controls_bar)
         # In fullscreen the bar is a child overlay on the picture.
         self.floating_bar = FloatingBar(self)
+        # What the row over the player says is in the bar then.
+        self.fullscreen_title = NowPlaying()
+        self.fullscreen_title.on_dark()
+        self.controls_bar.add_fullscreen_title(self.fullscreen_title)
         
         # Add panes to splitter instead of layout
         self.tasks = RecordingTasks(self)
@@ -4437,8 +4441,11 @@ class TVHeadendClient(QMainWindow):
         self.statusbar.hide()
 
         self.recordings_popup = RecordingsPopup(self.tasks, self)
-        self.recordings_popup.show_all.connect(self.show_dvr_status)
+        self.recordings_popup.show_all.connect(self._show_all_recordings)
         self.recording_indicator = RecordingsButton(self.tasks, self.recordings_popup)
+        self.fullscreen_recordings = RecordingsButton(self.tasks, self.recordings_popup, above=True)
+        self.controls_bar.add_fullscreen_button(self.fullscreen_recordings)
+        self.floating_bar.also_open = self.recordings_popup
 
         # Shown while the recordings folder runs low on space.
         self.space_warning = QLabel("")
@@ -4578,6 +4585,7 @@ class TVHeadendClient(QMainWindow):
         if recorded is not None:
             name, details = recorded.title, ' · '.join(filter(None, (recorded.channel, recorded.when(int(time.time())))))
         self.player_toolbar.now.show_playing(name, details)
+        self.fullscreen_title.show_playing(name, details)
         here = channel is not None and self._playback_active and not self.cast_manager.is_connected
         if here and (not self._quality_timer.isActive() or self._watched_play != self._play_generation):
             self._forget_quality()
@@ -8778,6 +8786,11 @@ class TVHeadendClient(QMainWindow):
         print("Debug: Stopping recording indicator")
         self.is_recording = False
         self._sync_record_controls()
+
+    def _show_all_recordings(self):
+        if self.is_fullscreen:
+            self.toggle_fullscreen()
+        self.show_dvr_status()
 
     def show_dvr_status(self):
         """Show the recordings of the source beside the player."""

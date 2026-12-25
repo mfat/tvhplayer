@@ -40,6 +40,7 @@ class NowPlaying(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.name, self.details = '', ''
+        self._ink = None
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.show_playing('', '')
 
@@ -53,6 +54,10 @@ class NowPlaying(QWidget):
         self.setToolTip(text if name else '')
         self.update()
 
+    def on_dark(self):
+        """For the bar over the picture, which is dark in every theme."""
+        self._ink = QColor('#ededed')
+
     def minimumSizeHint(self):
         return QSize(40, self.fontMetrics().height())
 
@@ -61,7 +66,7 @@ class NowPlaying(QWidget):
 
     def paintEvent(self, _event):
         painter, box = QPainter(self), self.rect().adjusted(6, 0, -6, 0)
-        painter.setPen(self.palette().color(QPalette.ColorRole.WindowText))
+        painter.setPen(self._ink or self.palette().color(QPalette.ColorRole.WindowText))
         align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         if self.name:
             bold = self.font()
