@@ -320,21 +320,6 @@ def test_quitting_mentions_planned_recordings(tv, monkeypatch):
     monkeypatch.setattr(tv.window, '_confirm_quit', lambda: True)
 
 
-def test_the_list_of_recordings(tv):
-    tv.add(guide=False)
-    tv.window.dvr_status_action.trigger()
-    dialog = tv.features._dialogs['recordings']
-    tv.features.record(tv.channel(0), 'Film', tv.now + 3000, tv.now + 3600)
-    tv.settle()
-    assert dialog.list.count() == 1 and 'planned' in dialog.list.item(0).text()
-    dialog.list.setCurrentRow(0)
-    assert dialog.stop_btn.isEnabled() and not dialog.remove_btn.isEnabled() and not dialog.show_btn.isEnabled()
-    dialog.stop_btn.click()
-    tv.settle()
-    assert dialog.list.count() == 0 and not dialog.stop_btn.isEnabled()
-    assert MISSING not in [item.state for item in tv.features.saved.values()]
-
-
 def test_renaming_and_renumbering(tv, monkeypatch):
     tv.window.channel_options['two_line'] = True
     tv.add()

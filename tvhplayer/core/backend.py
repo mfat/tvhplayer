@@ -396,6 +396,10 @@ class TvhBackend(ABC):
         is set, otherwise ``idnode/delete`` through ``api``.
         """
 
+    def get_disk_space(self):
+        """``(free, total)`` bytes where the server records, or None when it does not tell."""
+        return None
+
     @abstractmethod
     def get_server_info(self) -> ServerInfo:
         """Return server name/version/capabilities."""

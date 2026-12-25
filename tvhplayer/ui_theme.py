@@ -604,11 +604,15 @@ def _frame_kind(widget):
     name = widget.objectName()
     if name in NAMED_FRAMES:
         return name
+    if name == 'channelGroups' and not isinstance(widget, QAbstractItemView):
+        return 'groups'
     if isinstance(widget, QAbstractItemView) and not isinstance(widget, QHeaderView):
         if widget.property('cards'):
             return 'none'
         if name == 'channelGroups':
             return 'groups'
+        if name == 'recordingStates':
+            return 'none'
         return 'popup' if _in_combo_popup(widget) else 'list'
     if isinstance(widget, QScrollArea) or widget.inherits('QComboBoxPrivateContainer'):
         return 'none'
@@ -1245,7 +1249,7 @@ class ThemeStyle(QProxyStyle):
             chunk = QRect(r.left(), r.top(), width, r.height())
             if option.invertedAppearance:
                 chunk.moveRight(r.right())
-            _box(painter, chunk, 2, color('accent'))
+            _box(painter, chunk, 2, QColor(DANGER) if widget is not None and widget.property('low') else color('accent'))
 
     def _menu_bar(self, element, option, painter, widget):
         titlebar = widget is not None and bool(widget.property('titlebar'))

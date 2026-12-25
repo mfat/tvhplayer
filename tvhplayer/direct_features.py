@@ -24,7 +24,7 @@ try:
     from .core.source_session import DirectSession, SourceClosed
     from .core.stalker_helper import PortalHelper
     from .direct_dialogs import (
-        ChooseStationDialog, PlanRecordingDialog, RecordingsDialog, SavedChannelsDialog,
+        ChooseStationDialog, PlanRecordingDialog, SavedChannelsDialog,
         recording_file_name,
     )
     from .direct_recordings import DirectRecordings, busy_message
@@ -38,7 +38,7 @@ except ImportError:
     from core.source_session import DirectSession, SourceClosed
     from core.stalker_helper import PortalHelper
     from direct_dialogs import (
-        ChooseStationDialog, PlanRecordingDialog, RecordingsDialog, SavedChannelsDialog,
+        ChooseStationDialog, PlanRecordingDialog, SavedChannelsDialog,
         recording_file_name,
     )
     from direct_recordings import DirectRecordings, busy_message
@@ -685,6 +685,7 @@ class DirectFeatures(QObject):
         window = getattr(self.host, '_guide', None)
         if window is not None and self.view is not None:
             window.refresh_states()
+        self.host.recordings_pane.refresh()
         self.host._sync_awake()
 
     def file_name(self, item, channel, when):
@@ -717,7 +718,7 @@ class DirectFeatures(QObject):
             self.host.statusbar.showMessage('Please select a channel to record')
             return
         source = self.source
-        dialog = PlanRecordingDialog(channel, self._dialogs.get('recordings') or self.host)
+        dialog = PlanRecordingDialog(channel, self.host)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.record(channel, *dialog.values(), source=source)
 
@@ -890,9 +891,6 @@ class DirectFeatures(QObject):
         dialog.finished.connect(lambda _result: self._dialogs.get(name) is dialog and self._dialogs.pop(name))
         dialog.finished.connect(dialog.deleteLater)
         dialog.show()
-
-    def show_recordings(self):
-        self._show('recordings', RecordingsDialog(self, self.host))
 
     def show_saved(self):
         if self.source is not None:

@@ -634,6 +634,12 @@ class HtspBackend(TvhBackend):
         # maps there; the HTTP form post is the path that sends a JSON string.
         self._proxy('idnode/save', {'node': [node]})
 
+    def get_disk_space(self):
+        # Tvheadend answers with an error when its recordings folder is not there.
+        reply = self._rpc('getDiskSpace')
+        free, total = reply.get('freediskspace'), reply.get('totaldiskspace')
+        return (int(free), int(total)) if free is not None and total else None
+
     def get_server_info(self) -> ServerInfo:
         self._connect()
         return ServerInfo(

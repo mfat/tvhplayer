@@ -91,15 +91,9 @@ def test_the_search_box_opens_and_a_closed_one_hides_no_channels(monkeypatch, tm
         app.processEvents()
 
 
-def test_the_views_open_the_guide_and_recordings_and_hide_in_fullscreen(monkeypatch, tmp_path):
+def test_the_views_hide_in_fullscreen_and_come_back(monkeypatch, tmp_path):
     app, _ui, window, _names = _server_window(monkeypatch, tmp_path)
     try:
-        opened = []
-        monkeypatch.setattr(window, 'show_guide', lambda: opened.append('guide'))
-        monkeypatch.setattr(window, 'show_dvr_status', lambda: opened.append('recordings'))
-        for view in ('guide', 'recordings'):
-            window.view_rail.buttons[view].click()
-        assert opened == ['guide', 'recordings'] and window.view_rail.buttons['channels'].isChecked()
         window.toggle_fullscreen()
         assert not window.view_rail.isVisible()
         window.toggle_fullscreen()

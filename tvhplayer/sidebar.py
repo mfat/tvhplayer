@@ -80,7 +80,7 @@ class ViewRail(QWidget):
         self.buttons[view].setChecked(True)
 
 
-class _GroupDelegate(QStyledItemDelegate):
+class GroupDelegate(QStyledItemDelegate):
     """A group's name without its number of channels, which is in the tooltip."""
 
     HEIGHT = 30
@@ -102,7 +102,7 @@ class GroupList(QListView):
         super().__init__(parent)
         self._combo = combo
         self.setObjectName('channelGroups')
-        self.setItemDelegate(_GroupDelegate(self))
+        self.setItemDelegate(GroupDelegate(self))
         # A playlist can have thousands of groups: only those in view are measured.
         self.setUniformItemSizes(True)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)

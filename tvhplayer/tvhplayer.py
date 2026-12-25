@@ -45,6 +45,8 @@ try:
     from .direct_recordings import busy_message
     from .server_guide import ServerGuide
     from .mini_player import MiniPlayer
+    from .core.recording_rows import look_at_files
+    from .recordings_view import RecordingsPane
     from .player_toolbar import NoticeButton, PlayerToolbar, menu_button
     from .sidebar import GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
     from .core.filled_guide import is_filled, record_programme
@@ -177,6 +179,8 @@ except ImportError:
     from direct_recordings import busy_message
     from server_guide import ServerGuide
     from mini_player import MiniPlayer
+    from core.recording_rows import look_at_files
+    from recordings_view import RecordingsPane
     from player_toolbar import NoticeButton, PlayerToolbar, menu_button
     from sidebar import GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
     from core.filled_guide import is_filled, record_programme
@@ -460,6 +464,8 @@ class LocalJob:
         self.convert_when_finished = False
         # The DirectRecordings that looks after it; None for one that ends with its stream.
         self.managed = None
+        # Made for a planned recording, which has a row of its own.
+        self.planned = False
 
     @property
     def is_running(self):
@@ -502,334 +508,6 @@ def fit_table_columns(table, stretch_columns):
     table.setTextElideMode(Qt.TextElideMode.ElideRight)
     # Qt's headers cut a title that does not fit at both ends; shorten it with … instead.
     header.setTextElideMode(Qt.TextElideMode.ElideRight)
-
-
-class DVRStatusDialog(QDialog):
-    def __init__(self, backend, parent=None, server=None):
-        super().__init__(parent)
-        self.backend = backend
-        # The server this dialog shows, so a stop goes there even after the window switches server.
-        if server is None and parent is not None and hasattr(parent, 'current_server'):
-            server = parent.current_server()
-        self.server = dict(server) if server else None
-        self._stop_pending = False
-        # The server is asked off the UI thread, one request at a time;
-        # refreshes asked for meanwhile become one more request after it.
-        self._fetching = False
-        self._fetch_again = False
-        self._sync_indicator = False
-        self.setWindowTitle("Recordings")
-        self.resize(800, 600)
-        self.setup_ui()
-        
-        # Update timer
-        self.update_timer = QTimer()
-        self.update_timer.timeout.connect(self.update_status)
-        self.update_timer.start(5000)  # Update every 5 seconds
-        
-        # Initial update
-        self.update_status()
-        
-    def setup_ui(self):
-        layout = QVBoxLayout(self)
-        
-        # Create tab widget
-        self.setAccessibleName("Recordings")
-        self.setAccessibleDescription(
-            "Scheduled, finished, and failed recordings. "
-            "The Status column says whether a recording is in progress."
-        )
-        self.tabs = QTabWidget()
-        self.tabs.setAccessibleName("Recording categories")
-        layout.addWidget(self.tabs)
-        
-        # Upcoming/Current recordings tab
-        self.upcoming_table = QTableWidget()
-        self.upcoming_table.setTabKeyNavigation(False)
-        self.upcoming_table.setColumnCount(5)  # Added one more column for status
-        self.upcoming_table.setHorizontalHeaderLabels(['Channel', 'Title', 'Start Time', 'Duration', 'Status'])
-        fit_table_columns(self.upcoming_table, (1,))
-        self._prepare_table(self.upcoming_table)
-        describe(
-            self.upcoming_table,
-            "Upcoming and current recordings",
-            "Channel, title, start time, duration, and status. Status is written in the last column.",
-        )
-        self.tabs.addTab(self.upcoming_table, "Upcoming/Current")  # Changed tab title
-        
-        # Finished recordings tab
-        self.finished_table = QTableWidget()
-        self.finished_table.setTabKeyNavigation(False)
-        self.finished_table.setColumnCount(4)
-        self.finished_table.setHorizontalHeaderLabels(['Channel', 'Title', 'Start Time', 'Duration'])
-        fit_table_columns(self.finished_table, (1,))
-        self._prepare_table(self.finished_table)
-        describe(self.finished_table, "Finished recordings", "Channel, title, start time, and duration.")
-        self.tabs.addTab(self.finished_table, "Finished")
-        
-        # Failed recordings tab
-        self.failed_table = QTableWidget()
-        self.failed_table.setTabKeyNavigation(False)
-        self.failed_table.setColumnCount(4)
-        self.failed_table.setHorizontalHeaderLabels(['Channel', 'Title', 'Start Time', 'Error'])
-        fit_table_columns(self.failed_table, (1, 3))
-        self._prepare_table(self.failed_table)
-        describe(self.failed_table, "Failed recordings", "Channel, title, start time, and the error text.")
-        self.tabs.addTab(self.failed_table, "Failed")
-
-        self.tabs.currentChanged.connect(self._update_controls)
-
-        btn_layout = QHBoxLayout()
-        self.stop_btn = QPushButton("Stop &Recording")
-        self.stop_btn.setToolTip("Stop the selected in-progress recording. The recorded file is kept.")
-        describe(
-            self.stop_btn,
-            "Stop Recording",
-            "Stop the selected in-progress recording. The recorded file is kept.",
-        )
-        self.stop_btn.setEnabled(False)
-        self.stop_btn.clicked.connect(self.stop_selected)
-        btn_layout.addWidget(self.stop_btn)
-        btn_layout.addStretch()
-        close_btn = QPushButton("&Close")
-        close_btn.clicked.connect(self.accept)
-        close_btn.setAutoDefault(True)
-        btn_layout.addWidget(close_btn)
-        layout.addLayout(btn_layout)
-
-        self.action_label = QLabel("")
-        self.action_label.setWordWrap(True)
-        self.action_label.setAccessibleName("Recording action result")
-        layout.addWidget(self.action_label)
-
-    def _prepare_table(self, table):
-        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        table.itemSelectionChanged.connect(self._update_controls)
-
-    def _selected_entry(self):
-        table = self.tabs.currentWidget()
-        if not isinstance(table, QTableWidget):
-            return None
-        row = table.currentRow()
-        if row < 0:
-            return None
-        item = table.item(row, 0)
-        if item is None:
-            return None
-        return item.data(Qt.ItemDataRole.UserRole)
-
-    def _update_controls(self):
-        entry = self._selected_entry()
-        can_stop = entry is not None and entry.category() == 'recording' and not self._stop_pending
-        self.stop_btn.setEnabled(can_stop)
-
-    def stop_selected(self):
-        """Stop the selected in-progress recording via the backend."""
-        entry = self._selected_entry()
-        if entry is None or entry.category() != 'recording' or self._stop_pending:
-            return
-        title = entry.title or 'recording'
-        channel = entry.channel_name or 'channel'
-        print(f"Debug: Stopping DVR entry: {title} ({entry.uuid}) on {channel}")
-        host = self.parent()
-        if self.server is None or not hasattr(host, 'run_dvr_change'):
-            try:
-                self.backend.stop_dvr_entry(entry)
-            except Exception as e:
-                self._stop_failed(e)
-                return
-            self._stopped(title, channel)
-            return
-
-        def done(_result, error):
-            self._stop_pending = False
-            # Closing the dialog stops its polling; only an open one polls again.
-            if self.isVisible():
-                self.update_timer.start(5000)
-            if error is not None:
-                self._update_controls()
-                self._stop_failed(error)
-                return
-            self._stopped(title, channel)
-
-        # The server can take seconds to write the file out. Polling waits,
-        # so it does not queue behind the stop on the same connection.
-        self.update_timer.stop()
-        self._stop_pending = True
-        self._update_controls()
-        try:
-            host.run_dvr_change(lambda backend: backend.stop_dvr_entry(entry), done, server=self.server)
-        except Exception as e:
-            self._stop_pending = False
-            if self.isVisible():
-                self.update_timer.start(5000)
-            self._update_controls()
-            self._stop_failed(e)
-            return
-        announce_label(self.action_label, f"Stopping {title} on {channel}")
-
-    def _stopped(self, title, channel):
-        announce_label(
-            self.action_label,
-            f"Stopped {title} on {channel}. The recorded file is kept.",
-        )
-        self._sync_indicator = True
-        self.update_status()
-
-    def _stop_failed(self, error):
-        print(f"Debug: Error stopping DVR entry: {error}")
-        QMessageBox.critical(self, "Error", f"Failed to stop recording: {error}")
-
-    def _sync_parent_indicator(self, entries):
-        """Clear the main-window pulse when no server recording is still running."""
-        parent = self.parent()
-        if parent is None or not hasattr(parent, 'stop_recording_indicator'):
-            return
-        local_running = getattr(parent, 'local_recording_running', None)
-        if local_running is not None and local_running():
-            return
-        running = [item for item in entries if item.category() == 'recording']
-        if not running and getattr(parent, 'is_recording', False):
-            parent.stop_recording_indicator()
-            if hasattr(parent, 'statusbar'):
-                parent.statusbar.showMessage("Recording stopped")
-
-    def _fill_row(self, table, row, values, entry):
-        summary = ", ".join(str(value) for value in values if value)
-        for col, value in enumerate(values):
-            item = QTableWidgetItem(value)
-            if col == 0:
-                item.setData(Qt.ItemDataRole.UserRole, entry)
-                set_item_access(item, summary)
-            table.setItem(row, col, item)
-
-    def _entry_key(self, entry):
-        if entry is None:
-            return None
-        if entry.htsp_id is not None:
-            return ('htsp', entry.htsp_id)
-        return ('uuid', entry.uuid)
-
-    def _restore_selection(self, table, key):
-        if key is None:
-            return
-        for row in range(table.rowCount()):
-            item = table.item(row, 0)
-            if item is None:
-                continue
-            if self._entry_key(item.data(Qt.ItemDataRole.UserRole)) == key:
-                table.selectRow(row)
-                return
-        
-    def update_status(self):
-        """Ask the server for its recordings; the tables fill when it answers.
-
-        A slow server kept the whole app from answering while this dialog
-        was open, on opening and on every refresh.
-        """
-        if self._fetching:
-            self._fetch_again = True
-            return
-        self._fetching = True
-        self._fetch_again = False
-        call = ServerCall(self.backend, lambda backend: backend.list_dvr_entries(), self)
-        call.done.connect(self._entries_arrived)
-        call.start()
-
-    def _entries_arrived(self, entries, error):
-        self._fetching = False
-        if self._fetch_again:
-            self.update_status()
-            return
-        if error is not None:
-            print(f"Debug: Error updating DVR status: {error}")
-            return
-        if self._sync_indicator:
-            self._sync_indicator = False
-            self._sync_parent_indicator(entries or [])
-        self._show_entries(entries or [])
-
-    def _show_entries(self, entries):
-        selected_key = self._entry_key(self._selected_entry())
-        try:
-            upcoming = []
-            finished = []
-            failed = []
-            for entry in entries:
-                start = datetime.fromtimestamp(entry.start)
-                duration = timedelta(seconds=entry.duration)
-                bucket = entry.category()
-                if bucket == 'recording':
-                    upcoming.append((entry, start, duration, True))
-                elif bucket == 'upcoming':
-                    upcoming.append((entry, start, duration, False))
-                elif bucket == 'finished':
-                    finished.append((entry, start, duration))
-                else:
-                    error_msg = entry.error
-                    if not error_msg and entry.errors:
-                        error_msg = f"Recording failed with {entry.errors} errors"
-                    if not error_msg and entry.errorcode:
-                        error_msg = f"Error code: {entry.errorcode}"
-                    failed.append((entry, start, error_msg or 'Unknown error'))
-
-            upcoming.sort(key=lambda x: x[1])
-            self.upcoming_table.setRowCount(len(upcoming))
-            for i, (entry, start, duration, is_recording) in enumerate(upcoming):
-                self._fill_row(
-                    self.upcoming_table,
-                    i,
-                    [
-                        entry.channel_name,
-                        entry.title,
-                        start.strftime('%Y-%m-%d %H:%M'),
-                        str(duration),
-                        "Recording" if is_recording else "Scheduled",
-                    ],
-                    entry,
-                )
-
-            finished.sort(key=lambda x: x[1], reverse=True)
-            self.finished_table.setRowCount(len(finished))
-            for i, (entry, start, duration) in enumerate(finished):
-                self._fill_row(
-                    self.finished_table,
-                    i,
-                    [
-                        entry.channel_name,
-                        entry.title,
-                        start.strftime('%Y-%m-%d %H:%M'),
-                        str(duration),
-                    ],
-                    entry,
-                )
-
-            failed.sort(key=lambda x: x[1], reverse=True)
-            self.failed_table.setRowCount(len(failed))
-            for i, (entry, start, error) in enumerate(failed):
-                self._fill_row(
-                    self.failed_table,
-                    i,
-                    [
-                        entry.channel_name,
-                        entry.title,
-                        start.strftime('%Y-%m-%d %H:%M'),
-                        error,
-                    ],
-                    entry,
-                )
-
-            self._restore_selection(self.tabs.currentWidget(), selected_key)
-            self._update_controls()
-        except Exception as e:
-            print(f"Debug: Error updating DVR status: {str(e)}")
-            print(f"Debug: Traceback: {traceback.format_exc()}")
-    
-    def closeEvent(self, event):
-        self.update_timer.stop()
-        super().closeEvent(event)
 
 
 def _clock(seconds):
@@ -5571,6 +5249,13 @@ class TVHeadendClient(QMainWindow):
         )
         self.manage_sources_btn.setToolTip("Your playlists and TVHeadend servers")
         server_layout.addWidget(self.manage_sources_btn)
+        # In its place while the recordings of a playlist are shown.
+        self.plan_btn = IconToolButton(self.icons_dir / 'plus.svg', 18)
+        self.plan_btn.clicked.connect(lambda: self.direct.plan_recording())
+        describe(self.plan_btn, "Plan a recording", "Records the selected channel at a time you set.")
+        self.plan_btn.setToolTip("Plan a recording")
+        self.plan_btn.hide()
+        server_layout.addWidget(self.plan_btn)
         self.search_btn = IconToolButton(self.icons_dir / 'search.svg', 18)
         self.search_btn.setCheckable(True)
         self.search_btn.setProperty('filledWhenOn', True)
@@ -5583,11 +5268,17 @@ class TVHeadendClient(QMainWindow):
         self.view_rail.chosen.connect(self._choose_view)
         self.guide_btn = self.view_rail.buttons[VIEW_GUIDE]
         # The groups, and beside them the search box over the channels.
-        lists_layout = QHBoxLayout()
+        self.lists = QWidget()
+        lists_layout = QHBoxLayout(self.lists)
+        lists_layout.setContentsMargins(0, 0, 0, 0)
         lists_layout.setSpacing(6)
         channels_layout = QVBoxLayout()
         channels_layout.setSpacing(6)
-        left_layout.addLayout(lists_layout, 1)
+        self.recordings_pane = RecordingsPane(self)
+        self.side_stack = QStackedWidget()
+        self.side_stack.addWidget(self.lists)
+        self.side_stack.addWidget(self.recordings_pane)
+        left_layout.addWidget(self.side_stack, 1)
         
     
 
@@ -6053,6 +5744,9 @@ class TVHeadendClient(QMainWindow):
             self._asks_tuner = False
 
     def _toggle_search(self, on):
+        if self._view == VIEW_RECORDINGS:
+            self.recordings_pane.show_search(on)
+            return
         self.search_box.setVisible(on)
         if on:
             self.search_box.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -6061,26 +5755,28 @@ class TVHeadendClient(QMainWindow):
             self.search_box.clear()
 
     def _choose_view(self, view):
-        # The guide opens once its channels are known, or says why it cannot;
-        # the recordings still have a window of their own.
+        # The guide opens once its channels are known, or says why it cannot.
         self.view_rail.show_view(self._view)
         if view == VIEW_CHANNELS:
             self.show_view(VIEW_CHANNELS)
         elif view == VIEW_GUIDE:
             if self._view != VIEW_GUIDE:
                 self.show_guide()
-        else:
+        elif self._view != VIEW_RECORDINGS:
             self.show_dvr_status()
 
     def _reload_view(self):
         self.fetch_channels(keep_place=True)
         if self._view == VIEW_GUIDE:
             self._guide.reload()
+        elif self._view == VIEW_RECORDINGS:
+            self._refresh_tasks()
 
     def show_view(self, view):
-        """Fill the window with the channels and the player, or with the guide, which takes the picture along."""
+        """Show the channels or the recordings beside the player, or the guide, which takes the picture along."""
         if view == self._view:
             return
+        was_guide = self._view == VIEW_GUIDE
         self._view = view
         guide = view == VIEW_GUIDE
         self.setUpdatesEnabled(False)
@@ -6089,18 +5785,97 @@ class TVHeadendClient(QMainWindow):
             if guide:
                 self.mini_player.hold(self.player_container)
                 self.view_stack.setCurrentWidget(self._guide)
-            else:
+            elif was_guide:
                 self.right_layout.insertWidget(self.right_layout.indexOf(self.player_toolbar) + 1, self.player_container, 1)
                 self.player_container.show()
                 self.view_stack.setCurrentWidget(self.splitter)
+            if not guide:
+                self._show_side(view)
             self.view_rail.show_view(view)
             # The way back from the guide shows even while the channel list is hidden.
             self.view_rail.setVisible(guide or self.player_toolbar.sidebar_btn.isChecked())
         finally:
             self.setUpdatesEnabled(True)
         if not guide:
-            target = self.channel_list if self.channel_list.isVisible() else self.video_frame
+            listed = self.recordings_pane.list if view == VIEW_RECORDINGS else self.channel_list
+            target = listed if listed.isVisible() else self.video_frame
             target.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _show_side(self, view):
+        """What is beside the player, with the buttons over it that belong to it."""
+        recordings = view == VIEW_RECORDINGS
+        self.side_stack.setCurrentWidget(self.recordings_pane if recordings else self.lists)
+        self.left_pane.setAccessibleName("Recordings" if recordings else "Channels")
+        self._sync_plan_button()
+        searching = self.recordings_pane.is_searching() if recordings else not self.search_box.isHidden()
+        self.search_btn.blockSignals(True)
+        self.search_btn.setChecked(searching)
+        self.search_btn.blockSignals(False)
+        words = "Search recordings" if recordings else "Search channels and programs"
+        describe(self.search_btn, words, "Shows or hides the search box.")
+        self.search_btn.setToolTip(keys_text(f"{words} (Ctrl+F)"))
+
+    def _sync_plan_button(self):
+        recordings = self._view == VIEW_RECORDINGS
+        self.manage_sources_btn.setVisible(not recordings)
+        self.plan_btn.setVisible(recordings and self._direct_source() is not None)
+
+    # What the recordings view asks of the window.
+
+    def recordings_source(self):
+        source = self._direct_source()
+        server = self.current_server()
+        return source.state_id if source is not None else self._backend_key_for(server) if server else None
+
+    def playlist_recordings(self):
+        """Planned and past recordings of the shown playlist, or None for a server."""
+        source = self._direct_source()
+        if source is None:
+            return None
+        return [item for item in self.direct.recordings.items if item.source == source.state_id]
+
+    def hand_made_recordings(self):
+        """Recordings to this computer of the shown source's channels, without those that were planned."""
+        source = self._direct_source()
+        mine = (source.state_id + '-',) if source is not None else tuple(item.state_id + '-' for item in self._direct_sources)
+        belongs = lambda job: str(getattr(job.channel, 'uuid', '') or '').startswith(mine) if mine else False
+        return [job for job in self.local_jobs if not job.planned and belongs(job) == (source is not None)]
+
+    def server_recordings(self):
+        return self._dvr_entries
+
+    recording_size = staticmethod(_entry_filesize)
+
+    def recordings_place(self):
+        server = self.current_server()
+        return "This computer" if server is None or is_builtin_server(server) else server.get('name') or 'The server'
+
+    def look_at_recordings(self, paths, done):
+        """``done(result, error)`` with what look_at_files gives, or the space on a server's own disk."""
+        server = self.current_server()
+        if server is not None and not is_builtin_server(server) and self._server_requests_ready():
+            def look(backend):
+                sizes, _space = look_at_files(None, paths)
+                try:
+                    return sizes, backend.get_disk_space()
+                except Exception as error:
+                    # Such as a login that may not know, or a folder that is not there.
+                    print(f"Debug: The server did not tell its disk space: {error}")
+                    return sizes, None
+            self.call_server(look, done)
+            return
+        folder = self.config.get('local_recording_dir') or default_recording_dir()
+        local = server is None or is_builtin_server(server)
+        call = ServerCall(None, lambda _backend: look_at_files(folder if local else None, paths), self)
+        self._server_calls.add(call)
+
+        def finished(result, error):
+            self._server_calls.discard(call)
+            if not self._closing:
+                done(result, error)
+
+        call.done.connect(finished)
+        call.start()
 
     def guide_is_shown(self):
         return self._view == VIEW_GUIDE
@@ -6125,6 +5900,11 @@ class TVHeadendClient(QMainWindow):
         if self._view == VIEW_GUIDE:
             self._guide.find_box.setFocus(Qt.FocusReason.ShortcutFocusReason)
             self._guide.find_box.selectAll()
+            return
+        if self._view == VIEW_RECORDINGS:
+            self.player_toolbar.sidebar_btn.setChecked(True)
+            self.search_btn.setChecked(True)
+            self.recordings_pane.search_box.setFocus(Qt.FocusReason.ShortcutFocusReason)
             return
         self.player_toolbar.sidebar_btn.setChecked(True)
         self.search_btn.setChecked(True)
@@ -6361,6 +6141,7 @@ class TVHeadendClient(QMainWindow):
     def begin_managed_job(self, manager, recorder, channel, item):
         job = LocalJob(recorder, channel)
         job.managed = manager
+        job.planned = True
         job.end = item.ends
         self.local_jobs.append(job)
         self.start_recording_indicator()
@@ -6950,6 +6731,7 @@ class TVHeadendClient(QMainWindow):
         guide = getattr(self, '_guide', None)
         if guide is not None:
             guide.recordings_changed(self._dvr_entries)
+        self.recordings_pane.refresh()
         keys = recording_channel_keys(self._channels, self._dvr_entries)
         if keys != self._recording_keys:
             self._recording_keys = keys
@@ -9024,7 +8806,8 @@ class TVHeadendClient(QMainWindow):
     def _enter_fullscreen(self):
         # The picture fills the window from its place over the controls, and goes back to the guide after.
         view = self._view
-        self.show_view(VIEW_CHANNELS)
+        if view == VIEW_GUIDE:
+            self.show_view(VIEW_CHANNELS)
         handles = self._splitter_handles()
         self._pre_fullscreen_state = {
             'view': view,
@@ -9122,8 +8905,7 @@ class TVHeadendClient(QMainWindow):
             self._protect_video_surface(self._playback_active)
         self.is_fullscreen = False
         self._pre_fullscreen_state = None
-        if state.get('view') == VIEW_GUIDE and self._guide is not None:
-            self.show_view(VIEW_GUIDE)
+        self.show_view(state.get('view', VIEW_CHANNELS))
 
     def _sync_fullscreen_ui(self):
         if hasattr(self, 'fullscreen_action'):
@@ -9624,6 +9406,8 @@ class TVHeadendClient(QMainWindow):
         self._stop_stream_log()
         self._dvr_entries = []
         self._recording_keys = set()
+        self._sync_plan_button()
+        self.recordings_pane.refresh()
         self.fetch_channels()
         pane = getattr(self, 'tasks_pane', None)
         if pane is not None:
@@ -10033,21 +9817,12 @@ class TVHeadendClient(QMainWindow):
             self.tasks_pane.task_list.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def show_dvr_status(self):
-        """Show DVR status dialog"""
-        if not self._supports(Capability.SERVER_RECORDING):
-            if self._supports(Capability.LOCAL_RECORDING):
-                self.direct.show_recordings()
-            else:
-                self.statusbar.showMessage("Recordings are not available for this source.")
+        """Show the recordings of the source beside the player."""
+        if not (self._supports(Capability.SERVER_RECORDING) or self._supports(Capability.LOCAL_RECORDING)):
+            self.statusbar.showMessage("Recordings are not available for this source.")
             return
-        try:
-            print("\nDebug: Opening DVR Status Dialog")
-            dialog = DVRStatusDialog(self.get_backend(), self, server=self.current_server())
-            dialog.show()
-        except Exception as e:
-            print(f"Debug: Error showing DVR status: {str(e)}")
-            print(f"Debug: Traceback: {traceback.format_exc()}")
-            self.statusbar.showMessage("The recordings could not be shown.")
+        self.player_toolbar.sidebar_btn.setChecked(True)
+        self.show_view(VIEW_RECORDINGS)
 
     def play_url(self, url):
         """Play media from URL"""

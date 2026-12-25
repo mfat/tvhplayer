@@ -1264,90 +1264,6 @@ def test_go_to_playing_channel_switches_to_its_server(monkeypatch, tmp_path):
         app.processEvents()
 
 
-def test_dvr_status_dialog_stops_selected_recording(monkeypatch):
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    sys.modules.pop('tvhplayer.tvhplayer', None)
-
-    import tvhplayer.tvhplayer as ui
-    from PyQt6.QtWidgets import QApplication, QWidget
-    from tvhplayer.core.models import DvrEntry
-
-    app = QApplication.instance() or QApplication([])
-
-    class FakeBackend:
-        def __init__(self):
-            self.stopped = []
-            self.entries = [
-                DvrEntry(
-                    uuid='soon', title='Later', channel_name='BBC', start=100, duration=60,
-                    status='Scheduled', sched_status='scheduled',
-                ),
-                DvrEntry(
-                    uuid='run', title='News', channel_name='IRINN', start=200, duration=60,
-                    status='Running', sched_status='recording', htsp_id=7,
-                ),
-                DvrEntry(
-                    uuid='done', title='Old', channel_name='BBC', start=50, duration=60,
-                    status='Completed',
-                ),
-            ]
-
-        def list_dvr_entries(self):
-            return list(self.entries)
-
-        def stop_dvr_entry(self, entry):
-            self.stopped.append(entry.uuid)
-            self.entries = [item for item in self.entries if item.uuid != entry.uuid]
-
-    class Parent(QWidget):
-        def __init__(self):
-            super().__init__()
-            self.is_recording = True
-            self.cleared = False
-            self.local_recording_running = lambda: False
-            self.messages = []
-            self.statusbar = types.SimpleNamespace(showMessage=self.messages.append)
-
-        def stop_recording_indicator(self):
-            self.is_recording = False
-            self.cleared = True
-
-    backend = FakeBackend()
-    parent = Parent()
-    dialog = ui.DVRStatusDialog(backend, parent)
-    dialog.update_timer.stop()
-    try:
-        _wait_until(app, lambda: dialog.upcoming_table.rowCount() == 2, 'the recordings')
-        assert dialog.stop_btn.isEnabled() is False
-
-        dialog.upcoming_table.selectRow(0)
-        app.processEvents()
-        assert dialog.stop_btn.isEnabled() is False
-        dialog.stop_selected()
-        assert backend.stopped == []
-
-        dialog.upcoming_table.selectRow(1)
-        app.processEvents()
-        assert dialog.stop_btn.isEnabled() is True
-        dialog.stop_selected()
-        assert backend.stopped == ['run']
-        assert 'News' in dialog.action_label.text()
-        _wait_until(app, lambda: dialog.upcoming_table.rowCount() == 1, 'the refresh')
-        assert dialog.stop_btn.isEnabled() is False
-        assert parent.cleared is True
-        assert parent.messages == ['Recording stopped']
-
-        dialog.tabs.setCurrentWidget(dialog.finished_table)
-        dialog.finished_table.selectRow(0)
-        app.processEvents()
-        assert dialog.stop_btn.isEnabled() is False
-        assert dialog.upcoming_table.accessibleName() == "Upcoming and current recordings"
-    finally:
-        dialog.close()
-        parent.close()
-        app.processEvents()
-
-
 def _column_widths_fill_viewport(table):
     header = table.horizontalHeader()
     widths = sum(header.sectionSize(column) for column in range(table.columnCount()))
@@ -1389,35 +1305,26 @@ def test_status_dialogs_fill_window_width(monkeypatch):
             pass
 
     backend = Backend()
-    dvr = ui.DVRStatusDialog(backend, None)
     server = ui.ServerStatusDialog(backend, None)
-    dvr.update_timer.stop()
     server.update_timer.stop()
     try:
-        for dialog in (dvr, server):
+        for dialog in (server,):
             dialog.resize(900, 500)
             dialog.show()
         app.processEvents()
 
-        assert dvr.upcoming_table.horizontalHeader().sectionResizeMode(1) == QHeaderView.ResizeMode.Stretch
-        assert dvr.finished_table.horizontalHeader().sectionResizeMode(1) == QHeaderView.ResizeMode.Stretch
-        assert dvr.failed_table.horizontalHeader().sectionResizeMode(3) == QHeaderView.ResizeMode.Stretch
         assert server.subscriptions_table.horizontalHeader().sectionResizeMode(0) == QHeaderView.ResizeMode.Stretch
         assert server.signal_table.horizontalHeader().sectionResizeMode(3) == QHeaderView.ResizeMode.Stretch
         # A column title too wide for its column ends in … rather than being cut at both ends.
-        assert dvr.upcoming_table.horizontalHeader().textElideMode() == ui.Qt.TextElideMode.ElideRight
+        assert server.signal_table.horizontalHeader().textElideMode() == ui.Qt.TextElideMode.ElideRight
 
         for table in (
-            dvr.upcoming_table,
-            dvr.finished_table,
-            dvr.failed_table,
             server.subscriptions_table,
             server.signal_table,
         ):
             assert table.viewport().width() > 100
             assert _column_widths_fill_viewport(table)
     finally:
-        dvr.close()
         server.close()
         app.processEvents()
 
@@ -1945,58 +1852,6 @@ def test_stop_server_recording_command_does_not_freeze_the_window(monkeypatch, t
             raise AssertionError('a stopped built-in server was asked')
     finally:
         gate.set()
-        window.close()
-        app.processEvents()
-
-
-def test_dvr_status_stop_does_not_freeze_the_window(monkeypatch, tmp_path):
-    import time
-
-    app, ui, window, backend, gate = _slow_dvr_window(monkeypatch, tmp_path)
-    dialog = ui.DVRStatusDialog(backend, window)
-    dialog.update_timer.stop()
-    try:
-        dialog.show()
-        _wait_until(app, lambda: dialog.upcoming_table.rowCount() == 2, 'the recordings')
-        dialog.upcoming_table.selectRow(0)
-        app.processEvents()
-        assert dialog.stop_btn.isEnabled() is True
-        opened = []
-        window.open_backend = lambda srv: opened.append(srv['name']) or backend
-        # The window switched server since the dialog opened; the stop goes to the dialog's own.
-        window.current_server = lambda: {'name': 'other', 'url': 'http://other'}
-        started = time.monotonic()
-        dialog.stop_selected()
-        assert time.monotonic() - started < 1
-        assert backend.stopped == []
-        assert dialog.stop_btn.isEnabled() is False
-        assert dialog.update_timer.isActive() is False
-        gate.set()
-        _wait_until(app, lambda: backend.stopped == ['run'], 'the stop')
-        _wait_until(app, lambda: 'Stopped News' in dialog.action_label.text(), 'the result')
-        _wait_until(app, lambda: dialog.upcoming_table.rowCount() == 1, 'the refresh')
-        assert dialog.update_timer.isActive() is True
-        assert opened == ['tv']
-
-        # Closed before the server answers: the dialog does not poll again.
-        backend.entries.append(backend.entries[0].__class__(
-            uuid='again', title='Again', channel_name='IRINN', start=int(time.time()) - 60,
-            duration=3600, status='Running', sched_status='recording', htsp_id=9,
-        ))
-        dialog.update_status()
-        _wait_until(app, lambda: not dialog._fetching and dialog.upcoming_table.rowCount() == 2, 'the refresh')
-        gate.clear()
-        dialog.upcoming_table.selectRow(0)
-        app.processEvents()
-        dialog.stop_selected()
-        dialog.close()
-        gate.set()
-        _wait_until(app, lambda: 'again' in backend.stopped, 'the second stop')
-        _wait_until(app, lambda: not window._dvr_changes, 'the answer')
-        assert dialog.update_timer.isActive() is False
-    finally:
-        gate.set()
-        dialog.close()
         window.close()
         app.processEvents()
 

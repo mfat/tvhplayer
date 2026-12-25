@@ -1,6 +1,5 @@
-"""Direct playlists: the form to edit one, and windows for saved channels, choosing a guide and recordings."""
+"""Direct playlists: the form to edit one, and windows for saved channels, choosing a guide and planning a recording."""
 
-import os
 import time
 from datetime import datetime
 
@@ -12,15 +11,13 @@ from PyQt6.QtWidgets import (
 
 try:
     from .a11y import announce_label, buddy_label, describe, set_item_access
-    from .core.library import CHANGED, DONE, FAILED, MISSED, MISSING, PENDING, RECORDING
+    from .core.library import CHANGED, MISSING
     from .core.guide_grid import clock, day_label
-    from .file_manager import show_in_file_manager
     from .source_form import SourceForm
 except ImportError:
     from a11y import announce_label, buddy_label, describe, set_item_access
-    from core.library import CHANGED, DONE, FAILED, MISSED, MISSING, PENDING, RECORDING
+    from core.library import CHANGED, MISSING
     from core.guide_grid import clock, day_label
-    from file_manager import show_in_file_manager
     from source_form import SourceForm
 
 _ID = Qt.ItemDataRole.UserRole
@@ -285,71 +282,6 @@ class ChooseStationDialog(QDialog):
 
 def when_words(start, stop, now=None):
     return f'{day_label(start, int(now or time.time()))} {clock(start)}–{clock(stop)}'
-
-
-class RecordingsDialog(QDialog):
-    """Recordings of direct playlists: planned, under way and finished."""
-
-    def __init__(self, features, parent=None):
-        super().__init__(parent)
-        self.features = features
-        self.setWindowTitle('Recordings')
-        self.resize(620, 420)
-        layout = QVBoxLayout(self)
-        note = QLabel('Planned recordings are made while TVHplayer is open and the computer is awake.')
-        note.setWordWrap(True)
-        layout.addWidget(note)
-        self.list = QListWidget()
-        describe(self.list, 'Recordings')
-        self.list.currentItemChanged.connect(lambda *_: self._sync())
-        layout.addWidget(self.list, 1)
-        self.add_btn = QPushButton('&Plan a Recording…')
-        self.add_btn.clicked.connect(features.plan_recording)
-        self.stop_btn = QPushButton('&Cancel')
-        self.stop_btn.clicked.connect(lambda: features.recordings.cancel(self.current().id))
-        self.show_btn = QPushButton('&Show File')
-        self.show_btn.clicked.connect(lambda: show_in_file_manager(self.current().file))
-        self.remove_btn = QPushButton('Remove From &List')
-        self.remove_btn.clicked.connect(lambda: features.recordings.remove(self.current().id))
-        _buttons(layout, self.add_btn, self.stop_btn, self.show_btn, self.remove_btn).clicked.connect(self.close)
-        features.recordings.changed.connect(self.fill)
-        self.fill()
-
-    def fill(self):
-        chosen, scroll = self.current(), self.list.verticalScrollBar().value()
-        self.list.clear()
-        items = self.features.recordings.items
-        order = [item for item in items if item.state in PENDING]
-        order += [item for item in reversed(items) if item.state not in PENDING]
-        for item in order:
-            state = {RECORDING: 'recording now', DONE: 'recorded', FAILED: 'failed', MISSED: 'missed'}.get(
-                item.state, 'planned')
-            text = f'{item.title} — {item.channel_name}\n{when_words(item.start, item.stop)}, {state}'
-            if item.early or item.late:
-                text += f', with extra time from {clock(item.begins)} to {clock(item.ends)}'
-            if item.message:
-                text += f'. {item.message}'
-            row = QListWidgetItem(text)
-            row.setData(_ID, item.id)
-            set_item_access(row, text.replace('\n', ', '))
-            self.list.addItem(row)
-            if chosen is not None and chosen.id == item.id:
-                self.list.setCurrentItem(row)
-        self.list.verticalScrollBar().setValue(scroll)
-        self._sync()
-
-    def current(self):
-        row = self.list.currentItem()
-        number = row.data(_ID) if row is not None else None
-        return next((item for item in self.features.recordings.items if item.id == number), None)
-
-    def _sync(self):
-        item = self.current()
-        pending = item is not None and item.state in PENDING
-        self.stop_btn.setEnabled(pending)
-        self.stop_btn.setText('&Stop' if pending and self.features.recordings.is_active(item.id) else '&Cancel')
-        self.show_btn.setEnabled(item is not None and bool(item.file) and os.path.exists(item.file))
-        self.remove_btn.setEnabled(item is not None and not pending)
 
 
 class PlanRecordingDialog(QDialog):

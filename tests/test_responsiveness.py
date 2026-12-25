@@ -649,47 +649,6 @@ class _SlowStatusServer(_SlowServer):
         return [{'channel': 'News', 'username': 'tv', 'start': int(time.time()) - 5, 'state': 'Running'}]
 
 
-def test_opening_dvr_status_on_a_slow_server_keeps_the_window_answering(monkeypatch, tmp_path):
-    app, ui, window, backend, channel, played = _remote_window(monkeypatch, tmp_path)
-    dialogs = []
-    try:
-        meter = StallMeter()
-        _later(lambda: dialogs.append(ui.DVRStatusDialog(backend, window, server=window.current_server())))
-        meter.run(SERVER_DELAY * 3, until=lambda: dialogs and dialogs[0].upcoming_table.rowCount() == 1)
-        meter.report('Open DVR Status, server answers in 1 s')
-        assert dialogs[0].upcoming_table.item(0, 1).text() == 'News'
-        assert meter.worst() < SERVER_BUDGET
-
-        # Its refresh every 5 seconds does not wait for the server either.
-        calls = len(backend.calls)
-        meter = StallMeter()
-        _later(dialogs[0].update_timer.timeout.emit)
-        meter.run(SERVER_DELAY * 3, until=lambda: len(backend.calls) > calls and not dialogs[0]._fetching)
-        meter.report('Refresh DVR Status, server answers in 1 s')
-        assert meter.worst() < SERVER_BUDGET
-    finally:
-        for dialog in dialogs:
-            dialog.update_timer.stop()
-            dialog.close()
-        _close(app, window)
-
-
-def test_refreshing_dvr_status_while_the_server_answers_asks_once(monkeypatch, tmp_path):
-    app, ui, window, backend, channel, played = _remote_window(monkeypatch, tmp_path)
-    backend.delay = 0.3
-    dialog = ui.DVRStatusDialog(backend, window, server=window.current_server())
-    dialog.update_timer.stop()
-    try:
-        dialog.update_status()
-        dialog.update_status()
-        StallMeter().run(1.5, until=lambda: not dialog._fetching)
-        # The first ask, then one more for the refreshes that came while it was out.
-        assert backend.calls == ['list_dvr_entries', 'list_dvr_entries']
-    finally:
-        dialog.close()
-        _close(app, window)
-
-
 def test_opening_server_status_on_a_slow_server_keeps_the_window_answering(monkeypatch, tmp_path):
     app, ui, window, backend, channel, played = _remote_window(monkeypatch, tmp_path)
     backend = _SlowStatusServer(delay=0.3)
@@ -1196,4 +1155,38 @@ def test_a_channel_moving_group_still_updates_the_group_counts(monkeypatch, tmp_
     finally:
         window._channel_fetch = None
         backend.close()
+        _close(app, window)
+
+
+def test_the_recordings_view_on_a_slow_server_keeps_the_window_answering(monkeypatch, tmp_path):
+    from tvhplayer.core.models import DvrEntry
+
+    app, ui, window, backend, channel, played = _remote_window(monkeypatch, tmp_path)
+
+    def slow_disk():
+        backend._wait('get_disk_space')
+        return 38 * 10 ** 9, 10 ** 12
+
+    backend.get_disk_space = slow_disk
+    now = int(time.time())
+    # Years of recordings, as a server keeps them.
+    window._dvr_entries = [DvrEntry(uuid=str(n), title=f'Film {n}', channel_name='BBC ONE', start=now - 9000 * (n + 1),
+                                    duration=3600, status='Completed OK', raw={'filesize': 10 ** 9}) for n in range(5000)]
+    try:
+        window.show()
+        app.processEvents()
+        meter = StallMeter()
+        _later(window.show_dvr_status)
+        pane = window.recordings_pane
+        meter.run(SERVER_DELAY * 3, until=lambda: not pane.disk_box.isHidden())
+        meter.report('Open Recordings, 5,000 of them, server answers in 1 s')
+        assert pane.model.rowCount() == 5000 and pane.disk_free.text() == '38.0 GB free'
+        assert meter.worst() < SERVER_BUDGET
+        meter = StallMeter()
+        _later(pane.refresh)
+        _later(lambda: pane.search_box.setText('film 49'))
+        meter.run(1.0)
+        meter.report('Refresh and search 5,000 recordings')
+        assert pane.model.rowCount() == 111 and meter.worst() < SERVER_BUDGET
+    finally:
         _close(app, window)
