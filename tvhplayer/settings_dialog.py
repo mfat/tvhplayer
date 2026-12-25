@@ -75,6 +75,8 @@ MARK_HELP = (
 PLAY_HELP = 'When this is off, the player offers your last channel instead.'
 SUGGEST_HELP = 'Shows that are on now or start within 30 minutes.'
 TEAMS_HELP = 'Today’s matches are suggested from all your channels.'
+LOOK_UP_HELP = ('Finds a picture and a description when the program guide has none. '
+                'Only the name of the show is sent, to TVmaze.')
 # More groups than these are found by typing: a playlist can have hundreds.
 GROUP_CHIPS = 8
 FAST_START_HELP = 'Shows the picture sooner. It may be less smooth at first.'
@@ -347,6 +349,11 @@ class SettingsDialog(QDialog):
         self.team_chips = ChipRow('Favorite teams and leagues', field)
         self._team_row = group.add_row(SettingRow('Favorite teams and leagues', TEAMS_HELP, self.team_chips, stacked=True))
         self._show_teams()
+        self.look_up_check = ToggleSwitch('Look up shows online')
+        self.look_up_check.setChecked(host.looks_up_shows())
+        describe(self.look_up_check, description=LOOK_UP_HELP)
+        self.look_up_check.toggled.connect(host.set_looks_up_shows)
+        group.add_row(SettingRow('Look up shows &online', LOOK_UP_HELP, self.look_up_check))
         self._suggest_row.setEnabled(self.suggest_check.isChecked())
         self._team_row.setEnabled(self.suggest_check.isChecked())
 

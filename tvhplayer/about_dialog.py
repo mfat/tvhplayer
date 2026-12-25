@@ -91,6 +91,12 @@ class AboutDialog(QDialog):
         rows.setSpacing(0)
         rows.addWidget(self._fact('Created by', QLabel('mFat')))
         rows.addWidget(self._separator())
+        # TVmaze's license asks to be named, with a link.
+        shows = QLabel('<a href="https://www.tvmaze.com">TVmaze</a>, CC BY-SA')
+        shows.setOpenExternalLinks(True)
+        shows.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        rows.addWidget(self._fact('Shows looked up online', shows))
+        rows.addWidget(self._separator())
         self.license_btn = QPushButton('Show')
         self.license_btn.setFlat(True)
         # A link-like button that still shows keyboard focus; high contrast keeps the system look.

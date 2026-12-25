@@ -376,6 +376,8 @@ class StartScreen(QWidget):
             widgets['picture'].setVisible(isinstance(pixmap, QPixmap) and not pixmap.isNull())
             if isinstance(pixmap, QPixmap) and not pixmap.isNull() and widgets['picture'].property('key') != pixmap.cacheKey():
                 widgets['picture'].setProperty('key', pixmap.cacheKey())
+                # A poster is upright.
+                widgets['picture'].setFixedSize(min(144, max(40, round(81 * pixmap.width() / pixmap.height()))), 81)
                 widgets['picture'].setPixmap(pixmap)
         for row, show, remind in self._rows:
             words, bright = state.when(show, remind)

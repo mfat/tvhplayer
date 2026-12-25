@@ -11,22 +11,26 @@ try:
     from .core import recording_rows
     from .core.channel_edit import favourites_tag
     from .core.channel_info import channel_key, channels_in_tag
+    from .core.config import default_cache_dir
     from .core.proxy import configure_session
     from .core.suggestions import (
         FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, Show, is_on, left_words, starts_words, suggest,
     )
     from .core.urls import http_auth
+    from .show_lookup import ShowLookup
     from .start_screen import Card, StartState, Words
     from .team_matches import TeamMatches, match_line
 except ImportError:
     from core import recording_rows
     from core.channel_edit import favourites_tag
     from core.channel_info import channel_key, channels_in_tag
+    from core.config import default_cache_dir
     from core.proxy import configure_session
     from core.suggestions import (
         FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, Show, is_on, left_words, starts_words, suggest,
     )
     from core.urls import http_auth
+    from show_lookup import ShowLookup
     from start_screen import Card, StartState, Words
     from team_matches import TeamMatches, match_line
 
@@ -71,6 +75,7 @@ class StartOffers(QObject):
         self.window = window
         self.broken = None
         self.teams = TeamMatches(window, self.refresh)
+        self.shows = ShowLookup(window.direct.workers, default_cache_dir() / 'shows', self.refresh)
         self._server = self._members = None, {}
         self._playlist = None, {}, {}, {}
         self._reading, self._read_at, self._wanted = False, 0.0, None
@@ -164,7 +169,12 @@ class StartOffers(QObject):
         """The description and picture that the guide has. Without a picture there is no empty place for one."""
         about = event.description or event.summary or event.subtitle or ''
         reference = event.image or event.image_still or event.image_backdrop or event.image_poster
-        return ' '.join(about.split()), self._picture(reference) if reference else None
+        about, picture = ' '.join(about.split()), self._picture(reference) if reference else None
+        if self.window.config['look_up_shows'] and not (about and reference):
+            # The guide's own comes first, and only the name of the show is sent.
+            found = self.shows.find(event.title)
+            about, picture = about or found[0], picture if reference else found[1]
+        return about, picture
 
     def _recording_state(self, now):
         window = self.window

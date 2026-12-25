@@ -99,6 +99,8 @@ def default_config():
         # Shows to watch while nothing plays, and which channels they are from.
         'suggestions': True,
         'suggest_from': [FAVORITES, RECENTS],
+        # Names of shows are sent to TVmaze only once the user turns this on.
+        'look_up_shows': False,
         # Teams and leagues whose matches are suggested.
         'teams': [],
         # Programs to be told of before they begin.
@@ -289,6 +291,7 @@ def _normalize(data):
     cfg['suggestions'] = cfg.get('suggestions') is not False
     cfg['suggest_from'] = clean_sources(cfg.get('suggest_from'))
     cfg['recording_positions'] = clean_positions(cfg.get('recording_positions'))
+    cfg['look_up_shows'] = cfg.get('look_up_shows') is True
     cfg['teams'] = clean_favorites(cfg.get('teams'))
     cfg['reminders'] = clean_reminders(cfg.get('reminders'))
     size = cfg.get('detached_size')

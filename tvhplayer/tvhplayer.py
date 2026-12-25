@@ -10215,6 +10215,14 @@ class TVHeadendClient(QMainWindow):
         self.save_config()
         self.start.refresh()
 
+    def looks_up_shows(self):
+        return self.config['look_up_shows']
+
+    def set_looks_up_shows(self, on):
+        self.config['look_up_shows'] = bool(on)
+        self.save_config()
+        self.start.refresh()
+
     def suggestion_groups(self):
         return self.start.group_names()
 
