@@ -242,3 +242,23 @@ def test_a_list_saved_before_details_were_kept_still_opens(tmp_path, provider):
         db.commit()
     direct = DirectPlaylist(tmp_path, provider.source, False)
     assert len(direct.get_channels()) == 3 and direct.details == {}
+
+
+@pytest.mark.parametrize('said, address, guide', [
+    ('', 'http://tv.invalid:80/get.php?username=me&password=pw&type=m3u_plus',
+     'http://tv.invalid:80/xmltv.php?username=me&password=pw'),
+    (' url-tvg="https://g.invalid/a.xml"', 'http://tv.invalid/get.php?username=me&password=pw', 'https://g.invalid/a.xml'),
+    ('', 'http://tv.invalid/list.m3u', ''),
+])
+def test_an_accounts_playlist_that_names_no_guide_has_the_accounts(tmp_path, said, address, guide):
+    """Added as a plain playlist, it had no guide of the provider's at all."""
+    from types import SimpleNamespace
+    from tvhplayer.core.catalog_import import import_file
+    from tvhplayer.core.iptv_catalog import Catalog
+    from tvhplayer.core.playlist_sync import PlaylistSource
+    path = tmp_path / 'list.m3u'
+    path.write_text(f'#EXTM3U{said}\n#EXTINF:-1,One\nhttp://tv.invalid/1\n')
+    source = PlaylistSource('Mine', address, 'direct')
+    import_file(tmp_path / 'iptv', source, SimpleNamespace(path=str(path), guide_url='', account=None), None, lambda: False, lambda *_a: None)
+    with closing(Catalog(tmp_path / 'iptv', source)) as catalog:
+        assert catalog.details()['guide'] == guide

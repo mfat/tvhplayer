@@ -25,7 +25,9 @@ def import_file(directory, source, saved, last_key, cancelled, progress):
 
     def details():
         # Known once the first line has been read.
-        guide = xtream_guide_url(source.location) if source.source_type == 'xc' else saved.guide_url or playlist.guide_url
+        # An account's playlist can be added by its address alone. It seldom names the account's guide.
+        named = '' if source.source_type == 'xc' else saved.guide_url or playlist.guide_url
+        guide = named or xtream_guide_url(source.location)
         account = saved.account
         return {'guide': guide, 'connections': account.max_connections if account else 0,
                 'expires': account.expires if account else 0}
