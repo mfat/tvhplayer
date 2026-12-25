@@ -24,6 +24,14 @@ def qapp():
 
 
 @pytest.fixture(autouse=True)
+def no_log_of_the_users(tmp_path, monkeypatch):
+    """What tests do is not for the user's own log of guide updates."""
+    from tvhplayer import direct_features
+
+    monkeypatch.setattr(direct_features, 'log_dir', lambda: tmp_path / 'logs')
+
+
+@pytest.fixture(autouse=True)
 def forget_dns_errors():
     """A host is written to the log once in a while, so one test must not silence the next."""
     from tvhplayer.core import dns_errors
