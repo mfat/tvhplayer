@@ -1108,6 +1108,9 @@ class ThemeStyle(QProxyStyle):
                          'hover' if enabled and state & State.State_MouseOver else 'base')
             edge = color('accent' if focused or (enabled and state & State.State_MouseOver) else
                          'edge' if enabled else 'edge_soft')
+        if enabled and state & State.State_On and widget is not None and widget.property('filledWhenOn'):
+            # It shows something for as long as it is on.
+            fill = color('selected')
         radius = _radius(option.rect, 4, 22)
         if _organic and focused:
             _box(painter, option.rect, radius, fill)

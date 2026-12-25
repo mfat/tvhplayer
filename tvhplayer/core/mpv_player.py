@@ -479,6 +479,14 @@ class MpvPlayer(Player):
             'Audio channels: ${audio-params/channels:Unavailable}',
         )))
 
+    def stream_stats(self):
+        # Answered on mpv's event thread, as media_info: a read here could wait for the stream.
+        if self._mpv is None:
+            return None
+        return self._mpv.command_async('expand-text', '\n'.join((
+            '${=cache-speed:}', '${=demuxer-cache-duration:}',
+            '${=frame-drop-count:}', '${=decoder-frame-drop-count:}', '${=paused-for-cache:}')))
+
     def begin_shutdown(self):
         if self._shutting_down:
             return

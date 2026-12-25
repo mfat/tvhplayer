@@ -91,6 +91,8 @@ def default_config():
         'pane_widths': [],
         # Whether the first of them has room for the list of groups, which came later.
         'pane_widths_with_groups': False,
+        # The channel list and the views' buttons, left of the player.
+        'sidebar_visible': True,
         # None until the user shows or hides Tasks; then it starts the way it was left.
         'tasks_visible': None,
         'servers': [],

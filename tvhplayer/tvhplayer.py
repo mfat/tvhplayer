@@ -44,6 +44,7 @@ try:
     from .direct_features import DirectFeatures
     from .direct_recordings import busy_message
     from .server_guide import ServerGuide
+    from .player_toolbar import NoticeButton, PlayerToolbar
     from .sidebar import GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
     from .core.filled_guide import is_filled, record_programme
     from .core.builtin_server import (
@@ -132,6 +133,7 @@ try:
     from .core.storage import free_bytes, low_space_message
     from .core.updates import UpdateCheckError, check_due, fetch_latest, installed_by_flatpak, is_newer
     from .core.channel_edit import ChannelEditor, check_number, favourites_tag, is_favourite, number_text
+    from .core.stream_quality import StreamWatch, parse_stats, server_quality
     from .core.recents import remember as remember_recent
     from .core.tvh_admin import TvhAdmin
     from .core.conflicts import conflict_key, find_conflicts, read_tuner_use
@@ -173,6 +175,7 @@ except ImportError:
     from direct_features import DirectFeatures
     from direct_recordings import busy_message
     from server_guide import ServerGuide
+    from player_toolbar import NoticeButton, PlayerToolbar
     from sidebar import GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
     from core.filled_guide import is_filled, record_programme
     from core.builtin_server import (
@@ -261,6 +264,7 @@ except ImportError:
     from core.storage import free_bytes, low_space_message
     from core.updates import UpdateCheckError, check_due, fetch_latest, installed_by_flatpak, is_newer
     from core.channel_edit import ChannelEditor, check_number, favourites_tag, is_favourite, number_text
+    from core.stream_quality import StreamWatch, parse_stats, server_quality
     from core.recents import remember as remember_recent
     from core.tvh_admin import TvhAdmin
     from core.conflicts import conflict_key, find_conflicts, read_tuner_use
@@ -368,7 +372,9 @@ GUIDE_SHOWN_MS = (1000, 8000, 25000, 60000)
 GUIDE_SEARCH_SECONDS = 30 * 86400
 # How long a server's tuner count and channel muxes are trusted before reading them again.
 TUNER_USE_REFRESH_SECONDS = 600
-STATUS_BAR_HEIGHT = 34
+# How often the meter over the player looks at the stream, and how often a server is asked for its tuner.
+QUALITY_MS = 2000
+TUNER_SECONDS = 6
 # The channel list with its groups, the player and Tasks.
 DEFAULT_PANE_WIDTHS = [430, 640, 260]
 TIMESHIFT_SKIP_SECONDS = 10
@@ -5284,6 +5290,7 @@ class TVHeadendClient(QMainWindow):
         self._playback_channel = None
         self._playback_server = None
         self._show_playing_on_load = False
+        self._playing_event = None
         self._video_menu = None
         self.cast_manager = CastManager(self, known_profiles=self.config.get('cast_auto_profiles'))
 
@@ -5533,6 +5540,7 @@ class TVHeadendClient(QMainWindow):
         server_layout.addWidget(self.manage_sources_btn)
         self.search_btn = IconToolButton(self.icons_dir / 'search.svg', 18)
         self.search_btn.setCheckable(True)
+        self.search_btn.setProperty('filledWhenOn', True)
         self.search_btn.toggled.connect(self._toggle_search)
         describe(self.search_btn, "Search channels and programs", "Shows or hides the search box.")
         self.search_btn.setToolTip(keys_text("Search channels and programs (Ctrl+F)"))
@@ -5670,6 +5678,15 @@ class TVHeadendClient(QMainWindow):
         self.right_pane.setAccessibleName("Player")
         self.right_layout = QVBoxLayout(self.right_pane)
         self.right_layout.setObjectName("right_layout")
+        self.player_toolbar = PlayerToolbar(self.icons_dir)
+        self.player_toolbar.sidebar_btn.toggled.connect(self._show_sidebar)
+        self.right_layout.addWidget(self.player_toolbar)
+        # How well the stream comes in. One stream is judged at a time, and an
+        # answer about an earlier one is dropped.
+        self._quality_timer = QTimer(self)
+        self._quality_timer.setInterval(QUALITY_MS)
+        self._quality_timer.timeout.connect(self._read_quality)
+        self._forget_quality()
         
         # libmpv draws into the OpenGL video widget; splash and spinner sit on top as siblings.
         self.player_container = QWidget()
@@ -5781,6 +5798,7 @@ class TVHeadendClient(QMainWindow):
         # Hidden until there is something to show, or as it was left; a new task opens it.
         self.tasks_pane.setVisible(self.config.get('tasks_visible') is True)
         self.tasks_action.setChecked(self.config.get('tasks_visible') is True)
+        self.player_toolbar.sidebar_btn.setChecked(self.config.get('sidebar_visible') is not False)
 
         self.guide_action = guide_action = QAction("TV &Guide", self)
         guide_action.setShortcut("Ctrl+G")
@@ -5808,18 +5826,10 @@ class TVHeadendClient(QMainWindow):
         
         # Buttons removed
         
-        # Status bar setup
-        self.statusbar = QStatusBar()
-        self.statusbar.setAccessibleName("Status bar")
-        self.statusbar.setMinimumHeight(STATUS_BAR_HEIGHT)
-        self.setStatusBar(self.statusbar)
-        
-        # Create a container widget for status bar items
-        status_container = QWidget()
-        status_layout = QHBoxLayout(status_container)
-        status_layout.setContentsMargins(4, 4, 4, 4)
-        status_layout.setSpacing(10)  # Space between indicator and text
-        
+        # What the app says goes over the player. The status bar only takes the messages.
+        self.statusbar = QStatusBar(self)
+        self.statusbar.hide()
+
         # Text plus a red pill, so recording state is not color alone.
         self.recording_indicator = RecordingBadge()
         self.recording_indicator.clicked.connect(self._show_recordings_in_tasks)
@@ -5835,8 +5845,8 @@ class TVHeadendClient(QMainWindow):
 
         # Playlists being checked or updated in the background, and those whose
         # subscription has ended or is about to. Both open that source.
-        self.playlist_activity = QToolButton()
-        self.playlist_warning = QToolButton()
+        self.playlist_activity = NoticeButton()
+        self.playlist_warning = NoticeButton()
         for button, name in ((self.playlist_activity, "Playlist activity"), (self.playlist_warning, "Subscription")):
             button.setAutoRaise(True)
             button.setVisible(False)
@@ -5855,24 +5865,14 @@ class TVHeadendClient(QMainWindow):
         self._playlist_watch.timeout.connect(self._show_playlist_activity)
         self._show_playlist_warning()
 
-        # Create status message label
-        self.status_label = QLabel("Ready")
-        describe(self.status_label, description="Application status")
-        
-        # Add widgets to horizontal layout
-        status_layout.addWidget(self.recording_indicator)
-        status_layout.addWidget(self.space_warning)
-        status_layout.addWidget(self.playlist_warning)
-        status_layout.addWidget(self.playlist_activity)
-        status_layout.addWidget(self.status_label)
-        status_layout.addStretch()  # This pushes everything to the left
-        
-        # Add the container to the status bar
-        self.statusbar.addWidget(status_container)
-        
-        # Override showMessage to update our custom label
+        self.status_label = self.player_toolbar.status_label
+        for notice in (self.space_warning, self.playlist_warning, self.playlist_activity):
+            self.player_toolbar.notices.addWidget(notice)
+        self.player_toolbar.layout().addWidget(self.recording_indicator)
+
         def custom_show_message(message, timeout=0):
             announce_label(self.status_label, message)
+            self.player_toolbar.message_shown()
         self.statusbar.showMessage = custom_show_message
         
         # The recordings of the source
@@ -5945,6 +5945,89 @@ class TVHeadendClient(QMainWindow):
         for first, second in zip(order, order[1:]):
             self.setTabOrder(first, second)
 
+    def _show_sidebar(self, on):
+        self.view_rail.setVisible(on)
+        self.left_pane.setVisible(on)
+        self.config['sidebar_visible'] = bool(on)
+
+    def _forget_quality(self):
+        self._stream_watch, self._watched_play = StreamWatch(), getattr(self, '_play_generation', 0)
+        self._stats_request, self._stats_asked = None, 0.0
+        self._tuner_call, self._tuner_quality, self._tuner_asked = None, None, None
+        # Asked until the server has nothing to say, as for IPTV or without the rights.
+        self._asks_tuner, self._tuner_misses = True, 0
+        self.player_toolbar.meter.show_quality(None)
+
+    def _sync_toolbar(self):
+        """What is on, over the player, and whether its stream is looked at."""
+        channel = self._playing_channel()
+        details = ''
+        if channel is not None:
+            now = time.time()
+            entry = self._now_next.get(channel_key(channel)) if self._playing_listed_here() else None
+            event = entry.now if entry is not None else None
+            # Another source or page of the list may be shown: keep to what was known.
+            if event is not None and (not event.stop or event.stop > now):
+                self._playing_event = channel_key(channel), event
+            known, event = self._playing_event or ('', None)
+            if known == channel_key(channel) and (not event.stop or event.stop > now):
+                until = f" · until {datetime.fromtimestamp(event.stop).strftime('%H:%M')}" if event.stop else ''
+                details = event.title + until
+        self.player_toolbar.now.show_playing(channel.name if channel is not None else '', details)
+        here = channel is not None and self._playback_active and not self.cast_manager.is_connected
+        if here and (not self._quality_timer.isActive() or self._watched_play != self._play_generation):
+            self._forget_quality()
+            self._quality_timer.start()
+        elif not here and self._quality_timer.isActive():
+            self._quality_timer.stop()
+            self._forget_quality()
+
+    def _read_quality(self):
+        """Take the player's last answer and ask again; now and then ask the server for its tuner."""
+        self._sync_toolbar()
+        if not self._quality_timer.isActive():
+            return
+        now, request = time.monotonic(), self._stats_request
+        if request is not None and request.done():
+            self._stats_request = None
+            try:
+                quality = self._stream_watch.judge(parse_stats(request.result()), now)
+            except Exception as error:
+                print(f"Debug: Could not read the stream's quality: {error}")
+                quality = None
+            self.player_toolbar.meter.show_quality(self._tuner_quality or quality)
+        if self._stats_request is None or now - self._stats_asked > 10:
+            try:
+                self._stats_request, self._stats_asked = self.player.stream_stats(), now
+            except Exception:
+                self._stats_request = None
+        if (self._asks_tuner and self._tuner_call is None
+                and (self._tuner_asked is None or now - self._tuner_asked >= TUNER_SECONDS)
+                and self._direct_source() is None and self._playing_listed_here() and self._server_requests_ready()):
+            self._ask_tuner(now)
+
+    def _ask_tuner(self, now):
+        watch, name = self._stream_watch, self._playback_channel.name
+
+        def answered(quality, error):
+            if watch is not self._stream_watch:
+                return
+            self._tuner_call = None
+            self._tuner_quality = quality
+            # A tuner says something from the start; after the first answers without, stop asking.
+            if quality is None:
+                self._tuner_misses += 1
+                self._asks_tuner = error is None and self._tuner_misses < 3
+            else:
+                self._tuner_misses = 0
+
+        self._tuner_asked = now
+        try:
+            self._tuner_call = self.call_server(lambda backend: server_quality(backend, name), answered)
+        except Exception as error:
+            print(f"Debug: Could not ask the server for its tuner: {error}")
+            self._asks_tuner = False
+
     def _toggle_search(self, on):
         self.search_box.setVisible(on)
         if on:
@@ -5962,6 +6045,7 @@ class TVHeadendClient(QMainWindow):
             self.show_dvr_status()
 
     def _focus_search(self):
+        self.player_toolbar.sidebar_btn.setChecked(True)
         self.search_btn.setChecked(True)
         self.search_box.setFocus(Qt.FocusReason.ShortcutFocusReason)
         self.search_box.selectAll()
@@ -6445,6 +6529,7 @@ class TVHeadendClient(QMainWindow):
                 table.scrollTo(index)
                 table.setCurrentIndex(index)
         self._sync_window_title(playing)
+        self._sync_toolbar()
 
     def _playing_listed_here(self):
         """Whether the channel list shows the server the playing channel is from."""
@@ -6563,6 +6648,7 @@ class TVHeadendClient(QMainWindow):
         table, model = self.channel_list, self.channel_model
         if self.is_fullscreen:
             self.toggle_fullscreen()
+        self.player_toolbar.sidebar_btn.setChecked(True)
         index = model.index(row, COL_NAME)
         table.setCurrentIndex(index)
         table.scrollTo(index, QAbstractItemView.ScrollHint.PositionAtCenter)
@@ -6638,6 +6724,7 @@ class TVHeadendClient(QMainWindow):
         self.channel_model.set_programmes(
             self._now_next, self.channel_options['now_progress'], self._now_next_loaded
         )
+        self._sync_toolbar()
 
     def _fill_channel_rows(self):
         """Rebuild the table from the fetched channels and the current settings."""
@@ -8866,7 +8953,7 @@ class TVHeadendClient(QMainWindow):
         self.setUpdatesEnabled(False)
         try:
             self.menuWidget().hide()
-            self.statusbar.hide()
+            self.player_toolbar.hide()
             self.view_rail.hide()
             self.left_pane.hide()
             self.tasks_pane.hide()
@@ -8902,9 +8989,8 @@ class TVHeadendClient(QMainWindow):
             else:
                 self.showNormal()
             self.menuWidget().show()
-            self.statusbar.show()
-            self.view_rail.show()
-            self.left_pane.show()
+            self.player_toolbar.show()
+            self._show_sidebar(self.player_toolbar.sidebar_btn.isChecked())
             bar = self.floating_bar.release()
             if bar is not None:
                 self.right_layout.addWidget(bar)

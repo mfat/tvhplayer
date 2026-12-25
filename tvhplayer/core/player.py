@@ -221,6 +221,10 @@ class Player(ABC):
         result.set_result(None)
         return result
 
+    def stream_stats(self):
+        """A Future of text for ``stream_quality.parse_stats``, or None when nothing can be asked."""
+        return None
+
     def begin_shutdown(self):
         """Quiesce playback without waiting; close() releases native resources later."""
         self._on_playing = self._on_stopped = self._on_error = None
