@@ -1,3 +1,6 @@
+import os
+from pathlib import Path
+
 from PyQt6.QtCore import QRect, Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QApplication
@@ -452,3 +455,36 @@ def test_menu_outline_follows_its_rounded_corners(qapp, monkeypatch):
             # Some pixel where the curve crosses the diagonal shows the
             # lighter outline, not just the fill blended into what is behind.
             assert any(c.green() < 200 and c.lightness() > fill.lightness() + 12 for c in diagonal)
+
+
+def test_closed_windows_are_not_freed_while_the_style_changes():
+    """Qt goes through a list of all widgets then: one freed by Python meanwhile crashed the app.
+
+    In a process of its own, because it is the process that ends.
+    """
+    import subprocess
+    import sys
+
+    code = '''
+import gc
+from PyQt6.QtWidgets import QApplication, QLabel, QWidget
+from tvhplayer import ui_theme
+app = QApplication([])
+gc.disable()
+for _ in range(400):
+    window = QWidget()
+    window.myself = window
+    for _ in range(5):
+        QLabel("x", window)
+del window
+gc.set_threshold(1, 1, 1)
+gc.enable()
+for theme in ("Organic", "TVHplayer", "Fusion"):
+    ui_theme.apply(app, theme)
+assert gc.isenabled()
+print("done")
+'''
+    environment = {**os.environ, 'QT_QPA_PLATFORM': 'offscreen'}
+    result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=60, env=environment,
+                            cwd=Path(__file__).resolve().parent.parent)
+    assert (result.returncode, result.stdout.strip()) == (0, 'done'), result.stderr[-600:]

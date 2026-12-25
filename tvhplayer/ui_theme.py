@@ -15,6 +15,8 @@ be changed while the app runs. Under high contrast the system look stays in char
 
 from __future__ import annotations
 
+import functools
+import gc
 import os
 import sys
 import time
@@ -1402,6 +1404,26 @@ def _style_palette(c):
     return pal
 
 
+def _nothing_freed(change):
+    """Hold Python's collector back during ``change``.
+
+    Qt goes through a list of every widget to give it a new style or palette,
+    and calls Python on the way. Closed windows that Python freed just then
+    were still in that list, and the app crashed.
+    """
+    @functools.wraps(change)
+    def held(*args, **kwargs):
+        collecting = gc.isenabled()
+        gc.disable()
+        try:
+            return change(*args, **kwargs)
+        finally:
+            if collecting:
+                gc.enable()
+    return held
+
+
+@_nothing_freed
 def _follow_desktop(app, force=False):
     """Light or dark as the desktop is, or as set; ``force`` applies it again after a change.
 
@@ -1433,6 +1455,7 @@ def _follow_desktop(app, force=False):
     _recolor(app)
 
 
+@_nothing_freed
 def _recolor(app):
     """Give the app the colors of the scheme in use; a Qt style keeps the default Window color."""
     global colors
@@ -1495,6 +1518,7 @@ def set_color_scheme(app, mode):
     _follow_desktop(app, force=True)
 
 
+@_nothing_freed
 def apply(app, theme, style_class=ThemeStyle):
     """Use ``theme``, TVHplayer, Organic or a Qt style's name, at startup or while the app runs.
 
