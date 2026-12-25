@@ -28,7 +28,7 @@ PENDING = (SCHEDULED, RECORDING)
 # Finished recordings kept in the list; the files are never touched.
 KEEP_FINISHED = 200
 SAVE_FAILED = 'Your changes could not be saved. Check that the disk is not full.'
-NEWER = 'Your saved channels are from a newer version of TVHplayer.'
+NEWER = 'Your favorites and recordings are from a newer version of TVHplayer.'
 _TABLES = (
     '''CREATE TABLE channel(
         id INTEGER PRIMARY KEY, source TEXT NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL,

@@ -42,6 +42,8 @@ except ImportError:
     )
 
 POLL_MS = 500
+# The window for saved channels is not offered for now. All of it still works when this is True.
+OFFERS_SAVED_CHANNELS = False
 
 
 def _when(stamp):
@@ -293,7 +295,8 @@ class DirectSourcePage(QWidget):
                                     else 'Choose this source in the Source menu first', self._show_saved, 'Saved channels')
         # They are matched with the channel selected in the main window.
         self.saved_btn.setEnabled(shown)
-        group.add_row(SettingRow('Saved channels', '', self.saved_btn))
+        self.saved_row = group.add_row(SettingRow('Saved channels', '', self.saved_btn))
+        group.set_row_visible(self.saved_row, OFFERS_SAVED_CHANNELS)
         self._body.addWidget(group)
 
     def _languages_words(self, source):

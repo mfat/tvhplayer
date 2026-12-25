@@ -123,7 +123,7 @@ def test_a_channel_that_is_gone_waits_for_the_users_choice(tv):
     tv.write(*'BC')
     tv.window.fetch_channels(keep_place=True)
     tv.settle()
-    assert any('needs your attention' in text for text in tv.shown)
+    assert any('is gone from this playlist' in text for text in tv.shown)
     assert tv.features.favorite_keys() == ()
     tv.features.show_saved()
     dialog = tv.features._dialogs['saved']
@@ -496,6 +496,8 @@ def test_the_window_lists_servers_and_direct_playlists(tv, manager):
     assert page.refresh_btn.isVisible() and not page.stop_btn.isVisible()
     # Those of another playlist are matched with the channels in the main window.
     assert not page.saved_btn.isEnabled()
+    # Kept, but not offered.
+    assert page.saved_row.isHidden()
 
 
 def test_the_list_says_what_type_each_source_is(tv, manager):

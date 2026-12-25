@@ -41,7 +41,7 @@ Without a server, playlists, accounts and portals also have:
 - **Recordings** on this computer, now, from the guide, or at a time you set under **View → Recordings**. Programmes from the guide start a little early and end late, as set under **Settings → Recordings**. TVHplayer has to be open for a planned recording.
 - **Automatic updates**, under **Edit…** on the same page. **File → TV Sources…** lists all your playlists and servers, to refresh, edit or remove them.
 
-If your provider removes a channel you saved or gives its place to another, TVHplayer asks you under **Saved channels** on the playlist's page and does not guess.
+If your provider removes a channel you saved or gives its place to another, TVHplayer tells you and does not guess.
 
 Their channels can be cast to a Chromecast as well. Existing server imports stay on their servers.
 

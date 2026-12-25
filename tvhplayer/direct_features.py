@@ -303,8 +303,9 @@ class DirectFeatures(QObject):
             doubtful = sum(1 for item in items if item.state)
             if doubtful:
                 self.host.statusbar.showMessage(
-                    'A saved channel needs your attention. See Saved Channels in File → TV Sources.' if doubtful == 1 else
-                    f'{doubtful} saved channels need your attention. See Saved Channels in File → TV Sources.')
+                    'One of your favorites or changed channels is gone from this playlist, or is another channel now.'
+                    if doubtful == 1 else
+                    f'{doubtful} of your favorites or changed channels are gone from this playlist, or are other channels now.')
 
         self.workers.in_turn(lambda: self.library.channels(source_id), self._for_source(read))
 
