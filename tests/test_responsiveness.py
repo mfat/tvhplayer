@@ -974,7 +974,7 @@ def _big_htsp_window(monkeypatch, tmp_path, count=BIG_LIST, groups=0):
     _load_channels(window, fetch, {'channels': [], 'tags': [], 'services': [], 'now_next': None})
     assert window.channel_model.rowCount() == count
     if groups:
-        assert window.tag_combo.count() == groups + 1
+        assert window.tag_combo.count() == groups + 3
     window.show()
     app.processEvents()
     return app, ui, window, backend
@@ -1062,7 +1062,7 @@ def test_guide_import_updates_keep_the_list_answering(monkeypatch, tmp_path, fil
     feeder = threading.Thread(target=send)
     try:
         if filtered:
-            window.tag_combo.setCurrentIndex(1)
+            window.tag_combo.setCurrentIndex(3)
         window.channel_options['two_line'] = True
         window._apply_channel_row_style()
         now = int(time.time())
@@ -1125,9 +1125,9 @@ def test_a_big_list_arriving_keeps_the_window_answering(monkeypatch, tmp_path):
         meter.report(f'{count:,} channels in {groups:,} groups arriving')
         assert window.channel_model.rowCount() == count
         assert window._channel_fetch is None
-        assert window.tag_combo.count() == groups + 1
+        assert window.tag_combo.count() == groups + 3
         first = ui.tag_channel_counts(window._channels, window._channel_tags[:1])[0]
-        assert window.tag_combo.itemText(1) == f'{window._channel_tags[0].name} ({first})'
+        assert window.tag_combo.itemText(3) == f'{window._channel_tags[0].name} ({first})'
         assert window._channel_kinds[ui.channel_key(window._channels[0])].kind == 'HD'
         assert meter.worst() < LIST_BURST_BUDGET
     finally:
@@ -1170,10 +1170,10 @@ def test_typing_a_search_on_a_big_list_keeps_the_window_answering(monkeypatch, t
 def test_a_channel_moving_group_still_updates_the_group_counts(monkeypatch, tmp_path):
     app, ui, window, backend = _big_htsp_window(monkeypatch, tmp_path, count=10, groups=2)
     try:
-        texts = lambda: [window.tag_combo.itemText(i) for i in range(1, window.tag_combo.count())]
+        texts = lambda: [window.tag_combo.itemText(i) for i in range(3, window.tag_combo.count())]
         guide_updates = []
         monkeypatch.setattr(window, '_guide_channels_changed', lambda: guide_updates.append(True))
-        window.tag_combo.setCurrentIndex(1)
+        window.tag_combo.setCurrentIndex(3)
         assert texts() == ['Group 1 (5)', 'Group 2 (5)']
         # Only the programme changes: the counts stay.
         backend._on_async({'method': 'channelUpdate', 'channelId': 1, 'eventId': 999, 'nextEventId': 1000})

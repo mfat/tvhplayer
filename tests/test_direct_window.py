@@ -96,8 +96,8 @@ def test_favorites_are_kept_across_refresh_and_restart(tv):
         tv.features.toggle_favorite(tv.channel(row))
     tv.settle()
     combo = tv.window.tag_combo
-    assert [combo.itemText(n) for n in range(4)] == ['All channels', 'Favorites (2)', 'Even (3)', 'Odd (2)']
-    combo.setCurrentIndex(1)
+    assert [combo.itemText(n) for n in range(5)] == ['Favorites (2)', 'Recents', 'All channels', 'Even (3)', 'Odd (2)']
+    combo.setCurrentIndex(0)
     tv.until(lambda: tv.names() == ['TV B', 'TV D'], 'favorites')
     tv.features.toggle_favorite(tv.channel(0))
     tv.until(lambda: tv.names() == ['TV D'], 'one favorite less')
@@ -113,7 +113,7 @@ def test_favorites_are_kept_across_refresh_and_restart(tv):
     # Another playlist with the same channels has its own.
     tv.window.open_direct_playlist(PlaylistSource('Other', str(tv.file), 'direct'))
     tv.settle()
-    assert tv.window.tag_combo.itemText(1) == 'Favorites (0)' and len(tv.names()) == 6
+    assert tv.window.tag_combo.itemText(0) == 'Favorites (0)' and len(tv.names()) == 6
 
 
 def test_a_channel_that_is_gone_waits_for_the_users_choice(tv):
@@ -155,7 +155,7 @@ def test_the_playlists_guide_in_the_list_and_the_guide_window(tv):
     assert guide.grid.current_event().title == 'b0' and guide.title_label.text() == 'b0'
     assert not guide.series_btn.isVisible()
     # The guide follows the group shown in the main window.
-    tv.window.tag_combo.setCurrentIndex(3)
+    tv.window.tag_combo.setCurrentIndex(4)
     tv.until(lambda: [channel.name for channel in guide.grid.channels] == ['TV B'], 'the group')
     guide.find_box.setText('b3')
     tv.until(lambda: len(guide.results.results) == 1, 'search')
@@ -916,12 +916,12 @@ def test_channels_of_a_playlist_are_selected(tv, manager):
     tv.until(lambda: lines(dialog)[0][1].startswith('2 channels'), 'the line in the list')
     combo = tv.window.tag_combo
     # A group without any is not offered. A favorite is one the user chose by itself, so it stays there.
-    assert [combo.itemText(n) for n in range(combo.count())] == ['All channels', 'Favorites (1)', 'Even (2)']
-    combo.setCurrentIndex(2)
+    assert [combo.itemText(n) for n in range(combo.count())] == ['Favorites (1)', 'Recents', 'All channels', 'Even (2)']
+    combo.setCurrentIndex(3)
     tv.until(lambda: tv.names() == ['TV C', 'TV E'], 'the group')
-    combo.setCurrentIndex(1)
-    tv.until(lambda: tv.names() == ['TV A'], 'the favorite')
     combo.setCurrentIndex(0)
+    tv.until(lambda: tv.names() == ['TV A'], 'the favorite')
+    combo.setCurrentIndex(2)
     tv.until(lambda: len(tv.names()) == 2, 'all')
     # A new channel of a kept group and a new group appear; one of a group left out does not.
     tv.file.write_text(tv.file.read_text() + ''.join(
@@ -1128,7 +1128,7 @@ def test_jump_clears_only_what_hides_the_channel(long_list):
     window.tag_combo.setCurrentIndex(even)
     window.go_to_playing_action.trigger()
     tv.until(lambda: jumped(tv), 'jump without both')
-    assert (window.search_box.text(), window.tag_combo.currentIndex()) == ('', 0)
+    assert (window.search_box.text(), window.tag_combo.currentIndex()) == ('', window.tag_combo.findData(''))
 
 
 def test_jump_to_a_channel_the_playlist_lost(long_list):
@@ -1730,3 +1730,22 @@ def test_the_password_of_the_next_server_is_not_shown(tv, manager):
     dialog.cancel_edit()
     tv.settle()
     tv.server_calls.clear()
+
+
+def test_recent_channels_are_a_group_of_each_playlist(tv):
+    tv.add(guide=False)
+    window, combo = tv.window, tv.window.tag_combo
+    combo.setCurrentIndex(combo.findData('recents'))
+    tv.until(lambda: window.channel_model.rowCount() == 0, 'none watched yet')
+    combo.setCurrentIndex(combo.findData(''))
+    tv.until(lambda: len(tv.names()) == 5, 'all')
+    watched = tv.channel(3), tv.channel(1)
+    for channel in watched:
+        window._remember_channel(channel)
+    combo.setCurrentIndex(combo.findData('recents'))
+    tv.until(lambda: tv.names() == ['TV B', 'TV D'], 'the two watched')
+    tv.close()
+    tv.open()
+    tv.settle()
+    assert tv.window.tag_combo.currentData() == 'recents'
+    tv.until(lambda: tv.names() == ['TV B', 'TV D'], 'kept over a restart')

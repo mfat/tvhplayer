@@ -12,12 +12,15 @@ except ImportError:
 
 
 FAVORITES = 'favorites'
+RECENTS = 'recents'
+# Where the groups that every source has are in the list; those of the source follow.
+ROW_FAVORITES, ROW_RECENTS, ROW_ALL = range(3)
 
 
 class CatalogGroups(QAbstractListModel):
-    """Every channel, the favorites, then the playlist's groups. Only visible rows are formatted."""
+    """The favorites, the recent channels, every channel, then the playlist's groups. Only visible rows are formatted."""
 
-    first_group = 2
+    first_group = 3
 
     def __init__(self, catalog, favorites, parent):
         super().__init__(parent)
@@ -34,26 +37,24 @@ class CatalogGroups(QAbstractListModel):
         # A group whose channels were all left out is not among them, so its number is not its place.
         tag = self.catalog.tags[row - self.first_group] if row >= self.first_group else None
         if role == Qt.ItemDataRole.UserRole:
-            return tag.uuid if tag is not None else FAVORITES if row else ''
+            return tag.uuid if tag is not None else (FAVORITES, RECENTS, '')[row]
         if role == Qt.ItemDataRole.DisplayRole:
-            if not row:
-                return 'All channels'
             if tag is None:
-                return f'Favorites ({self._favorites})'
+                return (f'Favorites ({self._favorites})', 'Recents', 'All channels')[row]
             return f'{tag.name} ({self.catalog.counts[int(tag.uuid)]})'
         return None
 
     def set_favorites(self, count):
         self._favorites = count
-        self.dataChanged.emit(self.index(1), self.index(1))
+        self.dataChanged.emit(self.index(ROW_FAVORITES), self.index(ROW_FAVORITES))
 
     def row_of(self, name):
-        """The row of a saved choice: a group's name, FAVORITES or nothing."""
-        if name == FAVORITES:
-            return 1
+        """The row of a saved choice: a group's name, FAVORITES, RECENTS or nothing."""
+        if name in (FAVORITES, RECENTS):
+            return ROW_FAVORITES if name == FAVORITES else ROW_RECENTS
         if name not in self.catalog.group_ids:
-            return 0
-        return next((row for row, tag in enumerate(self.catalog.tags, self.first_group) if tag.name == name), 0)
+            return ROW_ALL
+        return next((row for row, tag in enumerate(self.catalog.tags, self.first_group) if tag.name == name), ROW_ALL)
 
 
 class CatalogPages(QObject):
@@ -157,7 +158,7 @@ class CatalogPages(QObject):
                 token = self.cancel
                 text, group, order, descending = self.query
             try:
-                # The keys of the favorites, or a group's number.
+                # The keys of the favorite or recent channels, or a group's number.
                 chosen = isinstance(group, tuple)
                 selected = bool(text or order or chosen or getattr(self.catalog, 'filtered', False))
                 count = None

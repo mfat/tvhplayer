@@ -40,10 +40,11 @@ try:
     from .core.source_session import (
         Capability, CatalogSnapshot, DirectSession, ServerSession, direct_info, server_info,
     )
-    from .catalog_view import FAVORITES, CatalogGroups
+    from .catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
     from .direct_features import DirectFeatures
     from .direct_recordings import busy_message
     from .server_guide import ServerGuide
+    from .sidebar import GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
     from .core.filled_guide import is_filled, record_programme
     from .core.builtin_server import (
         apply_builtin_endpoint,
@@ -130,7 +131,8 @@ try:
     from .core.sleep_guard import SCHEDULED_REASON, awake_reason, server_on_this_computer
     from .core.storage import free_bytes, low_space_message
     from .core.updates import UpdateCheckError, check_due, fetch_latest, installed_by_flatpak, is_newer
-    from .core.channel_edit import ChannelEditor, check_number, is_favourite, number_text
+    from .core.channel_edit import ChannelEditor, check_number, favourites_tag, is_favourite, number_text
+    from .core.recents import remember as remember_recent
     from .core.tvh_admin import TvhAdmin
     from .core.conflicts import conflict_key, find_conflicts, read_tuner_use
     from .core.picons import STYLE_DARK, STYLE_LIGHT, PiconIndex, default_picon_dir, download_pack
@@ -167,10 +169,11 @@ except ImportError:
     from core.source_session import (
         Capability, CatalogSnapshot, DirectSession, ServerSession, direct_info, server_info,
     )
-    from catalog_view import FAVORITES, CatalogGroups
+    from catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
     from direct_features import DirectFeatures
     from direct_recordings import busy_message
     from server_guide import ServerGuide
+    from sidebar import GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
     from core.filled_guide import is_filled, record_programme
     from core.builtin_server import (
         apply_builtin_endpoint,
@@ -257,7 +260,8 @@ except ImportError:
     from core.sleep_guard import SCHEDULED_REASON, awake_reason, server_on_this_computer
     from core.storage import free_bytes, low_space_message
     from core.updates import UpdateCheckError, check_due, fetch_latest, installed_by_flatpak, is_newer
-    from core.channel_edit import ChannelEditor, check_number, is_favourite, number_text
+    from core.channel_edit import ChannelEditor, check_number, favourites_tag, is_favourite, number_text
+    from core.recents import remember as remember_recent
     from core.tvh_admin import TvhAdmin
     from core.conflicts import conflict_key, find_conflicts, read_tuner_use
     from core.picons import STYLE_DARK, STYLE_LIGHT, PiconIndex, default_picon_dir, download_pack
@@ -365,6 +369,8 @@ GUIDE_SEARCH_SECONDS = 30 * 86400
 # How long a server's tuner count and channel muxes are trusted before reading them again.
 TUNER_USE_REFRESH_SECONDS = 600
 STATUS_BAR_HEIGHT = 34
+# The channel list with its groups, the player and Tasks.
+DEFAULT_PANE_WIDTHS = [430, 640, 260]
 TIMESHIFT_SKIP_SECONDS = 10
 
 DEINTERLACE_CHOICES = (
@@ -5512,13 +5518,12 @@ class TVHeadendClient(QMainWindow):
         last = self.config.get('last_server', 0) if self.config_store.servers else -1
         self._fill_source_picker(last, self.config.get('last_direct'))
         self.server_combo.currentIndexChanged.connect(self.on_server_changed)
-        describe(self.server_combo, description="Playlist or TVHeadend server used for the channel list")
+        describe(self.server_combo, "Source", "Playlist or TVHeadend server used for the channel list")
         
         self.manage_sources_btn = IconToolButton(self.icons_dir / 'source_playlist.svg', 18)
         self.manage_sources_btn.clicked.connect(lambda: self.manage_sources())
         
-        server_layout.addWidget(buddy_label("&Source:", self.server_combo))
-        server_layout.addWidget(self.server_combo)
+        server_layout.addWidget(self.server_combo, 1)
         describe(
             self.manage_sources_btn,
             "TV sources",
@@ -5526,25 +5531,22 @@ class TVHeadendClient(QMainWindow):
         )
         self.manage_sources_btn.setToolTip("Your playlists and TVHeadend servers")
         server_layout.addWidget(self.manage_sources_btn)
-        self.reload_channels_btn = IconToolButton(self.icons_dir / 'refresh.svg', 18)
-        self.reload_channels_btn.clicked.connect(lambda: self.fetch_channels(keep_place=True))
-        describe(
-            self.reload_channels_btn,
-            "Reload channel list",
-            "Read the channels from the selected source again. Keyboard: F5.",
-        )
-        self.reload_channels_btn.setToolTip("Reload channel list (F5)")
-        server_layout.addWidget(self.reload_channels_btn)
-        self.guide_btn = IconToolButton(self.icons_dir / 'event_note.svg', 18)
-        self.guide_btn.clicked.connect(lambda: self.show_guide())
-        describe(
-            self.guide_btn,
-            "TV guide",
-            "Show what is on every channel, now and later. Keyboard: Ctrl+G.",
-        )
-        self.guide_btn.setToolTip(keys_text("TV guide (Ctrl+G)"))
-        server_layout.addWidget(self.guide_btn)
+        self.search_btn = IconToolButton(self.icons_dir / 'search.svg', 18)
+        self.search_btn.setCheckable(True)
+        self.search_btn.toggled.connect(self._toggle_search)
+        describe(self.search_btn, "Search channels", "Shows or hides the search box.")
+        self.search_btn.setToolTip(keys_text("Search channels (Ctrl+F)"))
+        server_layout.addWidget(self.search_btn)
         left_layout.addLayout(server_layout)
+        self.view_rail = ViewRail(self.icons_dir)
+        self.view_rail.chosen.connect(self._choose_view)
+        self.guide_btn = self.view_rail.buttons[VIEW_GUIDE]
+        # The groups, and beside them the search box over the channels.
+        lists_layout = QHBoxLayout()
+        lists_layout.setSpacing(6)
+        channels_layout = QVBoxLayout()
+        channels_layout.setSpacing(6)
+        left_layout.addLayout(lists_layout, 1)
         
     
 
@@ -5638,7 +5640,7 @@ class TVHeadendClient(QMainWindow):
         self.channel_busy.setFixedHeight(4)
         describe(self.channel_busy, "Refreshing channels")
         self.channel_busy.hide()
-        left_layout.addWidget(self.channel_busy)
+        channels_layout.addWidget(self.channel_busy)
         self.channel_state = ChannelListState()
         self.channel_state.add_btn.clicked.connect(lambda: self.show_add_source())
         self.channel_state.retry.connect(lambda: self.fetch_channels(keep_place=bool(self._direct_source())))
@@ -5646,30 +5648,21 @@ class TVHeadendClient(QMainWindow):
         self.channel_stack = QStackedWidget()
         self.channel_stack.addWidget(self.channel_list)
         self.channel_stack.addWidget(self.channel_state)
-        left_layout.addWidget(self.channel_stack)
+        channels_layout.addWidget(self.channel_stack, 1)
         self._build_channel_list_menu(view_menu)
 
-        # Channel group (Tvheadend channel tag) filter. Built here because the
-        # first channel load runs before the rest of the pane; it sits under
-        # the search box.
-        self.tag_row = QWidget(self.left_pane)
-        tag_layout = QHBoxLayout(self.tag_row)
-        tag_layout.setContentsMargins(0, 0, 0, 5)
-        tag_layout.setSpacing(5)
-        self.tag_combo = QComboBox()
-        self.tag_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        # Long group names are cut short, not a floor under the pane's width.
-        self.tag_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.tag_combo.setMinimumContentsLength(8)
-        self.tag_combo.addItem("All channels", "")
+        # The groups and the chosen one. Built here because the first channel load
+        # runs before the rest of the window. What the user sees is the list.
+        self.tag_combo = QComboBox(self.left_pane)
+        self.tag_combo.hide()
+        for name, value in (("Favorites", FAVORITES), ("Recents", RECENTS), ("All channels", "")):
+            self.tag_combo.addItem(name, value)
+        self.tag_combo.setCurrentIndex(ROW_ALL)
         self.tag_combo.currentIndexChanged.connect(self._on_channel_tag_changed)
-        describe(
-            self.tag_combo,
-            description="Show only the channels in one group. Groups are the channel tags set on the server.",
-        )
-        tag_layout.addWidget(buddy_label("&Group:", self.tag_combo))
-        tag_layout.addWidget(self.tag_combo, 1)
-        self.tag_row.setVisible(False)
+        self.tag_row = GroupList(self.tag_combo, self.left_pane)
+        self.tag_row.setVisible(self.channel_options['tag_filter'])
+        lists_layout.addWidget(self.tag_row)
+        lists_layout.addLayout(channels_layout, 1)
         
         # Right pane
         self.right_pane = QFrame()
@@ -5796,11 +5789,20 @@ class TVHeadendClient(QMainWindow):
         view_menu.addAction(guide_action)
         
         # Set initial sizes (optional)
-        self.splitter.setSizes(self.config.get('pane_widths') or [300, 640, 260])
+        widths = self.config.get('pane_widths')
+        if widths and not self.config.get('pane_widths_with_groups'):
+            # Kept from before the groups were beside the channels: leave those as wide as they were.
+            self.config['pane_widths'] = widths = [widths[0] + self.tag_row.width() + 6, *widths[1:]]
+        self.config['pane_widths_with_groups'] = True
+        self.splitter.setSizes(widths or DEFAULT_PANE_WIDTHS)
         self.splitter.splitterMoved.connect(lambda *_args: self._remember_pane_widths())
         
         # Add splitter to main layout
-        layout.addWidget(self.splitter)
+        views = QHBoxLayout()
+        views.setSpacing(8)
+        views.addWidget(self.view_rail)
+        views.addWidget(self.splitter, 1)
+        layout.addLayout(views)
         self.main_layout = layout
         
         
@@ -5887,46 +5889,41 @@ class TVHeadendClient(QMainWindow):
         # Add event filter to video frame for double-click
         self.video_frame.installEventFilter(self)
 
-        # Add search box before styling it
-        search_layout = QHBoxLayout()
         self.search_box = QLineEdit()
         self.search_box.setPlaceholderText("Channel name")
         self.search_box.textChanged.connect(self.filter_channels)
         self.search_box.setClearButtonEnabled(True)
+        self.search_box.installEventFilter(self)
         describe(
             self.search_box,
-            description="Filter the channel list. Ctrl+F moves here, and so does S when the list is not focused.",
+            "Search channels",
+            "Filter the channel list. Ctrl+F moves here, and so does S when the list is not focused. "
+            "Escape closes it.",
         )
-        
+        self.search_box.hide()
+        channels_layout.insertWidget(0, self.search_box)
+
         search_shortcut = QShortcut(find_shortcut(), self)
         search_shortcut.setObjectName("focus-search")
         search_shortcut.activated.connect(self._focus_search)
         
-        search_layout.addWidget(buddy_label("&Search:", self.search_box))
-        search_layout.addWidget(self.search_box)
-        left_layout.addLayout(search_layout)  # Add to left pane layout
-        
-        # Add margins to search layout
-        search_layout.setContentsMargins(0, 5, 0, 5)
-        search_layout.setSpacing(5)
-
-        left_layout.addWidget(self.tag_row)
         polish_main_window(self)
         self._apply_channel_columns()
         self._apply_tab_order()
         self.tasks_pane.refresh()
 
     def _apply_tab_order(self):
-        """Follow the visual order: server, channels, search, picture, then controls."""
+        """Follow the visual order: views, source, groups, channels, picture, then controls."""
         order = [
+            *self.view_rail.buttons.values(),
             self.server_combo,
             self.manage_sources_btn,
-            self.guide_btn,
+            self.search_btn,
+            self.tag_row,
+            self.search_box,
             self.channel_list,
             self.channel_state.add_btn,
             self.channel_state.retry_btn,
-            self.search_box,
-            self.tag_combo,
             self.video_frame,
             self.play_btn,
             self.controls_bar.prev_btn,
@@ -5948,7 +5945,24 @@ class TVHeadendClient(QMainWindow):
         for first, second in zip(order, order[1:]):
             self.setTabOrder(first, second)
 
+    def _toggle_search(self, on):
+        self.search_box.setVisible(on)
+        if on:
+            self.search_box.setFocus(Qt.FocusReason.OtherFocusReason)
+        else:
+            # A search nobody can see must not keep channels out of the list.
+            self.search_box.clear()
+
+    def _choose_view(self, view):
+        # The guide and the recordings still have windows of their own.
+        self.view_rail.show_view(VIEW_CHANNELS)
+        if view == VIEW_GUIDE:
+            self.show_guide()
+        elif view == VIEW_RECORDINGS:
+            self.show_dvr_status()
+
     def _focus_search(self):
+        self.search_btn.setChecked(True)
         self.search_box.setFocus(Qt.FocusReason.ShortcutFocusReason)
         self.search_box.selectAll()
 
@@ -6495,8 +6509,8 @@ class TVHeadendClient(QMainWindow):
             if self.search_box.text():
                 self.search_box.clear()
             row = model.find_row(matches)
-            if row < 0 and self.tag_combo.currentIndex() != 0:
-                self.tag_combo.setCurrentIndex(0)
+            if row < 0 and self.tag_combo.currentIndex() != ROW_ALL:
+                self.tag_combo.setCurrentIndex(ROW_ALL)
                 row = model.find_row(matches)
         return row >= 0 and self._select_listed_row(row)
 
@@ -6524,12 +6538,12 @@ class TVHeadendClient(QMainWindow):
         elif row >= 0:
             self._jump = channel, request, row
             self._finish_jump()
-        elif self.search_box.text() or self.tag_combo.currentIndex() != 0:
+        elif self.search_box.text() or self.tag_combo.currentIndex() != ROW_ALL:
             # A search or group leaves it out.
             if self.search_box.text():
                 self.search_box.clear()
             else:
-                self.tag_combo.setCurrentIndex(0)
+                self.tag_combo.setCurrentIndex(ROW_ALL)
             self._jump = channel, self.channel_model.locate(channel.uuid), None
 
     def _finish_jump(self):
@@ -6925,20 +6939,28 @@ class TVHeadendClient(QMainWindow):
         self.sleep_inhibitor.hold(reason)
 
     def _selected_group(self):
-        """The paged list's group: its number, the keys of the favorites, or None for every channel."""
+        """The paged list's group: its number, the keys of the favorite or recent channels, or None for every channel."""
         chosen = (self.tag_combo.currentData() or '') if self.channel_options['tag_filter'] else ''
         if chosen == FAVORITES:
             return self.direct.favorite_keys()
+        if chosen == RECENTS:
+            # A playlist's channel is found by the part after the playlist's own.
+            return tuple(sorted(key.partition('-')[2] for key in self._recent_keys()))
         return int(chosen) if chosen else None
+
+    def _recent_keys(self):
+        return self.config['recent_channels'].get(self._channels_server, [])
 
     def _selected_channel_tag(self):
         if not self.channel_options['tag_filter']:
             return None
         uuid = self.tag_combo.currentData() or ''
-        if not uuid:
+        if uuid in ('', RECENTS):
             return None
         if self._catalog:
             return None if uuid == FAVORITES else self._channel_tags[int(uuid) - 1]
+        if uuid == FAVORITES:
+            return favourites_tag(self._channel_tags)
         for tag in self._channel_tags:
             if tag.uuid == uuid:
                 return tag
@@ -6955,34 +6977,41 @@ class TVHeadendClient(QMainWindow):
                 combo.setCurrentIndex(groups.row_of(self.config.get('direct_groups', {}).get(self._catalog.source_id, '')))
             finally:
                 combo.blockSignals(False)
-            self.tag_row.setVisible(self.channel_options['tag_filter'] and combo.count() > 1)
+            self.tag_row.follow()
             return
         combo.blockSignals(True)
         if isinstance(combo.model(), CatalogGroups):
             combo.setModel(QStandardItemModel(combo))
         try:
             combo.clear()
+            # A server keeps the favorites under a tag of their own.
+            favourites = favourites_tag(self._channel_tags)
+            combo.addItem("Favorites", FAVORITES)
+            combo.addItem("Recents", RECENTS)
             combo.addItem("All channels", "")
+            if favourites is not None and wanted == favourites.uuid:
+                wanted = FAVORITES
             prepared, self._prepared_tag_counts = getattr(self, '_prepared_tag_counts', None), None
             if prepared is not None and prepared[0] is self._channel_tags:
                 counts = prepared[1]
             else:
                 counts = tag_channel_counts(self._channels, self._channel_tags)
             for tag, count in zip(self._channel_tags, counts):
-                if count:
+                if tag is favourites:
+                    combo.setItemText(ROW_FAVORITES, f"Favorites ({count})")
+                elif count:
                     combo.addItem(f"{tag.name or 'Unnamed'} ({count})", tag.uuid)
-            index = combo.findData(wanted) if wanted else 0
-            combo.setCurrentIndex(max(index, 0))
+            index = combo.findData(wanted) if wanted else ROW_ALL
+            combo.setCurrentIndex(index if index >= 0 else ROW_ALL)
         finally:
             combo.blockSignals(False)
-        self.tag_row.setVisible(self.channel_options['tag_filter'] and combo.count() > 1)
+        self.tag_row.follow()
 
     def _on_channel_tag_changed(self, index):
         if self._catalog:
             groups = self.config.setdefault('direct_groups', {})
             tag = self._selected_channel_tag()
-            groups[self._catalog.source_id] = (
-                tag.name if tag else FAVORITES if self.tag_combo.currentData() == FAVORITES else '')
+            groups[self._catalog.source_id] = tag.name if tag else self.tag_combo.currentData() or ''
         else:
             self.channel_options['tag'] = self.tag_combo.itemData(index) or ''
         self._save_channel_options()
@@ -7001,6 +7030,11 @@ class TVHeadendClient(QMainWindow):
             return
         tag = self._selected_channel_tag()
         members = None
+        chosen = self.tag_combo.currentData() if self.channel_options['tag_filter'] else ''
+        if chosen == RECENTS:
+            members = set(self._recent_keys())
+        elif chosen == FAVORITES and tag is None:
+            members = set()
         if tag is not None:
             members = {channel_key(channel) for channel in channels_in_tag(self._channels, tag)}
         self.channel_model.set_filter(search_text, members)
@@ -7209,7 +7243,7 @@ class TVHeadendClient(QMainWindow):
         elif key == 'recording_status':
             self._mark_playing_channel()
         elif key == 'tag_filter':
-            self.tag_row.setVisible(bool(value) and self.tag_combo.count() > 1)
+            self.tag_row.setVisible(bool(value))
             self._apply_channel_filter()
         if key == 'two_line' and value and not had_now_next:
             self._fetch_now_next()
@@ -8727,7 +8761,7 @@ class TVHeadendClient(QMainWindow):
         """Keep the widths just dragged; a hidden pane keeps the one it had."""
         if self.is_fullscreen:
             return
-        kept = self.config.get('pane_widths') or [300, 640, 260]
+        kept = self.config.get('pane_widths') or DEFAULT_PANE_WIDTHS
         self.config['pane_widths'] = [
             size if size > 0 else old for size, old in zip(self.splitter.sizes(), kept)
         ]
@@ -8817,6 +8851,7 @@ class TVHeadendClient(QMainWindow):
         try:
             self.menuWidget().hide()
             self.statusbar.hide()
+            self.view_rail.hide()
             self.left_pane.hide()
             self.tasks_pane.hide()
             self.right_layout.removeWidget(self.controls_bar)
@@ -8852,6 +8887,7 @@ class TVHeadendClient(QMainWindow):
                 self.showNormal()
             self.menuWidget().show()
             self.statusbar.show()
+            self.view_rail.show()
             self.left_pane.show()
             bar = self.floating_bar.release()
             if bar is not None:
@@ -9418,6 +9454,11 @@ class TVHeadendClient(QMainWindow):
             if self._is_context_menu_key(event):
                 self.show_channel_context_menu(None)
                 return True
+        if (obj is getattr(self, 'search_box', None) and event.type() == QEvent.Type.KeyPress
+                and event.key() == Qt.Key.Key_Escape and not self.is_fullscreen):
+            self.search_btn.setChecked(False)
+            self.channel_list.setFocus(Qt.FocusReason.OtherFocusReason)
+            return True
         player_container = getattr(self, 'player_container', None)
         if (
             player_container is not None
@@ -11267,7 +11308,12 @@ class TVHeadendClient(QMainWindow):
 
     def _remember_channel(self, channel):
         last = {'server': self._channels_server, 'key': channel_key(channel), 'name': channel.name}
-        if self._channels_server and self.config['last_channel'] != last:
+        if not self._channels_server:
+            return
+        recent = remember_recent(self.config['recent_channels'], self._channels_server, last['key'])
+        if recent and self.tag_combo.currentData() == RECENTS:
+            self._apply_channel_filter()
+        if recent or self.config['last_channel'] != last:
             self.config['last_channel'] = last
             self.save_config()
 

@@ -314,7 +314,8 @@ class ChannelTableModel(QAbstractTableModel):
         self._natural, self._order, self._position_by_key, self._row_map = [], [], {}, None
         self.pages.pages.clear()
         self._rows = range(0)
-        if not any((text, group, order)):
+        # No favorites yet is an empty group, not every channel.
+        if not text and group is None and not order:
             self._rows = range(self.pages.catalog.size)
             self._cache_page(0, self.pages.catalog.first)
         self.endResetModel()

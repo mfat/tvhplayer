@@ -23,6 +23,7 @@ from .player import (
     SUBTITLE_POSITIONS, SUBTITLE_SCALES,
 )
 from .playlist_sync import UPDATE_NEVER, PlaylistSource, clean_updates, valid_state_id
+from .recents import clean_recents
 from .recorder import DEFAULT_FORMAT, RECORDING_FORMATS
 from .urls import pin_http_port
 
@@ -88,6 +89,8 @@ def default_config():
         'window_geometry': dict(DEFAULT_GEOMETRY),
         # Widths of the channel list, the player and Tasks; empty until one is dragged.
         'pane_widths': [],
+        # Whether the first of them has room for the list of groups, which came later.
+        'pane_widths_with_groups': False,
         # None until the user shows or hides Tasks; then it starts the way it was left.
         'tasks_visible': None,
         'servers': [],
@@ -102,6 +105,8 @@ def default_config():
         'channel_list': channel_list_options(None),
         'play_on_start': False,
         'last_channel': {},
+        # Channels watched last, newest first, by source.
+        'recent_channels': {},
         'stream_profiles': {},
         'cast_profiles': {},
         'cast_auto_profiles': {},
@@ -294,6 +299,7 @@ def _normalize(data):
             cfg[key] = 'default'
     if cfg.get('local_recording_format') not in RECORDING_FORMATS:
         cfg['local_recording_format'] = DEFAULT_FORMAT
+    cfg['recent_channels'] = clean_recents(cfg.get('recent_channels'))
     if not isinstance(cfg.get('last_channel'), dict):
         cfg['last_channel'] = {}
     for field in ('stream_profiles', 'cast_profiles', 'cast_auto_profiles'):

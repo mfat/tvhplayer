@@ -1513,8 +1513,8 @@ def test_accessibility_names_keyboard_and_contrast(monkeypatch, tmp_path):
         assert window.tasks_pane.close_btn.accessibleName() == "Close Tasks"
         assert "focus" in window.play_btn.styleSheet()
         assert window.fullscreen_action.shortcut().toString() == ui.QKeySequence(ui.FULLSCREEN_KEY).toString()
-        assert any(label.buddy() is window.search_box for label in window.findChildren(ui.QLabel))
-        assert any(label.buddy() is window.server_combo for label in window.findChildren(ui.QLabel))
+        assert window.search_box.accessibleName() == "Search channels"
+        assert window.server_combo.accessibleName() == "Source"
         assert window.search_box.accessibleDescription()
 
         help_labels = []
@@ -3124,8 +3124,7 @@ def test_reload_channel_list_reads_the_channels_again_in_place(monkeypatch, tmp_
         assert action.shortcut().toString() == 'F5'
         assert action in window.menuBar().actions()[1].menu().actions()
         action.trigger()
-        window.reload_channels_btn.click()
-        assert reloads == [True, True]
+        assert reloads == [True]
     finally:
         window.close()
 
@@ -4382,7 +4381,7 @@ def test_tv_guide_opens_from_the_view_menu_at_the_selected_channel(monkeypatch, 
         assert 'server' in guide.grid.message
         window.channel_recordings_changed([])
         assert guide.grid.recordings == {}
-        assert window.guide_btn.accessibleName() == 'TV guide'
+        assert window.guide_btn.accessibleName() == 'Program Guide'
         assert window.guide_btn.text() == ''
         window.selected_channel = lambda: channels[0]
         window.guide_btn.click()
@@ -6517,6 +6516,11 @@ def test_tasks_and_pane_widths_are_remembered(monkeypatch, tmp_path):
     for _ in range(5):
         app.processEvents()
     assert window.tasks_pane.isVisible() and window.tasks_action.isChecked()
+    # The 800 px offscreen screen is too narrow for all three at these widths.
+    window.resize(1200, 700)
+    app.processEvents()
+    window._restore_pane_widths()
+    app.processEvents()
     # Fonts decide how narrow the panes can get, so a few pixels may be missing; the default is 300 and 260.
     assert abs(window.splitter.sizes()[0] - left) <= 8 and abs(window.splitter.sizes()[2] - tasks) <= 8
     # Dragged while Tasks is closed, the channel list's width is kept and Tasks keeps its own.
@@ -7582,13 +7586,13 @@ def test_native_page_cache_search_restart_and_removal(monkeypatch, tmp_path):
         assert model.channel_at(0).name == 'TV 03999'
         window.search_box.clear()
         window.channel_options['tag_filter'] = True
-        window.tag_combo.setCurrentIndex(3)  # after All channels and Favorites
+        window.tag_combo.setCurrentIndex(4)  # after Favorites, Recents and All channels
         _wait_until(app, lambda: model.rowCount() == 1000, 'group filter')
         assert model.channel_at(0).name == 'TV 00001'
         model.sort(ui.COL_NAME, ui.Qt.SortOrder.DescendingOrder)
         _wait_until(app, lambda: model.rowCount() == 1000, 'group sort')
         assert model.channel_at(0).name == 'TV 03997'
-        window.tag_combo.setCurrentIndex(0)
+        window.tag_combo.setCurrentIndex(window.tag_combo.findData(''))
     finally:
         window.close()
         app.processEvents()
