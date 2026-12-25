@@ -1160,7 +1160,7 @@ class SourcePage(_Page):
     """
 
     def __init__(self, window, folder):
-        super().__init__(window, 'Select the type of network' if window.fixed else 'Select your TV source')
+        super().__init__(window, 'Select the type of network' if window.fixed else 'Select your channel source')
         self._folder = folder
         # The run that looks for tuners, or None when none was asked for.
         self._run = None
