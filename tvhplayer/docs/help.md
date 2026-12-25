@@ -60,7 +60,7 @@ The bars in that row say how well the channel comes in. For a tuner they show th
 
 ### Watching live TV
 
-Double-click a channel, press Enter on it, or press the round play button under the picture. The same button, or P, stops playback. The bar under the picture also has pause, skip, a seek bar, volume, mute, fullscreen and Record. Click **LIVE** (or the time behind live) to catch up.
+Double-click a channel, press Enter on it, or press the round play button under the picture. While a channel plays, the button pauses it and goes on from the same place; Space does too. P, or **Menu → Playback → Stop Playback**, stops it. Under the buttons is the program that is on, from its start to its end: the grey part can be gone back to. Click **LIVE** (or the time behind live) to catch up. The bar also has sound, the previous and next channel, Record, subtitles and sound tracks, Chromecast and fullscreen.
 
 While a channel starts, a spinner shows what the server is doing. For tuner channels it also shows the reception, for example **Signal weak (SNR 11 dB)**. If a channel will not start or stops, the reason the server gives, such as **No free adapter**, shows on the picture and in the row over it.
 
@@ -216,7 +216,7 @@ To schedule a programme, open the TV guide or **Show EPG** and record it from th
 
 **Menu → Tasks** shows the recordings on the server and on this computer, with their state, channel, time and size. It opens by itself when a recording starts or is scheduled. Choose **Active** (recording and scheduled), **All**, **Recording**, **Scheduled** or **Completed** to filter the list. Right-click a task to stop it, convert it, show a local recording in the file manager, or go to its channel.
 
-The **Recordings** button at the left lists the recordings of the source chosen above the list, beside the player: those that run, those planned, and those recorded or failed, with the reason. Choose a state to see only those, or search by title or channel. The buttons under the list stop, cancel or show the selected one. Under the states is the space left where recordings are saved; a server tells it only over HTSP. **⋯ → Server Status…**, on the page of a server in **Menu → TV Sources…**, shows its connections, tuners and signal.
+The **Recordings** button at the left lists the recordings of the source chosen above the list, beside the player: those that run, those planned, and those recorded or failed, with the reason. Choose a state to see only those, or search by title or channel. Double-click a finished one, or press **Play**, to watch it here: you can go to any place in it, skip 10 seconds back or 30 forward, and choose how fast it plays. The other buttons under the list stop, cancel or show the selected one. Under the states is the space left where recordings are saved; a server tells it only over HTSP. **⋯ → Server Status…**, on the page of a server in **Menu → TV Sources…**, shows its connections, tuners and signal.
 
 ### Overlapping recordings
 

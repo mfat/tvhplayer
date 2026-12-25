@@ -384,6 +384,8 @@ TUNER_SECONDS = 6
 # The channel list with its groups, the player and Tasks.
 DEFAULT_PANE_WIDTHS = [430, 640, 260]
 TIMESHIFT_SKIP_SECONDS = 10
+# Forward in a recording: about as long as an advertisement.
+RECORDING_SKIP_SECONDS = 30
 
 DEINTERLACE_CHOICES = (
     (DEINTERLACE_AUTO, "&Automatic", "Deinterlace streams marked as interlaced, such as 1080i broadcasts"),
@@ -4971,6 +4973,8 @@ class TVHeadendClient(QMainWindow):
         self._playback_server = None
         self._show_playing_on_load = False
         self._playing_event = None
+        # The row of the recording that plays, instead of a channel.
+        self._recording_on, self._held_position = None, None
         self._view, self._guide, self.mini_player = VIEW_CHANNELS, None, None
         self._video_menu = None
         self.cast_manager = CastManager(self, known_profiles=self.config.get('cast_auto_profiles'))
@@ -5454,12 +5458,14 @@ class TVHeadendClient(QMainWindow):
         self.controls_bar = PlayerBar(self.icons_dir)
         bar = self.controls_bar
         self.play_btn = bar.play_btn
-        self.play_btn.clicked.connect(self.toggle_playback)
+        self.play_btn.clicked.connect(self.play_or_pause)
         bar.prev_btn.clicked.connect(lambda: self.play_adjacent_channel(-1))
         bar.next_btn.clicked.connect(lambda: self.play_adjacent_channel(1))
         bar.back_btn.clicked.connect(lambda: self.skip_timeshift(-TIMESHIFT_SKIP_SECONDS))
         bar.forward_btn.clicked.connect(lambda: self.skip_timeshift(TIMESHIFT_SKIP_SECONDS))
-        bar.pause_btn.clicked.connect(self.toggle_pause)
+        bar.position_requested.connect(self.seek_recording)
+        bar.speed_chosen.connect(self.set_recording_speed)
+        bar.tracks_btn.clicked.connect(self._show_tracks_menu)
         bar.live_btn.clicked.connect(self.go_live)
         bar.seek_requested.connect(self.seek_timeshift)
         self._timeshift_timer = QTimer(self)
@@ -5677,6 +5683,7 @@ class TVHeadendClient(QMainWindow):
         """What is on, over the player, and whether its stream is looked at."""
         channel = self._playing_channel()
         details = ''
+        span = None
         if channel is not None:
             now = time.time()
             entry = self._now_next.get(channel_key(channel)) if self._playing_listed_here() else None
@@ -5688,7 +5695,12 @@ class TVHeadendClient(QMainWindow):
             if known == channel_key(channel) and (not event.stop or event.stop > now):
                 until = f" · until {datetime.fromtimestamp(event.stop).strftime('%H:%M')}" if event.stop else ''
                 details = event.title + until
-        self.player_toolbar.now.show_playing(channel.name if channel is not None else '', details)
+                span = (event.start, event.stop) if event.start and event.stop else None
+        self.controls_bar.set_program(span)
+        name, recorded = channel.name if channel is not None else '', self._recording_on
+        if recorded is not None:
+            name, details = recorded.title, ' · '.join(filter(None, (recorded.channel, recorded.when(int(time.time())))))
+        self.player_toolbar.now.show_playing(name, details)
         here = channel is not None and self._playback_active and not self.cast_manager.is_connected
         if here and (not self._quality_timer.isActive() or self._watched_play != self._play_generation):
             self._forget_quality()
@@ -5887,7 +5899,7 @@ class TVHeadendClient(QMainWindow):
             if self.main_menu is not None:
                 guide.bar.addWidget(menu_button(self.main_menu, self.icons_dir))
             self.mini_player = mini = MiniPlayer(self.icons_dir)
-            mini.play_clicked.connect(self.toggle_playback)
+            mini.play_clicked.connect(self.play_or_pause)
             mini.mute_clicked.connect(self.toggle_mute)
             mini.open_clicked.connect(lambda: self.show_view(VIEW_CHANNELS))
             mini.set_muted(self.mute_btn.isChecked())
@@ -6401,7 +6413,8 @@ class TVHeadendClient(QMainWindow):
 
     def _sync_window_title(self, playing):
         """Put the channel that is on in the title bar, so the taskbar shows it too."""
-        title = f"{playing.name} – TVHplayer" if playing is not None and playing.name else "TVHplayer"
+        name = playing.name if playing is not None else self._recording_on.title if self._recording_on is not None else ''
+        title = f"{name} – TVHplayer" if name else "TVHplayer"
         if self.windowTitle() != title:
             self.setWindowTitle(title)
 
@@ -7815,9 +7828,18 @@ class TVHeadendClient(QMainWindow):
 
     def _sync_play_button(self):
         playing = bool(getattr(self, '_playback_active', False) or getattr(self, '_awaiting_playback', False))
-        for bar in (getattr(self, 'controls_bar', None), getattr(self, 'mini_player', None)):
-            if bar is not None:
-                bar.set_playing(playing)
+        bar, mini = getattr(self, 'controls_bar', None), getattr(self, 'mini_player', None)
+        if bar is not None:
+            bar.set_playing(playing)
+            if mini is not None:
+                mini.set_playing(playing, bar.can_pause(), bool(bar.can_pause() and bar._paused))
+
+    def play_or_pause(self):
+        """The button in the middle: pause and go on where that is possible, else play or stop."""
+        if self.controls_bar.can_pause():
+            self.toggle_pause()
+        else:
+            self.toggle_playback()
 
     def _timeshift_state(self):
         """The player's ``Timeshift`` while a channel plays here, else None.
@@ -7831,6 +7853,7 @@ class TVHeadendClient(QMainWindow):
             or not getattr(self, '_playback_active', False)
             or getattr(self, '_awaiting_playback', False)
             or self.cast_manager.is_connected
+            or self._recording_on is not None
         ):
             self._held_timeshift = None
             return None
@@ -7849,8 +7872,11 @@ class TVHeadendClient(QMainWindow):
             timer.start()
         elif not playing_here:
             timer.stop()
-        shown = state is not None
+        recorded = self._recording_position()
+        shown = state is not None or recorded is not None
+        self.controls_bar.set_recorded(recorded)
         self.controls_bar.set_timeshift(state)
+        self._sync_play_button()
         if shown != getattr(self, '_timeshift_shown', None):
             self._timeshift_shown = shown
             if getattr(self, 'is_fullscreen', False):
@@ -7858,8 +7884,106 @@ class TVHeadendClient(QMainWindow):
                 if bar is not None:
                     bar.place()
 
+    # Recordings
+
+    def play_recording(self, row):
+        """Play a finished recording: a file here, or a server's, whose address it gives when asked."""
+        if self.cast_manager.is_connected:
+            self.statusbar.showMessage("Disconnect the Chromecast to play recordings here.")
+            return
+        self._pending_play_row = None
+        self._jump = self._adjacent = None
+        self._play_generation += 1
+        generation = self._play_generation
+        self._leave_recording()
+        self._playback_channel = self._stream = self._playback_server = None
+        self._recording_on = row
+        self._show_playback_wait(watch=False)
+        self._mark_playing_channel()
+        self.player.stop()
+        self.statusbar.showMessage(f"Starting: {row.title}")
+
+        def start(address, error=None):
+            if self._closing or generation != self._play_generation:
+                # Something else was chosen, or playback stopped, meanwhile.
+                return
+            if error is not None:
+                self._leave_recording()
+                self._playback_start_failed(error)
+                return
+            self.player.set_languages(*self._languages_for(self._watched_languages()))
+            self.player.play(address)
+
+        if row.key[0] != 'server':
+            start(row.path)
+            return
+        try:
+            self.call_server(lambda backend: backend.recording_url(row.source), start)
+        except Exception as error:
+            start(None, error)
+
+    def _leave_recording(self):
+        self._recording_on = self._held_position = None
+        self.controls_bar.set_recorded(None)
+
+    def _recording_position(self):
+        """The player's ``Position`` in the recording that plays, the last known one while a seek settles, or None."""
+        if self._recording_on is None or not self._playback_active or self._awaiting_playback:
+            return None
+        self._held_position = self.player.position() or self._held_position
+        return self._held_position
+
+    def seek_recording(self, seconds):
+        state = self._recording_position()
+        if state is None:
+            return
+        # Not quite to the end, which would end it at once.
+        seconds = max(0.0, min(float(seconds), state.length - 1))
+        self.player.seek_to(seconds)
+        self._held_position = state._replace(seconds=seconds)
+        self.controls_bar.set_recorded(self._held_position)
+
+    def set_recording_speed(self, speed):
+        if self._recording_on is not None:
+            self.player.set_speed(speed)
+
+    def _add_track_menus(self, menu):
+        player = getattr(self, 'player', None)
+        audio = menu.addMenu("&Audio Track")
+        tracks = player.audio_tracks() if player is not None else []
+        generation = self._play_generation
+        self._add_track_choices(audio, tracks, player.audio_track() if tracks else NO_TRACK,
+                                lambda track_id: self._choose_audio(track_id, generation))
+        if not tracks:
+            audio.addAction("No Sound Tracks").setEnabled(False)
+
+        subtitles = menu.addMenu("&Subtitles")
+        tracks = player.subtitle_tracks() if player is not None else []
+        current = player.subtitle_track() if tracks else NO_TRACK
+        self._add_track_choices(subtitles, [(NO_TRACK, "Off")] + tracks, current,
+                                lambda track_id: self._choose_subtitles(track_id, generation))
+        if not tracks:
+            subtitles.actions()[0].setEnabled(False)
+            subtitles.addAction("No Subtitles in This Channel").setEnabled(False)
+        if player is not None:
+            self._add_subtitle_adjustments(subtitles, player, bool(tracks), generation)
+
+        server = self._watched_languages()
+        if server is not None:
+            name = (server.get('name') or UNTITLED_SERVER).replace('&', '&&')
+            languages = menu.addAction(f"Lan&guages for {name}…")
+            languages.triggered.connect(lambda: self.show_server_languages(server))
+
+    def _show_tracks_menu(self):
+        """Sound tracks and subtitles of what plays now, over their button."""
+        menu = QMenu(self)
+        menu.setAccessibleName("Subtitles and audio")
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self._add_track_menus(menu)
+        self.controls_bar.popup_above(menu, self.controls_bar.tracks_btn)
+
     def toggle_pause(self):
-        state = self._timeshift_state()
+        state = self._recording_position() or self._timeshift_state()
         if state is None:
             return
         paused = not state.paused
@@ -7868,6 +7992,10 @@ class TVHeadendClient(QMainWindow):
         self._sync_timeshift()
 
     def skip_timeshift(self, seconds):
+        recorded = self._recording_position()
+        if recorded is not None:
+            self.seek_recording(recorded.seconds + (seconds if seconds < 0 else RECORDING_SKIP_SECONDS))
+            return
         if self._timeshift_state() is None:
             return
         if not self.player.skip(seconds):
@@ -7964,6 +8092,7 @@ class TVHeadendClient(QMainWindow):
         self._awaiting_playback = False
         self._playback_active = False
         self._playback_channel = None
+        self._leave_recording()
         self._mark_playing_channel()
         self._set_playback_spinner(False)
         self._sync_play_button()
@@ -8153,6 +8282,10 @@ class TVHeadendClient(QMainWindow):
         channel = getattr(self, '_playback_channel', None)
         if channel is not None:
             self.statusbar.showMessage(f"Playing: {channel.name}")
+        elif self._recording_on is not None:
+            self._sync_timeshift()
+            self.statusbar.showMessage(f"Playing: {self._recording_on.title}")
+        if channel is not None:
             self._show_on_picture(f"{number_text(channel)}  {channel.name}" if channel.number else channel.name)
 
     def _on_playback_failed(self, casting=False):
@@ -8166,6 +8299,7 @@ class TVHeadendClient(QMainWindow):
         self._playback_active = False
         self._sync_play_button()
         self._playback_channel = None
+        self._leave_recording()
         self._mark_playing_channel()
         self._set_playback_spinner(False)
         self._protect_video_surface(False)
@@ -8254,6 +8388,12 @@ class TVHeadendClient(QMainWindow):
     def _on_playback_stopped(self):
         # A menu or resize can make the engine tear down its output for a moment.
         # Do not treat that as a real stop or the splash will flash.
+        if self._recording_on is not None and self._playback_active and not self.player.is_playing():
+            # It came to its end, which a channel does not have.
+            title = self._recording_on.title
+            self.stop_playback()
+            self.statusbar.showMessage(f"{title} has ended")
+            return
         if self._playback_active or self._awaiting_playback:
             return
         if not hasattr(self, '_splash_idle_timer'):
@@ -9088,32 +9228,7 @@ class TVHeadendClient(QMainWindow):
         self._add_stream_profile_menu(menu, cast=casting)
         if casting:
             return
-        player = getattr(self, 'player', None)
-        audio = menu.addMenu("&Audio Track")
-        tracks = player.audio_tracks() if player is not None else []
-        generation = self._play_generation
-        self._add_track_choices(audio, tracks, player.audio_track() if tracks else NO_TRACK,
-                                lambda track_id: self._choose_audio(track_id, generation))
-        if not tracks:
-            audio.addAction("No Sound Tracks").setEnabled(False)
-
-        subtitles = menu.addMenu("&Subtitles")
-        tracks = player.subtitle_tracks() if player is not None else []
-        current = player.subtitle_track() if tracks else NO_TRACK
-        self._add_track_choices(subtitles, [(NO_TRACK, "Off")] + tracks, current,
-                                lambda track_id: self._choose_subtitles(track_id, generation))
-        if not tracks:
-            subtitles.actions()[0].setEnabled(False)
-            subtitles.addAction("No Subtitles in This Channel").setEnabled(False)
-        if player is not None:
-            self._add_subtitle_adjustments(subtitles, player, bool(tracks), generation)
-
-        server = self._watched_languages()
-        if server is not None:
-            name = (server.get('name') or UNTITLED_SERVER).replace('&', '&&')
-            languages = menu.addAction(f"Lan&guages for {name}…")
-            languages.triggered.connect(lambda: self.show_server_languages(server))
-
+        self._add_track_menus(menu)
         deinterlace = menu.addMenu("&Deinterlace")
         group = QActionGroup(deinterlace)
         mode = self.config['deinterlace']
@@ -12052,6 +12167,7 @@ class TVHeadendClient(QMainWindow):
                 self.statusbar.showMessage(f'{busy_message(source.max_streams)} A recording is using it.')
                 return
             self._play_generation += 1
+            self._leave_recording()
             self._playback_channel = channel
             self._playback_server = self._channels_server
             self._remember_channel(channel)

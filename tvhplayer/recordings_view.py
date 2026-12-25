@@ -17,6 +17,7 @@ try:
     from .file_manager import show_in_file_manager
     from .player_bar import svg_icon
     from .sidebar import GroupDelegate, GroupList
+    from .two_line_list import on_enter
 except ImportError:
     import ui_theme
     from a11y import describe
@@ -25,6 +26,7 @@ except ImportError:
     from file_manager import show_in_file_manager
     from player_bar import svg_icon
     from sidebar import GroupDelegate, GroupList
+    from two_line_list import on_enter
 
 REFRESH_MS = 5000
 # The disk is asked once for so many refreshes.
@@ -221,7 +223,9 @@ class RecordingsPane(QWidget):
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._show_menu)
         self.list.selectionModel().currentChanged.connect(lambda *_: self._sync())
-        describe(self.list, "List of recordings")
+        self.list.doubleClicked.connect(lambda _index: self.play_selected())
+        on_enter(self.list, self.play_selected)
+        describe(self.list, "List of recordings", "Enter plays a finished recording.")
         self.empty = QLabel("No recordings here.")
         self.empty.setObjectName('footerNote')
         self.empty.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -237,6 +241,8 @@ class RecordingsPane(QWidget):
         column.addWidget(self.note)
         buttons = QHBoxLayout()
         buttons.setSpacing(6)
+        self.play_btn = QPushButton("&Play")
+        self.play_btn.clicked.connect(self.play_selected)
         self.stop_btn = QPushButton("&Stop")
         self.stop_btn.clicked.connect(self.stop_selected)
         self.cancel_btn = QPushButton("&Cancel Recording")
@@ -246,6 +252,7 @@ class RecordingsPane(QWidget):
         self.remove_btn = QPushButton("&Remove From List")
         self.remove_btn.clicked.connect(self.remove_selected)
         for button, tip in (
+            (self.play_btn, "Plays it here. A double click does too"),
             (self.stop_btn, "Stops recording and keeps what was recorded"),
             (self.cancel_btn, "It will not be recorded"),
             (self.show_btn, "Opens the folder it is in"),
@@ -394,6 +401,16 @@ class RecordingsPane(QWidget):
 
     # What can be done with one
 
+    def can_play(self, row):
+        # A server says itself when a file is gone.
+        return (row is not None and row.state == rows.RECORDED
+                and (row.key[0] == 'server' or self._sizes.get(row.path) is not None))
+
+    def play_selected(self):
+        row = self.current()
+        if self.can_play(row):
+            self.host.play_recording(row)
+
     def _can(self, row):
         """``(stop, cancel, show, remove)``."""
         if row is None:
@@ -406,6 +423,7 @@ class RecordingsPane(QWidget):
     def _sync(self):
         row = self.current()
         possible = self._can(row)
+        self.play_btn.setVisible(self.can_play(row))
         for button, on in zip((self.stop_btn, self.cancel_btn, self.show_btn, self.remove_btn), possible):
             button.setVisible(on)
         if row is not None:
@@ -420,6 +438,8 @@ class RecordingsPane(QWidget):
         row = self.current()
         menu = QMenu(self)
         menu.setAccessibleName("Recording actions")
+        if self.can_play(row):
+            menu.addAction("Play").triggered.connect(self.play_selected)
         for label, slot, on in zip(("Stop", "Cancel Recording", "Show File", "Remove From List"),
                                    (self.stop_selected, self.stop_selected, self.show_file, self.remove_selected),
                                    self._can(row)):

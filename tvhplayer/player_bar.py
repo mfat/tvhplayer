@@ -7,6 +7,7 @@ child overlay on the OpenGL video widget.
 from __future__ import annotations
 
 import re
+import time
 from pathlib import Path
 
 from PyQt6.QtCore import QByteArray, QEvent, QPoint, QRectF, QSize, Qt, QTimer, pyqtSignal
@@ -151,6 +152,39 @@ class SeekSlider(QSlider):
         super().mousePressEvent(event)
 
 
+class SeekLine(SeekSlider):
+    """Where the picture is in a program or a recording, and in grey how much of it can be gone to."""
+
+    HANDLE = 12
+
+    def __init__(self, parent=None):
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self._ready = 0, 0
+        self.setMinimumHeight(16)
+
+    def show_ready(self, start, end):
+        if (start, end) != self._ready:
+            self._ready = start, end
+            self.update()
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        room, middle, size = self.width() - self.HANDLE, self.height() / 2, max(self.maximum(), 1)
+        at = lambda value: self.HANDLE / 2 + room * min(max(value, 0), size) / size
+        value = self.sliderPosition()
+        for start, end, color in ((0, size, '#3d4144'), (*self._ready, '#6b7074'), (self._ready[0], value, '#3584e4')):
+            if end > start:
+                painter.setBrush(QColor(color))
+                painter.drawRoundedRect(QRectF(at(start), middle - 2, at(end) - at(start), 4), 2, 2)
+        if self.hasFocus():
+            painter.setBrush(self.palette().highlight())
+            painter.drawEllipse(QRectF(at(value) - 8, middle - 8, 16, 16))
+        painter.setBrush(QColor(BUTTON_LIGHT))
+        painter.drawEllipse(QRectF(at(value) - 6, middle - 6, 12, 12))
+
+
 def _slider_stylesheet():
     return (
         "QSlider { background: transparent; min-height: 16px; }"
@@ -187,6 +221,12 @@ class PlayerBar(SqueezeRow):
 
     # Seconds behind live, chosen on the seek bar.
     seek_requested = pyqtSignal(int)
+    # Seconds from the start of a recording, chosen there.
+    position_requested = pyqtSignal(int)
+    speed_chosen = pyqtSignal(float)
+    SPEEDS = (0.5, 1.0, 1.5, 2.0)
+    # What the seek bar shows of a channel without a program on now.
+    UNKNOWN_SPAN = 1800
 
     def __init__(self, icons_dir, parent=None):
         super().__init__(parent)
@@ -209,70 +249,96 @@ class PlayerBar(SqueezeRow):
         root.setContentsMargins(12, 8, 12, 8)
         root.setSpacing(4)
 
-        # From the oldest buffered picture to live; a click or drag seeks.
-        self.seek_slider = SeekSlider(Qt.Orientation.Horizontal)
+        # The program on now from start to end, or a recording; a click or drag seeks.
+        self.seek_slider = SeekLine()
         self.seek_slider.setTracking(False)
         self.seek_slider.setSingleStep(10)
         self.seek_slider.setPageStep(60)
-        if not self._contrast:
-            self.seek_slider.setStyleSheet(_slider_stylesheet())
-        describe(self.seek_slider, "Timeshift position",
-                 "Where the picture is in what has been buffered, from the oldest to live.")
-        self.seek_slider.setToolTip("Timeshift position")
+        describe(self.seek_slider, "Position", "Where the picture is. The arrow keys move it.")
         self._seek_updating = False
         self.seek_slider.valueChanged.connect(self._seek_moved)
-        root.addWidget(self.seek_slider)
 
+        # Sound at the left, playing in the middle, and the rest at the right.
         layout = QHBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(6)
         root.addLayout(layout)
-
-        self.play_btn = QPushButton()
-        self.play_btn.setFixedSize(36, 36)
-        self.play_btn.setIconSize(QSize(32, 32))
-        self.play_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.play_btn.setStyleSheet(button_stylesheet(
-            "background: transparent; border: none; border-radius: 18px; }"
-            " QPushButton:hover { background: rgba(255,255,255,20);",
-            radius=18,
-        ))
-        self.play_btn.setToolTip("Play / Stop (P)")
-        layout.addWidget(self.play_btn)
+        left, middle, right = (QHBoxLayout() for _ in range(3))
+        for part in (left, middle, right):
+            part.setSpacing(4)
+        layout.addLayout(left, 1)
+        layout.addLayout(middle)
+        layout.addLayout(right, 1)
+        self._parts = left, middle, right
 
         self.prev_btn = self._channel_button('skip_previous.svg', "Previous channel", "Ctrl+PgUp")
-        layout.addWidget(self.prev_btn)
-        self.next_btn = self._channel_button('skip_next.svg', "Next channel", "Ctrl+PgDown")
-        layout.addWidget(self.next_btn)
-
-        # Timeshift: shown while a channel plays on this computer.
         self.back_btn = self._icon_button('replay_10.svg')
-        describe(self.back_btn, "Back 10 seconds", "Go back 10 seconds in what has been buffered.")
+        describe(self.back_btn, "Back 10 seconds", "Goes back 10 seconds.")
         self.back_btn.setToolTip("Back 10 seconds")
-        self.pause_btn = self._icon_button('pause.svg')
+        self.play_btn = QPushButton()
+        self.play_btn.setFixedSize(42, 42)
+        self.play_btn.setIconSize(QSize(28, 28))
+        self.play_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.play_btn.setStyleSheet(button_stylesheet(
+            "background: #ffffff; border: none; border-radius: 21px; }"
+            " QPushButton:hover { background: #dfe2e4;",
+            radius=21,
+        ))
         self.forward_btn = self._icon_button('forward_10.svg')
-        describe(self.forward_btn, "Forward 10 seconds", "Go forward 10 seconds, up to live.")
-        self.forward_btn.setToolTip("Forward 10 seconds")
+        self.next_btn = self._channel_button('skip_next.svg', "Next channel", "Ctrl+PgDown")
+        for control in (self.prev_btn, self.back_btn, self.play_btn, self.forward_btn, self.next_btn):
+            middle.addWidget(control)
+
+        # Under them the time line, while something plays on this computer.
+        line = QHBoxLayout()
+        line.setContentsMargins(2, 0, 2, 0)
+        line.setSpacing(10)
+        self.start_label, self.end_label = QLabel(), QLabel()
+        for label in (self.start_label, self.end_label):
+            label.setStyleSheet("" if self._contrast else "color: #a9adb1; background: transparent; font-size: 12px;")
         self.live_btn = QPushButton("LIVE")
         self.live_btn.setToolTip("Go to live")
-        self.live_btn.setFixedHeight(32)
+        self.live_btn.setFixedHeight(26)
+        self.live_btn.setIconSize(QSize(8, 8))
         self.live_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.live_btn.setStyleSheet(button_stylesheet(
-            f"background: {PILL_DARK}; border: none; border-radius: 16px; padding: 0 12px; "
-            "color: #ededed; font-weight: 600; }"
-            f" QPushButton:hover {{ background: {PILL_DARK_HOVER}; }}"
-            " QPushButton:disabled { color: #9a9a9a;",
-            radius=16,
+            "background: transparent; border: 1px solid #3d4144; border-radius: 4px; padding: 0 8px; "
+            "color: #ededed; font-size: 12px; font-weight: 600; }"
+            " QPushButton:hover { background: rgba(255,255,255,20);",
+            radius=4,
         ))
-        self._timeshift_controls = (self.seek_slider, self.back_btn, self.pause_btn, self.forward_btn,
-                                    self.live_btn)
-        for control in (self.back_btn, self.pause_btn, self.forward_btn, self.live_btn):
-            layout.addWidget(control)
+        line.addWidget(self.start_label)
+        line.addWidget(self.seek_slider, 1)
+        line.addWidget(self.end_label)
+        line.addWidget(self.live_btn)
+        root.addLayout(line)
+        self._timeshift_controls = (self.seek_slider, self.start_label, self.end_label, self.back_btn, self.forward_btn)
         self._paused = None
         self._behind = None
-        self._seek_span = 0
+        self._program = None
+        # What the line begins at, as a time of day, and how much of it is buffered.
+        self._line_start = 0.0
+        self._line_now = 0.0
         self._available_span = 0
-        self._timeshift_visible = None
+        self._recorded = None
+        self._forward_seconds = None
+
+        self.speed_btn = QPushButton("1×")
+        self.speed_btn.setFixedHeight(28)
+        self.speed_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.speed_btn.setStyleSheet(button_stylesheet(
+            "background: transparent; border: 1px solid #3d4144; border-radius: 4px; padding: 0 10px; color: #ededed; }"
+            " QPushButton:hover { background: rgba(255,255,255,20);",
+            radius=4,
+        ))
+        self.speed_menu = QMenu(self)
+        self.speed_menu.setAccessibleName("Speed")
+        self.speed_menu.setStyleSheet(_menu_stylesheet())
+        for speed in self.SPEEDS:
+            self.speed_menu.addAction(f"{speed:g}×").triggered.connect(
+                lambda _checked, speed=speed: (self.show_speed(speed), self.speed_chosen.emit(speed)))
+        self.speed_btn.clicked.connect(lambda: self.popup_above(self.speed_menu, self.speed_btn))
+        self.show_speed(1.0)
 
         # Shown while nothing records: a dark pill that opens the Record menu.
         self.record_btn = QPushButton()
@@ -281,8 +347,8 @@ class PlayerBar(SqueezeRow):
         # Tab focus only, so a mouse click doesn't leave the focus ring behind.
         self.record_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.record_btn.setStyleSheet(button_stylesheet(
-            f"background: {PILL_DARK}; border: none; border-radius: 18px; }}"
-            f" QPushButton:hover {{ background: {PILL_DARK_HOVER};",
+            "background: transparent; border: none; border-radius: 18px; }"
+            " QPushButton:hover { background: rgba(255,255,255,20);",
             radius=18,
         ))
         inner = QHBoxLayout(self.record_btn)
@@ -299,7 +365,9 @@ class PlayerBar(SqueezeRow):
         self._record_chevron = _icon_label(CHEVRON_SVG, '#c8c8c8', 10)
         inner.addWidget(self._record_chevron)
         self.record_btn.setMinimumWidth(inner.sizeHint().width())
-        layout.addWidget(self.record_btn)
+        right.addStretch(1)
+        right.addWidget(self.speed_btn)
+        right.addWidget(self.record_btn)
         # The built-in server saves on this computer: one kind of recording, no menu.
         self._single = None
 
@@ -353,7 +421,11 @@ class PlayerBar(SqueezeRow):
         self.record_more_btn.setToolTip("Start another recording")
         group_layout.addWidget(self.record_more_btn)
         self.recording_group.hide()
-        layout.addWidget(self.recording_group)
+        right.addWidget(self.recording_group)
+        self.tracks_btn = self._icon_button('tracks.svg')
+        describe(self.tracks_btn, "Subtitles and audio", "Chooses the sound track and the subtitles.")
+        self.tracks_btn.setToolTip("Subtitles and audio")
+        right.addWidget(self.tracks_btn)
 
         # The save icon is as wide as the menu's dot and square.
         local_icon = file_icon(
@@ -408,8 +480,6 @@ class PlayerBar(SqueezeRow):
             lambda: self.popup_above(self.record_menu, self.recording_group)
         )
 
-        layout.addStretch(1)
-
         self._cast_lit = False
         self._cast_blink = QTimer(self)
         self._cast_blink.setInterval(600)
@@ -425,7 +495,7 @@ class PlayerBar(SqueezeRow):
             " QPushButton:hover { background: rgba(255,255,255,20);",
             radius=6,
         ))
-        layout.addWidget(self.cast_btn)
+        right.addWidget(self.cast_btn)
 
         self.mute_btn = QPushButton()
         self.mute_btn.setFixedSize(32, 32)
@@ -437,17 +507,18 @@ class PlayerBar(SqueezeRow):
             " QPushButton:hover { background: rgba(255,255,255,20);",
             radius=6,
         ))
-        layout.addWidget(self.mute_btn)
+        left.addWidget(self.mute_btn)
 
         self.volume_slider = SeekSlider(Qt.Orientation.Horizontal)
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(50)
-        self.volume_slider.setFixedWidth(96)
+        self.volume_slider.setFixedWidth(84)
         self.volume_slider.setSingleStep(1)
         self.volume_slider.setPageStep(10)
         if not self._contrast:
             self.volume_slider.setStyleSheet(_slider_stylesheet())
-        layout.addWidget(self.volume_slider)
+        left.addWidget(self.volume_slider)
+        left.addStretch(1)
         self._muted = False
         self.volume_slider.valueChanged.connect(self._update_speaker)
 
@@ -457,10 +528,10 @@ class PlayerBar(SqueezeRow):
         self.fullscreen_btn.setCheckable(True)
         self.fullscreen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.fullscreen_btn.setStyleSheet(self.mute_btn.styleSheet())
-        layout.addWidget(self.fullscreen_btn)
+        right.addWidget(self.fullscreen_btn)
 
-        for control in (self.play_btn, self.prev_btn, self.next_btn, *self._timeshift_controls,
-                        self.cast_btn, self.mute_btn, self.volume_slider, self.fullscreen_btn):
+        for control in (self.play_btn, self.prev_btn, self.next_btn, self.seek_slider, self.back_btn,
+                        self.forward_btn, self.live_btn, self.speed_btn, self.tracks_btn, self.cast_btn, self.mute_btn, self.volume_slider, self.fullscreen_btn):
             control.setFocusPolicy(Qt.FocusPolicy.TabFocus)
 
         # Taken in this order as the bar gets narrower.
@@ -498,7 +569,8 @@ class PlayerBar(SqueezeRow):
     def _record_compact(self, on):
         """Record and Stop recording as their icons alone."""
         self._record_short = bool(on)
-        self._record_text.setVisible(not on)
+        # Its name is in the tooltip and for screen readers.
+        self._record_text.hide()
         inner = self.record_btn.layout()
         inner.invalidate()
         self.record_btn.setMinimumWidth(inner.sizeHint().width())
@@ -553,50 +625,124 @@ class PlayerBar(SqueezeRow):
 
     def set_playing(self, playing):
         self._playing = bool(playing)
-        name = 'stop_circle.svg' if self._playing else 'play_circle.svg'
-        self.play_btn.setIcon(file_icon(self._icons_dir / name, self._icon_color(), 32))
-        if self._playing:
-            describe(self.play_btn, "Stop", "Stop playback. Keyboard: P or Ctrl+.")
+        channel = self._playing and self._recorded is None
+        for control in (self.prev_btn, self.next_btn):
+            self._want(control, channel)
+        self._want(self.tracks_btn, self._playing)
+        self._show_play()
+
+    def can_pause(self):
+        """Whether the button in the middle pauses. A channel that is starting, or plays on a TV, can only be stopped."""
+        return self._playing and self._paused is not None
+
+    def _show_play(self):
+        if self.can_pause():
+            words = (("Resume", "Go on from where it paused.") if self._paused else
+                     ("Pause", "Pause it, to go on from the same place later."))
+            icon = 'play_arrow.svg' if self._paused else 'pause.svg'
+            tip = f"{words[0]} (Space)"
+        elif self._playing:
+            words, icon, tip = ("Stop", "Stop playback. Keyboard: P or Ctrl+."), 'stop_circle.svg', "Stop (P)"
         else:
-            describe(self.play_btn, "Play", "Play the selected channel. Keyboard: P, or Enter on the channel list.")
+            words = "Play", "Play the selected channel. Keyboard: P, or Enter on the channel list."
+            icon, tip = 'play_arrow.svg', "Play (P)"
+        if (words, icon) != getattr(self, '_play_shown', None):
+            self._play_shown = words, icon
+            self.play_btn.setIcon(file_icon(self._icons_dir / icon, '#151616' if not self._contrast else '#000000', 28))
+            describe(self.play_btn, *words)
+            self.play_btn.setToolTip(tip)
 
-    def _seek_moved(self, value):
-        if not self._seek_updating:
-            value = max(value, self._seek_span - self._available_span)
-            self._seek_updating = True
-            self.seek_slider.setValue(value)
-            self._seek_updating = False
-            self.seek_requested.emit(self._seek_span - value)
+    def _show_line(self, visible):
+        for control in self._timeshift_controls:
+            self._want(control, visible)
+        self._want(self.live_btn, visible and self._recorded is None)
+        self._want(self.speed_btn, visible and self._recorded is not None)
+        for control in (self.prev_btn, self.next_btn):
+            self._want(control, self._playing and self._recorded is None)
+        self._show_record()
+        seconds = 30 if self._recorded is not None else 10
+        if seconds != self._forward_seconds:
+            self._forward_seconds = seconds
+            self.forward_btn.setIcon(file_icon(self._icons_dir / f'forward_{seconds}.svg', self._icon_color(), 24))
+            describe(self.forward_btn, f"Forward {seconds} seconds", f"Goes forward {seconds} seconds.")
+            self.forward_btn.setToolTip(f"Forward {seconds} seconds")
 
-    def set_timeshift(self, state):
-        """The player's ``(paused, behind, span)``, or None to hide the timeshift controls."""
-        visible = state is not None
-        if visible != self._timeshift_visible:
-            self._timeshift_visible = visible
-            for control in self._timeshift_controls:
-                self._want(control, visible)
-        if state is None:
-            self._paused = self._behind = None
-            self._seek_span = 0
-            return
-        paused, behind, span = state
-        self._available_span = max(0, int(span))
-        # Keep the longest span seen this channel. mpv drops old packets as you
-        # play, which would otherwise shrink the bar and yank the handle left.
-        self._seek_span = max(self._seek_span, int(span), int(behind))
+    def _set_line(self, size, value, ready, start, end):
         if not self.seek_slider.isSliderDown():
             self._seek_updating = True
-            self.seek_slider.setRange(0, self._seek_span)
-            self.seek_slider.setValue(self._seek_span - int(behind))
+            self.seek_slider.setRange(0, max(int(size), 0))
+            self.seek_slider.setValue(int(value))
             self._seek_updating = False
-        if paused != self._paused:
-            self._paused = paused
-            self.pause_btn.setIcon(file_icon(
-                self._icons_dir / ('play_arrow.svg' if paused else 'pause.svg'), self._icon_color(), 24))
-            name = "Resume" if paused else "Pause"
-            describe(self.pause_btn, name, "Resume from where it paused." if paused
-                     else "Pause the channel; it keeps buffering so you can resume where you left off.")
-            self.pause_btn.setToolTip(name)
+        self.seek_slider.show_ready(*ready)
+        for label, text in ((self.start_label, start), (self.end_label, end)):
+            if label.text() != text:
+                label.setText(text)
+
+    def _seek_moved(self, value):
+        if self._seek_updating:
+            return
+        if self._recorded is not None:
+            self.position_requested.emit(value)
+            return
+        # Only what is buffered can be gone to.
+        first = self._line_now - self._available_span - self._line_start
+        wanted = min(max(value, first), self._line_now - self._line_start)
+        if int(wanted) != value:
+            self._seek_updating = True
+            self.seek_slider.setValue(int(wanted))
+            self._seek_updating = False
+        self.seek_requested.emit(int(round(self._line_now - self._line_start - wanted)))
+
+    def set_program(self, span):
+        """``(start, stop)`` of the program on now, which the line then shows, or None."""
+        self._program = span
+
+    def set_recorded(self, state):
+        """The player's ``(paused, seconds, length)`` in a recording, or None when none plays."""
+        if state is None:
+            if self._recorded is not None:
+                self._recorded = self._paused = None
+                self._show_line(False)
+                self._show_play()
+            return
+        changed = self._recorded is None
+        self._recorded = state
+        paused, at, length = state
+        if changed:
+            self._behind = None
+            # Each recording begins at its own speed.
+            self.show_speed(1.0)
+            self._show_line(True)
+        self._set_line(length, at, (0, length), _clock(int(at)), _clock(int(length)))
+        self._paused = bool(paused)
+        self._show_play()
+
+    def show_speed(self, speed):
+        self.speed_btn.setText(f"{speed:g}×")
+        describe(self.speed_btn, f"Speed {speed:g}×", "Chooses how fast the recording plays.")
+        self.speed_btn.setToolTip("Speed")
+
+    def set_timeshift(self, state, now=None):
+        """The player's ``(paused, behind, span)``, or None to hide the timeshift controls."""
+        if self._recorded is not None:
+            return
+        self._show_line(state is not None)
+        if state is None:
+            self._paused = self._behind = None
+            self._show_play()
+            return
+        paused, behind, span = state
+        now = time.time() if now is None else now
+        self._available_span = max(0, int(span))
+        start, stop = self._program or (0, 0)
+        if not start <= now < stop:
+            start, stop = now - max(self.UNKNOWN_SPAN, self._available_span), now
+        self._line_start, self._line_now = start, now
+        clock = lambda when: time.strftime('%H:%M', time.localtime(when))
+        self._set_line(stop - start, now - behind - start,
+                       (max(now - self._available_span - start, 0), now - start), clock(start), clock(stop))
+        self._paused = bool(paused)
+        self._show_play()
         behind = int(behind)
         if behind == self._behind:
             return
@@ -608,12 +754,19 @@ class PlayerBar(SqueezeRow):
             else:
                 describe(self.live_btn, "Live", "The picture is live.")
                 self.live_btn.setToolTip("Live")
+            self.live_btn.setIcon(svg_icon(DOT_SVG, '#8b8e92' if behind > 0 else '#e5484d', 8))
         self._behind = behind
         self.live_btn.setText(f"−{_clock(behind)}" if behind > 0 else "LIVE")
         self.live_btn.setEnabled(behind > 0)
         if self.live_btn.sizeHint().width() != self._live_width:
             self._live_width = self.live_btn.sizeHint().width()
             self.refit()
+
+    def _show_record(self):
+        """Record belongs to a channel, so a recording that plays has neither button."""
+        busy = self._server or self._local
+        self._want(self.recording_group, busy and self._recorded is None)
+        self._want(self.record_btn, not busy and self._recorded is None)
 
     def _record_clicked(self):
         if self._single:
@@ -655,9 +808,7 @@ class PlayerBar(SqueezeRow):
         """
         local_here = bool(local) if local_here is None else bool(local_here)
         self._server, self._local = bool(server), bool(local)
-        recording = self._server or self._local
-        self._want(self.record_btn, not recording)
-        self._want(self.recording_group, recording)
+        self._show_record()
         both = self._server and self._local
         if both:
             self.stop_record_btn.setToolTip("Stop recording… (asks which)")
@@ -948,7 +1099,7 @@ class FloatingBar(QWidget):
     def _hide_if_idle(self):
         if self._bar is None:
             return
-        menus = (self._bar.record_menu, self._bar.stop_menu)
+        menus = (self._bar.record_menu, self._bar.stop_menu, self._bar.speed_menu)
         if self.underMouse() or any(menu.isVisible() for menu in menus):
             self._hide_timer.start(FLOATING_HIDE_MS)
             return

@@ -15,6 +15,7 @@ from .languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_codes, language_na
 from .player import (
     BufferRecordingPoint, DEINTERLACE_AUTO, DEINTERLACE_MODES, DEINTERLACE_OFF, DEINTERLACE_ON,
     HARDWARE_DECODING_DEFAULT, HARDWARE_DECODING_MODES, NO_TRACK, Player, Timeshift,
+    Position,
 )
 from .proxy import hide_http_proxy, stream_proxy
 
@@ -168,6 +169,7 @@ class MpvPlayer(Player):
         self._mpv['aid'] = 'auto'
         self._mpv['sid'] = 'no' if subtitles == SUBTITLES_OFF else 'auto'
         self._mpv['sub-delay'] = 0
+        self._mpv['speed'] = 1.0
         self._mpv.loadfile(url)
 
     def stop(self):
@@ -478,6 +480,20 @@ class MpvPlayer(Player):
             'Sample rate: ${audio-params/samplerate:Unavailable} Hz',
             'Audio channels: ${audio-params/channels:Unavailable}',
         )))
+
+    def position(self):
+        mpv = self._mpv
+        if mpv is None or mpv.idle_active:
+            return None
+        at, length = mpv.time_pos, mpv.duration
+        # A broadcast's clock need not begin at zero, and mpv counts from the file's start.
+        return None if at is None or not length else Position(bool(mpv.pause), min(max(at, 0.0), length), length)
+
+    def seek_to(self, seconds):
+        self._seek_to(seconds)
+
+    def set_speed(self, speed):
+        self._mpv['speed'] = float(speed)
 
     def stream_stats(self):
         # Answered on mpv's event thread, as media_info: a read here could wait for the stream.

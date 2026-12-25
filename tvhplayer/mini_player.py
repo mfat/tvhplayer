@@ -51,6 +51,7 @@ class MiniPlayer(QFrame):
         row.addWidget(self.open_btn)
         self._layout.addWidget(strip)
         self.picture = None
+        self._shown = None
         self.set_playing(False)
         self.set_muted(False)
 
@@ -75,8 +76,14 @@ class MiniPlayer(QFrame):
         self._layout.insertWidget(0, picture, 1)
         picture.show()
 
-    def set_playing(self, playing):
-        self._show(self.play_btn, 'stop_circle.svg' if playing else 'play_circle.svg', "Stop" if playing else "Play")
+    def set_playing(self, playing, can_pause=False, paused=False):
+        if playing and can_pause:
+            shown = ('play_arrow.svg', "Resume") if paused else ('pause.svg', "Pause")
+        else:
+            shown = ('stop_circle.svg', "Stop") if playing else ('play_arrow.svg', "Play")
+        if shown != self._shown:
+            self._shown = shown
+            self._show(self.play_btn, *shown)
 
     def set_muted(self, muted):
         self._show(self.mute_btn, 'volume_off.svg' if muted else 'volume_up.svg', "Unmute" if muted else "Mute")

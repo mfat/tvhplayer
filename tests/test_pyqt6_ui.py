@@ -359,7 +359,22 @@ class _FakePlayer:
     def timeshift(self):
         return self.timeshift_state
 
+    recorded = None
+    speed = 1.0
+
+    def position(self):
+        return self.recorded
+
+    def seek_to(self, seconds):
+        self.recorded = self.recorded._replace(seconds=seconds)
+
+    def set_speed(self, speed):
+        self.speed = speed
+
     def set_paused(self, paused):
+        if self.recorded is not None:
+            self.recorded = self.recorded._replace(paused=paused)
+            return
         self.timeshift_state = self.timeshift_state._replace(paused=paused)
 
     def skip(self, seconds):
@@ -1344,7 +1359,7 @@ def test_accessibility_names_keyboard_and_contrast(monkeypatch, tmp_path):
 
         assert app.applicationName() == "TVHplayer"
         assert window.play_btn.accessibleName() == "Play"
-        assert window.play_btn.toolTip() == "Play / Stop (P)"
+        assert window.play_btn.toolTip() == "Play (P)"
         assert window.play_btn.statusTip() == ""
         from tvhplayer.a11y import keys_text  # macOS shows Ctrl+R as ⌘R.
         # The built-in server has one Record window, so one key. Without a Tvheadend
@@ -3801,9 +3816,15 @@ def test_player_bar_play_stop_and_record_controls(monkeypatch, tmp_path):
 
         window._show_playback_wait()
         assert window.play_btn.accessibleName() == "Stop"
+        from tvhplayer.core.player import Timeshift
+        window.player.timeshift_state = Timeshift(False, 0.0, 60.0)
         window._on_playback_started()
-        assert window.play_btn.accessibleName() == "Stop"
+        window._sync_timeshift()
+        # Now it can be paused. P, or Stop Playback in the menu, ends it.
+        assert window.play_btn.accessibleName() == "Pause"
         window.play_btn.click()
+        assert stopped == [] and window.play_btn.accessibleName() == "Resume"
+        window.toggle_playback()
         assert stopped == [True]
         assert window.play_btn.accessibleName() == "Play"
 
@@ -4114,31 +4135,33 @@ def test_timeshift_controls_follow_the_player(monkeypatch, tmp_path):
         assert window.config['timeshift_on_disk'] is True and window.config['timeshift_gb'] == 2
 
         # Hidden until a channel plays here; shown even before mpv reports a buffer.
-        assert not bar.pause_btn.isVisibleTo(bar)
+        assert not bar.seek_slider.isVisibleTo(bar) and bar.play_btn.accessibleName() == 'Play'
         from tvhplayer.core.player import Timeshift
         fake_player.timeshift_state = None
+        window._playback_active = True
         window._protect_video_surface(True)
-        assert bar.pause_btn.isVisibleTo(bar) and bar.seek_slider.isVisibleTo(bar)
+        assert bar.seek_slider.isVisibleTo(bar)
         fake_player.timeshift_state = Timeshift(False, 0.0, 120.0)
         window._sync_timeshift()
         assert window._timeshift_timer.isActive()
-        assert bar.pause_btn.isVisibleTo(bar)
+        assert bar.play_btn.accessibleName() == 'Pause'
         assert bar.live_btn.text() == 'LIVE' and not bar.live_btn.isEnabled()
-        assert (bar.seek_slider.maximum(), bar.seek_slider.value()) == (120, 120)
+        # Without a program the line is the last half hour.
+        assert (bar.seek_slider.maximum(), bar.seek_slider.value()) == (1800, 1800)
         window._fill_playback_menu(window.playback_menu)
         assert all(action.isEnabled() for action in window.timeshift_actions)
         assert all(action.shortcut().isEmpty() for action in window.timeshift_actions)
 
-        bar.pause_btn.click()
+        bar.play_btn.click()
         assert fake_player.timeshift_state.paused
-        assert bar.pause_btn.accessibleName() == 'Resume'
+        assert bar.play_btn.accessibleName() == 'Resume'
         fake_player.timeshift_state = Timeshift(True, 75.4, 120.0)
         window._sync_timeshift()
-        assert bar.seek_slider.value() == 45
-        # mpv dropping old packets must not yank the handle left.
+        assert bar.seek_slider.value() == 1800 - 76
+        # mpv dropping old packets does not move the handle.
         fake_player.timeshift_state = Timeshift(True, 75.4, 90.0)
         window._sync_timeshift()
-        assert (bar.seek_slider.maximum(), bar.seek_slider.value()) == (120, 45)
+        assert (bar.seek_slider.maximum(), bar.seek_slider.value()) == (1800, 1800 - 76)
         # Expired positions clamp before a seek request is sent.
         requested = []
         bar.seek_requested.connect(requested.append)
@@ -4149,10 +4172,11 @@ def test_timeshift_controls_follow_the_player(monkeypatch, tmp_path):
         # The player cannot say for a moment, as while a seek settles: the controls stay.
         fake_player.timeshift_state = None
         window._sync_timeshift()
-        assert bar.pause_btn.isVisibleTo(bar) and bar.live_btn.text() == '−1:15'
+        assert bar.play_btn.accessibleName() == 'Resume' and bar.live_btn.text() == '−1:15'
         fake_player.timeshift_state = Timeshift(True, 75.4, 120.0)
-        bar.seek_slider.setValue(100)
-        assert fake_player.skips == [pytest.approx(55.4)]
+        window._sync_timeshift()
+        bar.seek_slider.setValue(1780)
+        assert fake_player.skips == [pytest.approx(55.4, abs=1)]
         fake_player.skips = []
         assert bar.live_btn.text() == '−1:15' and bar.live_btn.isEnabled()
         assert bar.live_btn.accessibleName() == 'Go to live'
@@ -4162,11 +4186,11 @@ def test_timeshift_controls_follow_the_player(monkeypatch, tmp_path):
         assert fake_player.skips == [-10, 10]
         assert window.status_label.text() == 'Already live'
         bar.live_btn.click()
-        assert bar.live_btn.text() == 'LIVE' and bar.pause_btn.accessibleName() == 'Pause'
+        assert bar.live_btn.text() == 'LIVE' and bar.play_btn.accessibleName() == 'Pause'
 
         window.stop_playback()
         assert not window._timeshift_timer.isActive()
-        assert not bar.pause_btn.isVisibleTo(bar)
+        assert not bar.seek_slider.isVisibleTo(bar) and bar.play_btn.accessibleName() == 'Play'
         window._fill_playback_menu(window.playback_menu)
         assert not any(action.isEnabled() for action in window.timeshift_actions)
 
@@ -5546,6 +5570,7 @@ def test_the_window_narrows_to_half_a_1080p_screen_at_125_percent(monkeypatch, t
         window.show()
         _settle(app)
         assert window.minimumSizeHint().width() <= half_screen
+        bar.set_playing(True)
         bar.set_timeshift((False, 30, 600))
         bar.set_recording(True, False)
         _settle(app)
@@ -5561,7 +5586,7 @@ def test_the_window_narrows_to_half_a_1080p_screen_at_125_percent(monkeypatch, t
         # Narrow: the extras are hidden, Record keeps its icon.
         assert not bar.volume_slider.isVisibleTo(bar)
         assert not bar.prev_btn.isVisibleTo(bar) and not bar.back_btn.isVisibleTo(bar)
-        assert bar.mute_btn.isVisibleTo(bar) and bar.pause_btn.isVisibleTo(bar) and bar.live_btn.isVisibleTo(bar)
+        assert bar.mute_btn.isVisibleTo(bar) and bar.play_btn.isVisibleTo(bar) and bar.live_btn.isVisibleTo(bar)
         assert bar.stop_record_btn.isVisibleTo(bar) and bar.stop_record_btn.text() == ""
         assert bar.stop_record_btn.accessibleName() == "Stop recording"
         # Nothing in the bar is cut: it is as wide as its controls need.
@@ -5570,18 +5595,17 @@ def test_the_window_narrows_to_half_a_1080p_screen_at_125_percent(monkeypatch, t
         # Recording stops while narrow: Record comes back as its icon, the hidden extras stay hidden.
         bar.set_recording(False, False)
         _settle(app)
-        assert bar.record_btn.isVisibleTo(bar) and not bar._record_text.isVisibleTo(bar)
+        assert bar.record_btn.isVisibleTo(bar)
         assert not bar.volume_slider.isVisibleTo(bar)
 
         window.resize(1400, 700)
         _settle(app)
         assert bar.squeeze.level == 0
         assert bar.volume_slider.isVisibleTo(bar) and bar.prev_btn.isVisibleTo(bar) and bar.back_btn.isVisibleTo(bar)
-        assert bar._record_text.isVisibleTo(bar)
         # Timeshift ends: its controls hide even though the room for them is back.
         bar.set_timeshift(None)
         _settle(app)
-        assert not bar.back_btn.isVisibleTo(bar) and not bar.pause_btn.isVisibleTo(bar)
+        assert not bar.back_btn.isVisibleTo(bar) and bar.play_btn.isVisibleTo(bar)
     finally:
         window.close()
         app.processEvents()

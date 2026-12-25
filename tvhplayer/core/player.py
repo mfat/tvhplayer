@@ -69,6 +69,14 @@ class BufferRecordingPoint(NamedTuple):
     behind: float
 
 
+class Position(NamedTuple):
+    """Where a recording that plays is, in seconds."""
+
+    paused: bool
+    seconds: float
+    length: float
+
+
 class Player(ABC):
     """Play one media URL into the window's video surface."""
 
@@ -220,6 +228,16 @@ class Player(ABC):
         result = Future()
         result.set_result(None)
         return result
+
+    def position(self) -> Optional[Position]:
+        """Where a recording is, or None while its length is not known."""
+        return None
+
+    def seek_to(self, seconds: float):
+        """Go to a place in a recording."""
+
+    def set_speed(self, speed: float):
+        """How fast a recording plays. Every stream starts at 1."""
 
     def stream_stats(self):
         """A Future of text for ``stream_quality.parse_stats``, or None when nothing can be asked."""
