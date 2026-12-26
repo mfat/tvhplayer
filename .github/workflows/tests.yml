@@ -21,7 +21,7 @@ jobs:
   test:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -75,7 +75,11 @@ jobs:
 
       # The app must work without its Tvheadend part, and without only the built-in server.
       - name: Run the tests of playlists without the Tvheadend files
+        # Also when a test of the whole app failed.
+        if: ${{ !cancelled() }}
         run: python packaging/test_smaller_build.py tvheadend --timeout=300 -ra
 
       - name: Run the tests of remote servers without the built-in one
+        # Also when a test of the whole app failed.
+        if: ${{ !cancelled() }}
         run: python packaging/test_smaller_build.py server --timeout=300 -ra
