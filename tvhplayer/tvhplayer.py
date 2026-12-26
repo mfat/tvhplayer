@@ -5435,12 +5435,19 @@ class MainWindow(QMainWindow):
         job.start()
         return job
 
-    def call_server(self, request, on_done):
+    def call_server(self, request, on_done, server=None):
         """Run ``request(backend)`` on the window's connection off the UI thread.
 
         ``on_done(result, error)`` runs on the UI thread. Raises ``TvhError``
-        at once when no server can be asked.
+        at once when no server can be asked. What belongs to one ``server``,
+        such as its channels and programmes, names it: another may be shown by
+        now, and is asked over a connection of its own.
         """
+        if server is not None and account_key(server) != account_key(self.current_server() or {}):
+            saved = self.sources.find(account_key(server))
+            if saved is None:
+                raise TvhError(f"{server.get('name') or 'The server'} is no longer among your TV sources.")
+            return self.run_dvr_change(request, on_done, saved.entry)
         job = ServerCall(self.get_backend(), request, self)
         self._server_calls.add(job)
 
@@ -6967,7 +6974,7 @@ class MainWindow(QMainWindow):
             return None
         return event
 
-    def _with_programme_on_now(self, channel, then):
+    def _with_programme_on_now(self, channel, then, server=None):
         """Call ``then(event)`` with the channel's programme on now.
 
         It comes from the list's guide data, or else from the server, asked
@@ -6983,9 +6990,9 @@ class MainWindow(QMainWindow):
                 print(f"Debug: No programme information for {channel.name}: {error}")
             then(self._event_on_now(result))
 
-        server = self.current_server()
+        server = server or self.current_server()
         self.call_server(
-            lambda backend: self.server_guide.fill(server, backend).get_now_next([channel]).get(key), answered)
+            lambda backend: self.server_guide.fill(server, backend).get_now_next([channel]).get(key), answered, server)
 
     def start_recording(self, channel=None):
         """Record on the server: the selected channel, or ``channel``.
@@ -7019,18 +7026,22 @@ class MainWindow(QMainWindow):
                 point = self._timeshift_point(channel)
             self._asking_to_record = True
             self.statusbar.showMessage(f"Asking the server about {channel.name}…")
-            self._with_programme_on_now(channel, lambda event: self._record_on_server(channel, event, point))
+            # Another source may be shown by the time the server answers.
+            server = dict(self.current_server() or {}) or None
+            self._with_programme_on_now(
+                channel, lambda event: self._record_on_server(channel, event, point, server), server)
         except Exception as e:
             self._recording_failed(e)
 
-    def _record_on_server(self, channel, programme, point=None):
+    def _record_on_server(self, channel, programme, point=None, server=None):
         """Ask how long to record, then have the server record it.
 
         With ``point``, the built-in server's window can record from the
-        timeshift instead, as recording to this computer does.
+        timeshift instead, as recording to this computer does. ``server`` is the
+        one it was asked for.
         """
         try:
-            builtin = is_builtin_server(self.current_server())
+            builtin = is_builtin_server(server or self.current_server())
             folder = self.local_recording_dir() if builtin else None
             duration_dialog = RecordingDurationDialog(self, channel, programme, save_dir=folder, builtin=builtin)
             if point is not None:
@@ -7080,7 +7091,7 @@ class MainWindow(QMainWindow):
                 self._refresh_tasks()
 
             self.statusbar.showMessage(f"Asking the server to record {channel.name}…")
-            self.call_server(request, created)
+            self.call_server(request, created, server)
         except Exception as e:
             self._recording_failed(e)
 
@@ -9507,8 +9518,9 @@ class MainWindow(QMainWindow):
                 self.statusbar.showMessage("Still waiting for the server")
                 return
             self._starting_local.add(key)
+            server = dict(self.current_server() or {}) or None
             self._with_programme_on_now(
-                channel, lambda event: self._record_locally(channel, folder, point, event))
+                channel, lambda event: self._record_locally(channel, folder, point, event, server), server)
         except Exception as e:
             self._local_recording_failed(channel, e)
 
@@ -9539,7 +9551,7 @@ class MainWindow(QMainWindow):
             return
         self._begin_local_job(LocalJob(recorder, channel), duration, event, file_path)
 
-    def _record_locally(self, channel, folder, point, programme):
+    def _record_locally(self, channel, folder, point, programme, server=None):
         """Ask how long to record, then start recording to this computer."""
         try:
             channel_name = channel.name
@@ -9567,7 +9579,7 @@ class MainWindow(QMainWindow):
             if from_buffer:
                 self._record_from_buffer(channel, folder, point, duration, event)
                 return
-            if self._direct_source():
+            if server is None and self._direct_source():
                 self._starting_local.discard(channel_key(channel))
                 now = int(time.time())
                 self.direct.record(channel, event.title if event is not None else channel_name, now, now + duration)
@@ -9577,7 +9589,7 @@ class MainWindow(QMainWindow):
                 self._running_local_paths(),
             )
 
-            server = self.current_server() or {}
+            server = server or self.current_server() or {}
 
             def address_ready(stream_url, error):
                 if error is not None:
@@ -9598,7 +9610,7 @@ class MainWindow(QMainWindow):
 
             # The server gives the stream address in the background.
             self.statusbar.showMessage(f"Asking the server for {channel_name}…")
-            self.call_server(lambda backend: backend.stream_url(channel), address_ready)
+            self.call_server(lambda backend: backend.stream_url(channel), address_ready, server or None)
         except Exception as e:
             self._local_recording_failed(channel, e)
 
@@ -10949,9 +10961,9 @@ class MainWindow(QMainWindow):
         self._check_disk_space()
         return True
 
-    def server_recordings_ready(self):
+    def server_recordings_ready(self, server=None):
         """Before recording on the built-in server: a folder it can save in, asked for if needed."""
-        if not is_builtin_server(self.current_server()):
+        if not is_builtin_server(server or self.current_server()):
             return True
         folder = self.local_recording_dir()
         if not ensure_recording_dir(folder):
@@ -11761,14 +11773,15 @@ class MainWindow(QMainWindow):
                     return
                 try:
                     self.statusbar.clearMessage()
-                    dialog = EPGDialog(channel, events, self.get_backend(), self)
+                    dialog = EPGDialog(channel, events, None, self, server)
                     dialog.show()
                 except Exception as e:
                     print(f"Debug: Error showing EPG: {e}")
                     self.statusbar.showMessage(f"Error fetching EPG: {e}")
 
-            server = self.current_server()
-            self.call_server(lambda backend: self.server_guide.fill(server, backend).get_epg(channel, limit=24), answered)
+            server = dict(self.current_server() or {}) or None
+            self.call_server(
+                lambda backend: self.server_guide.fill(server, backend).get_epg(channel, limit=24), answered, server)
         except Exception as e:
             print(f"Debug: Error fetching EPG: {str(e)}")
             self.statusbar.showMessage(f"Error fetching EPG: {str(e)}")
@@ -11998,8 +12011,10 @@ class MainWindow(QMainWindow):
 
 
 class EPGDialog(QDialog):
-    def __init__(self, channel, epg_data, backend, parent=None):
+    def __init__(self, channel, epg_data, backend, parent=None, server=None):
+        """``server`` is where the programmes are from, and where they are recorded whatever is shown by then."""
         super().__init__(parent)
+        self.server = server
         self.channel = channel
         self.backend = backend
         self.channel_name = channel.name
@@ -12067,7 +12082,8 @@ class EPGDialog(QDialog):
     def schedule_recording(self, entry):
         """Schedule a recording for the selected EPG entry, without holding up the window."""
         parent = self.parent()
-        if parent is not None and hasattr(parent, 'server_recordings_ready') and not parent.server_recordings_ready():
+        if parent is not None and hasattr(parent, 'server_recordings_ready') and not parent.server_recordings_ready(
+                self.server):
             return
         title = entry.title or 'Unknown'
         print(f"Debug: Scheduling recording for: {entry.title}")
@@ -12094,7 +12110,7 @@ class EPGDialog(QDialog):
 
         if parent is not None and hasattr(parent, 'call_server'):
             try:
-                parent.call_server(request, answered)
+                parent.call_server(request, answered, self.server)
             except Exception as e:
                 answered(None, e)
             return
