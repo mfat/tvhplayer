@@ -135,3 +135,57 @@ def test_the_guide_of_a_playlist_has_its_groups(monkeypatch, tmp_path):
         assert guide.tag_combo.currentIndex() == 2 and window.native_guide() is not None
     finally:
         tv.close()
+
+
+def test_the_panel_under_the_guide_is_dragged_higher_and_stays_so(world):
+    app, _ui, window, _player = world
+    window.show_guide()
+    _settle(app)
+    guide, mini = window._guide, window.mini_player
+    height, width = guide.details.height(), mini.width()
+    # As it was drawn, until it is dragged.
+    assert (mini.width(), mini.height()) == (284, 160)
+    grid, words = guide.grid.height(), guide.description_text.height()
+    guide.upright.setSizes([guide.upright.height() - height - 120, height + 120])
+    guide.upright.splitterMoved.emit(0, 1)
+    _settle(app)
+    higher = guide.details.height()
+    assert higher > height + 100 and guide.grid.height() == grid - (higher - height)
+    assert guide.description_text.height() > words + 100
+    # The picture grows with it, in its shape.
+    assert mini.width() > width + 150 and abs(mini.width() / mini.height() - 16 / 9) < 0.02
+    assert window.config['guide_details_height'] == higher
+    # A larger window gives its height to the guide.
+    window.resize(window.width(), window.height() + 60)
+    _settle(app)
+    assert guide.details.height() == higher
+    window.show_view('channels')
+    window.show_view('guide')
+    _settle(app)
+    assert guide.details.height() == higher
+    # Smaller than it was drawn too, and never so small that the buttons are cut.
+    guide.upright.setSizes([5000, 1])
+    _settle(app)
+    assert guide.details.height() < height and mini.height() >= mini.LEAST[1]
+    for button in (guide.watch_btn, guide.record_btn):
+        assert button.height() >= button.minimumSizeHint().height()
+
+
+def test_a_saved_height_of_the_guides_panel_comes_back_within_the_window(world):
+    app, _ui, window, _player = world
+    window.config['guide_details_height'] = 290
+    window.show_guide()
+    _settle(app)
+    assert window._guide.details.height() == 290
+    window.config['guide_details_height'] = 9000
+    window._show_guide_details()
+    _settle(app)
+    assert window._guide.grid.height() > 0 and window.height() <= 700
+
+
+def test_damaged_sizes_are_left_out():
+    from tvhplayer.core.config import _normalize
+
+    for bad in ('wide', -4, True, None, 10 ** 6, 2.5):
+        config = _normalize({'group_list_width': bad, 'guide_details_height': bad})
+        assert config['group_list_width'] == 0 and config['guide_details_height'] == 0

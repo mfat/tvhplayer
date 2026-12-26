@@ -217,3 +217,49 @@ def test_organics_buttons_that_are_on_are_tinted_not_filled(monkeypatch, tmp_pat
         ui_theme.apply(app, 'Fusion')
         window.close()
         app.processEvents()
+
+
+def test_the_list_of_groups_is_dragged_wider_and_stays_so(monkeypatch, tmp_path):
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+
+    from tvhplayer.sidebar import GroupList
+
+    app, _ui, window, _names = _server_window(monkeypatch, tmp_path)
+    window.resize(1300, 700)
+    window.splitter.setSizes([600, 700])
+    _settle(app)
+    groups, edge = window.tag_row, window.tag_edge
+    before, listed = groups.width(), window.channel_list.width()
+    QTest.mousePress(edge, Qt.MouseButton.LeftButton, pos=QPoint(3, 50))
+    QTest.mouseMove(edge, QPoint(83, 50))
+    QTest.mouseRelease(edge, Qt.MouseButton.LeftButton, pos=QPoint(3, 50))
+    _settle(app)
+    wide = groups.width()
+    assert wide > before and window.channel_list.width() == listed - (wide - before)
+    assert window.config['group_list_width'] == wide
+    # Other groups do not change a width that was chosen.
+    window._refresh_tag_combo()
+    assert groups.width() == wide
+    # The arrow keys do the same, and the channels keep room.
+    QTest.keyClick(edge, Qt.Key.Key_Left)
+    assert groups.width() == wide - edge.STEP == window.config['group_list_width']
+    for _ in range(80):
+        QTest.keyClick(edge, Qt.Key.Key_Right)
+    assert groups.width() <= GroupList.MOST and groups.width() <= window.lists.width() - edge.ROOM
+    for _ in range(80):
+        QTest.keyClick(edge, Qt.Key.Key_Left)
+    assert groups.width() == GroupList.LEAST
+    window.close()
+    app.processEvents()
+    app, _ui, window, _names = _server_window(monkeypatch, tmp_path)
+    try:
+        assert window.tag_row.width() == GroupList.LEAST
+        # Back to what the names need.
+        QTest.mouseDClick(window.tag_edge, Qt.MouseButton.LeftButton)
+        assert window.tag_row.width() == before and window.config['group_list_width'] == 0
+        window._show_groups(False)
+        assert window.tag_edge.isHidden()
+    finally:
+        window.close()
+        app.processEvents()

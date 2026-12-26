@@ -5,7 +5,8 @@ import re
 from PyQt6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QApplication, QButtonGroup, QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QButtonGroup, QListView, QStyle, QStyledItemDelegate, QStyleOption, QStyleOptionViewItem,
+    QVBoxLayout, QWidget,
 )
 
 try:
@@ -133,13 +134,18 @@ class GroupList(QListView):
     WIDTH = 104
     # Many playlists begin their groups' names alike, such as with a country.
     WIDEST = 190
+    # What a width chosen with the edge beside the list is kept within.
+    LEAST, MOST = 60, 400
     # Enough to know how long the names are; a playlist can have thousands.
     MEASURED = 200
 
-    def __init__(self, combo, parent=None):
+    def __init__(self, combo, parent=None, chosen_width=0):
         super().__init__(parent)
         self._combo = combo
         self._fitted = None
+        self._natural = self.WIDTH
+        # 0 is as wide as the names need.
+        self.chosen_width = chosen_width
         self.setObjectName('channelGroups')
         self.setItemDelegate(GroupDelegate(self))
         # A playlist can have thousands of groups: only those in view are measured.
@@ -174,7 +180,16 @@ class GroupList(QListView):
         self._fitted = names
         longest = max((metrics.horizontalAdvance(name) for name in names), default=0)
         room = 28 + self.verticalScrollBar().sizeHint().width()
-        self.setFixedWidth(max(self.WIDTH, min(self.WIDEST, longest + room)))
+        self._natural = max(self.WIDTH, min(self.WIDEST, longest + room))
+        self._apply_width()
+
+    def choose_width(self, width):
+        """Keep the list ``width`` wide whatever its names, or with 0 as wide as they need."""
+        self.chosen_width = max(self.LEAST, min(self.MOST, width)) if width else 0
+        self._apply_width()
+
+    def _apply_width(self):
+        self.setFixedWidth(self.chosen_width or self._natural)
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -186,3 +201,65 @@ class GroupList(QListView):
         # While the groups are filled in, rows come and go: that is no choice.
         if index.isValid() and not self._combo.signalsBlocked():
             self._combo.setCurrentIndex(index.row())
+
+
+class GroupEdge(QWidget):
+    """Between the groups and the channels: drag it, or use the arrow keys, for wider or narrower groups."""
+
+    WIDTH = 6
+    STEP = 10
+    # What stays for the channels.
+    ROOM = 160
+
+    changed = pyqtSignal(int)
+
+    def __init__(self, groups, parent=None):
+        super().__init__(parent)
+        self._groups, self._from = groups, None
+        self.setFixedWidth(self.WIDTH)
+        self.setCursor(Qt.CursorShape.SplitHCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setToolTip("Drag to resize. Double-click to fit the names.")
+        describe(self, "Resize groups", "Drag left or right, or use the arrow keys, to resize the list of groups.")
+
+    def _resize(self, width):
+        room = self.parentWidget().width() - self.WIDTH - self.ROOM
+        self._groups.choose_width(max(GroupList.LEAST, min(width, room)))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._from = event.globalPosition().x() - self._groups.width()
+            self.update()
+
+    def mouseMoveEvent(self, event):
+        if self._from is not None:
+            self._resize(round(event.globalPosition().x() - self._from))
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._from is not None:
+            self._from = None
+            self.update()
+            self.changed.emit(self._groups.chosen_width)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._from = None
+            self._groups.choose_width(0)
+            self.changed.emit(0)
+
+    def keyPressEvent(self, event):
+        step = {Qt.Key.Key_Left: -self.STEP, Qt.Key.Key_Right: self.STEP}.get(event.key())
+        if step is None:
+            super().keyPressEvent(event)
+            return
+        self._resize(self._groups.width() + step)
+        self.changed.emit(self._groups.chosen_width)
+
+    def paintEvent(self, _event):
+        option = QStyleOption()
+        option.initFrom(self)
+        option.state |= QStyle.StateFlag.State_Horizontal
+        if self._from is not None or self.hasFocus():
+            option.state |= QStyle.StateFlag.State_Sunken
+        self.style().drawControl(QStyle.ControlElement.CE_Splitter, option, QPainter(self), self)

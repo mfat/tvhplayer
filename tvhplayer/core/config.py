@@ -95,6 +95,9 @@ def default_config():
         'pane_widths': [],
         # Whether the first of them has room for the list of groups, which came later.
         'pane_widths_with_groups': False,
+        # Width of the list of groups and height of the panel under the guide; 0 until dragged.
+        'group_list_width': 0,
+        'guide_details_height': 0,
         # The channel list and the views' buttons, left of the player.
         'sidebar_visible': True,
         # Shows to watch while nothing plays, and which channels they are from.
@@ -310,6 +313,9 @@ def _normalize(data):
     usable = (isinstance(widths, list) and len(widths) == 3
               and all(isinstance(width, int) and not isinstance(width, bool) and 0 < width < 20000 for width in widths))
     cfg['pane_widths'] = list(widths) if usable else []
+    for key in ('group_list_width', 'guide_details_height'):
+        size = cfg.get(key)
+        cfg[key] = size if type(size) is int and 0 < size < 20000 else 0
     choice = cfg.get('live_resize', None)
     cfg['live_resize'] = None if choice is None else bool(choice)
     for key in ('local_recording_dir', 'local_recording_display', 'local_recording_ffmpeg_options', 'convert_options', 'skipped_update_version'):

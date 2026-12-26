@@ -27,6 +27,7 @@ class MiniPlayer(QFrame):
     mute_clicked = pyqtSignal()
     open_clicked = pyqtSignal()
     detach_clicked = pyqtSignal()
+    LEAST = 213, 120
 
     def __init__(self, icons_dir, parent=None):
         super().__init__(parent)
@@ -34,7 +35,9 @@ class MiniPlayer(QFrame):
         self.setObjectName('miniPlayer')
         self.setAccessibleName("Mini player")
         self.setStyleSheet('#miniPlayer { background: #000000; }')
-        self.setFixedSize(284, 160)
+        # As wide as its height makes it, down to where the buttons still fit.
+        self.setMinimumSize(*self.LEAST)
+        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Expanding)
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(0)
@@ -67,6 +70,15 @@ class MiniPlayer(QFrame):
         self._shown = None
         self.set_playing(False)
         self.set_muted(False)
+
+    def sizeHint(self):
+        height = max(self.LEAST[1], self.height())
+        return QSize(round(height * 16 / 9), self.LEAST[1])
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.size().height() != event.oldSize().height():
+            self.updateGeometry()
 
     def _button(self, signal):
         button = QPushButton()

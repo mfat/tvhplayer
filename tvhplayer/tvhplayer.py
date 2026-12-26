@@ -59,7 +59,7 @@ try:
     from .recordings_popup import RecordingsButton, RecordingsPopup
     from .recordings_view import RecordingsPane
     from .player_toolbar import NoticeButton, NowPlaying, PlayerToolbar, menu_button
-    from .sidebar import GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
+    from .sidebar import GroupEdge, GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
     from .core.filled_guide import is_filled, record_programme
     from .core.builtin_server import (
         apply_builtin_endpoint,
@@ -205,7 +205,7 @@ except ImportError:
     from recordings_popup import RecordingsButton, RecordingsPopup
     from recordings_view import RecordingsPane
     from player_toolbar import NoticeButton, NowPlaying, PlayerToolbar, menu_button
-    from sidebar import GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
+    from sidebar import GroupEdge, GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
     from core.filled_guide import is_filled, record_programme
     from core.builtin_server import (
         apply_builtin_endpoint,
@@ -4127,7 +4127,7 @@ class TVHeadendClient(QMainWindow):
         self.lists = QWidget()
         lists_layout = QHBoxLayout(self.lists)
         lists_layout.setContentsMargins(0, 0, 0, 0)
-        lists_layout.setSpacing(6)
+        lists_layout.setSpacing(0)
         channels_layout = QVBoxLayout()
         channels_layout.setSpacing(6)
         self.recordings_pane = RecordingsPane(self)
@@ -4258,8 +4258,12 @@ class TVHeadendClient(QMainWindow):
         self.tag_combo.setCurrentIndex(ROW_ALL)
         self.tag_combo.currentIndexChanged.connect(self._on_channel_tag_changed)
         self.tag_row = GroupList(self.tag_combo, self.left_pane)
-        self.tag_row.setVisible(self.channel_options['tag_filter'])
+        self.tag_row.choose_width(self.config['group_list_width'])
+        self.tag_edge = GroupEdge(self.tag_row, self.lists)
+        self.tag_edge.changed.connect(self._remember_group_width)
+        self._show_groups(self.channel_options['tag_filter'])
         lists_layout.addWidget(self.tag_row)
+        lists_layout.addWidget(self.tag_edge)
         lists_layout.addLayout(channels_layout, 1)
         
         # Right pane
@@ -4512,6 +4516,7 @@ class TVHeadendClient(QMainWindow):
             self.manage_sources_btn,
             self.search_btn,
             self.tag_row,
+            self.tag_edge,
             self.search_box,
             self.channel_list,
             self.channel_state.add_btn,
@@ -4932,7 +4937,10 @@ class TVHeadendClient(QMainWindow):
             mini.detach_clicked.connect(self.detach_player)
             mini.set_muted(self.mute_btn.isChecked())
             mini.set_name(self.player_toolbar.now.name)
-            guide.details_layout.addWidget(mini, 0, Qt.AlignmentFlag.AlignTop)
+            guide.details_layout.addWidget(mini)
+            guide.upright.setOpaqueResize(self.uses_live_resize())
+            guide.details_resized.connect(self._remember_details_height)
+            QTimer.singleShot(0, self._show_guide_details)
             self.guide_put_back_btn = QPushButton("Put Player Back")
             self.guide_put_back_btn.setToolTip("Shows it in this window again")
             self.guide_put_back_btn.clicked.connect(self.attach_player)
@@ -6264,7 +6272,7 @@ class TVHeadendClient(QMainWindow):
             self._apply_channel_columns()
             self._visible_logo_timer.start()
         elif key == 'tag_filter':
-            self.tag_row.setVisible(bool(value))
+            self._show_groups(bool(value))
             self._apply_channel_filter()
         if not had_now_next and self._wants_now_next():
             self._fetch_now_next()
@@ -6328,7 +6336,7 @@ class TVHeadendClient(QMainWindow):
         if backend is not None:
             if self._visible_channel_column('type') and not had_type:
                 self._load_channel_kinds(backend)
-        self.tag_row.setVisible(self.channel_options['tag_filter'])
+        self._show_groups(self.channel_options['tag_filter'])
         self._refresh_tag_combo()
         self._reload_channel_rows()
 
@@ -8019,6 +8027,22 @@ class TVHeadendClient(QMainWindow):
             if handle is not None:
                 handles.append(handle)
         return handles
+
+    def _show_groups(self, on):
+        self.tag_row.setVisible(on)
+        self.tag_edge.setVisible(on)
+
+    def _remember_group_width(self, width):
+        self.config['group_list_width'] = width
+        self.save_config()
+
+    def _show_guide_details(self):
+        """The panel under the guide as high as it was left, once the guide has its size."""
+        if self._guide is not None and not self._closing:
+            self._guide.show_details_height(self.config['guide_details_height'])
+
+    def _remember_details_height(self, height):
+        self.config['guide_details_height'] = height
 
     def _remember_pane_widths(self):
         """Keep the widths just dragged; a hidden pane keeps the one it had."""
@@ -10320,6 +10344,8 @@ class TVHeadendClient(QMainWindow):
         self.config['live_resize'] = bool(on)
         self.save_config()
         self.splitter.setOpaqueResize(bool(on))
+        if self._guide is not None:
+            self._guide.upright.setOpaqueResize(bool(on))
 
     def can_draw_title_bar(self):
         """Whether the title bar switch applies on this desktop (GNOME/KDE)."""

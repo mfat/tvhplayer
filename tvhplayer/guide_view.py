@@ -915,6 +915,23 @@ class GuideGrid(QAbstractScrollArea):
         painter.drawLine(QPointF(0, self.ruler_height - 0.5), QPointF(width, self.ruler_height - 0.5))
 
 
+class DetailsPanel(QFrame):
+    """The program chosen in the guide, under it. A taller one shows more of the description and a larger picture."""
+
+    # Room for three lines of a description, and the picture as it was drawn.
+    LINES, PICTURE = 3, 180
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('groupCard')
+        self.setAccessibleName("Program details")
+
+    def sizeHint(self):
+        # Its least height has one line of the description.
+        least = self.minimumSizeHint()
+        return QSize(least.width(), max(self.PICTURE, least.height() + (self.LINES - 1) * self.fontMetrics().lineSpacing()))
+
+
 class GuidePane(QWidget):
     """The guide, a view of the main window. The picture goes on in a corner of it.
 
@@ -924,6 +941,8 @@ class GuidePane(QWidget):
 
     # Escape was pressed: back to the channels.
     left = pyqtSignal()
+    # The panel under the guide was dragged to this height.
+    details_resized = pyqtSignal(int)
 
     def __init__(self, host, parent=None):
         super().__init__(parent)
@@ -1039,13 +1058,13 @@ class GuidePane(QWidget):
         self.splitter.addWidget(self.grid)
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setSizes([320, 780])
-        layout.addWidget(self.splitter, 1)
+        # Over what is chosen in it. Spare height goes to the grid.
+        self.upright = QSplitter(Qt.Orientation.Vertical)
+        self.upright.setChildrenCollapsible(False)
+        self.upright.addWidget(self.splitter)
+        layout.addWidget(self.upright, 1)
 
-        details = QFrame()
-        details.setObjectName('groupCard')
-        details.setAccessibleName("Program details")
-        # Spare height goes to the grid.
-        details.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        self.details = details = DetailsPanel()
         self.details_layout = QHBoxLayout(details)
         self.details_layout.setContentsMargins(16, 10, 10, 10)
         self.details_layout.setSpacing(24)
@@ -1082,7 +1101,8 @@ class GuidePane(QWidget):
         self.description_text.setMaximumWidth(600)
         # In line with the title over it.
         self.description_text.document().setDocumentMargin(0)
-        self.description_text.setFixedHeight(QFontMetrics(self.font()).lineSpacing() * 3 + 10)
+        self.description_text.setMinimumHeight(QFontMetrics(self.font()).lineSpacing() + 10)
+        self.description_text.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self.description_text.setAccessibleName("Program description")
         self.description_text.setAccessibleDescription("Full program description; scroll for additional text.")
         for label, name in (
@@ -1098,8 +1118,7 @@ class GuidePane(QWidget):
         when.addWidget(self.timing_label, 1)
         text_column.addLayout(when)
         text_column.addWidget(self.progress)
-        text_column.addWidget(self.description_text)
-        text_column.addStretch(1)
+        text_column.addWidget(self.description_text, 1)
         buttons = QHBoxLayout()
         buttons.setSpacing(6)
         self.watch_btn = QPushButton("&Watch")
@@ -1124,7 +1143,13 @@ class GuidePane(QWidget):
         self._status_timer.timeout.connect(self.status_label.clear)
         text_column.addLayout(buttons)
         self.details_layout.addLayout(text_column, 1)
-        layout.addWidget(details)
+        self.upright.addWidget(details)
+        self.upright.setStretchFactor(0, 1)
+        self.upright.setStretchFactor(1, 0)
+        handle = self.upright.handle(1)
+        handle.setAccessibleName("Resize guide and program details")
+        handle.setAccessibleDescription("Drag up or down to resize the guide and the program details.")
+        self.upright.splitterMoved.connect(lambda *_: self.details_resized.emit(self.details.height()))
         # Enter belongs to the grid and the find box, never to a default button.
         for button in self.findChildren(QPushButton):
             button.setAutoDefault(False)
@@ -1150,6 +1175,12 @@ class GuidePane(QWidget):
         if not reference:
             return None
         return host._logo_for(reference, getattr(host, '_backend', None))
+
+    def show_details_height(self, height):
+        """Give the panel under the guide this height, or with 0 its own."""
+        room = self.upright.height() - self.upright.handleWidth()
+        height = min(height or self.details.sizeHint().height(), room)
+        self.upright.setSizes([room - height, height])
 
     def _playing_key(self):
         playing = getattr(self.host, '_playing_channel', None)
