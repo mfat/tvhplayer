@@ -153,7 +153,8 @@ def test_at_most_four_are_fetched_at_once_and_the_newest_first(tmp_path):
         assert most[1] == 4
         # Of those that waited, the one asked for last was fetched first.
         waited = [f'http://p/{number}' for number in range(12) if f'http://p/{number}' not in order[:4]]
-        assert order[4] == waited[-1]
+        # Four are picked at once when the first four end, so their order among themselves is not fixed.
+        assert set(order[4:8]) == set(waited[-4:])
     finally:
         release.set()
         loader.close()
