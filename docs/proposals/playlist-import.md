@@ -91,7 +91,7 @@ The built-in server always has ffmpeg: the Flatpak builds it, and the deb and rp
 
 ### The ffmpeg command
 
-`core/playlist.py` builds the command. Tvheadend splits it without a shell, honouring `"…"`, `'…'`, and backslash escapes. The builder quotes every value and escapes `"` and `\`. A test runs a Python copy of `spawn_parse_args` on the built command and checks that the argument list comes back unchanged.
+`core/stream_commands.py` builds the command. Tvheadend splits it without a shell, honouring `"…"`, `'…'`, and backslash escapes. The builder quotes every value and escapes `"` and `\`. A test runs a Python copy of `spawn_parse_args` on the built command and checks that the argument list comes back unchanged.
 
 ```
 pipe://FFMPEG -nostdin -hide_banner -loglevel error
@@ -200,7 +200,8 @@ When the playlist header names an XMLTV address, the app loads that guide withou
 
 | Piece | Where | Qt |
 | :--- | :--- | :--- |
-| Parser, entry plan, ffmpeg command builder | `tvhplayer/core/playlist.py` | no |
+| Parser | `tvhplayer/core/playlist.py` | no |
+| Entry plan, ffmpeg command builder | `tvhplayer/core/stream_commands.py` | no |
 | Admin API calls: network, mux, bouquet, tag, guide modules | `tvhplayer/core/tvh_admin.py`, a small client on `requests` that reuses `urls.http_auth` and `proxy.configure_session` | no |
 | Sync: diff, batches, progress callback, cancel flag | `tvhplayer/core/playlist_sync.py` | no |
 | Guide download and socket | `tvhplayer/core/xmltv.py` | no |

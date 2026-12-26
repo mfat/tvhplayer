@@ -21,7 +21,7 @@ The 60,000-stream password experiment previously lost 45,000 keys. All 60,000 su
 
 ## 1. Finished — backend capabilities separate from the window
 
-`core/source_session.py` holds the contract.
+`core/source_session.py` holds the contract and `DirectSession`. `core/server_session.py` holds `ServerSession`.
 
 - **`SourceInfo`** is the selected source before anything opens: settings key, name and `Capability` set. `_supports` in the window reads it for the guide, server and local recording, casting and administration. It gates buttons, menus, shortcuts and the callbacks behind them.
 - **`SourceSession`** has `load`, `resolve` and `close`. `ServerSession` returns a `ServerSnapshot` and carries the whole `TvhBackend`. `DirectSession` returns a `CatalogSnapshot`: a revision, a first page of at most 100 channels, group counts and a page reader.
@@ -32,6 +32,17 @@ The 60,000-stream password experiment previously lost 45,000 keys. All 60,000 su
 To add a backend, supply its `SourceInfo` and `SourceSession` through `_source_info` and `_open_source_session`. The picker still lists only servers and direct playlists, so a real third backend also needs its own settings and picker entry.
 
 Tests: `tests/test_source_session.py` (contract) and `tests/test_source_window.py` (a fake million-channel backend in the ordinary window: A → B → A while loading, a switch while an address is on its way, late replies and failures, timeouts, reload, removal, shutdown). A switch in the middle of a search relies on the existing page-token test and has no test of its own.
+
+**Without Tvheadend's modules ([#113](https://github.com/mfat/tvhplayer/issues/113), first step).** Importing `DirectSession` or `ConfigStore`, and playing a playlist with `DirectSession`, loads no Tvheadend module. `tests/test_import_boundary.py` checks it in a fresh process and names those modules; add new ones to its list. What both kinds of source use is in modules of its own:
+
+| Module in `core/` | Holds |
+|---|---|
+| `playlist.py` | Reading M3U and Xtream |
+| `playlist_source.py` | `PlaylistSource`, its identity, update times and account, header and ID checks |
+| `saved_servers.py` | How settings name saved servers |
+| `stream_commands.py`, `playlist_sync.py`, `server_session.py` | Tvheadend only |
+
+`core/__init__.py` imports nothing. Open: loading settings with a Windows DNS address still uses `windows_dns.py`, the window and `direct_features.py` still import Tvheadend's modules, and `guide_feeds.py`, `guide_update.py` and `models.py` still mix shared and server code.
 
 Direct playback now shows the starting state and stops the previous channel before the address arrives, as server playback did already.
 
