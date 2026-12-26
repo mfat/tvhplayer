@@ -358,6 +358,14 @@ class MediaWindow(QObject):
         job.done.connect(answered)
         job.start()
 
+    def player_words(self):
+        """Which program a title is opened in, for Settings: its name, never where it is."""
+        chosen = self.host.config.get('external_player')
+        if chosen and Path(chosen).exists():
+            return Path(chosen).stem
+        found = next(iter(external_player.find_players()), '')
+        return f'{Path(found).stem}, found on this computer' if found else 'None chosen yet'
+
     def choose_player(self):
         """Ask which program to use and remember it. '' when the user gave up."""
         host = self.host

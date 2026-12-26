@@ -29,7 +29,8 @@ from PyQt6.QtWidgets import (
 )
 
 try:
-    from .a11y import describe
+    from .a11y import describe, explain
+    from .core import features
     from .core.channel_info import DENSITIES
     from .core.recorder import RECORDING_FORMATS, parse_ffmpeg_options
     from .core.config import (
@@ -44,7 +45,8 @@ try:
     from .ui_theme import accent_choices, accent_swatch, style_names, window_color_choices, window_swatch
     from .settings_widgets import Chip, ChipRow, FindField, SettingRow, SettingsGroup, SettingsNav, SettingsPage, ToggleSwitch
 except ImportError:
-    from a11y import describe
+    from a11y import describe, explain
+    from core import features
     from core.channel_info import DENSITIES
     from core.recorder import RECORDING_FORMATS, parse_ffmpeg_options
     from core.config import (
@@ -144,6 +146,10 @@ DNS_HELP = (
     'app to apply.'
 )
 DNS_ADDRESS_HELP = 'An IPv4 or IPv6 address, for example 1.1.1.1. Preferred inside this container; Windows DNS follows.'
+
+
+def movies_and_series():
+    return features.MOVIES_AND_SERIES
 
 
 class SettingsDialog(QDialog):
@@ -321,6 +327,20 @@ class SettingsDialog(QDialog):
         self.live_resize_check.setChecked(host.uses_live_resize())
         describe(self.live_resize_check, description=LIVE_RESIZE_HELP)
         panes.add_row(SettingRow('&Live resize', LIVE_RESIZE_HELP, self.live_resize_check))
+        self.other_player_btn = None
+        if movies_and_series():
+            other = page.add(SettingsGroup('Movies and series'))
+            self.other_player_btn = QPushButton('Choose…')
+            self.other_player_btn.setAutoDefault(False)
+            explain(self.other_player_btn, 'Choose the program that Open in Another Player uses', 'Choose another player')
+            self.other_player_row = other.add_row(
+                SettingRow('Another &player', host.media_window.player_words(), self.other_player_btn))
+
+            def choose():
+                host.media_window.choose_player()
+                self.other_player_row.description.setText(host.media_window.player_words())
+
+            self.other_player_btn.clicked.connect(choose)
         page.finish()
         return page
 

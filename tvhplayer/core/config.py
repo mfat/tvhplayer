@@ -120,6 +120,10 @@ def default_config():
         'dismissed_shows': [],
         # Names of shows are sent to TVmaze only once the user turns this on.
         'look_up_shows': False,
+        # The program a movie or an episode is opened in when asked, or '' for the first one found.
+        'external_player': '',
+        # Which of Channels, Movies and Series was looked at last, by source.
+        'media_views': {},
         # Teams and leagues whose matches are suggested.
         'teams': [],
         # Programs to be told of before they begin.
@@ -327,6 +331,10 @@ def _normalize(data):
     cfg['recording_positions'] = clean_positions(cfg.get('recording_positions'))
     cfg['online_guides'] = clean_policy(cfg.get('online_guides'))
     cfg['look_up_shows'] = cfg.get('look_up_shows') is True
+    cfg['external_player'] = cfg['external_player'] if isinstance(cfg.get('external_player'), str) else ''
+    views = cfg.get('media_views')
+    cfg['media_views'] = {key: view for key, view in views.items() if isinstance(key, str)
+                          and view in ('channels', 'movies', 'series')} if isinstance(views, dict) else {}
     cfg['teams'] = clean_favorites(cfg.get('teams'))
     cfg['reminders'] = clean_reminders(cfg.get('reminders'))
     size = cfg.get('detached_size')

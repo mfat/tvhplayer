@@ -618,3 +618,31 @@ def test_an_accounts_movies_are_read_when_the_account_is_opened_and_a_failure_ca
             assert [series.episode_rows.row(number).title for number in range(2)] == ['Arrival', 'Low Tide']
         finally:
             tv.close()
+
+
+def test_settings_say_which_other_player_is_used_and_let_it_be_chosen(tv, monkeypatch):
+    from tvhplayer import media_window
+
+    window = tv.window
+    monkeypatch.setattr(external_player, 'find_players', lambda: ['/usr/bin/true'])
+    assert window.media_window.player_words() == 'true, found on this computer'
+    window.show_settings()
+    dialog = window._settings_dialog
+    assert dialog.other_player_row.description.text() == 'true, found on this computer'
+    monkeypatch.setattr(media_window.QFileDialog, 'getOpenFileName', lambda *args: ('/usr/bin/env', ''))
+    dialog.other_player_btn.click()
+    # Its name, and not where it is.
+    assert dialog.other_player_row.description.text() == 'env' and window.config['external_player'] == '/usr/bin/env'
+    monkeypatch.setattr(external_player, 'find_players', lambda: [])
+    window.config['external_player'] = '/nowhere/player'
+    assert window.media_window.player_words() == 'None chosen yet'
+    dialog.close()
+
+
+def test_the_new_settings_are_kept_and_cleaned():
+    from tvhplayer.core.config import _normalize as normalize_config, default_config
+
+    assert default_config()['external_player'] == '' and default_config()['media_views'] == {}
+    cleaned = normalize_config({'external_player': 7, 'media_views': {'direct:a': 'movies', 'direct:b': 'elsewhere', 3: 'series'}})
+    assert cleaned['external_player'] == '' and cleaned['media_views'] == {'direct:a': 'movies'}
+    assert normalize_config({'external_player': '/usr/bin/vlc', 'media_views': []})['external_player'] == '/usr/bin/vlc'
