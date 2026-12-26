@@ -449,3 +449,35 @@ def test_programme_import_batch_sends_one_change_notification():
     assert layouts == []
     assert all(model.channel_at(i).raw['eventId'] == i + 10_000 for i in range(2_000))
     view.close()
+
+
+def test_logos_have_the_pixels_of_the_screen_they_are_for(qapp, tmp_path):
+    """They were made for 100% and enlarged on any other screen (#107)."""
+    from PyQt6.QtCore import QSize
+    from PyQt6.QtGui import QPixmap
+    from tvhplayer.channel_view import LOGO_SIZE, LogoLoader, logo_image
+
+    for density in (1.0, 1.25, 1.5, 2.0, 3.0):
+        image = logo_image(_png(), density=density)
+        assert image.size() == QSize(round(LOGO_SIZE.width() * density), round(LOGO_SIZE.height() * density))
+        # As large in the list as ever.
+        assert QPixmap.fromImage(image).deviceIndependentSize().toSize() == LOGO_SIZE
+    assert logo_image(b'not an image', density=2.0) is None
+
+    (tmp_path / 'logo.png').write_bytes(_png())
+    loader = LogoLoader(cache_dir=tmp_path)
+    got = []
+    loader.loaded.connect(lambda reference, image: got.append(image.devicePixelRatio()))
+    try:
+        # The last is more than a list of thousands is given.
+        for given, used in ((0.5, 1.0), (2.0, 2.0), (8.0, 3.0)):
+            got.clear()
+            loader.set_density(given)
+            loader.request_file('picon:x', tmp_path / 'logo.png')
+            deadline = time.monotonic() + 5
+            while not got and time.monotonic() < deadline:
+                qapp.processEvents()
+                time.sleep(0.01)
+            assert got == [used]
+    finally:
+        loader.shutdown()

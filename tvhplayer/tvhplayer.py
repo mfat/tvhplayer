@@ -3759,6 +3759,7 @@ class TVHeadendClient(QMainWindow):
         self.logo_loader = LogoLoader(self)
         self.logo_loader.loaded.connect(self._on_logo_loaded)
         self._logos_arrived = set()
+        self._logo_window = None
         self._logo_timer = QTimer(self)
         self._logo_timer.setSingleShot(True)
         self._logo_timer.setInterval(100)
@@ -5752,9 +5753,15 @@ class TVHeadendClient(QMainWindow):
         bottom = rows - 1 if bottom < 0 else bottom
         page = max(bottom - top, 20)
         backend = None
+        self.logo_loader.set_density(self.devicePixelRatioF())
+        handle = self.windowHandle()
+        if handle is not None and handle is not self._logo_window:
+            # On another screen, the logos on show may need more pixels.
+            self._logo_window = handle
+            handle.screenChanged.connect(lambda *_: self._visible_logo_timer.start())
         for row in range(max(0, top - page), min(rows, bottom + page + 1)):
             reference = self.channel_model.logo_reference_at(row)
-            if not reference or reference in self._logo_pixmaps:
+            if not reference or self._logo_fits(reference):
                 continue
             if backend is None and not reference.startswith(PICON_PREFIX):
                 backend = self._logo_backend()
@@ -5781,24 +5788,43 @@ class TVHeadendClient(QMainWindow):
         path = self.picons.find(channel.name)
         return f"{PICON_PREFIX}{path}" if path is not None else ''
 
-    def _logo_for(self, reference, backend):
-        """Pixmap for a logo reference, or None while it loads in the background."""
+    def _logo_fits(self, reference):
+        """Whether the logo is here, and as sharp as the screen the window is on now."""
         pixmap = self._logo_pixmaps.get(reference)
-        if pixmap is not None:
+        return pixmap is not None and pixmap.devicePixelRatio() == self.logo_loader.density
+
+    def _logo_for(self, reference, backend):
+        """Pixmap for a logo reference, or None while it loads in the background.
+
+        One made for another screen is good until the new one is here.
+        """
+        self.logo_loader.set_density(self.devicePixelRatioF())
+        pixmap = self._logo_pixmaps.get(reference)
+        if self._logo_fits(reference):
             return pixmap
         if reference.startswith(PICON_PREFIX):
             self.logo_loader.request_file(reference, reference[len(PICON_PREFIX):])
-            return None
+            return pixmap
         # The address is found by the loader, in the background, and only for
         # a logo not cached: over HTSP it can mean logging in to the server.
         url = (lambda: backend.image_url(reference)) if backend is not None else ''
         if self._catalog and reference.startswith(('http://', 'https://')):
             url = reference
         self.logo_loader.request(self.current_server() or {}, reference, url)
-        return None
+        return pixmap
+
+    # Logos kept for drawing: some 13,000 at 100%, 3,000 at 200%. The rest are read from disk again.
+    LOGO_MEMORY = 96 * 1024 * 1024
 
     def _on_logo_loaded(self, reference, image):
-        self._logo_pixmaps[reference] = QPixmap.fromImage(image)
+        logos = self._logo_pixmaps
+        # Taken out first: the newest stand at the end.
+        logos.pop(reference, None)
+        logos[reference] = QPixmap.fromImage(image)
+        if len(logos) > max(200, self.LOGO_MEMORY // max(image.sizeInBytes(), 1)):
+            del logos[next(iter(logos))]
+            # One of the rows on screen may have lost its logo.
+            self._visible_logo_timer.start()
         # Logos arrive one by one, thousands for a large list; set them on the rows together.
         self._logos_arrived.add(reference)
         if not self._logo_timer.isActive():

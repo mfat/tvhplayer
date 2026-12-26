@@ -6720,3 +6720,61 @@ def test_direct_sources_and_server_keep_separate_channel_lists(monkeypatch, tmp_
     finally:
         window.close()
         app.processEvents()
+
+
+def test_logos_are_read_again_for_a_sharper_screen(monkeypatch, tmp_path):
+    """The one made for the last screen stays until the new one is here (#107)."""
+    from PyQt6.QtGui import QImage
+
+    app, ui, window, _fake_player = _make_player(monkeypatch, tmp_path)
+    requested = []
+    try:
+        density = [1.0]
+        monkeypatch.setattr(window, 'devicePixelRatioF', lambda: density[0], raising=False)
+        window.logo_loader.request_file = lambda reference, path: requested.append(reference)
+
+        def arrives(name, scale):
+            image = QImage(round(56 * scale), round(32 * scale), QImage.Format.Format_ARGB32_Premultiplied)
+            image.fill(0)
+            image.setDevicePixelRatio(scale)
+            window._on_logo_loaded(name, image)
+
+        assert window._logo_for('picon:a', None) is None
+        arrives('picon:a', 1.0)
+        first = window._logo_for('picon:a', None)
+        assert first is not None and requested == ['picon:a']
+
+        density[0] = 2.0
+        assert window._logo_for('picon:a', None) is first
+        assert requested == ['picon:a'] * 2
+        # A late one, still for the last screen, does not end the wait for the right one.
+        arrives('picon:a', 1.0)
+        assert window._logo_for('picon:a', None) is not None and len(requested) == 3
+        arrives('picon:a', 2.0)
+        assert window._logo_for('picon:a', None).devicePixelRatio() == 2.0 and len(requested) == 3
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_logos_of_a_very_long_list_do_not_fill_the_memory(monkeypatch, tmp_path):
+    from PyQt6.QtGui import QImage
+
+    app, ui, window, _fake_player = _make_player(monkeypatch, tmp_path)
+    try:
+        monkeypatch.setattr(window, 'LOGO_MEMORY', 300 * 112 * 64 * 4, raising=False)
+        image = QImage(112, 64, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(0)
+        image.setDevicePixelRatio(2.0)
+        model = window.channel_model
+        model.set_logos(True, window._logo_pixmaps, None)
+        for i in range(1000):
+            window._on_logo_loaded(f'picon:{i}', image)
+            model._icon(f'picon:{i}')
+        assert list(window._logo_pixmaps) == [f'picon:{i}' for i in range(700, 1000)]
+        assert window._visible_logo_timer.isActive()
+        window._apply_arrived_logos()
+        assert len(model._icons) == 300
+    finally:
+        window.close()
+        app.processEvents()

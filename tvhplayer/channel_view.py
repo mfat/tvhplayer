@@ -599,6 +599,9 @@ class ChannelTableModel(QAbstractTableModel):
         self.logos_arrived()
 
     def logos_arrived(self):
+        if len(self._icons) > len(self._pixmaps):
+            # The window let go of some: an icon would keep the picture.
+            self._icons = {key: icon for key, icon in self._icons.items() if key in self._pixmaps}
         self._changed((COL_NAME,), [_DECORATION])
 
     def _icon(self, reference):
@@ -1203,7 +1206,7 @@ class ChannelDelegate(QStyledItemDelegate):
         if not selected and index.data(FAILED_ROLE):
             _fade_text(opt)
         if playing and _starts_row(widget, column):
-            self._add_playing_mark(opt, selected)
+            self._add_playing_mark(opt, selected, painter.device().devicePixelRatioF())
         subtitle = index.data(SUBTITLE_ROLE) if self.two_line and column == COL_NAME else ''
         if subtitle:
             self._paint_two_lines(style, opt, painter, widget, subtitle)
@@ -1382,7 +1385,7 @@ class ChannelDelegate(QStyledItemDelegate):
             icon = self._mark_icons[color] = file_icon(self._icons_dir / 'play_arrow.svg', color, self.MARK_ICON)
         return icon
 
-    def _add_playing_mark(self, opt, selected):
+    def _add_playing_mark(self, opt, selected, density):
         """Put the play icon in the cell's decoration, before a logo if it has one.
 
         The style then draws the cell's background in one piece, selection
@@ -1398,8 +1401,8 @@ class ChannelDelegate(QStyledItemDelegate):
             logo = opt.decorationSize
         width = size + (self.MARK_MARGIN + logo.width() if logo is not None else 0)
         height = max(size, logo.height() if logo is not None else 0)
-        canvas = QPixmap(width * 2, height * 2)
-        canvas.setDevicePixelRatio(2)
+        canvas = QPixmap(round(width * density), round(height * density))
+        canvas.setDevicePixelRatio(density)
         canvas.fill(Qt.GlobalColor.transparent)
         painter = QPainter(canvas)
         mark.paint(painter, QRect(0, (height - size) // 2, size, size))
@@ -1428,15 +1431,16 @@ def _starts_row(view, column):
     return False
 
 
-def logo_image(data, size=LOGO_SIZE):
+def logo_image(data, size=LOGO_SIZE, density=1.0):
     """Fit image bytes inside ``size`` on a clear canvas, so names line up.
 
-    Returns None when the bytes are not an image Qt can read. Unlike a
+    ``density`` is the screen pixels in one unit of ``size``. Returns None when the bytes are not an image Qt can read. Unlike a
     pixmap, the image can be made off the UI thread.
     """
     image = QImage()
     if not data or not image.loadFromData(data):
         return None
+    size = QSize(round(size.width() * density), round(size.height() * density))
     scaled = image.scaled(
         size,
         Qt.AspectRatioMode.KeepAspectRatio,
@@ -1447,6 +1451,7 @@ def logo_image(data, size=LOGO_SIZE):
     painter = QPainter(canvas)
     painter.drawImage((size.width() - scaled.width()) // 2, (size.height() - scaled.height()) // 2, scaled)
     painter.end()
+    canvas.setDevicePixelRatio(density)
     return canvas
 
 
@@ -1484,6 +1489,8 @@ class LogoLoader(QObject):
 
     MAX_BYTES = 2 * 1024 * 1024
     TIMEOUT = 10
+    # Four times the pixels at 200%, nine at 300%: no more than that for lists of thousands.
+    MAX_DENSITY = 3.0
 
     def __init__(self, parent=None, cache_dir=None, workers=4):
         super().__init__(parent)
@@ -1496,8 +1503,13 @@ class LogoLoader(QObject):
         # Not cached and asked for without an address; a request with one still fetches.
         self._uncached = set()
         self._generation = 0
+        # Of the screen the logos are for; those read from now on are fitted to it.
+        self.density = 1.0
         # After shutdown the pool takes no work; a late request is dropped.
         self._closed = False
+
+    def set_density(self, density):
+        self.density = min(max(float(density), 1.0), self.MAX_DENSITY)
 
     def _cache_path(self, server_url, reference):
         digest = hashlib.sha1(f'{server_url}\n{reference}'.encode('utf-8')).hexdigest()
@@ -1566,7 +1578,7 @@ class LogoLoader(QObject):
 
     def _load(self, server, reference, url, generation):
         server_url = server.get('url') or ''
-        image = logo_image(self.cached(server_url, reference))
+        image = logo_image(self.cached(server_url, reference), density=self.density)
         if image is not None:
             self._finish((server_url, reference), reference, image, generation)
             return
@@ -1585,7 +1597,7 @@ class LogoLoader(QObject):
                     self._uncached.add((server_url, reference))
             return
         data = self._fetch(server, url)
-        image = logo_image(data)
+        image = logo_image(data, density=self.density)
         if image is not None:
             try:
                 path = self._cache_path(server_url, reference)
@@ -1597,7 +1609,7 @@ class LogoLoader(QObject):
 
     def _load_file(self, reference, path, generation):
         try:
-            image = logo_image(Path(path).read_bytes())
+            image = logo_image(Path(path).read_bytes(), density=self.density)
         except OSError:
             image = None
         self._finish(('', reference), reference, image, generation)
