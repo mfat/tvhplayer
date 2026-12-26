@@ -2467,6 +2467,7 @@ def _fake_playlist_jobs(monkeypatch, ui, window):
 
     class Job(QObject):
         done = total = 0
+        error = None
         activity = staticmethod(lambda: 'updating…')
 
         SYNC, REMOVE, CHECK, SHOW = 'add', 'remove', 'check', 'show'
@@ -5582,6 +5583,7 @@ def test_playlists_update_themselves_one_at_a_time(monkeypatch, tmp_path):
 
     class Job(QObject):
         done = total = 0
+        error = None
         activity = staticmethod(lambda: 'updating…')
 
         finished = pyqtSignal(str, object)

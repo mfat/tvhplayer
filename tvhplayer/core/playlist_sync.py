@@ -205,6 +205,9 @@ class PlaylistSource:
     applied: Optional[dict] = None
     # Names the file that keeps ``muxes`` and ``health`` beside the settings.
     state_id: str = field(default_factory=lambda: uuid_module.uuid4().hex)
+    # The ID of the saved server whose login last wrote the channels. Others at the
+    # same address may not be allowed to. Empty for the built-in server, or not known.
+    login: str = ''
 
     @classmethod
     def from_dict(cls, data):
@@ -235,6 +238,7 @@ class PlaylistSource:
             account_checked=_seconds(data.get('account_checked')),
             applied=_applied(data.get('applied')),
             state_id=valid_state_id(data.get('state_id')) or uuid_module.uuid4().hex,
+            login=str(data.get('login') or ''),
         )
 
     def to_dict(self):
@@ -261,6 +265,7 @@ class PlaylistSource:
             'account_checked': self.account_checked,
             'applied': dict(self.applied) if self.applied is not None else None,
             'state_id': self.state_id,
+            'login': self.login,
         }
 
     def server_settings(self) -> dict:

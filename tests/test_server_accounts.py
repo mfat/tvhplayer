@@ -1,14 +1,17 @@
 """Two saved logins at one server address are two sources, in the settings and in the real window."""
 
 import json
+import sys
 import threading
+import time
 
 import pytest
 
 from tests.test_pyqt6_ui import _make_player, _wait_until
 from tvhplayer.core.config import ConfigStore, _normalize
+from tvhplayer.core.errors import TvhAuthError
 from tvhplayer.core.models import Channel, ServerConfig, with_server_ids
-from tvhplayer.core.playlist_sync import account_key, find_server, login_key, server_key
+from tvhplayer.core.playlist_sync import PlaylistSource, SyncResult, account_key, find_server, login_key, server_key
 
 URL = 'http://192.0.2.9:9981'
 
@@ -323,3 +326,114 @@ def test_a_duplicate_is_another_account(tv, monkeypatch):
     assert tv.window.current_server()['name'] == 'First' and tv.names() == ['one only']
     dialog.close()
     dialog.deleteLater()
+
+
+# Playlists imported to a server with several logins
+
+def playlist(**more):
+    return PlaylistSource('Sport', 'http://192.0.2.7/a.m3u', URL, network_uuid='net', update_every='6h',
+                          last_updated=time.time() - 7 * 3600, **more)
+
+
+def test_a_playlist_keeps_its_login_when_another_is_added(tmp_path):
+    path = tmp_path / 'tvhplayer.conf'
+    path.write_text(json.dumps({'servers': [entry('First', 'one')], 'playlists': [playlist().to_dict()]}))
+    store = ConfigStore(path)
+    first = store.servers[0]['id']
+    assert store.data['playlists'][0]['login'] == first
+    store.servers = with_server_ids([entry('Second', 'two'), *store.servers])
+    store.save()
+    assert ConfigStore(path).data['playlists'][0]['login'] == first
+
+
+def test_a_playlist_of_a_shared_address_is_not_given_a_login():
+    config = _normalize({'servers': [entry('First', 'one'), entry('Second', 'two')], 'playlists': [playlist().to_dict()]})
+    assert config['playlists'][0]['login'] == ''
+
+
+class Admin:
+    """A server that only lets the login ``two`` change anything."""
+
+    asked = []
+
+    def __init__(self, server):
+        self.login = server['username']
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_error):
+        pass
+
+
+@pytest.fixture
+def updates(tv, monkeypatch):
+    from tvhplayer.core.playlist import Playlist
+
+    Admin.asked = []
+
+    def sync(admin, _source, *_args, **_kwargs):
+        Admin.asked.append(admin.login)
+        if admin.login != 'two':
+            raise TvhAuthError('not allowed')
+        return SyncResult()
+
+    module = sys.modules[tv.ui.PlaylistJob.__module__]
+    monkeypatch.setattr(module, 'TvhAdmin', Admin)
+    monkeypatch.setattr(module, 'sync_playlist', sync)
+    monkeypatch.setattr(module, 'load_playlist', lambda *_args, **_kwargs: Playlist([]))
+    monkeypatch.setattr(tv.window, 'after_playlist_sync', lambda *_args: None)
+    tv.window._playlist_update_timer.stop()
+
+    def update():
+        tv.window._update_due_playlist()
+        tv.until(lambda: not tv.window._playlist_jobs, 'the update')
+        return Admin.asked
+
+    return update
+
+
+def test_an_automatic_update_uses_the_login_of_the_playlist(tv, updates):
+    second = tv.entry('Second')['id']
+    tv.window.store_playlist_source(playlist(login=second).to_dict())
+    # Whatever is shown, and whichever is listed first.
+    assert tv.window.current_server()['name'] == 'First'
+    assert updates() == ['two']
+    saved, = tv.window.playlist_sources()
+    assert saved.login == second and time.time() - saved.last_updated < 60
+
+
+def test_an_automatic_update_finds_the_login_that_may_and_remembers_it(tv, updates):
+    tv.window.store_playlist_source(playlist().to_dict())
+    asked = list(updates())
+    if asked == ['one']:
+        # Not an hour later.
+        asked = list(updates())
+    assert asked[-1] == 'two' and len(asked) <= 2
+    assert tv.window.playlist_sources()[0].login == tv.entry('Second')['id']
+
+
+def test_logins_that_all_fail_are_not_tried_again_at_once(tv, updates):
+    tv.edit('Second', username='three')
+    tv.window.store_playlist_source(playlist().to_dict())
+    for _turn in range(4):
+        updates()
+    assert sorted(Admin.asked) == ['one', 'three']
+    assert tv.window.playlist_sources()[0].login == ''
+
+
+def test_a_known_login_that_fails_is_not_swapped_for_another(tv, updates):
+    first = tv.entry('First')['id']
+    tv.window.store_playlist_source(playlist(login=first).to_dict())
+    updates()
+    updates()
+    assert Admin.asked == ['one'] and tv.window.playlist_sources()[0].login == first
+
+
+def test_a_playlist_whose_login_was_removed_uses_the_one_left(tv):
+    source = playlist(login='gone')
+    tv.window._apply_servers([server for server in tv.window.servers if server['name'] != 'First'])
+    tv.settle()
+    assert tv.window.server_for_playlist(source)['name'] == 'Second'
+    tv.window._apply_servers([])
+    assert tv.window.server_for_playlist(source) is None

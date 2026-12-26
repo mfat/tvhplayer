@@ -474,6 +474,9 @@ class PlaylistJob(QObject):
 
     def _synced(self, result):
         self.result = result
+        if not result.cancelled:
+            # This login may change the server: automatic updates use it too.
+            self.source.login = self.server.get('id') or ''
         if self.action == self.SYNC and not result.cancelled:
             self.source.last_updated = time.time()
             self.source.mark_applied(self._sending)
@@ -568,6 +571,7 @@ class PlaylistJob(QObject):
         changed, guide_url = saved
         previous = self.source.applied or self._sending
         self.source.mark_applied(self._sending)
+        self.source.login = self.server.get('id') or ''
         self._host.store_playlist_source(self.source.to_dict())
         if guide_url and guide_url != xtream_guide_url(previous['location']):
             self._host.after_playlist_sync(self.server, self.source, guide_url, SyncResult())

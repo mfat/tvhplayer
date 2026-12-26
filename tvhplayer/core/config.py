@@ -243,6 +243,12 @@ def _normalize(data):
         for raw in data.get('playlists') or []
         if isinstance(raw, dict)
     ]
+    for playlist in cfg['playlists']:
+        if not playlist['login']:
+            # Known now, it stays known when another login for that server is added.
+            same = [server['id'] for server in servers if server_key(server) == playlist['server'] and not server['builtin']]
+            if len(same) == 1:
+                playlist['login'] = same[0]
     cfg['guide_sources'] = [
         GuideSource.from_dict(raw).to_dict()
         for raw in data.get('guide_sources') or []

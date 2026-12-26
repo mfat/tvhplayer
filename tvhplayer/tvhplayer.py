@@ -3705,6 +3705,8 @@ class TVHeadendClient(QMainWindow):
         self._started_at = time.time()
         # source_key -> time.monotonic() before which an automatic update is not tried again.
         self._playlist_retry = {}
+        # source_key -> how many jobs failed while it was not known which login may change the server.
+        self._playlist_logins_failed = {}
         # The same for asking a provider about an account, and the question under way.
         self._account_retry = {}
         self._account_task = None
@@ -10108,11 +10110,27 @@ class TVHeadendClient(QMainWindow):
             guide.grid.viewport().update()
 
     def server_for_playlist(self, source):
-        """The server entry a playlist source was imported to, or None when it is gone."""
-        for server in self.import_targets():
-            if server_key(server) == source.server:
-                return server
-        return None
+        """The server entry a playlist source was imported to, or None when it is gone.
+
+        Of several logins at its address, the one that last wrote its channels.
+        While that is not known they take turns, see ``_playlist_login_failed``.
+        """
+        same = [server for server in self.import_targets() if server_key(server) == source.server]
+        used = next((server for server in same if source.login and server.get('id') == source.login), None)
+        if used is not None or not same:
+            return used
+        return same[self._playlist_logins_failed.get(source_key(source), 0) % len(same)]
+
+    def _playlist_login_failed(self, source):
+        """A job of ``source`` failed. If its login is not known, the next one has its turn."""
+        same = [server for server in self.import_targets() if server_key(server) == source.server]
+        if len(same) < 2 or any(source.login and server.get('id') == source.login for server in same):
+            return
+        key = source_key(source)
+        failed = self._playlist_logins_failed[key] = self._playlist_logins_failed.get(key, 0) + 1
+        if failed % len(same):
+            # Not after the usual wait, which begins once each was tried.
+            self._playlist_retry.pop(key, None)
 
     def claim_playlist(self, source):
         key = source_key(source)
@@ -10168,6 +10186,8 @@ class TVHeadendClient(QMainWindow):
     def _playlist_job_ended(self, job):
         if job in self._playlist_jobs:
             self._playlist_jobs.remove(job)
+            if job.error is not None:
+                self._playlist_login_failed(job.source)
             job.dispose()
         self._show_playlist_activity()
         self._show_playlist_warning()

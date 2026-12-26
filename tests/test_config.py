@@ -204,6 +204,7 @@ def test_playlists_are_saved_and_cleaned(tmp_path):
         'expires': 0.0,
         'account_status': '',
         'account_checked': 0.0,
+        'login': '',
     }]
 
 
