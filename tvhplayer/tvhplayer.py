@@ -38,9 +38,8 @@ except ImportError:
     import resources_rc  # noqa: F401  # source-tree fallback; registers Qt icons
 try:
     from .core.backend import create_backend
-    from .core.source_session import (
-        Capability, CatalogSnapshot, DirectSession, ServerSession, stream_apart, direct_info, server_info,
-    )
+    from .core.source_session import Capability, CatalogSnapshot, DirectSession, stream_apart, direct_info
+    from .core.server_session import ServerSession, server_info
     from .catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
     from .direct_features import DirectFeatures
     from .direct_recordings import busy_message
@@ -178,9 +177,8 @@ try:
 except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from core.backend import create_backend
-    from core.source_session import (
-        Capability, CatalogSnapshot, DirectSession, ServerSession, stream_apart, direct_info, server_info,
-    )
+    from core.source_session import Capability, CatalogSnapshot, DirectSession, stream_apart, direct_info
+    from core.server_session import ServerSession, server_info
     from catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
     from direct_features import DirectFeatures
     from direct_recordings import busy_message

@@ -3,16 +3,16 @@ from contextlib import nullcontext
 
 import pytest
 
-from tvhplayer.core import source_session as sessions
 from tvhplayer.core.backend import create_backend
 from tvhplayer.core.errors import PlaylistError, TvhConnectionError
 from tvhplayer.core.iptv_catalog import PAGE_SIZE
 from tvhplayer.core.models import Channel, ChannelTag
 from tvhplayer.core.playlist_source import PlaylistSource
 from tvhplayer.core.source_session import (
-    Capability, CatalogSnapshot, DirectSession, ServerSession, ServerSnapshot, SourceClosed,
-    SourceSession, Stream, direct_info, direct_key, server_info,
+    Capability, CatalogSnapshot, DirectSession, ServerSnapshot, SourceClosed, SourceSession, Stream, direct_info,
+    direct_key,
 )
+from tvhplayer.core.server_session import ServerSession, server_info
 
 CHANNEL = Channel(uuid='one', name='One')
 
@@ -83,7 +83,7 @@ def no_server(monkeypatch):
     def refuse(*_args):
         raise AssertionError('opened a TVHeadend connection')
 
-    monkeypatch.setattr(sessions, 'create_backend', refuse)
+    monkeypatch.setattr('tvhplayer.core.server_session.create_backend', refuse)
     monkeypatch.setattr('tvhplayer.core.http_backend.HttpBackend.__init__', refuse)
     monkeypatch.setattr('tvhplayer.core.htsp_backend.HtspBackend.__init__', refuse)
 
