@@ -1,3 +1,8 @@
+
+from builds import needs_servers
+
+needs_servers()
+
 from tvhplayer.core.htsmsg import Binary, deserialize, serialize
 
 

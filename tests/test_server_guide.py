@@ -190,6 +190,7 @@ def toggle(window):
     panel.close_down()
 
 
+@pytest.mark.servers
 def test_it_is_off_until_asked_for_and_can_be_turned_off(monkeypatch, tmp_path):
     tv = Window(monkeypatch, tmp_path)
     window = tv.window
@@ -211,6 +212,7 @@ def test_it_is_off_until_asked_for_and_can_be_turned_off(monkeypatch, tmp_path):
         tv.close()
 
 
+@pytest.mark.servers
 def test_the_guide_window_records_them_by_time(monkeypatch, tmp_path):
     tv = Window(monkeypatch, tmp_path, filled_servers=['http://192.0.2.1:9981'])
     window = tv.window
@@ -249,6 +251,7 @@ def test_a_server_on_this_computer_has_its_own_way(monkeypatch, tmp_path, url):
         tv.close()
 
 
+@pytest.mark.servers
 def test_guides_of_a_server_that_is_not_shown_wait_until_it_is(monkeypatch, tmp_path):
     other = dict(REMOTE, name='Other', url='http://192.0.2.9:9981')
     tv = Window(monkeypatch, tmp_path, servers=[REMOTE, other], filled_servers=['http://192.0.2.1:9981'])
@@ -264,6 +267,7 @@ def test_guides_of_a_server_that_is_not_shown_wait_until_it_is(monkeypatch, tmp_
         tv.close()
 
 
+@pytest.mark.servers
 def test_a_removed_server_is_forgotten(monkeypatch, tmp_path):
     tv = Window(monkeypatch, tmp_path, filled_servers=['http://192.0.2.1:9981'])
     try:
@@ -276,6 +280,7 @@ def test_a_removed_server_is_forgotten(monkeypatch, tmp_path):
         tv.close()
 
 
+@pytest.mark.servers
 def test_sites_that_are_down_leave_the_servers_guide(monkeypatch, tmp_path):
     tv = Window(monkeypatch, tmp_path, filled_servers=['http://192.0.2.1:9981'])
     tv.sites.down = True
@@ -288,6 +293,7 @@ def test_sites_that_are_down_leave_the_servers_guide(monkeypatch, tmp_path):
         tv.close()
 
 
+@pytest.mark.servers
 def test_it_says_when_there_is_nothing_to_find(monkeypatch, tmp_path):
     """As for the channels of IRIB, which no free guide has."""
     monkeypatch.setitem(globals(), 'CHANNELS', [

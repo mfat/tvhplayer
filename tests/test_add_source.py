@@ -10,6 +10,10 @@ from PyQt6.QtCore import QPoint, QPointF, QRect, Qt
 from PyQt6.QtGui import QWheelEvent
 from PyQt6.QtWidgets import QApplication, QDialog, QVBoxLayout, QWidget
 
+from builds import needs_servers
+
+needs_servers()
+
 from tvhplayer import add_source, source_pages, sources_panel
 from tvhplayer.core import source_streams
 from tvhplayer.core.errors import TvhError

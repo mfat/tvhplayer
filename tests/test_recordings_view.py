@@ -85,6 +85,7 @@ def _choose(pane, title):
     pane.list.setCurrentIndex(pane.model.index(place))
 
 
+@pytest.mark.servers
 def test_stopping_on_a_slow_server_does_not_freeze_the_window(slow):
     pane, window = slow.pane, slow.window
     assert [row.title for row in pane.model.rows] == ['News', 'Later'] and window.view_rail.buttons['recordings'].isChecked()
@@ -105,6 +106,7 @@ def test_stopping_on_a_slow_server_does_not_freeze_the_window(slow):
     assert [row.title for row in pane.model.rows] == ['Later'] and pane.stop_btn.isHidden()
 
 
+@pytest.mark.servers
 def test_a_server_that_refuses_is_reported_and_can_be_asked_again(slow, monkeypatch):
     told = []
     monkeypatch.setattr('tvhplayer.recordings_view.QMessageBox.warning', lambda *args: told.append(args[2]))
@@ -115,6 +117,7 @@ def test_a_server_that_refuses_is_reported_and_can_be_asked_again(slow, monkeypa
     assert told == ['Later could not be cancelled: gone'] and not slow.pane.cancel_btn.isHidden()
 
 
+@pytest.mark.servers
 def test_the_filter_the_search_and_the_disk(slow):
     pane, window = slow.pane, slow.window
     _wait_until(slow.app, lambda: not pane.disk_box.isHidden(), 'the disk')
@@ -137,6 +140,7 @@ def test_the_filter_the_search_and_the_disk(slow):
     assert not window.search_btn.isChecked() and len(pane.model.rows) == 2
 
 
+@pytest.mark.servers
 def test_an_answer_about_another_source_is_dropped(slow, monkeypatch):
     pane, window = slow.pane, slow.window
     _wait_until(slow.app, lambda: not pane._looking, 'the first look')
@@ -188,6 +192,7 @@ def test_the_recordings_of_a_playlist(monkeypatch, tmp_path):
         tv.close()
 
 
+@pytest.mark.servers
 def test_a_recording_made_by_hand_and_a_file_that_is_gone(slow, monkeypatch, tmp_path):
     pane, window = slow.pane, slow.window
     path = tmp_path / 'News.ts'
@@ -216,6 +221,7 @@ def test_a_recording_made_by_hand_and_a_file_that_is_gone(slow, monkeypatch, tmp
         window.local_jobs.clear()
 
 
+@pytest.mark.servers
 def test_the_space_on_a_servers_disk_over_htsp():
     from tvhplayer.core.htsp_backend import HtspBackend
 

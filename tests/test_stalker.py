@@ -7,19 +7,21 @@ import pytest
 import requests
 
 from tests.fake_portal import MAC, VIDEO, FakePortal
+from builds import optional
 from tvhplayer.core import stalker
 from tvhplayer.core.errors import PlaylistError
-from tvhplayer.core.ffmpeg_starter import HLS_PROBE, probe_options
 from tvhplayer.core.guide_feeds import GuideCache, GuideError, GuideSource
 from tvhplayer.core.playlist import STOPPED
-from tvhplayer.core.stream_commands import ffmpeg_command, plan_channels
 from tvhplayer.core.playlist_source import PlaylistSource, same_source, saved_source_key, source_key
 from tvhplayer.core.stalker import (
     LOGIN_NEEDED, LOGIN_REFUSED, NO_LIST, PORTAL_FAILED, PORTAL_REFUSED, Portal, clean_mac, decode_reply, endpoints,
     guide_rows, load_portal, needs_new_link, portal_account, portal_identity, portal_location, portal_name,
 )
 from tvhplayer.core.stalker_helper import PortalHelper, channel_path, read_path
-from tvhplayer.core.playlist_sync import moved_channels
+
+HLS_PROBE, probe_options = optional('core.ffmpeg_starter', 'HLS_PROBE', 'probe_options')
+ffmpeg_command, plan_channels = optional('core.stream_commands', 'ffmpeg_command', 'plan_channels')
+moved_channels, = optional('core.playlist_sync', 'moved_channels')
 
 STATE = 'a' * 32
 
@@ -115,6 +117,7 @@ def test_which_channels_need_a_new_link():
 
 # Reading channels
 
+@pytest.mark.servers
 def test_channels_become_a_playlist(fake):
     portal = fake()
     playlist = load(portal)
@@ -432,6 +435,7 @@ def test_a_free_port_is_kept():
     second.stop()
 
 
+@pytest.mark.servers
 def test_channels_follow_the_helper_to_a_new_port():
     mine = ffmpeg_command('/usr/bin/ffmpeg', f'http://127.0.0.1:4000{channel_path(STATE, "a b")}', name='One "1"')
     rows = [{'uuid': 'a', 'iptv_url': mine},
@@ -441,6 +445,7 @@ def test_channels_follow_the_helper_to_a_new_port():
     assert moved_channels(rows, 4000) == []
 
 
+@pytest.mark.servers
 def test_ffmpeg_looks_longer_at_a_portal_channel():
     assert probe_options(f'http://127.0.0.1:4000{channel_path(STATE, "a")}') == HLS_PROBE
     assert probe_options('http://a.example/portal/1.ts') != HLS_PROBE
@@ -572,6 +577,7 @@ def test_other_threads_run_while_a_long_guide_is_read():
 
 # With the built-in server
 
+@pytest.mark.builtin
 def test_the_helper_lives_as_long_as_the_server(tmp_path, monkeypatch, qapp):
     import tvhplayer.builtin_supervisor as module
 
@@ -590,6 +596,7 @@ def test_the_helper_lives_as_long_as_the_server(tmp_path, monkeypatch, qapp):
     assert not supervisor.portals.running
 
 
+@pytest.mark.builtin
 def test_channels_on_the_server_take_a_new_port(monkeypatch):
     from tvhplayer.core import builtin_server
 
@@ -730,6 +737,7 @@ def _count_programmes(_server, cache, sources, _choices, force, **callbacks):
     return failed, [cache.summary(source.location) and cache.summary(source.location).programmes for source in sources]
 
 
+@pytest.mark.servers
 def test_the_guide_reaches_the_process_that_loads_it(fake, helper, cache):
     # That process has no session with the portal, and the guide failed there every time.
     from tvhplayer.core.guide_process import run_guide_update

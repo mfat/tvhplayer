@@ -7,6 +7,10 @@ import time
 
 import pytest
 
+from builds import needs_servers
+
+needs_servers()
+
 from tests.test_pyqt6_ui import _make_player, _wait_until
 from tvhplayer.core.config import ConfigStore, _normalize
 from tvhplayer.core.errors import TvhAuthError

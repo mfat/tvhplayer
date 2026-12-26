@@ -258,6 +258,7 @@ def _close(app, window):
 # --- Waiting for the server -------------------------------------------------
 
 
+@pytest.mark.servers
 def test_playing_a_channel_on_a_slow_server_keeps_the_window_answering(monkeypatch, tmp_path):
     app, ui, window, backend, channel, played = _remote_window(monkeypatch, tmp_path)
     try:
@@ -271,6 +272,7 @@ def test_playing_a_channel_on_a_slow_server_keeps_the_window_answering(monkeypat
         _close(app, window)
 
 
+@pytest.mark.servers
 def test_a_late_stream_address_for_an_earlier_channel_is_dropped(monkeypatch, tmp_path):
     # Zapping on a slow server: the first channel's address comes in after
     # the second was chosen, and must not start the first channel.
@@ -298,6 +300,7 @@ def test_a_late_stream_address_for_an_earlier_channel_is_dropped(monkeypatch, tm
         _close(app, window)
 
 
+@pytest.mark.servers
 def test_stopping_while_the_stream_address_is_on_its_way_plays_nothing(monkeypatch, tmp_path):
     app, ui, window, backend, channel, played = _remote_window(monkeypatch, tmp_path)
     backend.delay = 0.3
@@ -313,6 +316,7 @@ def test_stopping_while_the_stream_address_is_on_its_way_plays_nothing(monkeypat
         _close(app, window)
 
 
+@pytest.mark.servers
 def test_a_server_that_cannot_give_a_stream_address_is_reported(monkeypatch, tmp_path):
     app, ui, window, backend, channel, played = _remote_window(monkeypatch, tmp_path)
 
@@ -362,6 +366,7 @@ def test_starting_a_recording_on_a_slow_server_keeps_the_window_answering(monkey
         _close(app, window)
 
 
+@pytest.mark.servers
 def test_stopping_a_recording_on_a_slow_server_keeps_the_window_answering(monkeypatch, tmp_path):
     app, ui, window, backend, channel, played = _remote_window(monkeypatch, tmp_path)
     try:
@@ -899,6 +904,7 @@ def _big_htsp_window(monkeypatch, tmp_path, count=BIG_LIST, groups=0):
     return app, ui, window, backend
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('groups', [0, 1_034])
 def test_programme_changes_on_a_big_list_keep_the_window_answering(monkeypatch, tmp_path, groups):
     # Tvheadend sends a channelUpdate whenever a channel's programme changes.
@@ -936,6 +942,7 @@ def test_programme_changes_on_a_big_list_keep_the_window_answering(monkeypatch, 
         _close(app, window)
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('search', ['', 'channel 1'])
 def test_a_burst_of_programme_changes_on_a_big_list_keeps_the_window_answering(monkeypatch, tmp_path, search):
     # On the hour, thousands of channels change programme at once; the window
@@ -960,6 +967,7 @@ def test_a_burst_of_programme_changes_on_a_big_list_keeps_the_window_answering(m
         _close(app, window)
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('filtered', [False, True])
 def test_guide_import_updates_keep_the_list_answering(monkeypatch, tmp_path, filtered):
     from tvhplayer.core.channel_info import NowNext, channel_key
@@ -1005,6 +1013,7 @@ def test_guide_import_updates_keep_the_list_answering(monkeypatch, tmp_path, fil
         _close(app, window)
 
 
+@pytest.mark.servers
 def test_a_big_list_arriving_keeps_the_window_answering(monkeypatch, tmp_path):
     # 58,868 channels in 1,034 groups, as on a real built-in server: counting
     # the groups and finding each channel's kind took 700 ms on the window's
@@ -1055,6 +1064,7 @@ def test_a_big_list_arriving_keeps_the_window_answering(monkeypatch, tmp_path):
         _close(app, window)
 
 
+@pytest.mark.servers
 def test_typing_a_search_on_a_big_list_keeps_the_window_answering(monkeypatch, tmp_path):
     from PyQt6.QtCore import QTimer
 
@@ -1086,6 +1096,7 @@ def test_typing_a_search_on_a_big_list_keeps_the_window_answering(monkeypatch, t
 
 
 
+@pytest.mark.servers
 def test_a_channel_moving_group_still_updates_the_group_counts(monkeypatch, tmp_path):
     app, ui, window, backend = _big_htsp_window(monkeypatch, tmp_path, count=10, groups=2)
     try:

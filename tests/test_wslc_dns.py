@@ -5,6 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from builds import needs_builtin
+
+needs_builtin()
+
 from tvhplayer.core.config import ConfigStore
 from tvhplayer.core.windows_dns import (
     DISCOVERY_FAILED,

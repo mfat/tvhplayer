@@ -1,5 +1,9 @@
 import socket
 
+from builds import needs_servers
+
+needs_servers()
+
 from tvhplayer.core.htsmsg import serialize
 from tvhplayer.core.htsp_backend import HtspBackend
 from tvhplayer.core.htsp_connection import HtspConnection

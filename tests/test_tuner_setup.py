@@ -1,5 +1,10 @@
 import json
 
+
+from builds import needs_servers
+
+needs_servers()
+
 from tvhplayer.core.tuner_setup import (
     FREQ_CHANNELS,
     FREQ_EMPTY,

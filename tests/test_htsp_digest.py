@@ -1,5 +1,9 @@
 import hashlib
 
+from builds import needs_servers
+
+needs_servers()
+
 from tvhplayer.core.htsp_connection import htsp_digest
 
 

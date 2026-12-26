@@ -1,6 +1,10 @@
 import pytest
 from PyQt6.QtCore import QProcess
 
+from builds import needs_builtin
+
+needs_builtin()
+
 from tvhplayer.core.windows_wslc import WslcPrerequisiteError
 from tvhplayer.core.windows_prerequisites import failed_checks, setup_checks
 from tvhplayer.windows_backend_setup import WindowsBackendSetup

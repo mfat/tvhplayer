@@ -19,6 +19,7 @@ def test_ui_module_parses():
     ast.parse(UI_PATH.read_text(encoding='utf-8'))
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('dismiss', [False, True])
 def test_onboarding_cancel_is_not_completion_and_explicit_dismissal_is_saved(monkeypatch, tmp_path, dismiss):
     app, ui, window, player = _make_player(monkeypatch, tmp_path)
@@ -181,6 +182,7 @@ def test_choosing_a_guide_from_the_channel_list_loads_it(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_legacy_offered_flag_does_not_suppress_incomplete_onboarding(monkeypatch, tmp_path):
     app, ui, window, player = _make_player(monkeypatch, tmp_path)
     try:
@@ -497,6 +499,7 @@ def _use_remote_server(window):
     window._sync_record_controls()
 
 
+@pytest.mark.builtin
 def test_window_starts_on_the_last_server_only(monkeypatch, tmp_path):
     # The built-in server comes first; the remote one was used last and
     # autostart is off. Starting loads the remote server and nothing else.
@@ -757,6 +760,7 @@ def test_playback_surface_ignores_transient_stop_and_qt_paints(monkeypatch, tmp_
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_spinner_shows_until_playback_starts(monkeypatch, tmp_path):
     app, ui, window, fake_player = _make_player(monkeypatch, tmp_path)
     try:
@@ -820,6 +824,7 @@ def test_spinner_shows_until_playback_starts(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_the_servers_reason_shows_over_the_player(monkeypatch, tmp_path):
     app, ui, window, fake_player = _make_player(monkeypatch, tmp_path)
     try:
@@ -984,6 +989,7 @@ def _wait_for_channels(app, window, timeout=5.0):
     app.processEvents()
 
 
+@pytest.mark.servers
 def test_channel_list_shows_loading_empty_and_error_states(monkeypatch, tmp_path):
     import threading
     import time
@@ -1074,6 +1080,7 @@ def test_channel_list_shows_loading_empty_and_error_states(monkeypatch, tmp_path
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_channel_fetch_hands_its_connection_to_the_window(monkeypatch, tmp_path):
     import threading
 
@@ -1131,6 +1138,7 @@ def test_channel_fetch_hands_its_connection_to_the_window(monkeypatch, tmp_path)
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_channel_list_marks_the_playing_channel(monkeypatch, tmp_path):
     from PyQt6.QtCore import Qt
 
@@ -1230,6 +1238,7 @@ def test_channel_list_marks_the_playing_channel(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_go_to_playing_channel_switches_to_its_server(monkeypatch, tmp_path):
     app, ui, window, fake_player = _make_player(monkeypatch, tmp_path)
     try:
@@ -1593,6 +1602,7 @@ def _wait_for_tasks(app, panel, timeout=5.0):
     app.processEvents()
 
 
+@pytest.mark.servers
 def test_tasks_panel_reads_the_server_without_blocking(monkeypatch, tmp_path):
     import threading
     import time
@@ -1714,6 +1724,7 @@ def _wait_until(app, predicate, what, timeout=5.0):
     app.processEvents()
 
 
+@pytest.mark.servers
 def test_stop_server_recording_command_does_not_freeze_the_window(monkeypatch, tmp_path):
     import time
 
@@ -1750,6 +1761,7 @@ def test_stop_server_recording_command_does_not_freeze_the_window(monkeypatch, t
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_tasks_panel_reuses_the_window_htsp_connection_instead_of_a_second_sync(monkeypatch, tmp_path):
     import time
 
@@ -1857,6 +1869,7 @@ def test_stalled_local_recording_is_left_running(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_local_recording_saves_to_the_settings_folder_and_stops_on_time(monkeypatch, tmp_path):
     from tvhplayer.core.models import Channel
 
@@ -1893,7 +1906,7 @@ def test_local_recording_saves_to_the_settings_folder_and_stops_on_time(monkeypa
     monkeypatch.setattr(ui, 'RecordingDurationDialog', Dialog)
     monkeypatch.setattr(ui.QFileDialog, 'getSaveFileName', lambda *_a, **_k: pytest.fail('asked for a file'))
     window.get_backend = lambda: types.SimpleNamespace(stream_url=lambda _c, profile=None: 'http://tv/stream')
-    window._with_programme_on_now = lambda _c, then: then(None)
+    window._with_programme_on_now = lambda _c, then, _server=None: then(None)
     window.new_local_recorder = Recorder
     window.set_local_recording_dir(str(tmp_path / 'videos'))
     try:
@@ -1929,6 +1942,7 @@ def test_local_recording_saves_to_the_settings_folder_and_stops_on_time(monkeypa
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_several_channels_record_to_this_computer_at_once(monkeypatch, tmp_path):
     from tvhplayer.core.models import Channel
 
@@ -1963,7 +1977,7 @@ def test_several_channels_record_to_this_computer_at_once(monkeypatch, tmp_path)
 
     monkeypatch.setattr(ui, 'RecordingDurationDialog', Dialog)
     window.get_backend = lambda: types.SimpleNamespace(stream_url=lambda c, profile=None: f'http://tv/{c.uuid}')
-    window._with_programme_on_now = lambda _c, then: then(None)
+    window._with_programme_on_now = lambda _c, then, _server=None: then(None)
     window.new_local_recorder = Recorder
     window.set_local_recording_dir(str(tmp_path / 'videos'))
     one, two = Channel(uuid='a', name='One'), Channel(uuid='b', name='Two')
@@ -2057,6 +2071,7 @@ def test_server_recordings_retry_failed_folder_updates(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.builtin
 def test_settings_folder_change_shows_server_acceptance(monkeypatch, tmp_path):
     from tvhplayer import builtin_supervisor as module
 
@@ -2142,6 +2157,7 @@ def test_flatpak_stale_saved_folder_is_replaced_before_server_recording(monkeypa
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_flatpak_asks_for_the_recordings_folder_once(monkeypatch, tmp_path):
     from tvhplayer.core.models import Channel
 
@@ -2194,7 +2210,7 @@ def test_flatpak_asks_for_the_recordings_folder_once(monkeypatch, tmp_path):
     monkeypatch.setattr(ui.QFileDialog, 'getExistingDirectory', lambda *_a: asked.append(1) or str(chosen))
     monkeypatch.setattr(ui, 'RecordingDurationDialog', Dialog)
     window.get_backend = lambda: types.SimpleNamespace(stream_url=lambda _c, profile=None: 'http://tv/stream')
-    window._with_programme_on_now = lambda _c, then: then(None)
+    window._with_programme_on_now = lambda _c, then, _server=None: then(None)
     window.new_local_recorder = Recorder
     window.config.pop('local_recording_dir', None)
     try:
@@ -2738,6 +2754,7 @@ def test_logos_load_for_the_rows_on_screen(monkeypatch, tmp_path):
         window.close()
 
 
+@pytest.mark.servers
 def test_channel_list_columns_and_options_are_user_settings(monkeypatch, tmp_path):
     from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, Qt
     from PyQt6.QtGui import QColor, QPixmap
@@ -2881,6 +2898,7 @@ def test_channel_list_columns_and_options_are_user_settings(monkeypatch, tmp_pat
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_channel_list_columns_can_be_resized(monkeypatch, tmp_path):
     from PyQt6.QtWidgets import QHeaderView
 
@@ -3016,6 +3034,7 @@ def _guide_pointer_window(monkeypatch, tmp_path, backend):
     return app, ui, window
 
 
+@pytest.mark.servers
 def test_first_channel_load_does_not_show_programmes_that_ended_days_ago(monkeypatch, tmp_path):
     backend = _GuidePointerBackend(int(time.time()))
     app, ui, window = _guide_pointer_window(monkeypatch, tmp_path, backend)
@@ -3036,6 +3055,7 @@ def test_first_channel_load_does_not_show_programmes_that_ended_days_ago(monkeyp
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_channels_show_before_now_and_next_arrive(monkeypatch, tmp_path):
     import threading
 
@@ -3060,6 +3080,7 @@ def test_channels_show_before_now_and_next_arrive(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('enabled_before_load', [True, False])
 def test_programme_under_channel_name_without_now_or_next_columns(monkeypatch, tmp_path, enabled_before_load):
     from tvhplayer.channel_view import SUBTITLE_ROLE
@@ -3112,6 +3133,7 @@ def test_programme_under_channel_name_without_now_or_next_columns(monkeypatch, t
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_now_next_is_fetched_again_when_a_programme_ends(monkeypatch, tmp_path):
     now = int(time.time())
     backend = _ExtrasBackend(now)
@@ -3200,6 +3222,7 @@ def test_record_dialog_offers_the_programme_on_now(monkeypatch, tmp_path):
     app.processEvents()
 
 
+@pytest.mark.servers
 def test_player_bar_play_stop_and_record_controls(monkeypatch, tmp_path):
     import time
 
@@ -3306,6 +3329,7 @@ def test_player_bar_play_stop_and_record_controls(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_player_bar_casts_the_selected_channel_and_routes_audio(monkeypatch, tmp_path):
     from PyQt6.QtCore import QObject, pyqtSignal
 
@@ -3501,6 +3525,7 @@ def test_stale_cast_profile_response_does_not_clear_newer_server_request(monkeyp
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_next_and_previous_channel_follow_the_list_and_wrap(monkeypatch, tmp_path):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     played = []
@@ -3619,6 +3644,7 @@ def test_timeshift_controls_follow_the_player(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_choosing_a_stream_profile_restarts_the_local_channel(monkeypatch, tmp_path):
     app, ui, window, fake_player = _make_player(monkeypatch, tmp_path)
     server = {'url': 'http://server-a:9981'}
@@ -3881,6 +3907,7 @@ def test_spinner_shows_tuner_signal(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_conflict_dialog_makes_the_chosen_recording_important(monkeypatch, tmp_path):
     from tvhplayer.core.models import DvrEntry
 
@@ -4051,6 +4078,7 @@ def test_the_window_carries_the_app_icon(monkeypatch, tmp_path):
         window.close()
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('choice', ['buffer', 'live', 'cancel', 'expired', 'other_channel'])
 def test_recording_from_timeshift_uses_the_captured_position(monkeypatch, tmp_path, choice):
     from concurrent.futures import Future
@@ -4066,7 +4094,7 @@ def test_recording_from_timeshift_uses_the_captured_position(monkeypatch, tmp_pa
     player.buffer_recording_point = lambda: point
     window._playback_channel = channel
     window._playback_active = True
-    window._with_programme_on_now = lambda _c, then: then(None)
+    window._with_programme_on_now = lambda _c, then, _server=None: then(None)
     window.set_local_recording_dir(str(tmp_path))
     window.set_recording_format('mp4')
     window.set_recording_ffmpeg_options('-b:a 128k')
@@ -4134,9 +4162,12 @@ def test_recording_from_timeshift_uses_the_captured_position(monkeypatch, tmp_pa
         app.processEvents()
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('entry', ['button', 'local_shortcut'])
 @pytest.mark.parametrize('choice', ['buffer', 'live'])
 def test_builtin_server_records_through_one_window(monkeypatch, tmp_path, choice, entry):
+    from tvhplayer.core.server_session import server_info
+
     # The built-in server saves its recordings in the same folder on this
     # computer, so there is one Record window. When the player is behind live
     # it offers to start where you were watching; otherwise the server records.
@@ -4154,8 +4185,9 @@ def test_builtin_server_records_through_one_window(monkeypatch, tmp_path, choice
     window._playback_active = True
     window.selected_channel = lambda: channel
     window.active_channel = lambda: channel
-    window._with_programme_on_now = lambda _c, then: then(None)
+    window._with_programme_on_now = lambda _c, then, _server=None: then(None)
     window.current_server = lambda: {'name': 'Built-in', 'builtin': True, 'url': 'http://127.0.0.1:9981'}
+    window.selected_source = lambda: server_info(window.current_server())
     window.builtin = types.SimpleNamespace(set_recordings_dir=lambda _folder: True, is_running=lambda: False)
     window.set_local_recording_dir(str(tmp_path))
     window._refresh_tasks = lambda **_k: None
@@ -4256,6 +4288,7 @@ def test_finished_buffer_recording_is_finalized_by_monitor(monkeypatch, tmp_path
     finally:
         window.close()
         app.processEvents()
+@pytest.mark.builtin
 def test_windows_backend_setup_requires_explicit_install_click(tmp_path, monkeypatch):
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
     from PyQt6.QtWidgets import QApplication
@@ -4343,6 +4376,7 @@ def test_recording_folder_display_never_becomes_picker_or_writer_path(monkeypatc
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_channels_that_failed_the_stream_test_are_marked_later_and_can_be_retested(monkeypatch, tmp_path):
     from PyQt6.QtCore import QObject, QPoint, pyqtSignal
 
@@ -4517,6 +4551,7 @@ def test_reading_the_builtin_servers_recordings_does_not_sync_every_channel(monk
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_htsp_list_appears_whole_then_takes_live_changes_and_ignores_old_server(monkeypatch, tmp_path):
     from tvhplayer.core.htsp_backend import HtspBackend
     from tvhplayer.core.models import ServerConfig
@@ -4569,6 +4604,7 @@ def test_htsp_list_appears_whole_then_takes_live_changes_and_ignores_old_server(
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_htsp_completion_keeps_updates_received_during_optional_requests(monkeypatch, tmp_path):
     from tvhplayer.core.htsp_backend import HtspBackend
     from tvhplayer.core.models import ServerConfig
@@ -4605,6 +4641,7 @@ def test_htsp_completion_keeps_updates_received_during_optional_requests(monkeyp
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_disconnected_metadata_retries_are_throttled(monkeypatch, tmp_path):
     app, ui, window, _ = _make_player(monkeypatch, tmp_path)
     server = {'name': 'HTSP', 'url': 'http://127.0.0.1:9981', 'protocol': 'htsp'}
@@ -4629,6 +4666,7 @@ def test_disconnected_metadata_retries_are_throttled(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_channels_still_arriving_are_counted_not_added_row_by_row(monkeypatch, tmp_path):
     from tvhplayer.core.htsp_backend import HtspBackend
     from tvhplayer.core.models import ServerConfig
@@ -4660,6 +4698,7 @@ def test_channels_still_arriving_are_counted_not_added_row_by_row(monkeypatch, t
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_finished_load_shows_every_channel_without_working_through_queued_rows(monkeypatch, tmp_path):
     from tvhplayer.core.htsp_backend import HtspBackend
     from tvhplayer.core.models import ServerConfig
@@ -4672,7 +4711,7 @@ def test_finished_load_shows_every_channel_without_working_through_queued_rows(m
         window.server_combo.addItem('HTSP')
         window.server_combo.setCurrentIndex(0)
         window.server_combo.blockSignals(False)
-        fetch = ui.ChannelFetch(server, kinds=False, now_next=False, parent=window)
+        fetch = ui.ChannelFetch(window._chosen_source(), parent=window)
         fetch.backend = backend
         fetch.keep_place = False
         window._channel_fetch = fetch
@@ -4694,6 +4733,7 @@ def test_finished_load_shows_every_channel_without_working_through_queued_rows(m
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_builtin_playback_does_not_wait_for_htsp_metadata(monkeypatch, tmp_path):
     app, ui, window, player = _make_player(monkeypatch, tmp_path)
     server = {'name': 'Built-in', 'builtin': True, 'url': 'http://127.0.0.1:24111',
@@ -4716,6 +4756,7 @@ def test_builtin_playback_does_not_wait_for_htsp_metadata(monkeypatch, tmp_path)
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_builtin_server_starting_keeps_the_other_servers_connection(monkeypatch, tmp_path):
     # The built-in server starts in the background while another server is
     # shown. When it was ready, the window dropped its connection to the server
@@ -4904,6 +4945,7 @@ def test_spinner_ticks_repaint_only_the_ring(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_one_start_watch_per_channel_start(monkeypatch, tmp_path):
     app, ui, window, _fake_player = _make_player(monkeypatch, tmp_path)
     created = []
@@ -4982,6 +5024,7 @@ def test_start_watches_go_when_they_are_done(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_stream_address_failure_shows_over_the_player(monkeypatch, tmp_path):
     app, ui, window, _fake_player = _make_player(monkeypatch, tmp_path)
     try:
@@ -5014,6 +5057,7 @@ def _make_background_player(monkeypatch, tmp_path):
     return _make_player(monkeypatch, tmp_path, prepare=prepare)
 
 
+@pytest.mark.builtin
 @pytest.mark.parametrize('error', ['', 'Backend cleanup failed: command timed out'])
 @pytest.mark.parametrize('primary_instance', [False, True])
 def test_close_waits_asynchronously_for_windows_backend_cleanup(
@@ -5163,6 +5207,7 @@ def test_log_watcher_reports_a_real_connection_failure(monkeypatch, capsys):
     assert closed == [True]
 
 
+@pytest.mark.builtin
 def test_windows_backend_that_already_stopped_does_not_defer_close(monkeypatch, tmp_path):
     from tvhplayer.wslc_builtin_supervisor import WslcBuiltinSupervisor
 
@@ -5413,6 +5458,7 @@ def test_background_permission_refresh_keeps_flatpak_login_registration(monkeypa
         app.processEvents()
 
 
+@pytest.mark.builtin
 def test_hidden_login_loads_the_last_server_without_play_on_start(monkeypatch, tmp_path):
     (tmp_path / 'tvhplayer.conf').write_text(json.dumps({'play_on_start': True, 'builtin_autostart': False}))
     calls = []
@@ -5583,6 +5629,7 @@ def test_the_width_of_the_channel_list_is_remembered(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_playlists_update_themselves_one_at_a_time(monkeypatch, tmp_path):
     from PyQt6.QtCore import QObject, pyqtSignal
     from tvhplayer.core.playlist_sync import SyncResult
@@ -5746,6 +5793,7 @@ def test_subtitles_the_player_cannot_show_are_reported(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_a_servers_own_languages_win_over_those_in_settings(monkeypatch, tmp_path):
     from tvhplayer.core.models import Channel
 
@@ -5785,6 +5833,7 @@ def test_a_servers_languages_are_kept_without_loading_its_channels_again(monkeyp
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_playlist_edits_reach_the_server_when_it_can_be_asked(monkeypatch, tmp_path):
     from tests.test_playlist_dialogs import FakeAdmin
     from tvhplayer.core.saved_servers import server_key
@@ -6220,6 +6269,7 @@ def test_the_menu_has_the_sources_settings_and_quit(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_the_subscription_warning_opens_its_source(monkeypatch, tmp_path):
     import time
 
@@ -6322,6 +6372,7 @@ def _servers_window(ui, window, monkeypatch, *servers):
     return dialog, tests
 
 
+@pytest.mark.servers
 def test_enter_in_the_list_of_servers_goes_to_the_fields(monkeypatch, tmp_path):
     from PyQt6.QtCore import Qt
     from PyQt6.QtTest import QTest
@@ -6408,6 +6459,7 @@ def _buttons(window):
             yield label, button
 
 
+@pytest.mark.servers
 def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
     from tvhplayer import guide_dialogs, playlist_dialogs, source_pages, sources_panel
     from tvhplayer.core.playlist_source import ChannelPlan
@@ -6456,6 +6508,7 @@ def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_manage_sources_opens_at_the_server_in_use(monkeypatch, tmp_path):
     from tvhplayer import sources_panel
 
@@ -6480,6 +6533,7 @@ def test_manage_sources_opens_at_the_server_in_use(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_the_source_picker_leads_to_the_sources(monkeypatch, tmp_path):
     from PyQt6.QtCore import Qt
     from PyQt6.QtTest import QTest
@@ -6557,6 +6611,7 @@ def test_the_source_picker_leads_to_the_sources(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.builtin
 def test_first_run_direct_playlist_does_not_start_packaged_server(monkeypatch, tmp_path):
     calls = []
 
@@ -6685,6 +6740,7 @@ def test_direct_playback_stopped_before_address_arrives(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_direct_sources_and_server_keep_separate_channel_lists(monkeypatch, tmp_path):
     from tvhplayer.core.models import Channel
     from tvhplayer.core.playlist_source import PlaylistSource

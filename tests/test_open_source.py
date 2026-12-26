@@ -1,5 +1,24 @@
 from tvhplayer.core.open_source import OpenSource
-from tvhplayer.core.server_session import ServerSession
+from tvhplayer.core.source_session import SourceSession
+
+
+class ServerSession(SourceSession):
+    """As a server's: the connection is in it, and closed with it."""
+
+    def __init__(self, _server, backend):
+        super().__init__()
+        self.backend = backend
+
+    def load(self, progress=None):
+        raise NotImplementedError
+
+    resolve = load
+
+    def close(self):
+        super().close()
+        backend, self.backend = self.backend, None
+        if backend is not None:
+            backend.close()
 
 
 class Backend:

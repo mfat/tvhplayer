@@ -11,21 +11,15 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-CORE = ROOT / 'tvhplayer' / 'core'
+sys.path.insert(0, str(ROOT / 'packaging'))
+from leave_out import PARTS  # noqa: E402
 
-# What only a Tvheadend server needs: its protocols, its administration, what is
-# written to it, and the built-in one with its setup.
-TVHEADEND = (
-    'backend', 'http_backend', 'htsp_backend', 'htsp_connection', 'htsmsg', '_htsmsg', 'server_session',
-    'dvr', 'guide', 'guide_process', 'server_log', 'tvh_admin', 'tuner_setup', 'tuner_sources', 'source_streams',
-    'playlist_sync', 'stream_commands', 'ffmpeg_starter', 'portal_tunnel',
-    'builtin_server', 'builtin_runtime', 'backend_bundle', 'backend_download', 'container_dns',
-    'windows_backend_paths', 'windows_backend_storage', 'windows_dns', 'windows_prerequisites', 'windows_wslc', 'wslc_guide',
-)
+# What a build without Tvheadend leaves out, by its name in the package.
+TVHEADEND = tuple(sorted({name.rpartition('.')[0].replace('/', '.') for name in PARTS['tvheadend']} | {'core._htsmsg'}))
 
 LOADED = '''
 import sys
-names = {f'tvhplayer.core.{name}' for name in sys.argv[1].split(',')}
+names = {f'tvhplayer.{name}' for name in sys.argv[1].split(',')}
 loaded = sorted(names & set(sys.modules))
 assert not loaded, f'loaded: {loaded}'
 assert 'PyQt6' not in sys.modules
@@ -35,7 +29,7 @@ assert 'PyQt6' not in sys.modules
 # remembered in case the code that tried goes on without it.
 BLOCKED = '''
 import sys
-names = {f'tvhplayer.core.{name}' for name in sys.argv[1].split(',')}
+names = {f'tvhplayer.{name}' for name in sys.argv[1].split(',')}
 tried = []
 class Absent:
     def find_spec(self, name, path=None, target=None):
@@ -48,7 +42,8 @@ sys.meta_path.insert(0, Absent())
 PLAY = '''
 from pathlib import Path
 from tvhplayer.core.playlist_source import PlaylistSource
-from tvhplayer.core.source_session import DirectSession, Stream
+from tvhplayer.core.direct_session import DirectSession
+from tvhplayer.core.source_session import Stream
 
 folder = Path(sys.argv[2])
 source = PlaylistSource('Home', str(folder / 'tv.m3u'), 'direct')
@@ -74,19 +69,17 @@ def run(code, *args):
     assert done.returncode == 0, done.stderr
 
 
-@pytest.mark.servers
-def test_the_modules_are_still_there():
-    """A renamed module would pass every check below."""
-    from tvhplayer import local_server
-
-    if not local_server.PRESENT:
-        pytest.skip('this build has no built-in server')
-    gone = [name for name in TVHEADEND if not list(CORE.glob(f'{name}.py')) + list(CORE.glob(f'{name}.c'))]
-    assert not gone
+@pytest.mark.builtin
+def test_the_files_to_leave_out_are_there():
+    """A renamed one would be shipped, and pass every check below."""
+    assert not [name for name in PARTS['tvheadend'] if not (ROOT / 'tvhplayer' / name).is_file()]
+    assert set(PARTS['server']) < set(PARTS['tvheadend'])
 
 
 @pytest.mark.parametrize('line', (
-    'from tvhplayer.core.source_session import DirectSession',
+    'from tvhplayer.core.direct_session import DirectSession',
+    'from tvhplayer.core.source_session import SourceSession',
+    'from tvhplayer.core.sources import SourceRegistry',
     'from tvhplayer.core.config import ConfigStore',
 ))
 def test_importing_loads_nothing_of_tvheadend(line):

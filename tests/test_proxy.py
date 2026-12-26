@@ -5,10 +5,12 @@ import threading
 import pytest
 import requests
 
+from builds import optional
 from tvhplayer.core import proxy
-from tvhplayer.core.http_backend import HttpBackend
 from tvhplayer.core.models import ServerConfig
 from tvhplayer.core.recorder import LocalRecorder
+
+HttpBackend, = optional('core.http_backend', 'HttpBackend')
 
 DEAD_PROXY = 'http://127.0.0.1:9'
 
@@ -66,6 +68,7 @@ def test_process_loses_http_proxy_but_its_value_is_kept(proxied_env):
     assert proxy.http_proxy() == DEAD_PROXY
 
 
+@pytest.mark.servers
 def test_local_server_lists_skip_the_proxy(proxied_env, local_server):
     backend = HttpBackend(ServerConfig.from_dict({'name': 'Built-in Server', 'url': local_server}))
     try:

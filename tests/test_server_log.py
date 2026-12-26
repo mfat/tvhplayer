@@ -2,6 +2,10 @@ import json
 
 import pytest
 
+from builds import needs_servers
+
+needs_servers()
+
 from tvhplayer.core.errors import TvhAuthError
 from tvhplayer.core.server_log import ServerLogFeed
 

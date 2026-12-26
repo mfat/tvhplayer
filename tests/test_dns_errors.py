@@ -4,12 +4,15 @@ import socket
 import pytest
 import requests
 
-from tvhplayer.core import dns_errors, playlist, playlist_sync, updates, xmltv
+from builds import optional
+from tvhplayer.core import dns_errors, playlist, updates, xmltv
 from tvhplayer.core.dns_errors import dns_problem, report, report_server_line, server_dns_failure, server_problem
 from tvhplayer.core.errors import PlaylistError, TvhConnectionError
-from tvhplayer.core.htsp_connection import HtspConnection
-from tvhplayer.core.http_backend import HttpBackend
 from tvhplayer.core.models import ServerConfig
+
+playlist_sync = optional('core.playlist_sync')
+HtspConnection, = optional('core.htsp_connection', 'HtspConnection')
+HttpBackend, = optional('core.http_backend', 'HttpBackend')
 
 FFMPEG = ('2026-12-23 10:00:00.000 [  ERROR] spawn: [tcp @ 0x574c6d18c400] '
           'Failed to resolve hostname tv.example: Temporary failure in name resolution')
@@ -62,6 +65,7 @@ def test_an_error_that_refers_to_itself_does_not_hang():
     assert dns_problem(error) is None
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('call, kind', [
     (lambda: HttpBackend(ServerConfig(name='Home', url='http://tv.example:9981')).ping(), TvhConnectionError),
     (lambda: HtspConnection('tv.example', 9982).connect(), TvhConnectionError),
@@ -75,6 +79,7 @@ def test_what_the_app_connects_to_says_it_was_dns(no_dns, call, kind):
     assert str(caught.value).startswith('DNS error: the address of ')
 
 
+@pytest.mark.servers
 def test_the_words_of_an_import_keep_the_dns_reason(no_dns):
     with pytest.raises(TvhConnectionError) as caught:
         HttpBackend(ServerConfig(name='Home', url='http://tv.example:9981')).ping()

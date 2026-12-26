@@ -8,6 +8,10 @@ import threading
 
 import pytest
 
+from builds import needs_builtin
+
+needs_builtin()
+
 from tvhplayer.core import builtin_server
 from tvhplayer.core.ffmpeg_starter import (
     DEFAULT_USER_AGENT,

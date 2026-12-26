@@ -1,5 +1,9 @@
 """Regressions for periodic Now/Next updates without a full HTSP metadata sync."""
 
+from builds import needs_servers
+
+needs_servers()
+
 from tvhplayer.core.backend import TvhBackend
 from tvhplayer.core.channel_info import NowNext
 from tvhplayer.core.models import Channel, EpgEvent

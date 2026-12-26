@@ -11,7 +11,11 @@ import urllib.request
 
 import pytest
 
-from tvhplayer.core.builtin_server import find_bundled_binary
+from builds import needs_servers
+
+needs_servers()
+
+from tvhplayer.local_server import find_bundled_binary
 from tvhplayer.core.errors import PlaylistError, TvhAuthError, TvhConnectionError
 from tvhplayer.core.playlist import SkippedEntry, parse_playlist
 from tvhplayer.core.stream_commands import ffmpeg_command, ffmpeg_input, plan_channels

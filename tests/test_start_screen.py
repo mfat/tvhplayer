@@ -92,7 +92,7 @@ def server(monkeypatch, tmp_path):
     window.servers = [{'name': 'tv', 'url': 'http://tv.invalid'}]
     window.current_server = lambda: window.servers[0] if window.servers else None
     window._server_requests_ready = lambda: True
-    monkeypatch.setattr(window, 'call_server', lambda request, done: calls.append((request, done)))
+    monkeypatch.setattr(window, 'call_server', lambda request, done, _server=None: calls.append((request, done)))
     window._channels_server = 'tv'
     window._channels = [Channel(uuid=name, name=name.title(), tag_ids=['fav'] if name in ('sport', 'film') else ['kid'] if name == 'kids' else [])
                         for name in ('news', 'sport', 'film', 'kids')]
@@ -149,6 +149,7 @@ def test_the_last_channel_and_shows_on_liked_channels(server):
     assert [channel.name for channel in server.played] == ['News', 'Kids']
 
 
+@pytest.mark.servers
 def test_what_suggestions_come_from_is_chosen_in_settings(server):
     _watched(server, 'news', 'kids')
     dialog = server.window.show_settings()

@@ -21,7 +21,7 @@ def world(monkeypatch, tmp_path):
     window._dvr_entries = [
         DvrEntry(uuid='film', title='Film', channel_name='City', start=now - 86400, duration=2700, status='Completed OK'),
         DvrEntry(uuid='bad', title='Bad', channel_name='City', start=now - 95000, duration=2700, status='Missed', error='x')]
-    monkeypatch.setattr(window, 'call_server', lambda request, done: calls.append((request, done)))
+    monkeypatch.setattr(window, 'call_server', lambda request, done, _server=None: calls.append((request, done)))
     window.resize(1180, 680)
     window.show()
     window.show_dvr_status()
@@ -89,6 +89,7 @@ def test_a_recording_plays_with_its_own_controls(world):
     assert bar.seek_slider.isVisibleTo(bar)
 
 
+@pytest.mark.servers
 def test_a_channel_after_a_recording_has_its_own_controls_again(world):
     window, bar = world.window, world.window.controls_bar
     _start(world)

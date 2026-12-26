@@ -1,3 +1,4 @@
+import pytest
 import os
 import time
 import types
@@ -325,6 +326,7 @@ def _titles(window):
     return [event.title for _channel, event in window.results.results]
 
 
+@pytest.mark.servers
 def test_programmes_are_found_and_shown_in_the_guide(monkeypatch):
     app = _app()
     from tvhplayer.core.guide_grid import slot_start
@@ -361,6 +363,7 @@ def test_programmes_are_found_and_shown_in_the_guide(monkeypatch):
         window.close()
 
 
+@pytest.mark.servers
 def test_searching_by_time_type_and_group(monkeypatch):
     app = _app()
     from tvhplayer.core.guide_grid import TOMORROW, local_midnight
@@ -386,6 +389,7 @@ def test_searching_by_time_type_and_group(monkeypatch):
         window.close()
 
 
+@pytest.mark.servers
 def test_a_late_answer_and_a_failure(monkeypatch):
     app = _app()
     from tvhplayer.core.models import EpgEvent

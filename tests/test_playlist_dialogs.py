@@ -337,6 +337,7 @@ def _playlist(tmp_path, text):
 TWO = '#EXTM3U\n#EXTINF:-1 tvg-chno="1",A\nhttp://x/a.ts\n#EXTINF:-1,B\nhttp://x/b.m3u8\n'
 
 
+@pytest.mark.builtin
 def test_a_built_in_server_that_cannot_start_says_so_and_offers_setup(app, tmp_path):
     host = FakeHost([BUILTIN, OTHER], current=OTHER)
     host.builtin = types.SimpleNamespace(setup_issue=RuntimeError('Windows restart required'))
@@ -355,6 +356,7 @@ def test_a_built_in_server_that_cannot_start_says_so_and_offers_setup(app, tmp_p
     dialog.window.reject()
 
 
+@pytest.mark.builtin
 def test_a_built_in_server_without_wsl_asks_for_it_in_place_of_an_error(app, tmp_path):
     from tvhplayer.core.windows_wslc import WslcPrerequisiteError
     host = FakeHost([BUILTIN], current=BUILTIN)
@@ -370,6 +372,7 @@ def test_a_built_in_server_without_wsl_asks_for_it_in_place_of_an_error(app, tmp
     dialog.window.reject()
 
 
+@pytest.mark.servers
 def test_import_to_builtin_server_in_one_step(app, tmp_path):
     host = FakeHost([BUILTIN, OTHER], current=BUILTIN)
     dialog = AddIptv(host)
@@ -386,6 +389,7 @@ def test_import_to_builtin_server_in_one_step(app, tmp_path):
     assert dialog.import_btn.isEnabled()
 
 
+@pytest.mark.servers
 def test_import_again_refreshes_the_same_playlist(app, tmp_path):
     host = FakeHost([BUILTIN], current=BUILTIN)
     dialog = AddIptv(host)
@@ -399,6 +403,7 @@ def test_import_again_refreshes_the_same_playlist(app, tmp_path):
     )
 
 
+@pytest.mark.servers
 def test_xtream_provider_and_headers_reuse_the_playlist_pipeline(app, monkeypatch):
     from tvhplayer.core.playlist import parse_playlist
 
@@ -475,6 +480,7 @@ def test_import_rejects_unsafe_provider_headers(app):
     assert dialog.status_label.text().startswith('Write the other headers as in the example')
 
 
+@pytest.mark.servers
 def test_other_server_offers_to_show_its_channels(app, tmp_path):
     host = FakeHost([BUILTIN, OTHER], current=BUILTIN)
     dialog = AddIptv(host)
@@ -487,6 +493,7 @@ def test_other_server_offers_to_show_its_channels(app, tmp_path):
     assert host.shown == [OTHER]
 
 
+@pytest.mark.servers
 def test_errors_are_plain_sentences(app, tmp_path):
     host = FakeHost([{'name': 'Office', 'url': 'http://denied'}])
     dialog = AddIptv(host)
@@ -504,6 +511,7 @@ def test_errors_are_plain_sentences(app, tmp_path):
     assert dialog.status_label.text() == 'Enter a web address or choose a file.'
 
 
+@pytest.mark.servers
 def test_playlist_programs_need_permission(app, tmp_path, monkeypatch):
     asked = []
     monkeypatch.setattr(add_source, 'ask_to_run_commands', lambda _parent, count, name: asked.append(count) or False)
@@ -529,6 +537,7 @@ def _wait_job(app, dialog, timeout=10):
         app.processEvents()
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('state', ['ready', 'busy', 'removed_server'])
 def test_a_click_opens_the_page_of_a_playlist(app, state):
     from PyQt6.QtCore import Qt
@@ -556,6 +565,7 @@ def test_a_click_opens_the_page_of_a_playlist(app, state):
         dialog.close_down()
 
 
+@pytest.mark.servers
 def test_playlists_dialog_refreshes_and_removes(app, tmp_path, monkeypatch):
     removed = []
     monkeypatch.setattr(dialogs, 'remove_playlist', lambda _admin, source: removed.append(source.name))
@@ -596,6 +606,7 @@ def test_one_job_per_playlist(app, tmp_path):
     assert dialog.import_btn.isEnabled()
 
 
+@pytest.mark.servers
 def test_missing_guide_does_not_fail_the_import(app, tmp_path, monkeypatch):
     def broken(*_args):
         raise dialogs.PlaylistError('The program guide could not be loaded.')
@@ -609,6 +620,7 @@ def test_missing_guide_does_not_fail_the_import(app, tmp_path, monkeypatch):
     assert dialog.status_label.text() == 'Added 2 channels from news. The program guide could not be loaded.'
 
 
+@pytest.mark.servers
 def test_a_server_on_this_computer_gets_the_guide_as_a_guide_source(app, tmp_path, monkeypatch):
     sent = []
     monkeypatch.setattr(dialogs, 'load_guide', lambda *args: sent.append(args))
@@ -622,6 +634,7 @@ def test_a_server_on_this_computer_gets_the_guide_as_a_guide_source(app, tmp_pat
     assert host.synced == [(BUILTIN['url'], 'news', 'http://127.0.0.1:1/guide.xml', 2)]
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('hide_dead', [False, True])
 def test_import_finishes_without_testing_streams(app, tmp_path, monkeypatch, hide_dead):
     class Unscanned(FakeAdmin):
@@ -683,6 +696,7 @@ class _OneDead(FakeAdmin):
         _OneDead.hidden.extend(node['uuid'] for node in nodes if node.get('enabled') is False)
 
 
+@pytest.mark.servers
 def test_manual_check_without_hiding_tests_and_marks_failures(app, tmp_path, monkeypatch):
     monkeypatch.setattr(dialogs, 'TvhAdmin', _OneDead)
     _OneDead.hidden = []
@@ -697,6 +711,7 @@ def test_manual_check_without_hiding_tests_and_marks_failures(app, tmp_path, mon
     assert [item['channels'] for item in health.values() if item['status'] == 'failed'] == [['cm2']]
 
 
+@pytest.mark.servers
 def test_turning_hiding_off_during_the_test_marks_instead(app, tmp_path, monkeypatch):
     class SlowScan(_OneDead):
         def create_mux(self, network_uuid, conf):
@@ -722,6 +737,7 @@ def test_turning_hiding_off_during_the_test_marks_instead(app, tmp_path, monkeyp
     assert SlowScan.hidden == []
 
 
+@pytest.mark.servers
 def test_check_and_show_every_channel_of_an_imported_playlist(app, tmp_path):
     host = FakeHost([BUILTIN], current=BUILTIN)
     host.hide_dead = False
@@ -1141,6 +1157,7 @@ def test_settings_toggle_hiding_and_check_now(app, monkeypatch):
     assert dialog.check_btn.toolTip() == 'The server of 1 playlist was removed, so it cannot be checked.'
 
 
+@pytest.mark.servers
 def test_a_playlist_being_updated_cannot_be_refreshed(app, tmp_path):
     host = FakeHost([BUILTIN], current=BUILTIN)
     importer = AddIptv(host)
@@ -1163,6 +1180,7 @@ def test_a_playlist_being_updated_cannot_be_refreshed(app, tmp_path):
     assert dialog.remove_btn.isEnabled()
 
 
+@pytest.mark.servers
 def test_removing_a_playlist_being_updated_stops_the_update_first(app, tmp_path, monkeypatch):
     class SlowScan(FakeAdmin):
         def create_mux(self, network_uuid, conf):
@@ -1202,6 +1220,7 @@ def test_removing_a_playlist_being_updated_stops_the_update_first(app, tmp_path,
     assert dialog.status_label.text() == 'Removed the channels from news.'
 
 
+@pytest.mark.servers
 def test_removing_a_playlist_shows_no_check_text(app, tmp_path, monkeypatch):
     # A playlist half way through its check: removing it must not read as checking.
     import threading
@@ -1235,6 +1254,7 @@ def test_removing_a_playlist_shows_no_check_text(app, tmp_path, monkeypatch):
     assert dialog.status_label.text() == 'Removed the channels from news.'
 
 
+@pytest.mark.servers
 def test_a_server_lists_its_own_sources_and_removed_servers_the_rest(app, tmp_path):
     host = FakeHost([BUILTIN, OTHER], current=OTHER)
     host.stored = [
@@ -1274,6 +1294,7 @@ def _grouped_plans():
     return plans
 
 
+@pytest.mark.servers
 def test_choose_window_selects_groups_and_searches(app):
     plans = _grouped_plans()
     source = PlaylistSource('news', '/tmp/news.m3u', 'builtin', left_out=['name:B'])
@@ -1334,6 +1355,7 @@ def test_choose_window_stays_quick_with_a_huge_playlist(app):
     dialog.close()
 
 
+@pytest.mark.servers
 def test_job_adds_only_the_chosen_channels(app, tmp_path):
     host = FakeHost([BUILTIN], current=BUILTIN)
     host.hide_dead = False
@@ -1356,6 +1378,7 @@ def test_job_adds_only_the_chosen_channels(app, tmp_path):
     assert sorted(PlaylistSource.from_dict(host.stored[-1]).muxes) == ['name:A', 'name:B']
 
 
+@pytest.mark.servers
 def test_cancelling_the_choice_changes_nothing(app, tmp_path):
     host = FakeHost([BUILTIN], current=BUILTIN)
     source = PlaylistSource('news', _playlist(tmp_path, GROUPS), 'builtin')
@@ -1365,6 +1388,7 @@ def test_cancelling_the_choice_changes_nothing(app, tmp_path):
     assert FakeAdmin.servers.get(BUILTIN['url'], {}).get('muxes', {}) == {}
 
 
+@pytest.mark.servers
 def test_refresh_says_when_no_chosen_channel_is_left(app, tmp_path):
     host = FakeHost([BUILTIN], current=BUILTIN)
     source = PlaylistSource('news', _playlist(tmp_path, GROUPS), 'builtin', chosen_groups=['Films'])
@@ -1384,6 +1408,7 @@ def test_user_agent_offers_common_players_and_still_takes_typed_text(app):
     assert form.user_agent() == 'My App'
 
 
+@pytest.mark.servers
 def test_edit_saves_new_agent_and_password_into_channels_without_reading_the_playlist(app, monkeypatch):
     from tvhplayer.core.playlist import parse_playlist
     from tvhplayer.core.stream_commands import ffmpeg_input
@@ -1459,6 +1484,7 @@ def _imported_xtream(app, monkeypatch, fail_at=None):
     return host, PlaylistSource.from_dict(host.stored[-1]), loaded
 
 
+@pytest.mark.servers
 def test_edit_moves_a_playlist_to_the_providers_new_address(app, monkeypatch):
     from tvhplayer.core.stream_commands import ffmpeg_input
 
@@ -1482,6 +1508,7 @@ def test_edit_moves_a_playlist_to_the_providers_new_address(app, monkeypatch):
     assert dialog.is_closed and dialog.saved_message
 
 
+@pytest.mark.servers
 def test_edit_playlist_url_updates_existing_streams_without_checks(app, tmp_path, monkeypatch):
     from tvhplayer.core.stream_commands import ffmpeg_input
 
@@ -1535,6 +1562,7 @@ def test_edit_playlist_url_updates_existing_streams_without_checks(app, tmp_path
     assert not host.busy
 
 
+@pytest.mark.servers
 def test_refresh_existing_playlist_does_not_restart_stream_checks(app, tmp_path, monkeypatch):
     host = FakeHost([BUILTIN], current=BUILTIN)
     path = _playlist(tmp_path, TWO)
@@ -1552,6 +1580,7 @@ def test_refresh_existing_playlist_does_not_restart_stream_checks(app, tmp_path,
     assert source.muxes == original
     assert all(row['scan_state'] == 0 for row in FakeAdmin.servers[BUILTIN['url']]['muxes'].values())
 
+@pytest.mark.servers
 def test_edit_to_an_address_that_does_not_work_changes_nothing(app, monkeypatch):
     bad = 'http://wrong.example/get.php?username=user&password=pass'
     host, source, _loaded = _imported_xtream(app, monkeypatch, fail_at=bad)
@@ -1565,6 +1594,7 @@ def test_edit_to_an_address_that_does_not_work_changes_nothing(app, monkeypatch)
     assert not host.busy
 
 
+@pytest.mark.servers
 def test_edit_cannot_take_the_address_of_another_playlist(app, monkeypatch):
     host, source, loaded = _imported_xtream(app, monkeypatch)
     other = PlaylistSource('Other', 'http://taken.example/get.php?username=user&password=x', 'builtin',
@@ -1617,6 +1647,7 @@ def test_the_list_says_what_happens_to_each_playlist(app):
     assert words() == '1,200 channels. Expired'
 
 
+@pytest.mark.servers
 def test_source_rows_have_two_lines_an_icon_and_words_for_screen_readers(app):
     from PyQt6.QtGui import QFontMetrics
 
@@ -1629,6 +1660,7 @@ def test_source_rows_have_two_lines_an_icon_and_words_for_screen_readers(app):
     assert item.data(dialogs.Qt.ItemDataRole.AccessibleTextRole) == 'Sport, IPTV, Playlist, No channels yet'
 
 
+@pytest.mark.servers
 def test_refreshing_an_ended_subscription_says_so_and_keeps_the_channels(app, monkeypatch):
     from tvhplayer.core.playlist import AccountInfo
 
@@ -1655,6 +1687,7 @@ def test_refreshing_an_ended_subscription_says_so_and_keeps_the_channels(app, mo
     assert window.notice.title.text().startswith('The subscription ended on 2023-11-1')
 
 
+@pytest.mark.servers
 def test_a_playlist_gets_the_name_the_user_types(app, tmp_path):
     host = FakeHost([BUILTIN], current=BUILTIN)
     location = _playlist(tmp_path, TWO)
@@ -1731,6 +1764,7 @@ def test_an_edit_is_saved_at_once_whatever_the_server_does(app, monkeypatch):
     assert saved.applied == {'name': 'Sport', 'location': source.location, 'request_headers': {}}
 
 
+@pytest.mark.servers
 def test_an_edit_the_server_refuses_is_kept(app):
     host = FakeHost([BUILTIN], current=BUILTIN)
     source = PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin', network_uuid='gone')
@@ -1753,6 +1787,7 @@ def test_an_edit_the_server_refuses_is_kept(app):
     window.close_down()
 
 
+@pytest.mark.servers
 def test_a_playlist_is_renamed_by_its_title(app):
     host = FakeHost([BUILTIN], current=BUILTIN)
     for name in ('Films', 'Sport'):
@@ -1776,6 +1811,7 @@ def test_a_playlist_is_renamed_by_its_title(app):
     window.close_down()
 
 
+@pytest.mark.servers
 def test_when_a_playlist_updates_is_chosen_on_its_page(app):
     host = FakeHost([BUILTIN], current=BUILTIN)
     source = PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin', network_uuid='net', muxes={'a': 'm'})
@@ -1794,6 +1830,7 @@ def test_when_a_playlist_updates_is_chosen_on_its_page(app):
     window.close_down()
 
 
+@pytest.mark.servers
 def test_a_new_address_is_read_on_the_page(app, tmp_path):
     host = FakeHost([BUILTIN], current=BUILTIN)
     source = PlaylistSource('news', _playlist(tmp_path, TWO), 'builtin')
@@ -1828,6 +1865,7 @@ def _until(app, condition, timeout=10):
     assert condition()
 
 
+@pytest.mark.servers
 def test_channels_are_selected_on_the_page(app, tmp_path):
     host = FakeHost([BUILTIN], current=BUILTIN)
     source = PlaylistSource('news', _playlist(tmp_path, TWO), 'builtin')
@@ -1860,6 +1898,7 @@ def test_channels_are_selected_on_the_page(app, tmp_path):
     window.close_down()
 
 
+@pytest.mark.servers
 def test_an_update_can_be_stopped_from_the_page(app, tmp_path, monkeypatch):
     import threading
     release, real = threading.Event(), dialogs.load_playlist
@@ -1878,6 +1917,7 @@ def test_an_update_can_be_stopped_from_the_page(app, tmp_path, monkeypatch):
     window.close_down()
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('days, status, title, primary', [
     (5.5, 'active', 'The subscription ends in 5 days', False),
     (-3, 'expired', 'The subscription ended on ', True),
@@ -1938,6 +1978,7 @@ def test_an_update_does_not_undo_an_edit_made_meanwhile(app):
     assert source.applied is None
 
 
+@pytest.mark.servers
 def test_check_results_group_the_channels_that_need_attention(app):
     source = PlaylistSource('Sport', 'http://example.com/a.m3u', 'http://tv')
     assert dialogs.health_text(source) == dialogs.NOT_CHECKED and dialogs.health_details(source) == ''
@@ -1953,6 +1994,7 @@ def test_check_results_group_the_channels_that_need_attention(app):
     assert '3 not working' in dialogs.health_text(source)
 
 
+@pytest.mark.servers
 def test_the_number_that_do_not_work_opens_the_list_of_them(app):
     host = FakeHost([BUILTIN], current=BUILTIN)
     source = PlaylistSource('Sport', 'http://example.com/a.m3u', 'builtin')
@@ -1982,6 +2024,7 @@ def test_the_number_that_do_not_work_opens_the_list_of_them(app):
     window.close_down()
 
 
+@pytest.mark.servers
 def test_source_buttons_show_their_whole_text(app):
     host = FakeHost([BUILTIN], current=BUILTIN)
     host.store_playlist_source(PlaylistSource('Sport with a very long name ' * 6, 'http://example.com/' + 'a' * 200, 'builtin').to_dict())
@@ -2036,6 +2079,7 @@ def _portal_job(host, server=BUILTIN):
     return ends
 
 
+@pytest.mark.servers
 def test_a_portal_is_imported_with_local_addresses(portal_host):
     _portal_job(portal_host)
     saved = portal_host.stored[0]
@@ -2048,6 +2092,7 @@ def test_a_portal_is_imported_with_local_addresses(portal_host):
     assert not any('00:1A' in mux['iptv_url'] or '00%3A1A' in mux['iptv_url'] for mux in muxes)
 
 
+@pytest.mark.servers
 def test_a_portal_that_sends_no_channels_changes_nothing(portal_host, monkeypatch):
     _portal_job(portal_host)
     before = dict(portal_host.stored[0]['muxes'])
@@ -2057,6 +2102,7 @@ def test_a_portal_that_sends_no_channels_changes_nothing(portal_host, monkeypatc
     assert portal_host.stored[0]['muxes'] == before
 
 
+@pytest.mark.servers
 def test_a_portal_the_server_cannot_reach_adds_nothing(portal_host, monkeypatch):
     monkeypatch.setattr(portal_host.portals, 'wait_reached', lambda cancelled: False)
     assert _portal_job(portal_host) == [dialogs.PORTAL_NOT_REACHED]
@@ -2133,6 +2179,7 @@ def _until(app, condition, timeout=10):
     assert condition()
 
 
+@pytest.mark.servers
 def test_channels_are_chosen_before_anything_is_added(app, tmp_path):
     host = FakeHost([BUILTIN], current=BUILTIN)
     dialog = AddIptv(host)
@@ -2157,6 +2204,7 @@ def test_channels_are_chosen_before_anything_is_added(app, tmp_path):
     window.reject()
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('leave', ['back', 'close'])
 def test_leaving_the_choice_of_channels_adds_nothing(app, tmp_path, leave):
     host = FakeHost([BUILTIN], current=BUILTIN)
@@ -2177,6 +2225,7 @@ def test_leaving_the_choice_of_channels_adds_nothing(app, tmp_path, leave):
     assert not host.busy
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('leave', ['back', 'close'])
 def test_going_back_while_reading_drops_the_late_answer(app, monkeypatch, leave):
     import threading
@@ -2222,6 +2271,7 @@ def test_going_back_while_reading_drops_the_late_answer(app, monkeypatch, leave)
         window.reject()
 
 
+@pytest.mark.servers
 def test_a_refused_portal_says_what_to_check_and_can_be_tried_again(portal_host, monkeypatch):
     from tvhplayer.core.stalker import PORTAL_REFUSED, PortalRefused
 
@@ -2244,6 +2294,7 @@ def test_a_refused_portal_says_what_to_check_and_can_be_tried_again(portal_host,
     window.reject()
 
 
+@pytest.mark.servers
 def test_the_badge_of_a_subscription_follows_the_time_on_an_open_page(app):
     host = FakeHost([BUILTIN], current=BUILTIN)
     source = PlaylistSource('TV', dialogs_url('me', 'secret'), 'builtin', source_type='xc', account_status='active')

@@ -11,6 +11,10 @@ import time
 import pytest
 import requests
 
+from builds import needs_builtin
+
+needs_builtin()
+
 from tests.fake_portal import MAC, VIDEO, FakePortal
 from tvhplayer.core.portal_tunnel import CHANNEL_PORT, WAITING, PortalTunnel, relay_script
 from tvhplayer.core.stalker import portal_location

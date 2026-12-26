@@ -10,6 +10,10 @@ BACKEND = ROOT / 'windows' / 'backend'
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(BACKEND))
 
+from builds import needs_builtin
+
+needs_builtin()
+
 import artifact_store
 import fingerprint
 from tvhplayer.core.backend_bundle import TVHEADEND_COMMIT, RELEASE_ARTIFACTS, file_digest, verify_bundle

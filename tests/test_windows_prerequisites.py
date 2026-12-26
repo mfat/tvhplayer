@@ -4,6 +4,10 @@ import subprocess
 
 import pytest
 
+from builds import needs_builtin
+
+needs_builtin()
+
 from tvhplayer.core import windows_prerequisites as prerequisites
 
 

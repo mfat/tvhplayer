@@ -1,6 +1,10 @@
 from PyQt6.QtCore import QProcess
 from PyQt6.QtGui import QDesktopServices
 
+from builds import needs_builtin
+
+needs_builtin()
+
 from tvhplayer.core.windows_prerequisites import failed_checks, setup_checks
 from tvhplayer.core.windows_wslc import WslcPrerequisiteError
 from tvhplayer.windows_setup_checks import WindowsSetupChecks

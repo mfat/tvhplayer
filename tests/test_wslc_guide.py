@@ -3,6 +3,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from builds import needs_builtin
+
+needs_builtin()
+
 from tvhplayer.core.guide_feeds import GuideCache, GuideError, GuideSource
 from tvhplayer.core.guide_update import update_server_guide
 from tvhplayer.core.wslc_guide import ContainerGuide

@@ -1,3 +1,4 @@
+import pytest
 import json
 
 from tvhplayer.core.channel_info import (
@@ -17,7 +18,7 @@ from tvhplayer.core.channel_info import (
 )
 from tvhplayer.core.models import Channel, ChannelTag, DvrEntry, EpgEvent
 
-from test_guide_api import _htsp, _http
+from fake_backends import _htsp, _http
 
 
 def _event(event_id, channel_uuid, start, stop, title, next_id=None):
@@ -170,6 +171,7 @@ def test_tag_channel_counts_match_channels_in_tag():
     assert tag_channel_counts(channels, []) == []
 
 
+@pytest.mark.servers
 def test_http_loads_events_and_services_with_documented_parameters():
     backend = _http()
     backend._session.queue.append({'entries': [{'eventId': 11, 'title': 'Weather', 'start': 1, 'stop': 2}]})
@@ -188,6 +190,7 @@ def test_http_loads_events_and_services_with_documented_parameters():
     assert set(params['list'].split(',')) >= {'channel', 'dvb_servicetype', 'encrypted'}
 
 
+@pytest.mark.servers
 def test_http_now_next_reads_now_then_loads_next_events():
     backend = _http()
     backend._session.queue.append({'entries': [
@@ -202,6 +205,7 @@ def test_http_now_next_reads_now_then_loads_next_events():
     assert (result['news'].now.title, result['news'].next.title) == ('Headlines', 'Weather')
 
 
+@pytest.mark.servers
 def test_htsp_now_next_loads_the_ids_sent_with_each_channel():
     backend, conn = _htsp()
     conn.replies['api'] = {'response': {'entries': [
@@ -215,6 +219,7 @@ def test_htsp_now_next_loads_the_ids_sent_with_each_channel():
     assert backend.list_channel_services() == []
 
 
+@pytest.mark.servers
 def test_many_events_are_loaded_in_batches():
     # Now/next asks for the next programme of every channel. With 59,000
     # channels one reply was 28 MB; decoding it kept every other thread,

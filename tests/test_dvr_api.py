@@ -3,6 +3,10 @@ from datetime import datetime
 
 import pytest
 
+from builds import needs_servers
+
+needs_servers()
+
 from tvhplayer.core.backend import TvhBackend
 from tvhplayer.core.dvr import clock_to_minutes, minutes_to_clock, weekdays_from_mask
 from tvhplayer.core.channel_info import instant_recording_title

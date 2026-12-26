@@ -5,6 +5,10 @@ import threading
 
 import pytest
 
+from builds import needs_builtin
+
+needs_builtin()
+
 from tvhplayer.core.windows_backend_storage import NativeConfigStorage
 from tvhplayer.core.windows_wslc import WslcCommandError, WslcError
 

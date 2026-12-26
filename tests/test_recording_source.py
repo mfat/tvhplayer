@@ -6,6 +6,10 @@ import types
 
 import pytest
 
+from builds import needs_servers
+
+needs_servers()
+
 from tests import test_server_accounts as accounts
 from tvhplayer.core.models import EpgEvent
 

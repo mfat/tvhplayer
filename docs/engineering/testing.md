@@ -29,10 +29,11 @@ python packaging/test_smaller_build.py server --timeout=300 -ra
 | `tvheadend` | Direct playlists without the Tvheadend client or built-in server | Import, reopen offline, play, use the guide and record without loading server code. |
 | `server` | Direct playlists and remote Tvheadend support without the built-in server | Remote requests still work without setup, download or local supervisor dependencies. |
 
-[The reduced-build runner](../../packaging/test_smaller_build.py) copies the app, icons and tests, then runs explicit file lists. Use the runner for these checks. Calling `leave_out.py` directly deletes files from its target.
+[The reduced-build runner](../../packaging/test_smaller_build.py) copies the tracked and new files, leaves out those of the build and runs every test. Use the runner for these checks. Calling `leave_out.py` directly deletes files from its target.
 
-- When adding a test file, review `PLAYLISTS` and `REMOTE`. The latter includes the former. A new file under `tests/` can run in the standard suite and still be absent from both reduced builds.
-- Use `@pytest.mark.servers` for cases requiring the Tvheadend part. Collection imports the test module before applying the skip. Keep optional imports inside the applicable test or fixture. Check [the import boundary](../../tests/test_import_boundary.py) in a fresh process and [the reduced-build tests](../../tests/test_smaller_builds.py) when moving modules.
+- A new test runs in every build. Mark one that needs a Tvheadend server `@pytest.mark.servers`, and one that needs the built-in server `@pytest.mark.builtin`.
+- Collection imports the test module before applying the skip. A whole file that needs a part calls `needs_servers()` or `needs_builtin()` from [builds.py](../../tests/builds.py) before its imports. A file with tests of both imports with `optional()`.
+- A test without a marker fails when the app uses a part that the build does not have, also when the app only reports it. Mark the test only if it really is about a server; otherwise the app needs a check. See [builds](../sources.md#builds) and check [the import boundary](../../tests/test_import_boundary.py) in a fresh process and [the reduced-build tests](../../tests/test_smaller_builds.py) when moving modules.
 - Inspect skip reasons in each run. `--run-slow` enables slow cases where prerequisites exist. Run those separately with disposable resources. The [Flatpak portal checks](../../tests/integration/README.md) have their own setup.
 
 ## Choose evidence for the change

@@ -79,6 +79,7 @@ def _headings(popup):
             if hasattr(popup._body.itemAt(n).widget(), 'text')]
 
 
+@pytest.mark.servers
 def test_the_button_counts_and_warns_until_the_failure_was_seen(world):
     now = int(time.time())
     button = world.button
@@ -102,6 +103,7 @@ def test_the_button_counts_and_warns_until_the_failure_was_seen(world):
     assert button.warns()
 
 
+@pytest.mark.servers
 def test_a_failure_put_away_stays_away(world):
     now = int(time.time())
     bad = _entry('Bad', -60, now=now, status='Missed', error='No free tuner')
@@ -115,6 +117,7 @@ def test_a_failure_put_away_stays_away(world):
     assert world.tasks.tasks == [] and world.window.config_store.load()['dismissed_failures']
 
 
+@pytest.mark.servers
 def test_the_popup_follows_while_it_is_open(world):
     now = int(time.time())
     plans = [_entry(f'Plan {n}', 60 * n, now=now, sched_status='scheduled') for n in (4, 1, 3, 2)]
@@ -135,6 +138,7 @@ def test_the_popup_follows_while_it_is_open(world):
     assert not popup.isVisible() and world.window.recordings_pane.isVisible()
 
 
+@pytest.mark.servers
 def test_a_long_title_does_not_widen_the_popup(world):
     now = int(time.time())
     world.answer(_entry('A title nobody ends reading ' * 9, -5, now=now, sched_status='recording'))
@@ -142,6 +146,7 @@ def test_a_long_title_does_not_widen_the_popup(world):
     assert world.popup.width() == world.popup.WIDTH
 
 
+@pytest.mark.servers
 def test_stopping_does_not_freeze_the_window_and_is_asked_once(monkeypatch, tmp_path):
     app, _ui, window, backend, gate = _slow_dvr_window(monkeypatch, tmp_path)
     try:
@@ -187,6 +192,7 @@ def test_a_conversion_is_cancelled_and_a_finished_one_is_listed(world, monkeypat
     _wait_until(world.app, lambda: any(row.title == 'a_edit.mp4' and row.size for row in pane.model.rows), 'the copy')
 
 
+@pytest.mark.servers
 def test_the_channel_of_a_recording_is_shown(world, monkeypatch):
     window = world.window
     asked = []
@@ -199,6 +205,7 @@ def test_the_channel_of_a_recording_is_shown(world, monkeypatch):
     assert name == 'City' and matches(world.ui.Channel(uuid='c', name='City'))
 
 
+@pytest.mark.servers
 def test_fullscreen_has_the_title_and_the_recordings_in_its_bar(world):
     from tvhplayer.core.channel_info import NowNext, channel_key
     from tvhplayer.core.models import EpgEvent

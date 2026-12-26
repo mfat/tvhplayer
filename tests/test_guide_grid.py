@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-from tvhplayer.core.guide import epg_htsp_transport, epg_http_params
+from builds import optional
 from tvhplayer.core.guide_grid import (
     RECORDING,
     SCHEDULED,
@@ -23,6 +23,8 @@ from tvhplayer.core.guide_grid import (
     timing_text,
 )
 from tvhplayer.core.models import Channel, DvrEntry, EpgEvent, EpgQuery
+
+epg_htsp_transport, epg_http_params = optional('core.guide', 'epg_htsp_transport', 'epg_http_params')
 
 
 def _event(start, stop, title='Show', channel='a', event_id=None, **extra):
@@ -47,6 +49,7 @@ def test_spans_count_from_the_origin():
     assert spans_between(origin - 5000, origin + 10, origin) == [origin]
 
 
+@pytest.mark.servers
 def test_span_query_sends_inclusive_bounds_as_grid_filters():
     params = epg_http_params(EpgQuery(ends_after=1000, starts_before=2000, limit=50))
     assert json.loads(params['filter']) == [

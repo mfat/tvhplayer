@@ -12,6 +12,10 @@ import time
 
 import pytest
 
+from builds import needs_builtin
+
+needs_builtin()
+
 from tvhplayer.core.container_dns import MOST_WAITING, WORKERS, ContainerDns, answer, relay_script
 
 needs_perl = pytest.mark.skipif(sys.platform == 'win32' or not shutil.which('perl'), reason='the relay runs on Linux')

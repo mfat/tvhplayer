@@ -12,7 +12,8 @@ from tvhplayer.core.iptv_catalog import Catalog
 from tvhplayer.core.library import MISSING, OK, Library
 from tvhplayer.core.playlist import PlaylistEntry, xtream_playlist_url
 from tvhplayer.core.playlist_source import PlaylistSource
-from tvhplayer.core.source_session import DirectSession, SourceClosed
+from tvhplayer.core.source_session import SourceClosed
+from tvhplayer.core.direct_session import DirectSession
 from tvhplayer.direct_recordings import NeedsChoice, open_stream
 
 

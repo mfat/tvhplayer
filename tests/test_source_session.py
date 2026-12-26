@@ -3,16 +3,18 @@ from contextlib import nullcontext
 
 import pytest
 
-from tvhplayer.core.backend import create_backend
+from builds import optional
 from tvhplayer.core.errors import PlaylistError, TvhConnectionError
 from tvhplayer.core.iptv_catalog import PAGE_SIZE
 from tvhplayer.core.models import Channel, ChannelTag
 from tvhplayer.core.playlist_source import PlaylistSource
 from tvhplayer.core.source_session import (
-    Capability, CatalogSnapshot, DirectSession, ServerSnapshot, SourceClosed, SourceSession, Stream, direct_info,
-    direct_key,
+    Capability, CatalogSnapshot, ServerSnapshot, SourceClosed, SourceSession, Stream,
 )
-from tvhplayer.core.server_session import ServerSession, server_info
+from tvhplayer.core.direct_session import DirectSession, direct_info, direct_key
+
+create_backend, = optional('core.backend', 'create_backend')
+ServerSession, server_info = optional('core.server_session', 'ServerSession', 'server_info')
 
 CHANNEL = Channel(uuid='one', name='One')
 
@@ -83,11 +85,14 @@ def no_server(monkeypatch):
     def refuse(*_args):
         raise AssertionError('opened a TVHeadend connection')
 
+    if ServerSession is None:
+        return
     monkeypatch.setattr('tvhplayer.core.server_session.create_backend', refuse)
     monkeypatch.setattr('tvhplayer.core.http_backend.HttpBackend.__init__', refuse)
     monkeypatch.setattr('tvhplayer.core.htsp_backend.HtspBackend.__init__', refuse)
 
 
+@pytest.mark.servers
 def test_server_session_loads_and_resolves():
     backend = Backend()
     session = ServerSession({'url': 'http://tv.invalid'}, lambda server: backend, services=True)
@@ -105,6 +110,7 @@ def test_server_session_loads_and_resolves():
         session.resolve(CHANNEL)
 
 
+@pytest.mark.servers
 def test_server_session_without_optional_answers():
     backend = Backend(tags=TvhConnectionError('no'), services=TvhConnectionError('no'))
     loaded = ServerSession({}, lambda server: backend, services=True).load()
@@ -114,12 +120,14 @@ def test_server_session_without_optional_answers():
     assert 'services' not in backend.asked
 
 
+@pytest.mark.servers
 def test_server_timeout_is_reported_not_treated_as_closed():
     session = ServerSession({}, lambda server: Backend(channels=TvhConnectionError('timed out')))
     with pytest.raises(TvhConnectionError, match='timed out'):
         session.load()
 
 
+@pytest.mark.servers
 def test_server_connection_that_opens_after_close_is_closed():
     backend = Backend()
 
@@ -133,6 +141,7 @@ def test_server_connection_that_opens_after_close_is_closed():
     assert backend.closes == 1 and session.backend is None and not backend.asked
 
 
+@pytest.mark.servers
 def test_server_session_closed_while_channels_arrive():
     backend = Backend(channels=lambda: session.close() or [CHANNEL])
     session = ServerSession({}, lambda server: backend)
@@ -141,6 +150,7 @@ def test_server_session_closed_while_channels_arrive():
     assert backend.closes == 1 and 'tags' not in backend.asked
 
 
+@pytest.mark.servers
 def test_detached_backend_outlives_its_session():
     backend = Backend()
     session = ServerSession({}, lambda server: backend)
@@ -194,11 +204,13 @@ def test_direct_session_failure_is_shown(tmp_path):
         DirectSession(tmp_path / 'iptv', missing).load()
 
 
+@pytest.mark.servers
 def test_a_direct_playlist_never_reaches_the_server_factory(playlist):
     with pytest.raises(ValueError):
         create_backend({'url': direct_key(playlist)})
 
 
+@pytest.mark.servers
 def test_capabilities_are_known_before_opening(playlist):
     server = server_info({'name': 'Home', 'url': 'http://tv.invalid/'})
     assert server.key == 'http://tv.invalid' and all(server.supports(item) for item in Capability)

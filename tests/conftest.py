@@ -50,6 +50,22 @@ def forget_dns_errors():
 
 
 @pytest.fixture(autouse=True)
+def no_missing_part():
+    """Fail a test in which the app used a part this build was made without.
+
+    It says so itself in many places, so the test could pass all the same. The
+    test needs the marker ``servers`` or ``builtin``, or the app a check.
+    """
+    from tvhplayer.core import absent
+
+    absent.used.clear()
+    yield
+    used = sorted(set(absent.used))
+    absent.used.clear()
+    assert not used, f'not in this build, and used: {used}'
+
+
+@pytest.fixture(autouse=True)
 def no_hidden_errors():
     """Fail a test when Qt called code of ours that raised.
 
@@ -110,16 +126,19 @@ def pytest_configure(config):
     config.addinivalue_line(
         'markers', 'servers: needs the Tvheadend part of the app, which a build can leave out',
     )
+    config.addinivalue_line(
+        'markers', 'builtin: needs the built-in server, which a build can leave out',
+    )
 
 
 def pytest_collection_modifyitems(config, items):
-    from tvhplayer.core import tvheadend
+    from builds import NO_BUILTIN, NO_SERVERS, local_server, tvheadend
 
-    if not tvheadend.PRESENT:
-        without = pytest.mark.skip(reason='this build has no Tvheadend part')
-        for item in items:
-            if 'servers' in item.keywords:
-                item.add_marker(without)
+    for name, present, reason in (('servers', tvheadend.PRESENT, NO_SERVERS), ('builtin', local_server.PRESENT, NO_BUILTIN)):
+        if not present:
+            for item in items:
+                if name in item.keywords:
+                    item.add_marker(pytest.mark.skip(reason=reason))
     if config.getoption('--run-slow'):
         return
     skip = pytest.mark.skip(reason='slow: run with --run-slow')

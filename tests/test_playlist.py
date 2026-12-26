@@ -6,14 +6,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 import requests
 
+from builds import optional
 from tvhplayer.core.errors import PlaylistError
 from tvhplayer.core.playlist import (
     FILE_FAILED, NOT_A_PLAYLIST, ONLY_FILMS, STOPPED, XTREAM_AUTH_FAILED, decode_playlist, load_playlist, load_xtream,
     parse_playlist, playlist_name, xtream_connections, xtream_playlist_url,
 )
-from tvhplayer.core.stream_commands import (
-    MAX_PIPE_ARGS, ffmpeg_command, ffmpeg_input, plan_channels, playlist_commands, shell_command, tvh_split,
-)
+
+MAX_PIPE_ARGS, ffmpeg_command, ffmpeg_input, plan_channels, playlist_commands, shell_command, tvh_split = optional(
+    'core.stream_commands', 'MAX_PIPE_ARGS', 'ffmpeg_command', 'ffmpeg_input', 'plan_channels', 'playlist_commands', 'shell_command', 'tvh_split')
 
 KODI = (
     '﻿#EXTM3U x-tvg-url="http://example.com/guide.xml.gz"\r\n'
@@ -85,6 +86,7 @@ def test_entry_without_extinf_is_named_from_its_address():
     assert playlist.entries[0].name == 'sport.ts'
 
 
+@pytest.mark.servers
 def test_ffmpeg_command_round_trips_through_tvheadend_splitting():
     name = 'Das "Erste" \\ HD'
     command = ffmpeg_command(
@@ -106,6 +108,7 @@ def test_ffmpeg_command_round_trips_through_tvheadend_splitting():
     assert args[-1] == 'pipe:1'
 
 
+@pytest.mark.servers
 def test_ffmpeg_takes_a_short_look_at_every_stream():
     for url in ('http://example.com/a.ts', 'udp://@239.0.0.1:1234'):
         args = tvh_split(ffmpeg_command('ffmpeg', url)[7:])
@@ -115,6 +118,7 @@ def test_ffmpeg_takes_a_short_look_at_every_stream():
         assert ffmpeg_input(' '.join(args)) == (url, {})
 
 
+@pytest.mark.servers
 def test_ffmpeg_looks_longer_at_hls_whose_sound_may_start_late():
     for url in ('https://cdn.tv/a/master.m3u8', 'https://cdn.tv/LIVE.M3U8?token=1'):
         args = tvh_split(ffmpeg_command('ffmpeg', url)[7:])
@@ -124,6 +128,7 @@ def test_ffmpeg_looks_longer_at_hls_whose_sound_may_start_late():
         assert '-map' not in args
 
 
+@pytest.mark.servers
 def test_a_channel_keeps_every_language():
     args = tvh_split(ffmpeg_command('ffmpeg', 'http://example.com/a.ts', name='News')[7:])
     maps = [args[at + 1] for at, arg in enumerate(args) if arg == '-map']
@@ -133,6 +138,7 @@ def test_a_channel_keeps_every_language():
     assert '-map' not in tvh_split(ffmpeg_command('ffmpeg', 'udp://@239.0.0.1:1234')[7:])
 
 
+@pytest.mark.servers
 def test_reconnect_options_only_for_web_streams():
     assert '-reconnect' in ffmpeg_command('ffmpeg', 'http://example.com/a.ts')
     udp = ffmpeg_command('ffmpeg', 'udp://@239.0.0.1:1234', {'Referer': 'x'})
@@ -140,6 +146,7 @@ def test_reconnect_options_only_for_web_streams():
     assert '-headers' not in udp
 
 
+@pytest.mark.servers
 def test_ffmpeg_input_reads_tvheadend_style_playlist_lines():
     user = (
         'ffmpeg -loglevel fatal -headers "Referer: https://telewebion.net/" '
@@ -163,12 +170,14 @@ def test_ffmpeg_input_reads_tvheadend_style_playlist_lines():
     assert ffmpeg_input('ffmpeg -i http://a -i http://b -f mpegts pipe:1') is None
 
 
+@pytest.mark.servers
 def test_tvh_split_matches_spawn_parse_args():
     assert tvh_split('a  "b c" d\\ e \'f"g\' \\n') == ['a', 'b c', 'd e', 'f"g', '\n']
     assert tvh_split('x ""') == ['x']
     assert len(tvh_split(' '.join(['a'] * 100))) == MAX_PIPE_ARGS
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize(('command', 'expected'), [
     ('ab"cd ef"gh', ['abcd efgh']),
     ('"a\'b" \'c"d\'', ["a'b", 'c"d']),
@@ -187,6 +196,7 @@ def _plans(text, **kwargs):
     return plan_channels(parse_playlist(text), '/usr/bin/ffmpeg', 'List', **kwargs)
 
 
+@pytest.mark.servers
 def test_plan_receives_every_entry_through_ffmpeg():
     plans, skipped = _plans(KODI)
     assert skipped == []
@@ -202,6 +212,7 @@ def test_plan_receives_every_entry_through_ffmpeg():
     assert plans[2].key == 'name:Toons'
 
 
+@pytest.mark.servers
 def test_plan_rebuilds_playlist_ffmpeg_lines():
     text = (
         '#EXTM3U\n#EXTINF:-1,IRINN\n'
@@ -215,6 +226,7 @@ def test_plan_rebuilds_playlist_ffmpeg_lines():
     assert args[args.index('-headers') + 1] == 'Referer: https://telewebion.net/\r\n'
 
 
+@pytest.mark.servers
 def test_plan_asks_before_running_playlist_programs():
     text = '#EXTM3U\n#EXTINF:-1,Squirrels\npipe:///usr/bin/streamlink --stdout "https://y.example/live" best\n'
     playlist = parse_playlist(text)
@@ -232,12 +244,14 @@ def test_plan_asks_before_running_playlist_programs():
     assert script[-1] == 'pipe:1'
 
 
+@pytest.mark.servers
 def test_plan_skips_files_on_another_computer():
     plans, skipped = _plans('#EXTM3U\n#EXTINF:-1,Local\nfile:///srv/a.ts\n')
     assert plans == []
     assert skipped[0].reason == 'It is a file on another computer.'
 
 
+@pytest.mark.servers
 def test_keys_fall_back_to_names_when_ids_repeat():
     text = (
         '#EXTM3U\n'
@@ -250,6 +264,7 @@ def test_keys_fall_back_to_names_when_ids_repeat():
     assert [plan.key for plan in plans] == ['name:BBC', 'name:BBC HD', 'name:Same', 'name:Same #2']
 
 
+@pytest.mark.servers
 def test_shell_command_round_trips():
     command = shell_command('ffmpeg', ['prog', 'a b', "it's"], 'N', '')
     args = tvh_split(command[7:])

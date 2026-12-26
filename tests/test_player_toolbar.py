@@ -141,7 +141,7 @@ def test_the_meter_follows_one_stream_and_drops_late_answers(monkeypatch, tmp_pa
         requests, calls = [], []
         player.stream_stats = lambda: requests.append(Future()) or requests[-1]
         monkeypatch.setattr(window, '_server_requests_ready', lambda: True)
-        monkeypatch.setattr(window, 'call_server', lambda request, done: calls.append(done) or object())
+        monkeypatch.setattr(window, 'call_server', lambda request, done, _server=None: calls.append(done) or object())
         meter = window.player_toolbar.meter
         _play(window, channel)
         assert window._quality_timer.isActive() and meter.isHidden()
@@ -180,7 +180,7 @@ def test_a_server_that_does_not_tell_is_left_alone(monkeypatch, tmp_path):
         calls = []
         player.stream_stats = lambda: (_ for _ in ()).throw(RuntimeError('closing'))
         monkeypatch.setattr(window, '_server_requests_ready', lambda: True)
-        monkeypatch.setattr(window, 'call_server', lambda request, done: calls.append(done) or object())
+        monkeypatch.setattr(window, 'call_server', lambda request, done, _server=None: calls.append(done) or object())
         _play(window, channel)
         window._read_quality()
         calls[0](None, PermissionError('no admin rights'))

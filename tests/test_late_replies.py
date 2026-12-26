@@ -7,11 +7,14 @@ from PyQt6 import sip
 from PyQt6.QtCore import QEvent
 from PyQt6.QtWidgets import QWidget
 
+from builds import needs_servers
+
+needs_servers()
+
 from tests import test_server_accounts as accounts
 from tvhplayer import add_source
 from tvhplayer.core.tuner_sources import ServerSources
 
-pytestmark = pytest.mark.servers
 
 
 @pytest.fixture

@@ -5,6 +5,10 @@ import time
 
 import pytest
 
+from builds import needs_servers
+
+needs_servers()
+
 from tvhplayer.core.errors import TvhConnectionError
 from tvhplayer.core.htsmsg import read_message, serialize
 from tvhplayer.core.htsp_backend import HtspBackend

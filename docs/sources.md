@@ -35,9 +35,9 @@ A provider saves its own entries; the settings keep keys they do not know. `test
 | `server` | Playlists, and servers elsewhere over HTTP and HTSP. No built-in server, download or WSL. |
 | `tvheadend` | Playlists and accounts only. No server is offered, contacted or set up. |
 
-The window imports what only a server needs from `core/tvheadend.py`, and what only the built-in one needs from `local_server.py`. Each has `PRESENT`. Without the files a name from there is a stand-in that raises `Missing` when used. Add a new Tvheadend module to `leave_out.py`, to `tests/test_import_boundary.py` and to one of the two doors, never to a shared module.
+The window imports what only a server needs from `core/tvheadend.py`, and what only the built-in one needs from `local_server.py`. Each has `PRESENT`. Without the files a name from there is a stand-in that raises `Missing` when used. Add a new Tvheadend module to `leave_out.py` and to one of the two doors, never to a shared module.
 
-`python packaging/test_smaller_build.py tvheadend` (or `server`) runs the tests a smaller build must pass, as CI does on Linux, Windows and macOS. Tests that need a server have the marker `servers`. `LEAVE_OUT=tvheadend packaging/appimage/build-appimage.sh …` makes such an AppImage. The other packages have no switch yet.
+`python packaging/test_smaller_build.py tvheadend` (or `server`) runs the whole suite on a copy without those files, as CI does on Linux, Windows and macOS. A test that needs a server has the marker `servers`, one that needs the built-in server `builtin`, and a whole file calls `needs_servers()` or `needs_builtin()` from `tests/builds.py` before its imports. A test without either fails when the app uses a part that is not there. `LEAVE_OUT=tvheadend packaging/appimage/build-appimage.sh …` makes such an AppImage. The other packages have no switch yet.
 
 ## Settings
 

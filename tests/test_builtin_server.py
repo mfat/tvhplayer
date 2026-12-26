@@ -13,6 +13,10 @@ from pathlib import Path
 
 import pytest
 
+from builds import needs_builtin
+
+needs_builtin()
+
 from tvhplayer.core import builtin_server
 from tvhplayer.core.builtin_server import (
     platform_supports_builtin,

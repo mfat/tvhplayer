@@ -1,3 +1,5 @@
+import pytest
+
 from tvhplayer.core.channel_edit import short_id
 from tvhplayer.core.conflicts import TunerUse, conflict_key, find_conflicts, read_tuner_use
 from tvhplayer.core.models import DvrEntry
@@ -77,6 +79,7 @@ def test_overlaps_on_more_muxes_than_tuners():
     assert find_conflicts([first, second], None, 0) == []
 
 
+@pytest.mark.servers
 def test_tuner_use_asks_only_for_the_fields_it_uses():
     # A server with tens of thousands of IPTV channels sent every field of
     # every mux and service, tens of megabytes; reading that held up the window.

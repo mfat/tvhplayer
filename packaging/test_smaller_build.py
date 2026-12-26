@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Run the tests that a smaller build must pass, on a copy with its files left out.
+"""Run the tests on a copy with the files of a smaller build left out.
 
     python3 packaging/test_smaller_build.py tvheadend [pytest options]
     python3 packaging/test_smaller_build.py server    [pytest options]
 
-See leave_out.py for the two builds. The checkout is not changed.
+See leave_out.py for the two builds. The checkout is not changed. Every test runs
+that has not said, with a marker or tests/builds.py, that it needs what is gone.
 """
 
 import os
@@ -17,34 +18,29 @@ from pathlib import Path
 from leave_out import PARTS, leave_out
 
 ROOT = Path(__file__).resolve().parent.parent
-# Start, import, offline reopening, playback, guide, recording, casting, refresh and removal.
-PLAYLISTS = (
-    'cast_direct', 'cast_relay', 'catalog_import', 'config', 'direct_portal', 'direct_recordings',
-    'direct_window', 'epg', 'import_boundary', 'iptv_catalog', 'library', 'online_guide', 'online_guides',
-    'playlist_guide', 'recordings_popup', 'saved_sources', 'settings_widgets', 'source_isolation', 'source_window', 'sources',
-    'split_player', 'start_screen',
-)
-# Connections, login, guide, recordings and playlists of a server elsewhere.
-REMOTE = PLAYLISTS + (
-    'channel_info', 'chromecast', 'conflicts', 'dvr_api', 'guide_api', 'htsmsg', 'htsp_digest', 'htsp_dvr', 'htsp_reader',
-    'now_next_refresh', 'open_source', 'playing_source', 'playlist', 'server_accounts', 'server_guide', 'server_log', 'source_session',
-    'tuner_setup', 'urls',
-)
-TESTS = {'tvheadend': PLAYLISTS, 'server': REMOTE}
+
+
+def files():
+    """What the tests may look at: everything tracked but the large pictures, and what is new and not ignored."""
+    asked = subprocess.run(
+        ['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.', ':!video', ':!Screenshots'],
+        cwd=ROOT, capture_output=True, check=True)
+    names = [name for name in asked.stdout.decode().split('\0') if name and (ROOT / name).is_file()]
+    # Built, not tracked.
+    return names + [str(path.relative_to(ROOT)) for path in (ROOT / 'tvhplayer' / 'core').glob('_htsmsg*')
+                    if path.suffix in ('.so', '.pyd')]
 
 
 def main(part, options):
     with tempfile.TemporaryDirectory(prefix='tvhplayer-smaller-') as folder:
-        copy = Path(folder)
-        for name in ('tvhplayer', 'icons', 'tests'):
-            shutil.copytree(ROOT / name, copy / name, ignore=shutil.ignore_patterns('__pycache__'))
+        copy = Path(folder).resolve()
+        for name in files():
+            (copy / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, copy / name)
         leave_out(part, copy / 'tvhplayer')
-        names = [f'tests/test_{name}.py' for name in TESTS[part]]
-        missing = [name for name in names if not (copy / name).is_file()]
-        if missing:
-            raise SystemExit(f'Not found: {", ".join(missing)}')
         env = dict(os.environ, PYTHONPATH=str(copy))
-        return subprocess.call([sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', *options, *names], cwd=copy, env=env)
+        tests = [] if any(option.startswith('tests') for option in options) else ['tests']
+        return subprocess.call([sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', *options, *tests], cwd=copy, env=env)
 
 
 if __name__ == '__main__':

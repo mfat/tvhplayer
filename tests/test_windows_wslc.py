@@ -11,6 +11,10 @@ from pathlib import Path
 
 import pytest
 
+from builds import needs_builtin
+
+needs_builtin()
+
 from tvhplayer.core.builtin_runtime import windows_backend_enabled
 from tvhplayer.core.windows_backend_paths import bind_mount
 from tvhplayer.core.windows_wslc import NAME_LOCALHOST, WslcError, WslcRuntimeAdapter

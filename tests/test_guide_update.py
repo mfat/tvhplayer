@@ -7,6 +7,10 @@ import threading
 
 import pytest
 
+from builds import needs_servers
+
+needs_servers()
+
 from tvhplayer.core.guide_feeds import GuideCache, GuideError, GuideSource, format_time
 from tvhplayer.core.guide_match import Choice
 from tvhplayer.core.guide_update import GuideReport, NO_SOCKET, server_channels, update_server_guide
@@ -255,77 +259,10 @@ def test_report_without_channels():
 
 # --- Against a real Tvheadend build ------------------------------------------
 
-import json  # noqa: E402
-import shutil  # noqa: E402
-import subprocess  # noqa: E402
 import time  # noqa: E402
-import urllib.request  # noqa: E402
 
-from tvhplayer.core.builtin_server import find_bundled_binary  # noqa: E402
+from real_server import TVHEADEND, _api, _until, tvheadend  # noqa: E402, F401
 from tvhplayer.core.tvh_admin import TvhAdmin  # noqa: E402
-
-TVHEADEND = find_bundled_binary()
-
-
-def _free_port():
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        return sock.getsockname()[1]
-
-
-def _api(port, path):
-    with urllib.request.urlopen(f'http://127.0.0.1:{port}/api/{path}', timeout=5) as response:
-        return json.loads(response.read().decode('utf-8'), strict=False)
-
-
-def _until(predicate, timeout=30):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = predicate()
-        if value:
-            return value
-        time.sleep(0.3)
-    return predicate()
-
-
-class _Ports(int):
-    """The HTTP port, which the older tests use as is, with the HTSP port beside it."""
-
-    def __new__(cls, http_port, htsp_port):
-        ports = super().__new__(cls, http_port)
-        ports.htsp = htsp_port
-        return ports
-
-
-@pytest.fixture
-def tvheadend():
-    # Short config path: the XMLTV socket inside it must fit a Unix socket name.
-    config = tempfile.mkdtemp(prefix='tvh', dir='/tmp')
-    http_port, htsp_port = _free_port(), _free_port()
-    process = subprocess.Popen(
-        [str(TVHEADEND), '-c', config, '-C', '--noacl', '-B', '--bindaddr', '127.0.0.1',
-         '--http_port', str(http_port), '--htsp_port', str(htsp_port)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-
-    def ready():
-        try:
-            return _api(http_port, 'serverinfo')
-        except OSError:
-            return None
-
-    try:
-        assert _until(ready, 60), 'Tvheadend did not start'
-        yield _Ports(http_port, htsp_port)
-    finally:
-        process.terminate()
-        try:
-            process.wait(timeout=20)
-        except subprocess.TimeoutExpired:
-            process.kill()
-        shutil.rmtree(config, ignore_errors=True)
-
 
 @pytest.mark.skipif(not TVHEADEND, reason='needs a Tvheadend build')
 def test_real_server_shows_the_guide_on_every_channel(tvheadend, tmp_path):

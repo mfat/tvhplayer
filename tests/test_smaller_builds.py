@@ -138,9 +138,11 @@ def run(copy, gone, code, home, **settings):
     return conf
 
 
-pytestmark = pytest.mark.servers
+# Only the whole app can be cut.
+pytestmark = pytest.mark.builtin
 
 
+@pytest.mark.builtin
 def test_playlists_need_none_of_the_tvheadend_files(build, tmp_path):
     from tvhplayer.core.config import ConfigStore
 
@@ -165,6 +167,7 @@ def test_playlists_need_none_of_the_tvheadend_files(build, tmp_path):
         assert after.data[name] == fresh.data[name], name
 
 
+@pytest.mark.builtin
 def test_remote_servers_need_no_built_in_one(build, tmp_path):
     from tvhplayer.core.config import ConfigStore
 

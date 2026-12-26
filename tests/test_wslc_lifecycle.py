@@ -12,6 +12,10 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip('PyQt6')
+from builds import needs_builtin
+
+needs_builtin()
+
 from tvhplayer import wslc_builtin_supervisor as module
 from tvhplayer.core.windows_wslc import WslcError, WslcRuntimeAdapter
 

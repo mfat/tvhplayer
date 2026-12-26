@@ -12,6 +12,10 @@ from types import SimpleNamespace
 import pytest
 import requests
 
+from builds import needs_builtin
+
+needs_builtin()
+
 from tests.test_pyqt6_ui import _make_player, _settle, _wait_until
 from tvhplayer.core import backend_download as download
 from tvhplayer.core import builtin_runtime as runtime
