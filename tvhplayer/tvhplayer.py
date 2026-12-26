@@ -3362,6 +3362,8 @@ class StartWatch(QObject):
     # Tuner reception as (level, words); empty when the source gives no reading, as IPTV does.
     signal = pyqtSignal(str, str)
     give_up = pyqtSignal()
+    # The last it does: nothing of it runs any more, so it can be deleted.
+    finished = pyqtSignal()
 
     def __init__(self, server, channel_name, parent=None):
         super().__init__(parent)
@@ -3419,6 +3421,11 @@ class StartWatch(QObject):
                     backend.close()
                 except Exception:
                     pass
+            try:
+                self.finished.emit()
+            except RuntimeError:
+                # The window closed meanwhile.
+                pass
 
 
 class ServerLogWatch(QObject):
@@ -7358,6 +7365,7 @@ class TVHeadendClient(QMainWindow):
         if spinner is not None:
             spinner.set_signal('', '')
         watch.give_up.connect(lambda watch=watch: self._on_start_given_up(watch))
+        watch.finished.connect(watch.deleteLater)
         self._start_watch = watch
         watch.start()
 

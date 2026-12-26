@@ -3,6 +3,7 @@ import re
 import os
 import json
 import sys
+import threading
 import time
 import types
 from pathlib import Path
@@ -4928,6 +4929,40 @@ def test_one_start_watch_per_channel_start(monkeypatch, tmp_path):
         assert len(created) == 1
         assert window._start_watch is None
     finally:
+        window.close()
+        app.processEvents()
+
+
+def test_start_watches_go_when_they_are_done(monkeypatch, tmp_path):
+    app, ui, window, _fake_player = _make_player(monkeypatch, tmp_path)
+    let_go = threading.Event()
+
+    class Backend:
+        def get_subscriptions(self):
+            let_go.wait(10)
+            return []
+
+        def get_inputs(self):
+            return []
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(ui, 'create_backend', lambda _server: Backend())
+    window.current_server = lambda: {'name': 'Home', 'url': 'http://192.0.2.1:9981'}
+    try:
+        for number in range(30):
+            window._play_generation += 1
+            window._playback_channel = ui.Channel(uuid=str(number), name=f'Channel {number}')
+            window._watch_start()
+        # Each still waits for the server, so none may go yet.
+        app.processEvents()
+        assert len(window.findChildren(ui.StartWatch)) == 30
+        window._stop_start_watch()
+        let_go.set()
+        _wait_until(app, lambda: not window.findChildren(ui.StartWatch), 'the watches to go')
+    finally:
+        let_go.set()
         window.close()
         app.processEvents()
 
