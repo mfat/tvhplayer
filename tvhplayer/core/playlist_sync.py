@@ -24,10 +24,11 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 from urllib.parse import quote, urlsplit
 
+from . import features
 from .dns_errors import dns_problem
 from .errors import PlaylistError, TvhAuthError, TvhConnectionError, TvhError
 from .ffmpeg_starter import install_starter
-from .playlist import NO_CHANNELS, SkippedEntry, xtream_account
+from .playlist import LEFT_OUT_WHY, NO_CHANNELS, SkippedEntry, xtream_account
 from .playlist_source import MAX_STREAMS, ChannelPlan, PlaylistSource, _count
 from .stalker_helper import read_path
 from .stream_commands import _header_args, _quote, ffmpeg_input, tvh_split
@@ -293,9 +294,9 @@ def result_message(name: str, result: SyncResult, first_import: bool) -> str:
         message += ' The program guide could not be loaded.'
     if result.films and first_import:
         message += (
-            ' 1 film or series episode was left out' if result.films == 1
-            else f' {result.films:,} films and series episodes were left out'
-        ) + ' because TVHplayer imports only TV channels.'
+            ' 1 movie or series episode was left out' if result.films == 1
+            else f' {result.films:,} movies and series episodes were left out'
+        ) + (f'. {LEFT_OUT_WHY}' if features.MOVIES_AND_SERIES else ' because TVHplayer imports only TV channels.')
     return message
 
 

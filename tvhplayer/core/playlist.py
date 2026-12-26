@@ -19,6 +19,7 @@ from urllib.request import url2pathname
 
 import requests
 
+from . import features
 from .dns_errors import dns_problem
 from .errors import PlaylistError
 from .proxy import configure_session
@@ -32,7 +33,13 @@ ACCOUNT_BLOCKED = 'The provider has blocked this account. Contact your provider.
 FILE_FAILED = 'Could not open the playlist file.'
 TOO_LARGE = 'This playlist is too large to import.'
 STOPPED = 'Import stopped.'
-ONLY_FILMS = 'This playlist has only films and series, and TVHplayer imports only TV channels.'
+ONLY_FILMS = 'This playlist has only movies and series, and TVHplayer imports only TV channels.'
+LEFT_OUT_WHY = ('TVHeadend imports live channels only. '
+                'Add this playlist as a source in TVHplayer to watch movies and series.')
+ONLY_MEDIA = f'This playlist has only movies and series. {LEFT_OUT_WHY}'
+
+# What an entry is. A channel goes on until it is stopped; a movie or an episode has an end.
+LIVE, MOVIE, EPISODE = 'live', 'movie', 'episode'
 
 MAX_PLAYLIST_BYTES = 256 * 1024 * 1024
 # A direct source is read from disk a piece at a time. A million streams of an
@@ -51,7 +58,8 @@ _CHANNEL_NUMBER = re.compile(r'^\d+(\.\d+)?$')
 # Xtream Codes servers list films and series episodes as /movie/<user>/<pass>/<id>.<ext>.
 # As a channel a film always starts from the beginning and Tvheadend restarts it when
 # it ends, and a large server lists hundreds of thousands of them: each would be a mux,
-# service, and channel the server opens once to scan.
+# service, and channel the server opens once to scan. Nothing else says what an entry
+# is: a group called Movies, a length or an .mp4 at the end is also had by channels.
 _VOD_PATH = re.compile(r'^/(movie|series)/[^/]+/[^/]+/[^/]+$')
 _HEADER_NAMES = {
     'user-agent': 'User-Agent',
@@ -68,6 +76,7 @@ _VLC_HEADERS = {
     'http-cookie': 'Cookie',
 }
 _EXTINF_STOP = re.compile('[,"\']')
+_EXTINF_LENGTH = re.compile(r'\s*(\d+(?:\.\d+)?)(?=[\s,]|$)')
 
 
 @dataclass
@@ -77,6 +86,10 @@ class PlaylistEntry:
     headers: Dict[str, str] = field(default_factory=dict)
     groups: List[str] = field(default_factory=list)
     attrs: Dict[str, str] = field(default_factory=dict)
+    # LIVE, MOVIE or EPISODE. Always LIVE where movies and series are left out.
+    kind: str = LIVE
+    # Seconds the playlist says it lasts, or 0: a channel's is -1, and most lists say that of everything.
+    duration: int = 0
 
 
 @dataclass
@@ -114,6 +127,9 @@ class Playlist:
     guide_url: str = ''
     # Films and series episodes left out; see _VOD_PATH.
     films: int = 0
+    # Those read as entries of their own instead: then nothing is left out.
+    movies: int = 0
+    episodes: int = 0
     # Provider account limit, when its API reports one. Zero means unknown.
     max_connections: int = 0
     account: Optional[AccountInfo] = None
@@ -288,8 +304,11 @@ def _saved(session, url, params, part, cancelled):
     return saved
 
 
-def read_source(source, saved, playlist, cancelled):
-    """Yield the entries of a fetched source. ``playlist`` takes the guide address in its first line."""
+def read_source(source, saved, playlist, cancelled, media=False):
+    """Yield the entries of a fetched source. ``playlist`` takes the guide address in its first line.
+
+    With ``media`` the movies and episodes of a playlist file are entries too, each with its kind.
+    """
     try:
         if source.source_type == 'xc':
             yield from _xtream_entries(iter_json_array(saved.path, cancelled), saved.categories, cancelled)
@@ -297,13 +316,13 @@ def read_source(source, saved, playlist, cancelled):
             for name, url, groups, attrs in iter_json_array(saved.path, cancelled):
                 yield PlaylistEntry(name, url, groups=groups, attrs=attrs)
         else:
-            yield from _file_entries(saved.path, source.request_headers, playlist, cancelled)
+            yield from _file_entries(saved.path, source.request_headers, playlist, cancelled, media)
     except UnicodeDecodeError as exc:
         # The file was changed by another program meanwhile.
         raise PlaylistError(FILE_FAILED) from exc
 
 
-def _file_entries(path, headers, playlist, cancelled):
+def _file_entries(path, headers, playlist, cancelled, media=False):
     try:
         with open(path, 'rb') as handle:
             # Check the encoding first. The normal reader also falls back to
@@ -314,7 +333,7 @@ def _file_entries(path, headers, playlist, cancelled):
             if not header.upper().startswith('#EXTM3U'):
                 raise PlaylistError(NOT_A_PLAYLIST)
             playlist.guide_url = _header_guide(header)
-            for entry in _entries(lines, playlist, cancelled):
+            for entry in _entries(lines, playlist, cancelled, media):
                 if headers:
                     entry.headers = {**headers, **entry.headers}
                 yield entry
@@ -575,15 +594,18 @@ def playlist_name(location: str) -> str:
     return stem or 'Playlist'
 
 
-def parse_playlist(text: str) -> Playlist:
-    """Raise ``PlaylistError`` when the text is not an M3U playlist or has only films."""
+def parse_playlist(text: str, media: bool = False) -> Playlist:
+    """Raise ``PlaylistError`` when the text is not an M3U playlist or has only films.
+
+    With ``media`` films and episodes are entries too, as in ``read_source``.
+    """
     lines = (text or '').lstrip('﻿').splitlines()
     while lines and not lines[0].strip():
         lines.pop(0)
     if not lines or not lines[0].strip().upper().startswith('#EXTM3U'):
         raise PlaylistError(NOT_A_PLAYLIST)
     playlist = Playlist([], guide_url=_header_guide(lines[0].strip()))
-    playlist.entries = list(_entries(lines[1:], playlist))
+    playlist.entries = list(_entries(lines[1:], playlist, media=media))
     return playlist
 
 
@@ -596,7 +618,7 @@ def _header_guide(line):
     return ''
 
 
-def _entries(lines, playlist, cancelled=None):
+def _entries(lines, playlist, cancelled=None, media=False):
     found = False
     pending = None
     extgrp: List[str] = []
@@ -625,9 +647,15 @@ def _entries(lines, playlist, cancelled=None):
             info = pending or {'extinf': None, 'headers': {}}
             pending = None
             url, url_headers = _split_url(line)
-            if _is_vod(url):
-                playlist.films += 1
-                continue
+            kind = _kind(url)
+            if kind != LIVE:
+                if not media:
+                    playlist.films += 1
+                    continue
+                if kind == MOVIE:
+                    playlist.movies += 1
+                else:
+                    playlist.episodes += 1
             headers = dict(info['headers'])
             headers.update(url_headers)
             attrs, name = _extinf(info['extinf']) if info['extinf'] is not None else ({}, '')
@@ -639,18 +667,27 @@ def _entries(lines, playlist, cancelled=None):
                 groups = list(extgrp)
             name = name or attrs.get('tvg-name', '').strip() or _name_from_url(url)
             found = True
-            yield PlaylistEntry(name=name, url=url, headers=headers, groups=groups, attrs=attrs)
+            entry = PlaylistEntry(name=name, url=url, headers=headers, groups=groups, attrs=attrs)
+            if media:
+                entry.kind = kind
+                entry.duration = _extinf_length(info['extinf'])
+            yield entry
     if playlist.films and not found:
-        raise PlaylistError(ONLY_FILMS)
+        # Once movies and series are shown, only a TVHeadend server still leaves them out.
+        raise PlaylistError(ONLY_MEDIA if features.MOVIES_AND_SERIES else ONLY_FILMS)
 
 
-def _is_vod(url: str) -> bool:
+def _kind(url: str) -> str:
+    """What the address alone says the entry is. Its query stays part of the address that plays."""
     if '/movie/' not in url and '/series/' not in url:
-        return False
+        return LIVE
     try:
-        return bool(_VOD_PATH.match(urlsplit(url).path))
+        found = _VOD_PATH.match(urlsplit(url).path)
     except ValueError:
-        return False
+        return LIVE
+    if not found:
+        return LIVE
+    return MOVIE if found.group(1) == 'movie' else EPISODE
 
 
 def _download(url: str, cancelled: Callable[[], bool], headers=None) -> bytes:
@@ -727,6 +764,15 @@ def _extinf(text: str) -> Tuple[Dict[str, str], str]:
         if close < 0:
             return _attributes(text), ''
         position = close + 1
+
+
+def _extinf_length(text) -> int:
+    """The whole seconds before the attributes, or 0 where there are none or the number is not above zero."""
+    found = _EXTINF_LENGTH.match(text or '')
+    try:
+        return max(0, int(float(found.group(1)))) if found else 0
+    except (ValueError, OverflowError):
+        return 0
 
 
 def _split_url(line: str) -> Tuple[str, Dict[str, str]]:
