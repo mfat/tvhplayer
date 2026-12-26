@@ -40,10 +40,10 @@ if PRESENT:
         scan_progress, scan_regions, scan_summary,
     )
     from .tuner_sources import (
-        AERIAL, CABLE, KIND_OF_CLASS, NETWORK_DEVICES, OtherSource, Prepared, SATELLITE, SIGNALS, SIGNAL_OF,
-        SIGNAL_WORDS, ServerSources, TunerSource, change_source, copy_tuners, device_address, device_name, devices,
-        drop_empty_channels, place_of, places, prepare_networks, read_sources, remove_networks, scan_results,
-        set_devices, source_settings, tuner_networks, unused_streams, without_numbers,
+        KIND_OF_CLASS, NETWORK_DEVICES, OtherSource, Prepared, SIGNALS, SIGNAL_OF, SIGNAL_WORDS, ServerSources,
+        TunerSource, change_source, copy_tuners, device_address, device_name, devices, drop_empty_channels, place_of,
+        places, prepare_networks, read_sources, remove_networks, scan_results, set_devices, source_settings,
+        tuner_networks, unused_streams, without_numbers,
     )
     from .tuners import read_tuners
     from .tvh_admin import TvhAdmin

@@ -12,6 +12,8 @@ PROTOCOL_HTSP = 'htsp'
 def new_server_id():
     return uuid.uuid4().hex
 
+# What a tuner receives.
+AERIAL, CABLE, SATELLITE = 'aerial', 'cable', 'satellite'
 # Rows asked for at a time from a server's lists, or from a guide.
 GRID_LIMIT = 10000
 

@@ -105,6 +105,16 @@ def clean_source_type(value) -> str:
     return value if value in SOURCE_TYPES else 'm3u'
 
 
+class JobAction:
+    """What a job does with a playlist imported to a server."""
+
+    SYNC = 'add'
+    REMOVE = 'remove'
+    CHECK = 'check'
+    SHOW = 'show'
+    SAVE = 'update'
+
+
 @dataclass
 class PlaylistSource:
     """An imported playlist, saved in tvhplayer.conf."""

@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from .errors import TvhError
+from .models import AERIAL, CABLE, SATELLITE
 from .tuner_setup import (
     FREQ_CHANNELS,
     FREQ_EMPTY,
@@ -33,7 +34,6 @@ from .tuner_setup import (
 )
 from .tuners import Tuner, read_tuners
 
-AERIAL, CABLE, SATELLITE = 'aerial', 'cable', 'satellite'
 SIGNALS = (AERIAL, CABLE, SATELLITE)
 SIGNAL_WORDS = {AERIAL: 'Antenna', CABLE: 'Cable', SATELLITE: 'Satellite'}
 SIGNAL_OF = {

@@ -38,6 +38,9 @@ from tvhplayer.core.tuner_sources import (
     unused_streams,
 )
 from tvhplayer.core.tuners import Tuner, read_tuners
+from tvhplayer import direct_source_page, source_widgets, two_line_list
+from tvhplayer import server_guide_dialogs, server_playlists, server_source_pages, server_sources, server_tuners
+from builds import patch_all
 
 SERVER = {'name': 'Living Room', 'url': 'http://tv.lan:9981'}
 OTHER = {'name': 'Office', 'url': 'http://office.lan:9981'}
@@ -438,11 +441,11 @@ def _until(condition, timeout=10):
 @pytest.fixture
 def tvh(monkeypatch):
     server = Tvh()
-    monkeypatch.setattr(add_source, 'TvhAdmin', server)
-    monkeypatch.setattr(add_source, 'POLL_MS', 5)
-    monkeypatch.setattr(sources_panel, 'ADD_POLL_SECONDS', 0.01)
-    monkeypatch.setattr(add_source, 'home_country', lambda: 'uk')
-    monkeypatch.setattr(sources_panel.ChannelGuides, 'start', lambda *_args: None)
+    patch_all(monkeypatch, 'TvhAdmin', server)
+    monkeypatch.setattr(direct_source_page, 'POLL_MS', 5)
+    patch_all(monkeypatch, 'ADD_POLL_SECONDS', 0.01)
+    patch_all(monkeypatch, 'home_country', lambda: 'uk')
+    monkeypatch.setattr(server_guide_dialogs.ChannelGuides, 'start', lambda *_args: None)
     return server
 
 
@@ -525,7 +528,7 @@ def test_closing_during_the_scan_leaves_nothing_on_the_server(tvh, monkeypatch):
     _choose(window.tuner_page.place, 'Winter Hill')
     # Closed while the server still makes the network: it comes late, and goes again.
     release, real = threading.Event(), add_source.prepare_networks
-    monkeypatch.setattr(add_source, 'prepare_networks', lambda *args: (release.wait(10), real(*args))[1])
+    patch_all(monkeypatch, 'prepare_networks', lambda *args: (release.wait(10), real(*args))[1])
     window.next()
     window.reject()
     release.set()
@@ -581,9 +584,9 @@ def test_add_source_from_a_server_does_not_ask_which_one(tvh, monkeypatch):
         opened.append(window.form.server()['username'])
         window.reject()
 
-    monkeypatch.setattr(sources_panel.AddSourceDialog, 'exec', use)
-    monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
-    panel = sources_panel.SourcesPanel(Host(FIRST, SECOND, OTHER))
+    monkeypatch.setattr(add_source.AddSourceDialog, 'exec', use)
+    monkeypatch.setattr(server_sources.SourcesPanel, 'read_server', lambda _panel: None)
+    panel = server_sources.SourcesPanel(Host(FIRST, SECOND, OTHER))
     panel.show_server(SECOND)
     panel.add_btn.click()
     assert opened == ['guest']
@@ -664,7 +667,7 @@ def test_every_tuner_found_is_listed_on_the_first_step(tvh):
     window.show()
     page = window.source_page
     _until(lambda: window.devices)
-    boxes = page.found.findChildren(add_source.TunerBox)
+    boxes = page.found.findChildren(server_tuners.TunerBox)
     # By device, each with all of its tuners.
     assert [(box.name.text(), box.where.text(), [(chip.name.text(), chip.detail.text()) for chip in box.chips]) for box in boxes] == [
         ('usb', 'Connected to the server',
@@ -704,8 +707,8 @@ def test_every_tuner_found_is_listed_on_the_first_step(tvh):
 ])
 def test_what_a_device_and_its_tuners_are_called(hardware, device_class, name, device, where, tuner):
     found = Tuner('u', name, 'DVB-T', True, hardware, device='d', device_class=device_class)
-    assert (device_name(found), add_source.device_place(found)) == (device, where)
-    assert add_source.tuner_words(found, device) == tuner
+    assert (device_name(found), server_tuners.device_place(found)) == (device, where)
+    assert source_widgets.tuner_words(found, device) == tuner
 
 
 def test_a_long_tuner_label_wraps_with_a_wide_font(tvh):
@@ -717,8 +720,8 @@ def test_a_long_tuner_label_wraps_with_a_wide_font(tvh):
     window.setFont(font)
     window.resize(window.minimumSize())
     window.show()
-    _until(lambda: window.source_page.found.findChildren(add_source.TunerBox))
-    [box] = window.source_page.found.findChildren(add_source.TunerBox)
+    _until(lambda: window.source_page.found.findChildren(server_tuners.TunerBox))
+    [box] = window.source_page.found.findChildren(server_tuners.TunerBox)
     [chip] = box.chips
     _until(lambda: chip.isVisible() and _whole(chip, box) and chip.width() < chip.sizeHint().width())
     window.reject()
@@ -747,7 +750,7 @@ def test_a_late_answer_of_another_server_is_dropped(tvh, monkeypatch):
             return slow
         return tvh
 
-    monkeypatch.setattr(add_source, 'TvhAdmin', admin)
+    patch_all(monkeypatch, 'TvhAdmin', admin)
     window = add_source.AddSourceDialog(Host(SERVER, OTHER))
     window.source_page.tuner_radio.click()
     _until(lambda: entered)
@@ -762,11 +765,11 @@ def test_a_late_answer_of_another_server_is_dropped(tvh, monkeypatch):
 
 
 def test_a_firewall_that_hides_an_hdhomerun(tvh, monkeypatch):
-    monkeypatch.setattr(add_source, 'sys', SimpleNamespace(platform='linux'))
+    patch_all(monkeypatch, 'sys', SimpleNamespace(platform='linux'))
     blocked = ['192.168.8.148']
-    monkeypatch.setattr(add_source, 'firewall_blocked_devices', lambda: list(blocked))
-    monkeypatch.setattr(add_source, 'firewall_allow_command', lambda address: f'sudo ufw allow from {address} proto udp')
-    monkeypatch.setattr(add_source, 'DISCOVERY_WAIT_SECONDS', 0)
+    patch_all(monkeypatch, 'firewall_blocked_devices', lambda: list(blocked))
+    patch_all(monkeypatch, 'firewall_allow_command', lambda address: f'sudo ufw allow from {address} proto udp')
+    patch_all(monkeypatch, 'DISCOVERY_WAIT_SECONDS', 0)
     window = add_source.AddSourceDialog(Host(), server={'name': 'Built-in', 'url': 'http://127.0.0.1:1', 'builtin': True}, fixed=True)
     window.show()
     page = window.source_page
@@ -797,7 +800,7 @@ def _aerial(tvh, services=2):
 @pytest.mark.parametrize('finds', [True, False])
 def test_another_region_replaces_the_channels_only_when_it_has_some(tvh, finds):
     net, source = _aerial(tvh)
-    dialog = source_pages.ScanStep(SERVER, source)
+    dialog = server_source_pages.ScanStep(SERVER, source)
     dialog.other_radio.click()
     dialog.show()
     _until(lambda: dialog.picker.country_combo.count())
@@ -819,19 +822,19 @@ def test_another_region_replaces_the_channels_only_when_it_has_some(tvh, finds):
 
 def test_scanning_again_adds_only_what_is_new(tvh):
     net, source = _aerial(tvh)
-    dialog = source_pages.ScanStep(SERVER, source)
+    dialog = server_source_pages.ScanStep(SERVER, source)
     assert dialog.same_radio.isChecked() and dialog.choice.isHidden()
     dialog.scan_btn.click()
     _until(lambda: dialog.view.finished)
     assert dialog.view.status.text() == 'No new channels were found.'
     tvh.services.append({'uuid': 'extra', 'multiplex_uuid': f'{net}-m', 'svcname': 'New'})
-    dialog = source_pages.ScanStep(SERVER, source)
+    dialog = server_source_pages.ScanStep(SERVER, source)
     assert dialog.same_radio.isChecked() and dialog.choice.isHidden()
     dialog.scan_btn.click()
     _until(lambda: dialog.view.finished)
     assert dialog.view.added == 1 and len(tvh.channels) == 3
     # Stopped, the source and its channels stay.
-    dialog = source_pages.ScanStep(SERVER, source)
+    dialog = server_source_pages.ScanStep(SERVER, source)
     assert dialog.same_radio.isChecked() and dialog.choice.isHidden()
     dialog.scan_btn.click()
     dialog.close_down()
@@ -840,7 +843,7 @@ def test_scanning_again_adds_only_what_is_new(tvh):
 
 def test_choosing_the_place_it_has_already_replaces_nothing(tvh):
     net, source = _aerial(tvh)
-    dialog = source_pages.ScanStep(SERVER, source)
+    dialog = server_source_pages.ScanStep(SERVER, source)
     dialog.other_radio.click()
     assert not dialog.choice.isHidden() and not dialog.scan_btn.isEnabled()
     _until(lambda: dialog.picker.country_combo.count())
@@ -853,8 +856,8 @@ def test_choosing_the_place_it_has_already_replaces_nothing(tvh):
 
 @pytest.mark.parametrize('signal, words', [('aerial', 'transmitter'), ('cable', 'provider'), ('satellite', 'satellite')])
 def test_what_can_be_switched_to(tvh, monkeypatch, signal, words):
-    monkeypatch.setattr(source_pages.ScanStep, 'call', lambda *_args: None)
-    dialog = source_pages.ScanStep(SERVER, TunerSource('n', 'Mine', signal, 0, tuners=1))
+    monkeypatch.setattr(server_source_pages.ScanStep, 'call', lambda *_args: None)
+    dialog = server_source_pages.ScanStep(SERVER, TunerSource('n', 'Mine', signal, 0, tuners=1))
     assert words in dialog.other_radio.text() and dialog.same_radio.text() == '&Rescan'
     # The list of places need not be there to look for new channels.
     assert dialog.scan_btn.isEnabled()
@@ -871,7 +874,7 @@ def _open(panel, name=None):
 
 
 def _aerial_page(tvh, host=None):
-    panel = sources_panel.SourcesPanel(host or Host(SERVER))
+    panel = server_sources.SourcesPanel(host or Host(SERVER))
     panel.show_server(SERVER)
     _until(lambda: panel.source_list.count())
     _open(panel)
@@ -907,14 +910,14 @@ def test_tuners_chosen_while_others_are_saved_go_after_them(tvh, monkeypatch):
     _aerial(tvh)
     tvh.stick('usb 2', 'dvbt')
     tvh.stick('usb 3', 'dvbt')
-    release, sent, real = threading.Event(), [], source_pages.set_devices
+    release, sent, real = threading.Event(), [], server_source_pages.set_devices
 
     def slow(admin, network, signal, on, off):
         sent.append(([device.uuid for device in on], [device.uuid for device in off]))
         release.wait(10)
         real(admin, network, signal, on, off)
 
-    monkeypatch.setattr(source_pages, 'set_devices', slow)
+    patch_all(monkeypatch, 'set_devices', slow)
     panel = _aerial_page(tvh)
     first, second, third = [row.check for row in panel.tuners.rows]
     second.click()
@@ -928,14 +931,14 @@ def test_tuners_chosen_while_others_are_saved_go_after_them(tvh, monkeypatch):
     release.set()
     _until(lambda: tvh.nodes['usb 3-dvbt']['networks'])
     assert sent == [(['usb 2'], []), (['usb 3'], [])]
-    _until(lambda: '3 tuners' in panel.source_list.item(0).data(sources_panel.STATUS_ROLE))
+    _until(lambda: '3 tuners' in panel.source_list.item(0).data(two_line_list.STATUS_ROLE))
     panel.close_down()
 
 
 def test_a_tuner_the_server_refuses_is_not_shown_as_used(tvh, monkeypatch):
     _aerial(tvh)
     tvh.stick('usb 2', 'dvbt')
-    monkeypatch.setattr(source_pages, 'set_devices', lambda *_args: (_ for _ in ()).throw(TvhError('refused')))
+    patch_all(monkeypatch, 'set_devices', lambda *_args: (_ for _ in ()).throw(TvhError('refused')))
     panel = _aerial_page(tvh)
     panel.tuners.rows[1].check.click()
     _until(lambda: panel.status_label.text() == 'Could not save the tuners: refused')
@@ -945,7 +948,7 @@ def test_a_tuner_the_server_refuses_is_not_shown_as_used(tvh, monkeypatch):
 
 def test_looking_again_for_the_tuners_of_a_source(tvh, monkeypatch):
     _aerial(tvh)
-    monkeypatch.setattr(source_pages, 'DISCOVERY_WAIT_SECONDS', 0)
+    patch_all(monkeypatch, 'DISCOVERY_WAIT_SECONDS', 0)
     panel = _aerial_page(tvh)
     tuners = panel.tuners
     assert tuners.status.text() == tuners.INTRO
@@ -982,7 +985,7 @@ def test_the_last_scan_lists_each_frequency(tvh):
     assert [[scan.table.item(row, column).font().bold() for column in (0, 1)] for row in range(4)] == [
         [True] * 2, [False] * 2, [True] * 2, [False] * 2]
     panel.close_down()
-    words = source_pages.scan_words
+    words = server_source_pages.scan_words
     assert words([]) == 'Nothing has been scanned yet.' and words([('490 MHz', 'No signal')]) == 'No services, no signal on 1'
     assert words([('a', '1,200 services'.replace(',', '')), ('b', '1 service'), ('c', 'No signal')]) == (
         '1,201 services on 2 frequencies, no signal on 1')
@@ -991,7 +994,7 @@ def test_the_last_scan_lists_each_frequency(tvh):
 def test_the_panel_lists_and_removes_an_aerial(tvh):
     _aerial(tvh)
     host = Host(SERVER)
-    panel = sources_panel.SourcesPanel(host)
+    panel = server_sources.SourcesPanel(host)
     panel.show_server(SERVER)
     assert panel.note_text.text() == 'Reading the networks…'
     _until(lambda: panel.source_list.count())
@@ -1060,8 +1063,8 @@ def _rows(panel):
 def test_a_login_that_may_not_change_the_server_says_so(tvh, monkeypatch):
     from tvhplayer.core.errors import TvhAuthError
 
-    monkeypatch.setattr(sources_panel, 'read_sources', lambda *_args: (_ for _ in ()).throw(TvhAuthError('403')))
-    panel = sources_panel.SourcesPanel(Host(SERVER))
+    patch_all(monkeypatch, 'read_sources', lambda *_args: (_ for _ in ()).throw(TvhAuthError('403')))
+    panel = server_sources.SourcesPanel(Host(SERVER))
     panel.show_server(SERVER)
     _until(lambda: 'not allowed' in panel.note_text.text())
     panel.close_down()
@@ -1075,7 +1078,7 @@ def _by_hand(tvh, address=''):
                           'iptv_tags': 'Radio-DE', 'scan_state': 0, 'scan_result': result, 'num_svc': 1})
         tvh.services.append({'uuid': f'web-s{index}', 'multiplex_uuid': f'web-m{index}', 'svcname': 'Service01'})
     tvh.channel('first', 'web-s0')
-    panel = sources_panel.SourcesPanel(Host(SERVER))
+    panel = server_sources.SourcesPanel(Host(SERVER))
     panel.show_server(SERVER)
     _until(lambda: panel.source_list.count())
     return _open(panel)
@@ -1152,7 +1155,7 @@ def test_a_source_the_server_has_by_itself_is_edited_and_removed(tvh):
 
 def test_the_first_settings_of_a_source_are_taken_at_once(tvh, monkeypatch):
     panel = _by_hand(tvh, 'http://old.example/a.m3u')
-    settings, sent, release, real = panel.settings, [], threading.Event(), source_pages.change_source
+    settings, sent, release, real = panel.settings, [], threading.Event(), server_source_pages.change_source
     _until(lambda: settings.edit_btn.isEnabled())
 
     def slow(admin, uuid, changes):
@@ -1162,7 +1165,7 @@ def test_the_first_settings_of_a_source_are_taken_at_once(tvh, monkeypatch):
             raise TvhError('refused')
         return real(admin, uuid, changes)
 
-    monkeypatch.setattr(source_pages, 'change_source', slow)
+    patch_all(monkeypatch, 'change_source', slow)
     settings.limit_combo.setCurrentText('2')
     _until(lambda: sent)
     # Those chosen meanwhile go together, after it.
@@ -1239,7 +1242,7 @@ def test_removing_a_stream_keeps_a_channel_with_another_one(tvh, monkeypatch):
 def test_the_channels_of_a_source_entered_by_hand(tvh, monkeypatch):
     _own_streams(tvh, monkeypatch)
     host = Host(SERVER)
-    panel = sources_panel.SourcesPanel(host)
+    panel = server_sources.SourcesPanel(host)
     panel.show_server(SERVER)
     _until(lambda: panel.source_list.count())
     _open(panel)
@@ -1296,17 +1299,17 @@ def test_a_source_with_many_streams_shows_them_in_parts(tvh, monkeypatch):
     streams = [source_streams.StreamInfo(f'm{number}') if hasattr(source_streams, 'StreamInfo') else SimpleNamespace(
         uuid=f'm{number}', name=f'Radio {number}', number='', address=GOOD, channel='c', works=True, services=[])
         for number in range(1200)]
-    monkeypatch.setattr(source_pages, 'read_streams', lambda *_args: streams)
-    card = source_pages.StreamsCard(SERVER, SimpleNamespace(uuid='x', name='Radio'))
+    patch_all(monkeypatch, 'read_streams', lambda *_args: streams)
+    card = server_source_pages.StreamsCard(SERVER, SimpleNamespace(uuid='x', name='Radio'))
     _until(lambda: card.rows)
-    assert len(card.rows) == source_pages.STREAM_ROWS and not card.more_btn.isHidden()
+    assert len(card.rows) == server_source_pages.STREAM_ROWS and not card.more_btn.isHidden()
     card.more_btn.click()
-    assert len(card.rows) == 2 * source_pages.STREAM_ROWS
+    assert len(card.rows) == 2 * server_source_pages.STREAM_ROWS
     card.close_down()
 
 
 def test_what_a_channel_needs(qapp):
-    form, saved = source_pages.StreamForm(), []
+    form, saved = server_source_pages.StreamForm(), []
     form.save.connect(lambda: saved.append(form.values()))
     for name, number, address, problem in (('', '', GOOD, 'a name'), ('TV', '', 'x/good.ts', 'whole address'),
                                            ('TV', 'abc', GOOD, 'a number such as')):
@@ -1337,7 +1340,7 @@ def test_only_channels_that_lost_their_stream_go_after_a_new_address(tvh):
 
 def _settings(tvh):
     [source] = read_sources(tvh).others
-    settings = source_pages.OtherSettings(SERVER, source)
+    settings = server_source_pages.OtherSettings(SERVER, source)
     settings.told = []
     settings.changed.connect(settings.told.append)
     return settings
@@ -1361,7 +1364,7 @@ def test_settings_that_cannot_be_read_are_not_saved_over(tvh, monkeypatch):
     _own_streams(tvh, monkeypatch)
     [source] = read_sources(tvh).others
     del tvh.nodes['irib']
-    settings = source_pages.OtherSettings(SERVER, source)
+    settings = server_source_pages.OtherSettings(SERVER, source)
     _until(lambda: settings.edit_row.description.text().startswith('Could not read'))
     assert not settings.edit_btn.isEnabled() and not settings.limit_combo.isEnabled()
     settings.close_down()
@@ -1369,7 +1372,7 @@ def test_settings_that_cannot_be_read_are_not_saved_over(tvh, monkeypatch):
 
 def test_a_source_that_is_not_iptv_has_only_the_settings_it_has(tvh):
     tvh.nodes['odd'] = {'class': 'dvb_network_isdb_c', 'networkname': 'Odd', 'enabled': True, 'nid': 7}
-    panel = sources_panel.SourcesPanel(Host(SERVER))
+    panel = server_sources.SourcesPanel(Host(SERVER))
     panel.show_server(SERVER)
     _until(lambda: panel.source_list.count())
     _open(panel)
@@ -1472,7 +1475,7 @@ def test_a_dish_gets_only_the_satellite_it_does_not_have():
 def test_closing_while_the_old_region_is_removed_keeps_the_new_one(tvh, monkeypatch, fails):
     # The new channels are in, and the old ones on their way out: closing deleted the new ones as well.
     net, source = _aerial(tvh)
-    release, entered, real = threading.Event(), threading.Event(), add_source.remove_networks
+    release, entered, real = threading.Event(), threading.Event(), server_tuners.remove_networks
 
     def slow(admin, networks):
         if networks == [net]:
@@ -1482,8 +1485,8 @@ def test_closing_while_the_old_region_is_removed_keeps_the_new_one(tvh, monkeypa
                 raise TvhError('refused')
         real(admin, networks)
 
-    monkeypatch.setattr(add_source, 'remove_networks', slow)
-    dialog = source_pages.ScanStep(SERVER, source)
+    patch_all(monkeypatch, 'remove_networks', slow)
+    dialog = server_source_pages.ScanStep(SERVER, source)
     dialog.other_radio.click()
     over = []
     dialog.replaced = lambda: over.append(True)
@@ -1509,7 +1512,7 @@ SECOND = {'name': 'Guest', 'url': 'http://tv.lan:9981', 'username': 'guest', 'pa
 
 def test_the_chosen_login_is_used_when_two_share_an_address(monkeypatch, tvh):
     used = []
-    monkeypatch.setattr(add_source, 'TvhAdmin', lambda server: used.append(server['username']) or tvh)
+    patch_all(monkeypatch, 'TvhAdmin', lambda server: used.append(server['username']) or tvh)
     window = add_source.AddSourceDialog(Host(FIRST, SECOND), server=SECOND)
     assert window.source_page.server_combo.currentText() == 'Guest'
     window.source_page.tuner_radio.click()
@@ -1534,8 +1537,8 @@ def test_the_panel_reads_again_with_another_login_and_drops_the_old_answer(monke
             return hidden
         return tvh
 
-    monkeypatch.setattr(add_source, 'TvhAdmin', admin)
-    panel = sources_panel.SourcesPanel(Host(FIRST, SECOND))
+    patch_all(monkeypatch, 'TvhAdmin', admin)
+    panel = server_sources.SourcesPanel(Host(FIRST, SECOND))
     panel.show_server(FIRST)
     _until(lambda: used == ['admin'])
     panel.show_server(SECOND)
@@ -1558,10 +1561,10 @@ def test_a_playlist_is_refreshed_and_edited_with_the_chosen_login(monkeypatch, t
     host.is_playlist_busy = lambda _source: False
     # The app itself takes the first with that address.
     host.server_for_playlist = lambda _source: FIRST
-    monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
+    monkeypatch.setattr(server_sources.SourcesPanel, 'read_server', lambda _panel: None)
     started = []
-    monkeypatch.setattr(sources_panel.PlaylistJob, 'start', lambda job: started.append(job.server['username']))
-    panel = sources_panel.SourcesPanel(host)
+    monkeypatch.setattr(server_playlists.PlaylistJob, 'start', lambda job: started.append(job.server['username']))
+    panel = server_sources.SourcesPanel(host)
     panel.show_server(SECOND)
     _open(panel)
     panel.refresh_btn.click()
@@ -1572,7 +1575,7 @@ def test_a_playlist_is_refreshed_and_edited_with_the_chosen_login(monkeypatch, t
 
 @pytest.mark.parametrize('answer', ['late', 'failed', 'empty'])
 def test_a_place_chosen_for_one_server_is_not_scanned_on_another(tvh, monkeypatch, answer):
-    release, real = threading.Event(), add_source.scan_regions
+    release, real = threading.Event(), server_tuners.scan_regions
     tvh.stick('usb', 'dvbt')
     window = add_source.AddSourceDialog(Host(SERVER, OTHER))
     window.source_page.tuner_radio.click()
@@ -1589,7 +1592,7 @@ def test_a_place_chosen_for_one_server_is_not_scanned_on_another(tvh, monkeypatc
             raise TvhError('refused')
         return [] if answer == 'empty' else real(admin, kind, canonical=canonical)
 
-    monkeypatch.setattr(add_source, 'scan_regions', regions)
+    patch_all(monkeypatch, 'scan_regions', regions)
     window.back()
     window.source_page.server_combo.setCurrentIndex(1)
     _until(lambda: window.devices)
@@ -1611,7 +1614,7 @@ def test_a_place_chosen_for_one_server_is_not_scanned_on_another(tvh, monkeypatc
 @pytest.mark.parametrize('answer', ['failed', 'none', 'changed'])
 def test_looking_again_forgets_the_tuners_found_before(tvh, monkeypatch, answer):
     release, real = threading.Event(), add_source.read_tuners
-    monkeypatch.setattr(add_source, 'DISCOVERY_WAIT_SECONDS', 0)
+    patch_all(monkeypatch, 'DISCOVERY_WAIT_SECONDS', 0)
     tvh.stick('usb', 'dvbt')
     window = add_source.AddSourceDialog(Host(SERVER), server=SERVER, fixed=True)
     page = window.source_page
@@ -1624,7 +1627,7 @@ def test_looking_again_forgets_the_tuners_found_before(tvh, monkeypatch, answer)
             raise TvhError('refused')
         return real(admin)
 
-    monkeypatch.setattr(add_source, 'read_tuners', again)
+    patch_all(monkeypatch, 'read_tuners', again)
     page.look_again()
     page.look_again()
     assert window.devices == [] and not window.next_btn.isEnabled()
@@ -1678,7 +1681,7 @@ class Shown(QDialog):
 
     def __init__(self, host, server=None, orphans=False):
         super().__init__()
-        self.view = sources_panel.NetworksView(host, self)
+        self.view = server_sources.NetworksView(host, self)
         self.panel = self.view.panel
         layout = QVBoxLayout(self)
         layout.addWidget(self.view)
@@ -1720,14 +1723,14 @@ def test_a_server_that_cannot_be_reached_can_be_tried_again(tvh, monkeypatch):
     from tvhplayer.core.errors import TvhConnectionError
     from tvhplayer.core.playlist_source import PlaylistSource
 
-    real, down = sources_panel.read_sources, [True]
+    real, down = server_sources.read_sources, [True]
 
     def read(*args):
         if down[0]:
             raise TvhConnectionError("HTTPConnectionPool(host='tv.lan', port=9981): Max retries exceeded")
         return real(*args)
 
-    monkeypatch.setattr(sources_panel, 'read_sources', read)
+    patch_all(monkeypatch, 'read_sources', read)
     host = Manager(SERVER)
     dialog = Shown(host)
     panel = dialog.panel
@@ -1800,7 +1803,7 @@ def test_every_source_shows_its_type(tvh):
     host.playlist_job = lambda _source: None
     host.is_playlist_busy = lambda _source: False
     host.server_for_playlist = lambda _source: SERVER
-    panel = sources_panel.SourcesPanel(host)
+    panel = server_sources.SourcesPanel(host)
     panel.show_server(SERVER)
     _until(lambda: panel.source_list.count() == 7)
     rows = [panel.source_list.item(row) for row in range(7)]
@@ -1882,7 +1885,7 @@ def test_the_page_does_not_show_a_password(location, kind, title, words):
 
 
 def test_the_buttons_of_the_window_are_whole_at_its_smallest(tvh, monkeypatch):
-    monkeypatch.setattr(sources_panel.ChannelGuides, 'start', lambda *_args: None)
+    monkeypatch.setattr(server_guide_dialogs.ChannelGuides, 'start', lambda *_args: None)
     here = {'name': 'Here', 'url': 'http://127.0.0.1:9981'}
     tvh.nodes['web'] = {'class': 'iptv_network', 'networkname': 'Cameras'}
     dialog = Shown(Manager(here, OTHER))
@@ -1907,7 +1910,7 @@ def test_an_answer_for_a_window_that_is_gone_does_not_crash():
     script = '''
 import gc, threading, time
 from PyQt6.QtCore import QCoreApplication
-from tvhplayer import add_source
+from tvhplayer import source_widgets
 
 class Admin:
     def __init__(self, _server): pass
@@ -1915,12 +1918,12 @@ class Admin:
     def __exit__(self, *_exc): pass
 
 app = QCoreApplication([])
-add_source.TvhAdmin = Admin
+source_widgets.TvhAdmin = Admin
 gc.disable()
 
 class Window:
     def __init__(self):
-        self.calls = add_source.Calls(self)
+        self.calls = source_widgets.Calls(self)
         self.answers = []
 
 for _ in range(20):
@@ -2006,7 +2009,7 @@ def test_a_stick_is_called_by_its_name_not_its_path(tvh):
     # Of two alike the number tells them apart; of one it says nothing.
     names = ['Sony CXD2880 #0', 'Sony CXD2880 #1', 'Old Stick']
     window = _at_tuners(tvh)
-    assert [box.name.text() for box in window.source_page.found.findChildren(add_source.TunerBox)] == names
+    assert [box.name.text() for box in window.source_page.found.findChildren(server_tuners.TunerBox)] == names
     rows = window.tuner_page.device_rows
     assert [row.device.name for row in rows] == names and [chip.name.text() for row in rows for chip in row.chips] == ['DVB-T'] * 3
     window.reject()
@@ -2168,7 +2171,7 @@ def test_a_name_the_server_refuses_or_gave_itself(tvh, monkeypatch):
     panel = _aerial_page(tvh)
     _name(panel, '')
     assert panel.page_title.text() == 'Attic' and not panel._new_name
-    monkeypatch.setattr(sources_panel, 'change_source', lambda *_args: (_ for _ in ()).throw(TvhError('refused')))
+    patch_all(monkeypatch, 'change_source', lambda *_args: (_ for _ in ()).throw(TvhError('refused')))
     _name(panel, 'Loft')
     _until(lambda: panel.status_label.text() == 'Could not rename Attic: refused')
     assert panel.page_title.text() == 'Attic' and tvh.nodes[net]['networkname'] == 'Attic'
@@ -2177,8 +2180,8 @@ def test_a_name_the_server_refuses_or_gave_itself(tvh, monkeypatch):
 
 def test_a_name_is_kept_when_the_page_is_left_while_saving(tvh, monkeypatch):
     net, _source = _aerial(tvh)
-    release, real = threading.Event(), sources_panel.change_source
-    monkeypatch.setattr(sources_panel, 'change_source', lambda *args: release.wait(10) and real(*args))
+    release, real = threading.Event(), server_sources.change_source
+    patch_all(monkeypatch, 'change_source', lambda *args: release.wait(10) and real(*args))
     panel = _aerial_page(tvh)
     _name(panel, 'Rooftop')
     panel.back()
@@ -2203,7 +2206,7 @@ def test_an_answer_after_the_window_is_deleted_is_dropped():
     from PyQt6.QtWidgets import QWidget
 
     owner, go_on, asked, answers = QWidget(), threading.Event(), threading.Event(), []
-    calls = add_source.Calls(owner)
+    calls = source_widgets.Calls(owner)
 
     def ask(*_server):
         asked.set()

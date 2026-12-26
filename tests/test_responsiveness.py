@@ -25,6 +25,8 @@ import pytest
 # These tests measure window work with a fake player, without an mpv GL context.
 from test_pyqt6_ui import _load_channels, _make_background_player as _make_player, _wait_until
 from builds import set_backend
+from tvhplayer import recording_tasks
+from builds import patch_all
 
 # How long the fake server takes to answer.
 SERVER_DELAY = 1.0
@@ -577,7 +579,7 @@ def _tv_guide(monkeypatch, ui, window, backend):
     import tvhplayer.guide_view as guide_view
     from tvhplayer.core.models import Channel, DvrEntry, EpgEvent
 
-    monkeypatch.setattr(guide_view, 'create_backend', lambda server: backend)
+    patch_all(monkeypatch, 'create_backend', lambda server: backend)
     now = int(time.time())
     channel = Channel(uuid='news', name='News', number=1, htsp_id=7)
     on_now = EpgEvent(start=now - 600, stop=now + 600, title='Headlines', channel_uuid='news',
@@ -600,7 +602,7 @@ def test_recording_from_the_tv_guide_on_a_slow_server_keeps_the_window_answering
             run = lambda: guide.toggle_recording(channel, later)
             wanted, said = 'create_dvr_entry_by_event', 'Scheduled Weather on News'
         elif action == 'stop':
-            guide._overrides[on_now.event_id] = guide_view.RECORDING
+            guide._overrides[on_now.event_id] = recording_tasks.RECORDING
             run = lambda: guide.toggle_recording(channel, on_now)
             wanted, said = 'stop_dvr_entry', 'Stopped recording Headlines'
         else:

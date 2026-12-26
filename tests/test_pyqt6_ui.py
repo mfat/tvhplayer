@@ -14,6 +14,10 @@ from PyQt6 import QtWidgets
 from tvhplayer import channel_view
 from tvhplayer import local_server
 from tvhplayer.core import errors
+server_guide_dialogs = optional('server_guide_dialogs')
+server_playlists = optional('server_playlists')
+server_source_pages = optional('server_source_pages')
+server_sources = optional('server_sources')
 
 connection_problem, = optional('server_jobs', 'connection_problem')
 
@@ -5931,6 +5935,7 @@ def test_playlist_edits_reach_the_server_when_it_can_be_asked(monkeypatch, tmp_p
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_the_status_bar_says_how_far_a_channel_check_is(monkeypatch, tmp_path):
     from tvhplayer.core.playlist_source import PlaylistSource
 
@@ -6079,6 +6084,7 @@ def test_server_management_leaves_every_field_its_whole_height(monkeypatch, tmp_
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_settings_choose_when_playlists_are_updated(monkeypatch, tmp_path):
     import time
 
@@ -6323,7 +6329,7 @@ def test_the_subscription_warning_opens_its_source(monkeypatch, tmp_path):
 
     try:
         monkeypatch.setattr(ui, 'TvSourcesDialog', Dialog)
-        monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
+        monkeypatch.setattr(server_sources.SourcesPanel, 'read_server', lambda _panel: None)
         window.servers = [{'name': 'first', 'url': 'http://first:9981'}, server]
         for name in ('Fine', 'Ending'):
             source = PlaylistSource(name, f'http://example.com/{name}', server_key(server))
@@ -6506,22 +6512,22 @@ def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
     source = PlaylistSource('News', 'http://example.com/a', server_key(server))
     stream = SourceStream('s', 'One', 'http://example.com/s')
     antenna, other = TunerSource('a', 'Antenna', 'aerial', 9, tuners=1), OtherSource('o', 'Mine', 1, 2)
-    monkeypatch.setattr(source_pages.SourcePart, 'call', lambda *_args: None)
+    monkeypatch.setattr(server_source_pages.SourcePart, 'call', lambda *_args: None)
     monkeypatch.setattr(ui.AddSourceDialog, 'call', lambda *_args: None)
-    monkeypatch.setattr(guide_dialogs._Loader, 'start', lambda *_args: None)
-    monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
+    monkeypatch.setattr(server_guide_dialogs._Loader, 'start', lambda *_args: None)
+    monkeypatch.setattr(server_sources.SourcesPanel, 'read_server', lambda _panel: None)
     try:
         window.servers = [server]
         window.store_playlist_source(source.to_dict())
         servers, _tests = _servers_window(ui, window, monkeypatch, server)
         opened = [
             window, servers, ui.LanguagesDialog(window, server), ui.AddSourceDialog(window, None, server=server),
-            source_pages.TunersCard(window, server, antenna), source_pages.LastScanCard(server, antenna),
-            source_pages.ScanStep(server, antenna), source_pages.StreamsCard(server, other), source_pages.StreamForm(),
-            source_pages._StreamLine(stream, None, None), source_pages.OtherSettings(server, other),
-            source_pages.PlaylistParts(window, server, source),
-            source_pages.ChooseStep([ChannelPlan('a', 'A', '')], source), playlist_dialogs.SourceEditor(window, source),
-            guide_dialogs.GuideDialog(window, server=server), guide_dialogs.MyGuidesDialog(window, server),
+            server_source_pages.TunersCard(window, server, antenna), server_source_pages.LastScanCard(server, antenna),
+            server_source_pages.ScanStep(server, antenna), server_source_pages.StreamsCard(server, other), server_source_pages.StreamForm(),
+            server_source_pages._StreamLine(stream, None, None), server_source_pages.OtherSettings(server, other),
+            server_source_pages.PlaylistParts(window, server, source),
+            source_pages.ChooseStep([ChannelPlan('a', 'A', '')], source), server_playlists.SourceEditor(window, source),
+            server_guide_dialogs.GuideDialog(window, server=server), server_guide_dialogs.MyGuidesDialog(window, server),
             guide_dialogs.AddGuideDialog(),
         ]
         missing, unclear = [], []
@@ -6555,7 +6561,7 @@ def test_manage_sources_opens_at_the_server_in_use(monkeypatch, tmp_path):
 
     try:
         monkeypatch.setattr(ui, 'TvSourcesDialog', Dialog)
-        monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
+        monkeypatch.setattr(server_sources.SourcesPanel, 'read_server', lambda _panel: None)
         window.servers = [{'name': name, 'url': f'http://{name}:9981'} for name in ('one', 'two')]
         window._fill_source_picker(ui.account_key(window.servers[1]))
         window.sources_action.trigger()

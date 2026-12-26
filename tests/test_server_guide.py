@@ -20,6 +20,7 @@ from tvhplayer.core.filled_guide import (
 from tvhplayer.core.channel_info import is_filled
 from tvhplayer.core.models import Channel, ChannelTag, DvrEntry, EpgEvent, EpgQuery
 from builds import set_backend
+from tvhplayer import server_sources
 
 REMOTE = {'name': 'Remote', 'url': 'http://192.0.2.1:9981'}
 TAGS = [ChannelTag('t1', 'UK', htsp_id=7)]
@@ -186,7 +187,7 @@ ALL = {'UK: Channel 4': "Server's own", 'UK: BBC One HD': 'News at Ten', 'UK: Fi
 def toggle(window):
     """As the check box on the server's page in TV Sources."""
     from tvhplayer import sources_panel
-    panel = sources_panel.SourcesPanel(window)
+    panel = server_sources.SourcesPanel(window)
     panel.read_server = lambda: None
     server = window.current_server()
     panel.show_server(server)

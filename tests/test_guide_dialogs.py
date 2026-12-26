@@ -10,6 +10,9 @@ from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 import tvhplayer.guide_dialogs as dialogs  # noqa: E402
 from tvhplayer.core.guide_feeds import GuideCache, GuideSource, format_time  # noqa: E402
 from tvhplayer.core.guide_match import Choice  # noqa: E402
+from tvhplayer import two_line_list
+from builds import optional, patch_all
+server_guide_dialogs = optional('server_guide_dialogs')
 
 BUILTIN = {'name': 'Built-in Server', 'url': 'http://127.0.0.1:20000', 'builtin': True}
 
@@ -122,7 +125,7 @@ class FakeHost:
 
 @pytest.fixture
 def app(monkeypatch):
-    monkeypatch.setattr(dialogs, 'TvhAdmin', FakeAdmin)
+    patch_all(monkeypatch, 'TvhAdmin', FakeAdmin)
     return QApplication.instance() or QApplication([])
 
 
@@ -169,14 +172,14 @@ CHANNELS = [
 
 def _shown(dialog):
     model = dialog.model
-    return [f'{model.data(index)}\n{model.data(index, dialogs.STATUS_ROLE)}'
+    return [f'{model.data(index)}\n{model.data(index, two_line_list.STATUS_ROLE)}'
             for index in (model.index(row) for row in range(model.rowCount()))]
 
 
 @pytest.mark.servers
 def test_the_window_lists_channels_without_a_guide(app, tmp_path):
     host, _location = _host(tmp_path, CHANNELS)
-    dialog = dialogs.GuideDialog(host)
+    dialog = server_guide_dialogs.GuideDialog(host)
     assert _until(app, lambda: dialog.model.rowCount())
     assert dialog.count_label.text() == '2 of 3 channels have no program guide.'
     assert _shown(dialog) == ['E4 Extra\nNo guide', 'Something else\nNo guide']
@@ -203,19 +206,19 @@ def test_the_window_lists_channels_without_a_guide(app, tmp_path):
 @pytest.mark.servers
 def test_without_channels_or_a_server(app, tmp_path):
     host, _location = _host(tmp_path, [])
-    dialog = dialogs.GuideDialog(host)
+    dialog = server_guide_dialogs.GuideDialog(host)
     assert _until(app, lambda: 'no channels yet' in dialog.count_label.text())
     assert not dialog.choose_btn.isEnabled()
     dialog.done(0)
     host.guide_servers = lambda: []
-    dialog = dialogs.GuideDialog(host)
+    dialog = server_guide_dialogs.GuideDialog(host)
     assert _until(app, lambda: 'needs a server' in dialog.count_label.text())
     assert not dialog.update_btn.isEnabled()
     dialog.done(0)
 
 
 def _text(item):
-    return f'{item.text()}\n{item.data(dialogs.STATUS_ROLE)}'
+    return f'{item.text()}\n{item.data(two_line_list.STATUS_ROLE)}'
 
 
 def _rows(dialog):
@@ -225,7 +228,7 @@ def _rows(dialog):
 @pytest.mark.servers
 def test_choosing_a_guide_for_one_channel(app, tmp_path):
     host, location = _host(tmp_path, CHANNELS)
-    dialog = dialogs.ChooseGuideDialog(host, BUILTIN, 'c3', 'Something else')
+    dialog = server_guide_dialogs.ChooseGuideDialog(host, BUILTIN, 'c3', 'Something else')
     assert _until(app, lambda: dialog.guide_list.count())
     assert _rows(dialog) == ['Choose for me\nNo guide found', 'No guide\nLeave this channel without programs']
     dialog.search_edit.setText('dave')
@@ -237,13 +240,13 @@ def test_choosing_a_guide_for_one_channel(app, tmp_path):
     assert dialog.changed and host.choices == {'c3': Choice(location, 'Dave.uk', -30)}
 
     # The choice is shown again, and can be taken back.
-    dialog = dialogs.ChooseGuideDialog(host, BUILTIN, 'c3', 'Something else')
+    dialog = server_guide_dialogs.ChooseGuideDialog(host, BUILTIN, 'c3', 'Something else')
     assert _until(app, lambda: dialog.guide_list.count())
     assert _text(dialog.guide_list.currentItem()) == 'Dave\nMine' and dialog.shift_spin.value() == -30
     dialog.accept()
     assert not dialog.changed
     for row, choices in ((1, {'c3': Choice()}), (0, {})):
-        dialog = dialogs.ChooseGuideDialog(host, BUILTIN, 'c3', 'Something else')
+        dialog = server_guide_dialogs.ChooseGuideDialog(host, BUILTIN, 'c3', 'Something else')
         assert _until(app, lambda: dialog.guide_list.count())
         dialog.guide_list.setCurrentRow(row)
         dialog.accept()
@@ -253,7 +256,7 @@ def test_choosing_a_guide_for_one_channel(app, tmp_path):
 @pytest.mark.servers
 def test_the_chooser_offers_similar_names_and_an_hour_later(app, tmp_path):
     host, location = _host(tmp_path, [{'uuid': 'c1', 'name': 'E4 +1'}])
-    dialog = dialogs.ChooseGuideDialog(host, BUILTIN, 'c1', 'E4 +1')
+    dialog = server_guide_dialogs.ChooseGuideDialog(host, BUILTIN, 'c1', 'E4 +1')
     assert _until(app, lambda: dialog.guide_list.count() == 3)
     dialog.guide_list.setCurrentRow(2)
     assert dialog.shift_spin.value() == 60
@@ -264,17 +267,18 @@ def test_the_chooser_offers_similar_names_and_an_hour_later(app, tmp_path):
 @pytest.mark.servers
 def test_a_channel_that_is_gone(app, tmp_path):
     host, _location = _host(tmp_path, CHANNELS)
-    dialog = dialogs.ChooseGuideDialog(host, BUILTIN, 'gone', 'Gone')
+    dialog = server_guide_dialogs.ChooseGuideDialog(host, BUILTIN, 'gone', 'Gone')
     assert _until(app, lambda: 'no longer' in dialog.status_label.text())
     dialog.accept()
     assert host.choices == {} and not dialog.changed
     dialog.done(0)
 
 
+@pytest.mark.servers
 def test_my_guides_lists_changes_and_removes(app, tmp_path, monkeypatch):
     host, _location = _host(tmp_path, [])
     host.sources.append(GuideSource('https://example.invalid/g.xml', 'builtin', error='Could not download the guide.'))
-    dialog = dialogs.MyGuidesDialog(host, BUILTIN)
+    dialog = server_guide_dialogs.MyGuidesDialog(host, BUILTIN)
     assert [_text(dialog.source_list.item(row)) for row in range(2)] == [
         'Mine\n3 channels, updated 2 hours ago', 'example.invalid: g\nNot loaded: Could not download the guide.']
     dialog.hours_combo.setCurrentIndex(dialog.hours_combo.findData(0))
@@ -291,7 +295,7 @@ def test_my_guides_lists_changes_and_removes(app, tmp_path, monkeypatch):
 @pytest.mark.servers
 def test_a_very_long_channel_list_stays_quick(app, tmp_path):
     host, _location = _host(tmp_path, [{'uuid': str(at), 'name': f'Channel {at}'} for at in range(30_000)])
-    dialog = dialogs.GuideDialog(host)
+    dialog = server_guide_dialogs.GuideDialog(host)
     assert _until(app, lambda: dialog.model.rowCount() == 30_000, 30)
     begun = time.monotonic()
     dialog.filter_edit.setText('99')
@@ -328,13 +332,13 @@ def test_closing_while_the_server_answers_does_not_wait_for_it(app, tmp_path, mo
             gate.wait(5)
             return super().list_channels(fields)
 
-    monkeypatch.setattr(dialogs, 'TvhAdmin', SlowAdmin)
+    patch_all(monkeypatch, 'TvhAdmin', SlowAdmin)
     FakeAdmin.channels = [{'uuid': 'c1', 'name': 'BBC One', 'epg': 'BBCOne.uk'}]
     host = FakeHost(tmp_path)
     if which == 'window':
-        dialog = dialogs.GuideDialog(host)
+        dialog = server_guide_dialogs.GuideDialog(host)
     else:
-        dialog = dialogs.ChooseGuideDialog(host, BUILTIN, 'c1', 'BBC One')
+        dialog = server_guide_dialogs.ChooseGuideDialog(host, BUILTIN, 'c1', 'BBC One')
     assert _until(app, asked.is_set)
     task = dialog._loader._task
     try:

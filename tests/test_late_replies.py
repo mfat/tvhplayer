@@ -14,6 +14,7 @@ needs_servers()
 from tests import test_server_accounts as accounts
 from tvhplayer import add_source
 from tvhplayer.core.tuner_sources import ServerSources
+from tvhplayer import source_widgets
 
 
 
@@ -25,11 +26,11 @@ def tv(monkeypatch, tmp_path):
 
     def start(call):
         # As ServerCall.start does, without the thread: the test answers.
-        add_source._UNDELIVERED.add(call)
+        source_widgets._UNDELIVERED.add(call)
         call.done.connect(call._delivered)
         window.pending.append(call)
 
-    monkeypatch.setattr(add_source.ServerCall, 'start', start)
+    monkeypatch.setattr(source_widgets.ServerCall, 'start', start)
     yield window
     window.close()
 
@@ -52,7 +53,7 @@ def answer(tv, calls, error):
     for call in calls:
         call.done.emit(None if error else ServerSources(), error)
     tv.app.processEvents()
-    assert not add_source._UNDELIVERED.intersection(calls), 'an answer that is dropped lets go of its call too'
+    assert not source_widgets._UNDELIVERED.intersection(calls), 'an answer that is dropped lets go of its call too'
 
 
 @pytest.mark.parametrize('error', ('', 'Late reply'), ids=('success', 'failure'))

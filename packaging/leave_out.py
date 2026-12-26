@@ -21,7 +21,9 @@ SERVER = (
 )
 # Everything that talks to a server, wherever it is.
 CLIENT = (
-    'server_dialogs.py', 'server_guide.py', 'server_jobs.py', 'signal_meter.py', 'core/conflicts.py', 'core/filled_guide.py',
+    'server_dialogs.py', 'server_guide.py', 'server_guide_dialogs.py', 'server_jobs.py',
+    'server_playlists.py', 'server_source_pages.py', 'server_sources.py', 'server_tuners.py', 'signal_meter.py',
+    'core/conflicts.py', 'core/filled_guide.py',
     'core/server_guide_update.py', 'core/tuners.py', 'core/hdhomerun.py',
     'core/backend.py', 'core/http_backend.py', 'core/htsp_backend.py', 'core/htsp_connection.py', 'core/htsmsg.py',
     'core/_htsmsg.c', 'core/server_session.py', 'core/dvr.py', 'core/guide.py', 'core/guide_process.py',

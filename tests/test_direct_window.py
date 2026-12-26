@@ -11,7 +11,8 @@ from tvhplayer import channel_view
 from tvhplayer.core import tvheadend
 from tvhplayer.core.playlist_source import PlaylistSource
 from tvhplayer.core.saved_servers import account_key
-from builds import set_backend
+from builds import optional, set_backend
+server_sources = optional('server_sources')
 
 
 class Window:
@@ -405,6 +406,14 @@ def test_moving_the_guide_of_a_channel(tv):
     tv.until(lambda: tv.window._now_next[uuid].now and tv.window._now_next[uuid].now.title == 'a0', 'its own guide')
 
 
+def test_playlist_settings_without_an_imported_playlist(tv):
+    """Settings offers these in every build, also in one that has no servers."""
+    assert tv.window.check_playlist_channels() == [] and tv.window.playlist_checks() == []
+    tv.window.set_hides_dead_channels(False)
+    tv.window.set_hides_dead_channels(True)
+    assert tv.window._playlist_jobs == []
+
+
 @pytest.fixture
 def manager(tv, monkeypatch):
     """TV Sources as the main window opens it, without waiting for someone to close it."""
@@ -422,7 +431,7 @@ def manager(tv, monkeypatch):
     monkeypatch.setattr(tv.ui, 'TvSourcesDialog', Dialog)
     if tvheadend.PRESENT:
         monkeypatch.setattr(tv.ui.ConnectionTest, 'start', lambda _test: None)
-    monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
+        monkeypatch.setattr(server_sources.SourcesPanel, 'read_server', lambda _panel: None)
 
     def open_it(**options):
         tv.window.manage_sources(**options)
@@ -661,7 +670,7 @@ def test_the_status_of_a_server_that_is_not_watched(tv, manager, monkeypatch):
 
 
 def test_the_logo_is_seen_on_a_selected_row(tv):
-    from tvhplayer.add_source import LOGO_BLUE, SOURCE_ICONS
+    from tvhplayer.source_widgets import LOGO_BLUE, SOURCE_ICONS
     assert LOGO_BLUE in (tv.window.icons_dir / SOURCE_ICONS['server']).read_text()
 
 

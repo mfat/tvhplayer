@@ -47,6 +47,13 @@ for name in modules:
     if not str(getattr(module, '__file__', '')).startswith(str(APP_DIR)):
         sys.exit(f'Imported {name} from {module.__file__}, not the installed package')
 
+# The app loads these when they are first used, so a missing one would only show then.
+import server_ui  # noqa: E402
+
+for names in server_ui.NAMES.values():
+    for name in names:
+        getattr(server_ui, name)
+
 # htsmsg silently falls back to Python when an extension targets another ABI.
 # A package must carry a working decoder for the interpreter it depends on.
 from core import htsmsg  # noqa: E402

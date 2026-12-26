@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QComboBox, QLabel, QSpinBox, QVBoxLayout, QWidget
 
 try:
     from .a11y import announce_label, describe, explain
-    from .add_source import clear_layout, page_area
+    from .source_widgets import clear_layout, page_area
     from .core.playlist import SkippedEntry
     from .core.playlist_source import account_state, unique_name
     from .direct_dialogs import PlaylistEditor
@@ -23,12 +23,11 @@ try:
         BUSY_COLOR, IDLE_COLOR, OK_COLOR, ChooseStep, ConfirmBar, SubscriptionBadge, WheelGuard, address_words, bring_into_view, button_for, danger_button,
         set_words,
     )
-    from .sources_panel import (
-        ACCOUNT_COLORS, IPTV_TYPES, KIND_WORDS, LanguageChoices, SourceHeader, _BackButton,
-    )
+    from .sources_panel import ACCOUNT_COLORS, KIND_WORDS, LanguageChoices, SourceHeader, _BackButton
+    from .source_providers import IPTV_TYPES
 except ImportError:
     from a11y import announce_label, describe, explain
-    from add_source import clear_layout, page_area
+    from source_widgets import clear_layout, page_area
     from core.playlist import SkippedEntry
     from core.playlist_source import account_state, unique_name
     from direct_dialogs import PlaylistEditor
@@ -41,9 +40,8 @@ except ImportError:
         BUSY_COLOR, IDLE_COLOR, OK_COLOR, ChooseStep, ConfirmBar, SubscriptionBadge, WheelGuard, address_words, bring_into_view, button_for, danger_button,
         set_words,
     )
-    from sources_panel import (
-        ACCOUNT_COLORS, IPTV_TYPES, KIND_WORDS, LanguageChoices, SourceHeader, _BackButton,
-    )
+    from sources_panel import ACCOUNT_COLORS, KIND_WORDS, LanguageChoices, SourceHeader, _BackButton
+    from source_providers import IPTV_TYPES
 
 POLL_MS = 500
 # The window for saved channels is not offered for now. All of it still works when this is True.

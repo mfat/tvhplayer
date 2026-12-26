@@ -36,7 +36,7 @@ There is one build for each system, and all of them support Tvheadend servers. T
 | `server` | Everything but the built-in server, its download and WSL |
 | `tvheadend` | Playlists and accounts, without any code for a server |
 
-The window imports what only a server needs from `core/tvheadend.py`, and what only the built-in one needs from `local_server.py`. Each has `PRESENT`. Without the files a name from there is a stand-in that raises `Missing` when used. Add a new Tvheadend module to `leave_out.py` and to one of the two doors, never to a shared module.
+The window imports what only a server needs from `core/tvheadend.py`, and what only the built-in one needs from `local_server.py`. Each has `PRESENT`. Without the files a name from there is a stand-in that raises `Missing` when used. The windows, pages and jobs that only a server has are in `server_*.py`, and shared files take them from `server_ui.py`, which loads each file when it is first used. A widget both kinds of source use belongs in `source_widgets.py`. Add a new Tvheadend module to `leave_out.py` and to one of these three doors, never to a shared module.
 
 `python packaging/test_smaller_build.py tvheadend` (or `server`) runs the whole suite on a copy without those files, as CI does. A test that needs a server has the marker `servers`, one that needs the built-in server `builtin`, and a whole file calls `needs_servers()` or `needs_builtin()` from `tests/builds.py` before its imports. A test without either fails when the app uses a part that is not there.
 

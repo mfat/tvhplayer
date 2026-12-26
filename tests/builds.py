@@ -5,10 +5,11 @@ before it imports it. A single test has the marker ``servers`` or ``builtin``.
 """
 
 import importlib
+from pathlib import Path
 
 import pytest
 
-from tvhplayer import local_server
+from tvhplayer import local_server, server_ui
 from tvhplayer.core import tvheadend
 
 NO_SERVERS = 'this build has no Tvheadend part'
@@ -43,3 +44,12 @@ def set_backend(monkeypatch, ui, factory):
         parts = ['server_jobs', 'server_dialogs'] + (['builtin_window'] if local_server.PRESENT else [])
         for part in parts:
             monkeypatch.setattr(f'tvhplayer.{part}.create_backend', factory)
+
+
+def patch_all(monkeypatch, name, value):
+    """Replace ``name`` in every module of the app's window that has it, wherever the code using it is."""
+    pages = [path.stem for path in Path(server_ui.__file__).parent.glob('server_*.py')]
+    for file in ('add_source', 'source_widgets', 'playlist_dialogs', 'guide_dialogs', 'guide_view', 'source_pages', 'sources_panel', *pages):
+        module = importlib.import_module(f'tvhplayer.{file}')
+        if name in vars(module):
+            monkeypatch.setattr(module, name, value)

@@ -210,7 +210,7 @@ def test_scan_progress_tells_why_each_frequency_failed():
     assert states == {'a': FREQ_SCANNING, 'b': FREQ_SCANNING, 'c': FREQ_SCANNING, 'd': FREQ_WAITING}
     assert progress.frequencies[0].label == 'RF 14 (473MHz)'
     assert progress.frequencies[0].reception.words.startswith('Signal good')
-    from tvhplayer.add_source import _frequency_access, _frequency_text
+    from tvhplayer.server_tuners import _frequency_access, _frequency_text
     assert _frequency_text(progress.frequencies[0]) == 'RF 14 (473MHz): scanning'
     assert _frequency_access(progress.frequencies[0]) == (
         'RF 14 (473MHz): scanning. Strength 46% (fair), quality 84% (good)')
@@ -230,7 +230,7 @@ def test_scan_progress_tells_why_each_frequency_failed():
 
 
 def test_scan_counts_line():
-    from tvhplayer.add_source import _scan_counts
+    from tvhplayer.server_tuners import _scan_counts
     assert _scan_counts(ScanProgress(muxes=57, scanned=46, services=76)) == (
         'Checked 46 of 57 frequencies. 76 services found so far.')
     assert _scan_counts(ScanProgress(muxes=1, scanned=0, services=1)) == (
@@ -238,7 +238,7 @@ def test_scan_counts_line():
 
 
 def test_scan_activity_line():
-    from tvhplayer.add_source import _scan_activity
+    from tvhplayer.server_tuners import _scan_activity
     scanning = [Frequency('a', 'a', state=FREQ_SCANNING), Frequency('b', 'b', state=FREQ_SCANNING)]
     assert _scan_activity(ScanProgress(muxes=3, frequencies=scanning)) == 'Scanning…'
     assert _scan_activity(ScanProgress(muxes=3, scanned=1, frequencies=[Frequency('a', 'a', state=FREQ_CHANNELS)])) == (

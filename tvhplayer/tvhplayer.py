@@ -19,9 +19,13 @@ import re
 try:
     from .portal_paths import document_host_path
     from .core.recording_folder import validate_recording_folder, recording_folder_display, recording_folder_error
+    from .server_ui import ChooseGuideDialog, GuideJob, NetworksView, PlaylistJob
+    from .source_providers import IPTV_TYPES
 except ImportError:
     from portal_paths import document_host_path
     from core.recording_folder import validate_recording_folder, recording_folder_display, recording_folder_error
+    from server_ui import ChooseGuideDialog, GuideJob, NetworksView, PlaylistJob
+    from source_providers import IPTV_TYPES
 # Replace this line:
 #from . import resources_rc
 
@@ -89,7 +93,7 @@ try:
     from .core.playlist import read_account
     from .core.saved_servers import account_key, find_server, is_builtin_server, server_key, set_aside, with_set_aside
     from .core.playlist_source import (
-        PlaylistSource, same_source, saved_source_key, source_key, account_is_due, account_state, update_is_due,
+        JobAction, PlaylistSource, same_source, saved_source_key, source_key, account_is_due, account_state, update_is_due,
         valid_state_id,
     )
     from .core.playback_status import (
@@ -115,16 +119,16 @@ try:
         file_icon,
         svg_icon,
     )
-    from .add_source import LOGO_BLUE, SOURCE_ICONS, AddSourceDialog, _Section as section_title, card as source_card, page_area
-    from .playlist_dialogs import PlaylistJob, channel_count
+    from .add_source import AddSourceDialog
+    from .source_widgets import LOGO_BLUE, SOURCE_ICONS, _Section as section_title, card as source_card, page_area
+    from .playlist_dialogs import channel_count
     from .direct_source_page import DirectSourcePage
     from .source_form import reveal_button
     from .source_pages import BAD_COLOR, ConfirmBar, TintedBar, button_for, danger_button
     from .settings_widgets import SettingRow, SettingsGroup, SlidingStack, ToggleSwitch
     from .sources_panel import (
-        DOT_ROLE, IPTV_TYPES, KIND_ROLE, REMOVED_SERVERS, TYPE_ROLE, LanguagesDialog, NetworksView, SourceHeader, TvSourceDelegate, _BackButton,
+        DOT_ROLE, KIND_ROLE, LanguagesDialog, REMOVED_SERVERS, SourceHeader, TYPE_ROLE, TvSourceDelegate, _BackButton,
     )
-    from .guide_dialogs import ChooseGuideDialog, GuideJob
     from .about_dialog import AboutDialog
     from .media_info import MediaInfoDialog
     from .settings_dialog import SettingsDialog
@@ -213,7 +217,7 @@ except ImportError:
     from core.playlist import read_account
     from core.saved_servers import account_key, find_server, is_builtin_server, server_key, set_aside, with_set_aside
     from core.playlist_source import (
-        PlaylistSource, same_source, saved_source_key, source_key, account_is_due, account_state, update_is_due,
+        JobAction, PlaylistSource, same_source, saved_source_key, source_key, account_is_due, account_state, update_is_due,
         valid_state_id,
     )
     from core.playback_status import (
@@ -239,16 +243,16 @@ except ImportError:
         file_icon,
         svg_icon,
     )
-    from add_source import LOGO_BLUE, SOURCE_ICONS, AddSourceDialog, _Section as section_title, card as source_card, page_area
-    from playlist_dialogs import PlaylistJob, channel_count
+    from add_source import AddSourceDialog
+    from source_widgets import LOGO_BLUE, SOURCE_ICONS, _Section as section_title, card as source_card, page_area
+    from playlist_dialogs import channel_count
     from direct_source_page import DirectSourcePage
     from source_form import reveal_button
     from source_pages import BAD_COLOR, ConfirmBar, TintedBar, button_for, danger_button
     from settings_widgets import SettingRow, SettingsGroup, SlidingStack, ToggleSwitch
     from sources_panel import (
-        DOT_ROLE, IPTV_TYPES, KIND_ROLE, REMOVED_SERVERS, TYPE_ROLE, LanguagesDialog, NetworksView, SourceHeader, TvSourceDelegate, _BackButton,
+        DOT_ROLE, KIND_ROLE, LanguagesDialog, REMOVED_SERVERS, SourceHeader, TYPE_ROLE, TvSourceDelegate, _BackButton,
     )
-    from guide_dialogs import ChooseGuideDialog, GuideJob
     from about_dialog import AboutDialog
     from media_info import MediaInfoDialog
     from settings_dialog import SettingsDialog
@@ -9779,20 +9783,20 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self.config['hide_dead_channels'] = bool(on)
         self.save_config()
         if on:
-            for job in [job for job in self._waiting_playlist_jobs if job.action == PlaylistJob.SHOW]:
+            for job in [job for job in self._waiting_playlist_jobs if job.action == JobAction.SHOW]:
                 self._waiting_playlist_jobs.remove(job)
                 self._playlist_job_ended(job)
         else:
             # A playlist being updated is shown once its update ends.
-            self._start_playlist_jobs(PlaylistJob.SHOW)
+            self._start_playlist_jobs(JobAction.SHOW)
 
     def check_playlist_channels(self):
         """Test every imported playlist's streams now and hide those that fail."""
-        return self._start_playlist_jobs(PlaylistJob.CHECK)
+        return self._start_playlist_jobs(JobAction.CHECK)
 
     def playlist_checks(self):
         """Checks of playlists that are running or waiting to start."""
-        return [job for job in self._playlist_jobs if job.action == PlaylistJob.CHECK]
+        return [job for job in self._playlist_jobs if job.action == JobAction.CHECK]
 
     def playlist_job(self, source):
         """The background job of a playlist, the running one first, or None."""
@@ -9943,7 +9947,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
         if source.applied is None or not source.network_uuid or not self._server_can_be_asked(server):
             return None
         waiting = [job for job in self._waiting_playlist_jobs
-                   if job.action == PlaylistJob.SAVE and same_source(job.source, source)]
+                   if job.action == JobAction.SAVE and same_source(job.source, source)]
         return waiting[0] if waiting else self._send_playlist_settings(source, server)
 
     def _server_can_be_asked(self, server):
@@ -9952,7 +9956,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
 
     def _send_playlist_settings(self, source, server):
         self._playlist_retry[source_key(source)] = time.monotonic() + PLAYLIST_RETRY_SECONDS
-        job = PlaylistJob(self, source, server, action=PlaylistJob.SAVE, parent=self)
+        job = PlaylistJob(self, source, server, action=JobAction.SAVE, parent=self)
         self._playlist_jobs.append(job)
         for signal in (job.finished, job.failed):
             signal.connect(lambda *_args, job=job: self._playlist_job_ended(job))
@@ -9988,7 +9992,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
         saved = {source_key(source): source for source in self.playlist_sources()}
         checking = {
             job.source.server for job in self._playlist_jobs
-            if job.action == PlaylistJob.CHECK and job.is_running()
+            if job.action == JobAction.CHECK and job.is_running()
         }
         for job in list(self._waiting_playlist_jobs):
             if job not in self._waiting_playlist_jobs:
@@ -10000,7 +10004,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
                 continue
             if self.is_playlist_busy(job.source):
                 continue
-            if job.action == PlaylistJob.CHECK:
+            if job.action == JobAction.CHECK:
                 if job.source.server in checking:
                     continue
                 checking.add(job.source.server)

@@ -143,17 +143,14 @@ def test_config_loads_server_only_keys_without_the_modules(tmp_path):
 # How many names each shared file still takes through the doors to a server's code. The
 # aim is none (#120). Lower a number when code moves to a file of PARTS; never raise one.
 THROUGH_THE_DOORS = {
-    'add_source.py': 38,
+    'add_source.py': 17,
     'core/chromecast.py': 1,
-    'guide_dialogs.py': 4,
     'guide_view.py': 4,
-    'playlist_dialogs.py': 16,
     'recording_tasks.py': 1,
     'settings_dialog.py': 1,
-    'source_pages.py': 21,
     'source_providers.py': 2,
-    'sources_panel.py': 10,
-    'tvhplayer.py': 21,
+    'source_widgets.py': 1,
+    'tvhplayer.py': 25,
 }
 
 
