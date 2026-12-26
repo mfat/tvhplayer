@@ -449,7 +449,7 @@ def test_apply_persists_and_only_reloads_changed_active_connection(ui, monkeypat
         _apply_servers = ui.TVHeadendClient._apply_servers
         _direct_source = ui.TVHeadendClient._direct_source
         _fill_source_picker = ui.TVHeadendClient._fill_source_picker
-        _direct_sources = ()
+        _direct_sources = _servers_aside = ()
 
         def __init__(self):
             super().__init__()

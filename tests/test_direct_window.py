@@ -8,6 +8,7 @@ import pytest
 from tests.test_pyqt6_ui import _make_player, _wait_until
 from tvhplayer.core.library import DONE, MISSING, RECORDING, SCHEDULED
 from tvhplayer.core.playlist_source import PlaylistSource
+from tvhplayer.core.saved_servers import account_key
 
 
 class Window:
@@ -447,7 +448,7 @@ def second(tv, name='Other', names='XY'):
 def remote(tv, *names):
     shown = tv.window._direct_source()
     tv.window.servers = [{'name': name, 'url': f'http://{name.lower()}.invalid:9981', 'protocol': 'http'} for name in names]
-    tv.window._fill_source_picker(-1, shown.state_id if shown else None)
+    tv.window._fill_source_picker('direct:' + shown.state_id if shown else '')
 
 
 def test_the_window_lists_servers_and_direct_playlists(tv, manager):
@@ -504,7 +505,7 @@ def test_the_source_menu_says_what_type_each_source_is(tv):
     remote(tv, 'Remote')
     tv.window._direct_sources = [PlaylistSource(name, f'http://x.invalid/{name}', 'direct', source_type=kind)
                                  for name, kind in (('Home', 'm3u'), ('Account', 'xc'), ('Portal', 'stalker'))]
-    tv.window._fill_source_picker(0)
+    tv.window._fill_source_picker(account_key(tv.window.servers[0]))
     combo = tv.window.server_combo
     assert [combo.itemText(row) for row in range(4)] == ['Remote', 'Home', 'Account', 'Portal']
     said = [combo.itemData(row, Qt.ItemDataRole.AccessibleTextRole) for row in range(4)]
@@ -681,7 +682,7 @@ def test_the_built_in_server_has_one_button_to_start_it(tv, manager, monkeypatch
 
     monkeypatch.setattr(tv.window, 'builtin', Supervisor())
     tv.window.servers = [{'name': 'Built-in Server', 'url': '', 'builtin': True, 'protocol': 'htsp'}]
-    tv.window._fill_source_picker(0)
+    tv.window._fill_source_picker(account_key(tv.window.servers[0]))
     dialog = manager()
     panel = dialog.networks.panel
     assert panel.note_btn.isVisible() and dialog.run_btn.isHidden() and dialog.remove_btn.isHidden()
@@ -1534,7 +1535,7 @@ def account(tv, manager, kind='xc', **known):
     for key, value in known.items():
         setattr(source, key, value)
     tv.window._direct_sources = [source]
-    tv.window._fill_source_picker(0)
+    tv.window._fill_source_picker('')
     page = manager().direct_page
     page.window().show()
     return source, page

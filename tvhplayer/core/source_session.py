@@ -19,11 +19,10 @@ from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 
 from .channel_info import channel_key
+from .saved_servers import DIRECT_PREFIX
 from .direct_playlist import DirectPlaylist
 from .iptv_catalog import PAGE_SIZE
 from .models import Channel, ChannelTag
-
-DIRECT_PREFIX = 'direct:'
 
 
 class Capability(Enum):

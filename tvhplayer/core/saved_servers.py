@@ -7,6 +7,8 @@ talks to one is not loaded.
 from __future__ import annotations
 
 BUILTIN_SERVER_KEY = 'builtin'
+# How settings name a playlist or account this app reads itself. It is not an address.
+DIRECT_PREFIX = 'direct:'
 
 
 def server_key(server) -> str:
@@ -71,3 +73,22 @@ def without_builtin_secrets(servers):
             server['password'] = ''
         cleaned.append(server)
     return cleaned
+
+
+def set_aside(saved, usable):
+    """``[(place, entry)]`` of the ``saved`` servers this computer or build cannot use now."""
+    names = {account_key(server) for server in usable}
+    return [(place, dict(server)) for place, server in enumerate(saved or []) if account_key(server) not in names]
+
+
+def with_set_aside(servers, aside):
+    """``servers`` with those set aside in their places again, for the settings.
+
+    They come back when the part of the app that uses them does.
+    """
+    servers = list(servers or [])
+    names = {account_key(server) for server in servers}
+    for place, server in aside:
+        if account_key(server) not in names:
+            servers.insert(min(place, len(servers)), dict(server))
+    return servers

@@ -38,7 +38,7 @@ except ImportError:
     import resources_rc  # noqa: F401  # source-tree fallback; registers Qt icons
 try:
     from .core.backend import create_backend
-    from .core.source_session import Capability, CatalogSnapshot, DirectSession, stream_apart, direct_info
+    from .core.source_session import Capability, CatalogSnapshot, DirectSession, direct_info, direct_key, stream_apart
     from .core.server_session import ServerSession, server_info
     from .catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
     from .direct_features import DirectFeatures
@@ -88,7 +88,7 @@ try:
     from .core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from .core.playlist import read_account
     from .core.playlist_sync import failed_channels, retest_entry
-    from .core.saved_servers import account_key, find_server, is_builtin_server, server_key
+    from .core.saved_servers import account_key, find_server, is_builtin_server, server_key, set_aside, with_set_aside
     from .core.playlist_source import (
         PlaylistSource, same_source, saved_source_key, source_key, account_is_due, account_state, update_is_due,
         valid_state_id,
@@ -177,7 +177,7 @@ try:
 except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from core.backend import create_backend
-    from core.source_session import Capability, CatalogSnapshot, DirectSession, stream_apart, direct_info
+    from core.source_session import Capability, CatalogSnapshot, DirectSession, direct_info, direct_key, stream_apart
     from core.server_session import ServerSession, server_info
     from catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
     from direct_features import DirectFeatures
@@ -227,7 +227,7 @@ except ImportError:
     from core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from core.playlist import read_account
     from core.playlist_sync import failed_channels, retest_entry
-    from core.saved_servers import account_key, find_server, is_builtin_server, server_key
+    from core.saved_servers import account_key, find_server, is_builtin_server, server_key, set_aside, with_set_aside
     from core.playlist_source import (
         PlaylistSource, same_source, saved_source_key, source_key, account_is_due, account_state, update_is_due,
         valid_state_id,
@@ -3696,11 +3696,8 @@ class TVHeadendClient(QMainWindow):
             self.config['builtin_htsp_port'],
             available=self._builtin_binary is not None or windows_backend_enabled(),
         )
-        # Without the built-in server's entry the others move up.
-        saved, chosen = self.config_store.servers, self.config.get('last_server', 0)
-        if len(self.servers) < len(saved) and type(chosen) is int and 0 <= chosen < len(saved):
-            self.config['last_server'] = -1 if is_builtin_server(saved[chosen]) else sum(
-                not is_builtin_server(server) for server in saved[:chosen])
+        # Saved servers that cannot be used here now. They stay in the settings.
+        self._servers_aside = set_aside(self.config_store.servers, self.servers)
         self._backend = None
         self._backend_key = None
         # Stops and cancels go over a connection of their own, off the UI thread.
@@ -4125,8 +4122,7 @@ class TVHeadendClient(QMainWindow):
         self.server_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.server_combo.setMinimumContentsLength(7)
         # A packaged server is an option, not consent to start it on first use.
-        last = self.config.get('last_server', 0) if self.config_store.servers else -1
-        self._fill_source_picker(last, self.config.get('last_direct'))
+        self._fill_source_picker(self.config['selected_source'])
         self.server_combo.currentIndexChanged.connect(self.on_server_changed)
         describe(self.server_combo, "Source", "Playlist or TVHeadend server used for the channel list")
         
@@ -5097,17 +5093,26 @@ class TVHeadendClient(QMainWindow):
         # A recording on this computer outlives a change of source, and so does its Stop.
         record_local.setEnabled(self._supports(Capability.LOCAL_RECORDING))
 
-    def _fill_source_picker(self, selected, direct_id=None):
-        combo = self.server_combo
+    def _shown_key(self):
+        """The key of the row chosen in the picker, or ''."""
+        source = self._direct_source()
+        if source is not None:
+            return direct_key(source)
+        server = self.current_server()
+        return account_key(server) if server else ''
+
+    def _fill_source_picker(self, key):
+        """List every source and choose the one of ``key``, or none."""
+        combo, selected = self.server_combo, -1
         blocked = combo.blockSignals(True)
         combo.clear()
         combo.setPlaceholderText("Choose a source" if self.servers or self._direct_sources else "")
         for server in self.servers:
+            if key and account_key(server) == key:
+                selected = combo.count()
             combo.add_source(server['name'], 'server', "TVHeadend")
-        if direct_id or not 0 <= selected < len(self.servers):
-            selected = -1
         for source in self._direct_sources:
-            if source.state_id == direct_id:
+            if direct_key(source) == key:
                 selected = combo.count()
             combo.add_source(source.name, 'playlist', IPTV_TYPES.get(source.source_type, 'IPTV'))
         combo.setCurrentIndex(selected)
@@ -5118,12 +5123,11 @@ class TVHeadendClient(QMainWindow):
         self._direct_sources = [item for item in self._direct_sources if item.state_id != source.state_id]
         self._direct_sources.append(source)
         self._refresh_direct = not read
-        self._save_direct_selection(source.state_id)
+        self._save_direct_selection(source)
 
     def remove_direct_source(self, source):
         """Forget a playlist, shown or not. The one shown stays unless it is this one."""
-        shown = self._direct_source()
-        index = self.server_combo.currentIndex()
+        shown, key = self._direct_source(), self._shown_key()
         if source not in self._direct_sources:
             return
         self._direct_sources.remove(source)
@@ -5133,7 +5137,7 @@ class TVHeadendClient(QMainWindow):
             self._save_direct_selection(None)
         else:
             self._store_direct_sources()
-            self._fill_source_picker(index if shown is None else -1, shown.state_id if shown else None)
+            self._fill_source_picker(key)
             self.save_config()
         self._show_playlist_warning()
         self.direct.remove_source(source)
@@ -5270,9 +5274,9 @@ class TVHeadendClient(QMainWindow):
         self._sync_record_controls()
         self._refresh_tasks(server=False)
 
-    def _save_direct_selection(self, selected):
+    def _save_direct_selection(self, source):
         self._store_direct_sources()
-        self._fill_source_picker(-1, selected)
+        self._fill_source_picker(direct_key(source) if source else '')
         self._source_changed()
 
     def current_server(self):
@@ -8825,17 +8829,18 @@ class TVHeadendClient(QMainWindow):
         """Take the edited list of servers. The channels are loaded again only for another connection."""
         previous = self.server_combo.currentIndex()
         shown = self.current_server()
+        servers = with_set_aside(with_server_ids(servers), self._servers_aside)
         previous_key, previous_account = server_connection_key(shown), account_key(shown) if shown else None
         connections = {account_key(server): server_connection_key(server) for server in self.servers}
         direct = self._direct_source()
         self.servers = ensure_builtin_server(
-            with_server_ids(servers),
+            servers,
             self.config['builtin_http_port'],
             self.config['builtin_htsp_port'],
             *self._builtin_credentials(),
             available=self.builtin is not None,
         )
-        self.config_store.servers = self.servers
+        self._servers_aside = set_aside(servers, self.servers)
         if hasattr(self, 'server_guide'):
             self.server_guide.servers_changed(self.servers)
         selected = next((index for index, server in enumerate(self.servers)
@@ -8847,7 +8852,8 @@ class TVHeadendClient(QMainWindow):
             key = account_key(server)
             if key in connections and connections[key] != server_connection_key(server):
                 self._connection_changes[key] = self._connection_changes.get(key, 0) + 1
-        self._fill_source_picker(selected, direct.state_id if direct else None)
+        self._fill_source_picker(
+            direct_key(direct) if direct else account_key(self.servers[selected]) if 0 <= selected < len(self.servers) else '')
         self.save_config()
         if server_connection_key(self.current_server()) != previous_key:
             # Another login may see other channels, though the entry is the same one.
@@ -8909,15 +8915,20 @@ class TVHeadendClient(QMainWindow):
                 window_frame.save_window_placement(self, self.config)
             if self.detached is not None:
                 self.detached.keep_place()
-            self.config_store.servers = self.servers
-            direct = self._direct_source()
+            saved = self.config_store.servers = with_set_aside(self.servers, self._servers_aside)
+            direct, key = self._direct_source(), self._shown_key()
+            aside = [account_key(server) for _place, server in self._servers_aside]
+            if key or self.config['selected_source'] not in aside:
+                self.config['selected_source'] = key
+            keys = [account_key(server) for server in saved]
+            key = self.config['selected_source']
             self.config['last_direct'] = direct.state_id if direct else ''
-            self.config['last_server'] = -1 if direct else self.server_combo.currentIndex()
+            self.config['last_server'] = keys.index(key) if key in keys else -1
             self.config_store.data = self.config
             # Written to disk on another thread: a save comes with every channel change.
             self.config_store.save(background=True)
             self.config = self.config_store.data
-            self.servers = self.config_store.servers
+            self.servers = [server for server in self.config_store.servers if account_key(server) not in aside]
             print("Debug: Configuration saved successfully")
         except Exception as e:
             print(f"Debug: Error saving config: {str(e)}")
@@ -8927,7 +8938,7 @@ class TVHeadendClient(QMainWindow):
     def on_server_changed(self, index):
         if index >= len(self.servers) + len(self._direct_sources):
             # A native popup chose Manage TV Sources itself.
-            self._fill_source_picker(self.config.get('last_server', -1), self.config.get('last_direct'))
+            self._fill_source_picker(self.config['selected_source'])
             QTimer.singleShot(0, self.manage_sources)
         elif index >= 0:
             self._source_changed()

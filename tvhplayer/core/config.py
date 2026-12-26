@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import atexit
+from uuid import uuid4
 from copy import deepcopy
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from .player import (
     DEINTERLACE_AUTO, DEINTERLACE_MODES, HARDWARE_DECODING_DEFAULT, HARDWARE_DECODING_MODES,
     SUBTITLE_POSITIONS, SUBTITLE_SCALES,
 )
-from .saved_servers import account_key, server_key, without_builtin_secrets
+from .saved_servers import DIRECT_PREFIX, account_key, server_key, without_builtin_secrets
 from .playlist_source import UPDATE_NEVER, PlaylistSource, clean_updates, valid_state_id
 from .recents import clean_recents
 from .guide_policy import clean_policy
@@ -43,6 +44,10 @@ SCHEME_LIGHT = 'light'
 SCHEME_DARK = 'dark'
 SCHEME_CHOICES = (SCHEME_SYSTEM, SCHEME_LIGHT, SCHEME_DARK)
 TIMESHIFT_MAX_GB = 500
+# Goes up when saved settings change their meaning. Settings of an earlier version
+# are kept beside the new ones, under BACKUP_SUFFIX and their version.
+SETTINGS_VERSION = 2
+BACKUP_SUFFIX = '.v'
 
 log = logging.getLogger(__name__)
 
@@ -88,7 +93,13 @@ def default_config_path():
 def default_config():
     return {
         'volume': 50,
+        'settings_version': SETTINGS_VERSION,
+        # The source shown: account_key() of a server, or direct: and a playlist's state_id.
+        'selected_source': '',
+        # The same as versions before 2 saved it, the place in the list or the state_id. Still
+        # written, so that an earlier version of the app can be used again.
         'last_server': 0,
+        'last_direct': '',
         'recording_path': str(Path.home()),
         'window_geometry': dict(DEFAULT_GEOMETRY),
         # Widths of the channel list, the player and Tasks; empty until one is dragged.
@@ -129,6 +140,8 @@ def default_config():
         # Channels of Stalker portals hold this port in their addresses.
         'portal_port': 0,
         'playlists': [],
+        # Playlists and accounts this app reads itself.
+        'direct_playlists': [],
         'channel_list': channel_list_options(None),
         'play_on_start': False,
         'last_channel': {},
@@ -275,6 +288,11 @@ def _normalize(data):
         cfg['last_server'] = int(cfg.get('last_server') or 0)
     except (TypeError, ValueError):
         cfg['last_server'] = 0
+    if not isinstance(cfg.get('last_direct'), str):
+        cfg['last_direct'] = ''
+    cfg['direct_playlists'] = _direct_playlists(data.get('direct_playlists'))
+    cfg['selected_source'] = _selected_source(cfg)
+    cfg['settings_version'] = max(_version(data), SETTINGS_VERSION)
     try:
         cfg['volume'] = max(0, min(100, int(cfg.get('volume', 50))))
     except (TypeError, ValueError):
@@ -394,6 +412,37 @@ def _normalize(data):
     return cfg
 
 
+def _version(data):
+    version = data.get('settings_version') if isinstance(data, dict) else None
+    return version if type(version) is int and version > 0 else 1
+
+
+def _direct_playlists(saved):
+    """The saved playlists, each with an ID of its own. A copied one that kept the ID gets another."""
+    result, used = [], set()
+    for raw in saved if isinstance(saved, list) else []:
+        if not isinstance(raw, dict):
+            continue
+        state_id = valid_state_id(raw.get('state_id'))
+        if not state_id or state_id in used:
+            raw = dict(raw, state_id=uuid4().hex)
+        used.add(raw['state_id'])
+        result.append(raw)
+    return result
+
+
+def _selected_source(cfg):
+    """The source ``last_direct`` or ``last_server`` stands for, which every version writes.
+
+    A version before 2 keeps ``selected_source`` as it found it, so the older settings are right
+    where they differ. A place outside the list stands for nothing.
+    """
+    if cfg['last_direct']:
+        return DIRECT_PREFIX + cfg['last_direct']
+    place = cfg['last_server']
+    return account_key(cfg['servers'][place]) if 0 <= place < len(cfg['servers']) else ''
+
+
 def _name_accounts(cfg, servers):
     """Move what was saved under the address of ``servers``, which just got their IDs, to those IDs.
 
@@ -454,6 +503,8 @@ class ConfigStore:
         # state_ids of the playlists in the settings this store read or wrote.
         self._known = set()
         self._written_lock = threading.Lock()
+        # The version of the settings on disk, until they are kept beside the new ones.
+        self._earlier = None
         self.load()
 
     def _target(self):
@@ -470,6 +521,7 @@ class ConfigStore:
             if self.path.exists():
                 with self.path.open('r', encoding='utf-8') as handle:
                     raw = json.load(handle)
+                self._earlier = _version(raw) if _version(raw) < SETTINGS_VERSION else None
                 from_files = self._attach_playlist_states(raw)
                 self.data = _normalize(raw)
                 with self._written_lock:
@@ -590,6 +642,10 @@ class ConfigStore:
                     self._written.pop(state_id, None)
                 raise
         target.parent.mkdir(parents=True, exist_ok=True)
+        if self._earlier is not None:
+            # Fails with the save, which is then tried again: the old settings are never lost.
+            _keep_copy(target, self._earlier)
+            self._earlier = None
         _write_file(target, main)
         for state_id in gone:
             try:
@@ -620,6 +676,15 @@ def _without_playlist_states(data):
         for raw in data.get('playlists') or [] if isinstance(raw, dict)
     ]
     return result
+
+
+def _keep_copy(target, version):
+    """Keep the settings of ``version`` as they are on disk, once."""
+    copy = target.with_name(f'{target.name}{BACKUP_SUFFIX}{version}')
+    if copy.exists() or not target.exists():
+        return
+    # Owner-only and whole, like the settings: they hold passwords.
+    _write_file(copy, target.read_text(encoding='utf-8'))
 
 
 def _write_file(target, text):

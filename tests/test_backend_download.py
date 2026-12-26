@@ -300,7 +300,7 @@ def test_the_server_is_not_listed_until_it_is_downloaded_from_add_tv_source(worl
     dialog.start()
     _wait_until(world.app, lambda: window.builtin is not None, 'the server')
     assert len(world.web.asked) == 1 and window._backend_download is None
-    assert [server['name'] for server in window.servers] == ['Attic', 'NAS', 'Built-in Server']
+    assert [server['name'] for server in window.servers] == ['Attic', 'Built-in Server', 'NAS']
     assert window.current_server()['builtin'] and world.started == [window.builtin]
     # There is no more to download.
     assert window.builtin_offer() is None
@@ -358,7 +358,7 @@ def test_a_version_that_needs_a_newer_server_asks_and_goes_on_after_it(world):
     window = world.window
     window._create_builtin()
     window._apply_servers(window.servers)
-    window.server_combo.setCurrentIndex(2)
+    window.server_combo.setCurrentIndex(1)
     supervisor = window.builtin
     supervisor.setup_issue = SimpleNamespace(action='download')
     supervisor.setup_checks = []

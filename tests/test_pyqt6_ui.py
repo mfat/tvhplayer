@@ -6465,7 +6465,7 @@ def test_manage_sources_opens_at_the_server_in_use(monkeypatch, tmp_path):
         monkeypatch.setattr(ui, 'TvSourcesDialog', Dialog)
         monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
         window.servers = [{'name': name, 'url': f'http://{name}:9981'} for name in ('one', 'two')]
-        window._fill_source_picker(1)
+        window._fill_source_picker(ui.account_key(window.servers[1]))
         window.sources_action.trigger()
         window.manage_sources_btn.click()
         assert opened == [('TV Sources', 'two', 'two')] * 2 and not window.manage_sources_btn.icon().isNull()
