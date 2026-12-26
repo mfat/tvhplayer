@@ -1,6 +1,8 @@
 """The Movies and Series views: what the rail offers, lists and categories, a show's seasons, and what plays."""
 
+import sys
 import threading
+from pathlib import Path
 
 import pytest
 from PyQt6.QtCore import Qt
@@ -14,6 +16,9 @@ from tvhplayer.media_view import ALL, CONTINUE, LOOSE, ROW_ROLE, clock_text, len
 from tvhplayer.sidebar import VIEW_CHANNELS, VIEW_MOVIES, VIEW_SERIES
 
 HOST = 'https://t.invalid'
+# A program that is there on every system, to stand for another player.
+PLAYER = sys.executable
+NAME = Path(PLAYER).stem
 
 
 def entry(name, path, group, more=''):
@@ -87,6 +92,13 @@ def switched_on(monkeypatch):
 
 @pytest.fixture
 def tv(monkeypatch, tmp_path, switched_on):
+    from tvhplayer import media_window
+
+    def no_dialog(*_args):
+        raise AssertionError('A test opened the dialog that asks for a player')
+
+    # No test waits for a person: one that would ask for a program fails at once.
+    monkeypatch.setattr(media_window.QFileDialog, 'getOpenFileName', no_dialog)
     tv = Views(monkeypatch, tmp_path)
     yield tv
     tv.close()
@@ -340,13 +352,13 @@ def test_an_answer_for_a_source_that_was_left_is_dropped(tv, monkeypatch):
 
 def test_opening_in_another_player_gives_it_the_address(tv, monkeypatch):
     started = []
-    monkeypatch.setattr(external_player, 'find_players', lambda: ['/usr/bin/true'])
+    monkeypatch.setattr(external_player, 'find_players', lambda: [PLAYER])
     monkeypatch.setattr(external_player, 'launch', lambda *args: started.append(args))
     pane = tv.go(VIEW_MOVIES)
     pane.external.emit(pane.rows.row(0).item)
     tv.until(lambda: started, 'the other player')
-    assert started == [('/usr/bin/true', HOST + '/movie/user/pass/7.mkv', {}, 'Harbour Lights (2019)')]
-    assert tv.shown[-1] == 'Harbour Lights (2019) was opened in true.' and tv.played == []
+    assert started == [(PLAYER, HOST + '/movie/user/pass/7.mkv', {}, 'Harbour Lights (2019)')]
+    assert tv.shown[-1] == f'Harbour Lights (2019) was opened in {NAME}.' and tv.played == []
     # A provider with one stream that is in use here is not asked for another.
     tv.source.max_streams = 1
     tv.window.play_channel_by_data(tv.channel(0))
@@ -370,10 +382,10 @@ def test_without_a_player_the_user_is_asked_for_one_and_it_is_remembered(tv, mon
     pane = tv.go(VIEW_MOVIES)
     pane.external.emit(pane.rows.row(0).item)
     assert asked == [media_window.CHOOSE_PLAYER] and not started and not tv.window.config.get('external_player')
-    monkeypatch.setattr(media_window.QFileDialog, 'getOpenFileName', lambda *args: ('/usr/bin/true', ''))
+    monkeypatch.setattr(media_window.QFileDialog, 'getOpenFileName', lambda *args: (PLAYER, ''))
     pane.external.emit(pane.rows.row(0).item)
     tv.until(lambda: started, 'the other player')
-    assert tv.window.config['external_player'] == '/usr/bin/true' and started[0][0] == '/usr/bin/true'
+    assert tv.window.config['external_player'] == PLAYER and started[0][0] == PLAYER
 
 
 def test_a_refresh_that_would_lose_the_movies_asks_first(tv):
@@ -624,15 +636,17 @@ def test_settings_say_which_other_player_is_used_and_let_it_be_chosen(tv, monkey
     from tvhplayer import media_window
 
     window = tv.window
-    monkeypatch.setattr(external_player, 'find_players', lambda: ['/usr/bin/true'])
-    assert window.media_window.player_words() == 'true, found on this computer'
+    monkeypatch.setattr(external_player, 'find_players', lambda: [PLAYER])
+    assert window.media_window.player_words() == f'{NAME}, found on this computer'
     window.show_settings()
     dialog = window._settings_dialog
-    assert dialog.other_player_row.description.text() == 'true, found on this computer'
-    monkeypatch.setattr(media_window.QFileDialog, 'getOpenFileName', lambda *args: ('/usr/bin/env', ''))
+    assert dialog.other_player_row.description.text() == f'{NAME}, found on this computer'
+    other = tv.folder / 'other-player'
+    other.write_text('')
+    monkeypatch.setattr(media_window.QFileDialog, 'getOpenFileName', lambda *args: (str(other), ''))
     dialog.other_player_btn.click()
     # Its name, and not where it is.
-    assert dialog.other_player_row.description.text() == 'env' and window.config['external_player'] == '/usr/bin/env'
+    assert dialog.other_player_row.description.text() == 'other-player' and window.config['external_player'] == str(other)
     monkeypatch.setattr(external_player, 'find_players', lambda: [])
     window.config['external_player'] = '/nowhere/player'
     assert window.media_window.player_words() == 'None chosen yet'
