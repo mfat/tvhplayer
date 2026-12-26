@@ -57,6 +57,8 @@ The account's own playlist (`get.php?type=m3u_plus&output=ts`) was compared with
 | Episode | `<server>/series/<user>/<password>/<episode id>.<container_extension>` | All 29 episodes of the two shows asked for were in the playlist with the same number and extension. |
 | Channel | `<server>/<user>/<password>/<stream_id>`, with no kind and no extension | The playlist lists channels this way. The app builds `<server>/live/<user>/<password>/<stream_id>.ts` itself. |
 
+A movie's address was asked for two small pieces, at its start and 50 MB in. Both came back as HTTP 206 with the whole length, after one redirect to another host: a place in a movie can be gone to.
+
 In the playlist every entry has the duration `-1`. A movie has its category in `group-title`. An episode is named `<show> S01 E02`, with a space, and has the show's category in `group-title` and nothing that names the show's `series_id`. All 9,574 episode names had that form.
 
 ## Not seen
@@ -66,5 +68,4 @@ In the playlist every entry has the duration `-1`. A movie has its category in `
 - `episodes` as a list, a show without `seasons`, or seasons that `seasons` does not list. Read `episodes` and treat `seasons` as names only.
 - `direct_source` with an address in it, an empty `container_extension`, or two movies with one `stream_id`.
 - Whether asking for a list or for details counts as one of the account's streams. The account reported 3 active streams with a limit of 1 while the lists were read, and nothing was refused.
-- Whether a movie address answers a request for a part of the file, which is what seeking needs. That needs one real playback.
 - Other server programs that speak this protocol.

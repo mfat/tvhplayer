@@ -84,4 +84,6 @@ Reading, on the same large list, with the plan's targets of 10 ms for a page and
 | First 100 shows of a search of two letters, which reads line by line | 37 to 60 ms |
 | Opening the saved list | 2 to 4 ms |
 
+A real account, read with this code over the internet: 9,806 channels in 7 s, then 5,923 movies in 4 s and 683 series in 3 s, each by itself. A show's episodes took 0.8 s the first time it was opened and 3 ms after. Everything saved was 6 MB.
+
 The two-letter search is over its target on a busy computer. The window, playback, artwork and other operating systems are not measured yet.
