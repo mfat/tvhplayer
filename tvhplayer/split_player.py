@@ -29,6 +29,9 @@ GAP = 2
 EDGE = '#3584e4'
 # A channel in the background that shows no picture for this long does not work.
 GIVE_UP_MS = 45000
+# A picture that stands still this long for want of data does not come back by itself. mpv
+# gives up a silent connection after a minute, and never one that goes on without a picture.
+FROZEN_MS = 20000
 # A live channel that ended is started again after these many seconds, one after the other.
 RETRY_SECONDS = (1, 3, 8, 15, 30)
 # One that played this long may use all of them again.
@@ -60,6 +63,8 @@ class Pane(QWidget):
         self.tried = None
         # How often its channel was started again by itself, for which start, and since when it plays.
         self.tries, self.retry_of, self.playing_since = 0, None, None
+        # The start whose picture stands still.
+        self.frozen_of = None
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         surface.setParent(self)
         self.words = QLabel(self)
@@ -252,6 +257,10 @@ class SplitPlayer(QObject):
         pane.retry = QTimer(pane)
         pane.retry.setSingleShot(True)
         pane.retry.timeout.connect(lambda: self._start_again(pane))
+        pane.frozen = QTimer(pane)
+        pane.frozen.setSingleShot(True)
+        pane.frozen.setInterval(FROZEN_MS)
+        pane.frozen.timeout.connect(lambda: self._froze(pane))
         self.panes.append(pane)
         pane.setParent(self.view)
         self.view.arrange()
@@ -278,11 +287,16 @@ class SplitPlayer(QObject):
                 pane.watch.stop()
                 started()
 
+        def waits(on):
+            if pane in self.panes:
+                self._waits_for_data(pane, on)
+
         pane.player.set_handlers(
             plays,
             tell(host._on_playback_stopped, self._stopped),
             schedule,
             on_error=tell(host._on_playback_failed, self._failed),
+            on_waiting=waits,
         )
 
     def _open(self):
@@ -386,6 +400,7 @@ class SplitPlayer(QObject):
             host.keep_position_of(pane.state['_recording_place'], pane.player.position())
         pane.watch.stop()
         pane.retry.stop()
+        pane.frozen.stop()
         self.panes.remove(pane)
         if pane is self.sounding:
             self.sound_here()
@@ -534,6 +549,33 @@ class SplitPlayer(QObject):
         else:
             self.show()
         return True
+
+    def _waits_for_data(self, pane, on):
+        """The pane's picture stands still, or goes on."""
+        generation = self.state(pane, '_play_generation')
+        if not on:
+            pane.frozen.stop()
+        elif not pane.frozen.isActive() or pane.frozen_of != generation:
+            pane.frozen_of = generation
+            pane.frozen.start()
+
+    def _froze(self, pane):
+        """The picture stood still for too long: a live channel is started again, as one that ended."""
+        host = self.host
+        if (pane not in self.panes or host._closing or host.cast_manager.is_connected or not self.is_busy(pane)
+                or self.state(pane, '_play_generation') != pane.frozen_of or self.state(pane, '_playback_channel') is None):
+            return
+        if pane.player.is_paused() or not self.state(pane, '_playback_active'):
+            # Paused by the user, or without a first picture yet, which has a wait of its own.
+            pane.frozen.start()
+            return
+        if pane.player.has_an_end():
+            # A film would begin again at its start.
+            return
+        print('Debug: A channel got no picture for too long, starting it again')
+        if not self.reconnect(pane):
+            pane.player.stop()
+            self._lost(pane)
 
     def _put(self, pane, **values):
         if pane is self.selected:

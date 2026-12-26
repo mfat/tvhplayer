@@ -272,8 +272,9 @@ class _FakePlayer:
         self.languages = None
         self._deinterlace = 'auto'
 
-    def set_handlers(self, on_playing=None, on_stopped=None, schedule=None, on_error=None):
+    def set_handlers(self, on_playing=None, on_stopped=None, schedule=None, on_error=None, on_waiting=None):
         self._on_playing = on_playing
+        self.on_waiting = on_waiting
         self._on_stopped = on_stopped
         self._on_error = on_error
         if schedule is not None:
@@ -302,6 +303,9 @@ class _FakePlayer:
         return self._playing
 
     def has_an_end(self):
+        return False
+
+    def is_paused(self):
         return False
 
     def set_volume(self, value):

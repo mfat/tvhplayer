@@ -99,6 +99,9 @@ class MpvPlayer(Player):
             except AttributeError:
                 pass
         self._mpv.register_event_callback(self._on_event)
+        self._paused = False
+        self._mpv.observe_property('pause', self._on_pause)
+        self._mpv.observe_property('paused-for-cache', self._on_cache_wait)
 
     def attach(self, surface):
         """``surface`` is the video widget. It creates the render context when its GL context exists."""
@@ -321,6 +324,25 @@ class MpvPlayer(Player):
 
     def set_fast_start(self, on):
         self._mpv['demuxer-lavf-analyzeduration'] = FAST_START_ANALYZE_SECONDS if on else 0
+
+    def _on_pause(self, _name, paused):
+        self._paused = bool(paused)
+
+    def _on_cache_wait(self, _name, waiting):
+        """On mpv's event thread, when the picture stops for want of data and when it goes on."""
+        entry = self._started_entry
+        if self._on_waiting is None:
+            return
+
+        def report():
+            # As in _report: about what plays now, or nothing.
+            if self._on_waiting is not None and self._entry is not None and entry >= self._entry:
+                self._on_waiting(bool(waiting))
+
+        self._emit(report)
+
+    def is_paused(self):
+        return self._paused
 
     def _buffered(self):
         """``(position, start, end)`` of the buffered stretch being played, or None.
@@ -575,7 +597,7 @@ class MpvPlayer(Player):
     def close(self):
         # Quiesce playback first; native callbacks must not reach a closing Qt window.
         self._shutting_down = True
-        self._on_playing = self._on_stopped = self._on_error = None
+        self._on_playing = self._on_stopped = self._on_error = self._on_waiting = None
         self._stop_buffer_recording()
         player = self._mpv
         if player is not None:

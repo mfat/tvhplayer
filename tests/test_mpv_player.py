@@ -505,7 +505,7 @@ def test_disk_timeshift_stops_writes_at_limit_and_rearms_next_channel(engine, tm
 def test_the_disk_limit_holds_while_nobody_asks_for_the_timeshift(engine, tmp_path):
     player, mpv, _seen = engine
     player.play('http://localhost/memory')
-    assert not mpv.observed
+    assert 'demuxer-cache-state' not in mpv.observed
     player.set_timeshift_store(str(tmp_path), 1000)
     player.play('http://localhost/live')
     tell = mpv.observed['demuxer-cache-state']
@@ -1014,3 +1014,81 @@ def test_playlist_headers_are_cleared_on_next_channel(engine):
     assert mpv.props['http-header-fields'] == ['Cookie: first,second']
     player.play('https://another.invalid/live')
     assert mpv.props['http-header-fields'] == []
+
+
+def test_waiting_for_data_is_said_of_the_stream_that_plays(engine):
+    player, mpv, _seen = engine
+    said, queued = [], []
+    player.set_handlers(on_waiting=said.append)
+    wait = mpv.observed['paused-for-cache']
+    # mpv tells the state once before anything plays.
+    wait('paused-for-cache', None)
+    player.play('http://localhost/1')
+    wait('paused-for-cache', True)
+    wait('paused-for-cache', False)
+    assert said == [True, False]
+    player.set_handlers(on_waiting=said.append, schedule=queued.append)
+    wait('paused-for-cache', True)
+    player.play('http://localhost/2')
+    queued.pop()()
+    assert said == [True, False]
+    wait('paused-for-cache', True)
+    player.stop()
+    queued.pop()()
+    player.play('http://localhost/3')
+    wait('paused-for-cache', True)
+    player.begin_shutdown()
+    queued.pop()()
+    wait('paused-for-cache', True)
+    assert said == [True, False] and not queued
+
+
+def test_paused_is_known_without_asking_mpv(engine):
+    player, mpv, _seen = engine
+    assert player.is_paused() is False
+    mpv.observed['pause']('pause', True)
+    assert player.is_paused() is True
+
+
+def test_real_libmpv_says_when_a_stream_goes_on_without_a_picture():
+    """A tuner without a signal goes on sending, so no connection ever times out."""
+    try:
+        import mpv  # noqa: F401
+    except (ImportError, OSError):
+        pytest.skip('libmpv is not installed')
+    if shutil.which('ffmpeg') is None:
+        pytest.skip('ffmpeg is not installed')
+    import socket
+
+    from tvhplayer.core.mpv_player import MpvPlayer
+
+    data = subprocess.run(
+        ['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=s=160x90:r=25', '-t', '2', '-c:v', 'mpeg2video', '-g', '12',
+         '-f', 'mpegts', '-'], capture_output=True, timeout=30, check=True).stdout
+    empty = (b'\x47\x1f\xff\x10' + b'\xff' * 184) * 20
+    server, over = socket.create_server(('127.0.0.1', 0)), threading.Event()
+
+    def serve():
+        client, _address = server.accept()
+        with client:
+            client.recv(4096)
+            try:
+                client.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n\r\n' + data)
+                while not over.wait(0.1):
+                    client.sendall(empty)
+            except OSError:
+                pass
+
+    threading.Thread(target=serve, daemon=True).start()
+    player, seen, waits = MpvPlayer(), [], threading.Event()
+    player._mpv['vo'] = 'null'
+    player.set_handlers(lambda: seen.append('playing'), lambda: seen.append('stopped'), on_error=lambda: seen.append('error'),
+                        on_waiting=lambda on: on and waits.set())
+    try:
+        player.play(f'http://127.0.0.1:{server.getsockname()[1]}/live')
+        assert waits.wait(20) and seen == ['playing']
+        assert player.is_playing() and not player.has_an_end() and not player.is_paused()
+    finally:
+        over.set()
+        player.close()
+        server.close()

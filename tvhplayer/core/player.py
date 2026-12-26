@@ -84,18 +84,22 @@ class Player(ABC):
         self._on_playing: Optional[Callable[[], None]] = None
         self._on_stopped: Optional[Callable[[], None]] = None
         self._on_error: Optional[Callable[[], None]] = None
+        self._on_waiting: Optional[Callable[[bool], None]] = None
         self._schedule: Callable[[Callable[[], None]], None] = lambda fn: fn()
 
-    def set_handlers(self, on_playing=None, on_stopped=None, schedule=None, on_error=None):
+    def set_handlers(self, on_playing=None, on_stopped=None, schedule=None, on_error=None, on_waiting=None):
         """Register start, stop, and failure callbacks.
 
         ``schedule`` runs a callback on the UI thread. The default calls it
         immediately. ``on_stopped`` also covers the media ending on its own.
         ``on_error`` runs when the engine cannot open the stream.
+        ``on_waiting(bool)`` tells that the picture stands still because no
+        data comes in, and that it goes on.
         """
         self._on_playing = on_playing
         self._on_stopped = on_stopped
         self._on_error = on_error
+        self._on_waiting = on_waiting
         if schedule is not None:
             self._schedule = schedule
 
@@ -191,6 +195,10 @@ class Player(ABC):
         """Where the picture is while the stream can pause and go back, else None."""
         return None
 
+    def is_paused(self) -> bool:
+        """Whether the user paused the stream. Never waits for the engine."""
+        return False
+
     def set_paused(self, paused: bool):
         """Pause or resume the stream. The default does nothing."""
 
@@ -252,7 +260,7 @@ class Player(ABC):
 
     def begin_shutdown(self):
         """Quiesce playback without waiting; close() releases native resources later."""
-        self._on_playing = self._on_stopped = self._on_error = None
+        self._on_playing = self._on_stopped = self._on_error = self._on_waiting = None
 
     def close(self):
         """Release the engine. The default does nothing."""

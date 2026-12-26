@@ -13,7 +13,7 @@ from PyQt6.QtTest import QTest
 from tests.test_pyqt6_ui import _FakePlayer, _make_player, _settle
 from tvhplayer.core.models import Channel
 from tvhplayer.core.player import Position
-from tvhplayer.split_player import MOST, RETRY_SECONDS, STEADY_SECONDS, PaneGrid
+from tvhplayer.split_player import FROZEN_MS, MOST, RETRY_SECONDS, STEADY_SECONDS, PaneGrid
 
 
 class Player(_FakePlayer):
@@ -902,3 +902,111 @@ def test_the_address_comes_from_the_channels_own_source(world, monkeypatch):
     assert sorted(stream.url if stream else str(error) for stream, error in answers) == ['gone', 'http://192.0.2.7:9981/c1/pass']
     assert threads == [False, False] and closed == ['Other', 'Other']
     assert not window.ask_address('direct:nothing', window._channels[0], None)
+
+
+# A channel whose picture stands still, while its connection stays open
+
+
+def _freeze(pane):
+    """Its player has no more data to show, for too long."""
+    pane.player.on_waiting(True)
+    assert pane.frozen.isActive() and pane.frozen.interval() == FROZEN_MS
+    pane.frozen.stop()
+    pane.frozen.timeout.emit()
+
+
+@pytest.mark.parametrize('behind', [False, True])
+def test_a_channel_that_stands_still_is_started_again(world, again, behind):
+    window, split = world.window, world.split
+    pane = _behind(world, behind)
+    _freeze(pane)
+    assert not pane.player.is_playing() and split.is_busy(pane) and split.playing_from('tv') == 1
+    if behind:
+        assert _words(world)[0] == 'Reconnecting: Channel 1'
+    else:
+        assert window.status_label.text() == 'Reconnecting: Channel 1'
+    again.wait_over(pane)
+    again.answer()
+    pane.player._events.handlers['playing'](None)
+    assert pane.player.urls == ['http://tv/c1', 'http://tv/again1'] and split.state(pane, '_playback_active')
+
+
+def test_one_that_stands_still_leaves_the_others(world, again):
+    pane = _behind(world, True)
+    _play(world, 2)
+    other = world.split.selected
+    _freeze(pane)
+    assert other.player.urls == ['http://tv/c2'] and other.player.is_playing() and world.window._playback_active
+    assert not other.frozen.isActive() and world.window._playback_channel.name == 'Channel 2'
+
+
+@pytest.mark.parametrize('behind', [False, True])
+def test_one_that_stands_still_each_time_is_given_up(world, again, behind):
+    pane = _behind(world, behind)
+    for _number in RETRY_SECONDS:
+        _freeze(pane)
+        again.wait_over(pane)
+        again.answer()
+        pane.player._events.handlers['playing'](None)
+    _freeze(pane)
+    assert not world.split.is_busy(pane) and not pane.retry.isActive() and not pane.player.is_playing()
+    said = _words(world)[0] if behind else world.window.status_label.text()
+    assert said == 'Channel 1 does not play right now.'
+
+
+def test_a_short_wait_for_data_is_left_alone(world, again):
+    pane = _behind(world, False)
+    pane.player.on_waiting(True)
+    pane.player.on_waiting(True)
+    pane.player.on_waiting(False)
+    assert not pane.frozen.isActive() and not pane.tries
+
+
+def test_a_paused_channel_is_not_started_again(world, again, monkeypatch):
+    pane = _behind(world, False)
+    monkeypatch.setattr(pane.player, 'is_paused', lambda: True)
+    _freeze(pane)
+    # What was kept to go back in stays. Once it goes on, it is looked at again.
+    assert pane.player.is_playing() and not pane.tries and pane.frozen.isActive()
+    monkeypatch.setattr(pane.player, 'is_paused', lambda: False)
+    pane.frozen.timeout.emit()
+    assert pane.retry.isActive()
+
+
+def test_one_that_waits_before_its_first_picture_is_not_forgotten(world, again):
+    _play(world, 1, starts=False)
+    pane = world.split.selected
+    _freeze(pane)
+    assert pane.player.is_playing() and not pane.tries and pane.frozen.isActive()
+    pane.player._events.handlers['playing'](None)
+    pane.frozen.timeout.emit()
+    assert pane.retry.isActive()
+
+
+@pytest.mark.parametrize('what', ['film', 'recording', 'stop', 'another', 'close', 'cast', 'closing'])
+def test_what_stands_still_for_another_reason_is_left_alone(world, again, monkeypatch, what):
+    window, split = world.window, world.split
+    pane = _behind(world, False)
+    if what == 'film':
+        # It would begin again at its start.
+        monkeypatch.setattr(pane.player, 'has_an_end', lambda: True)
+    elif what == 'recording':
+        window._playback_channel, window._recording_on = None, SimpleNamespace(title='Film')
+    pane.player.on_waiting(True)
+    if what == 'stop':
+        window.stop_playback()
+    elif what == 'another':
+        _play(world, 2)
+    elif what == 'close':
+        _add(split)
+        split.close(pane)
+        assert not pane.frozen.isActive()
+    elif what == 'cast':
+        monkeypatch.setattr(type(window.cast_manager), 'is_connected', property(lambda _self: True))
+    elif what == 'closing':
+        monkeypatch.setattr(window, '_closing', True)
+    before = list(pane.player.urls)
+    split._froze(pane)
+    assert pane.player.urls == before and not pane.tries and not pane.retry.isActive()
+    window._recording_on = None
+    monkeypatch.undo()
