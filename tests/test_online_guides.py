@@ -174,6 +174,17 @@ def test_a_long_log_loses_its_older_half(tmp_path):
     GuideLog('')('nothing happens')
 
 
+def test_a_shortened_log_keeps_one_kind_of_line_ending(tmp_path):
+    """On Windows each shortening added one more carriage return to every line."""
+    path = tmp_path / 'g.log'
+    path.write_bytes(b''.join(b'line %d\r\r\n' % n for n in range(80000)))
+    log = GuideLog(path)
+    log.begin()
+    log('last')
+    assert b'\r' not in path.read_bytes()
+    assert '\r' not in read_log(path) and read_log(path).endswith('last\n')
+
+
 def test_only_old_leftovers_are_deleted(tmp_path):
     now = time.time()
     for name, age in (('download-a.part', 7), ('download-b.part', 0), ('server-c.xml', 30), ('d.guide', 99), ('e.json.part', 9), ('my.xml', 99)):

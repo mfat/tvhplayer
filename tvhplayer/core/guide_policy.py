@@ -70,7 +70,8 @@ class GuideLog:
             if self._path is not None and self._path.stat().st_size > MOST_LOG_BYTES:
                 text = read_log(self._path, MOST_LOG_BYTES // 2)
                 part = self._path.with_suffix('.part')
-                part.write_text(text, encoding='utf-8')
+                # As it is: Windows would add a carriage return to every line.
+                part.write_text(text, encoding='utf-8', newline='\n')
                 os.replace(part, self._path)
         except OSError:
             pass
@@ -80,7 +81,7 @@ class GuideLog:
             return
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self._path, 'a', encoding='utf-8') as out:
+            with open(self._path, 'a', encoding='utf-8', newline='\n') as out:
                 out.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {text}\n")
         except OSError:
             # A log is no reason to stop.
@@ -98,7 +99,8 @@ def read_log(path, most=200 * 1024):
         return ''
     if size > most:
         data = data.partition(b'\n')[2]
-    return data.decode('utf-8', 'replace')
+    # Logs of earlier versions on Windows have one or more at the end of each line.
+    return re.sub(r'\r+\n', '\n', data.decode('utf-8', 'replace'))
 
 
 def remove_leftovers(folder, now=None, older=6 * 3600):
