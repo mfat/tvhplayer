@@ -31,6 +31,8 @@ __all__ = ['MediaPlaying', 'CLOSED', 'ENDED', 'FAILED', 'PREEMPTED', 'REPLACED',
 class MediaPlaying(QObject):
     # A title ran to its end in the selected pane: the item, and whether the next episode may be offered.
     finished = pyqtSignal(object, bool)
+    # A place was written down, or a title was finished: what lists show of it is out of date.
+    changed = pyqtSignal()
 
     def __init__(self, host):
         super().__init__(host)
@@ -38,6 +40,8 @@ class MediaPlaying(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(TICK_MS)
         self._timer.timeout.connect(self._tick)
+        # The source of the title that ran out last, for offering what follows it.
+        self.last_key = None
 
     # Starting
 
@@ -200,12 +204,13 @@ class MediaPlaying(QObject):
             return None
         outcome = self._end(host._media_watch, reason, self._at(host.player, host._media_at))
         host._media_on = host._media_watch = host._media_at = None
+        self.changed.emit()
         return outcome
 
     def ended(self):
         """The selected pane's stream ran out. ``(item, outcome)``; the caller stops playback."""
         host = self.host
-        item = host._media_on
+        item, self.last_key = host._media_on, host._playback_server
         # The player is idle by now: the last place it gave is where the stream ended.
         outcome = self._end(host._media_watch, ENDED, host._media_at)
         host._media_watch = None
@@ -224,6 +229,7 @@ class MediaPlaying(QObject):
             return None
         outcome = self._end(state['_media_watch'], reason, self._at(pane.player, state['_media_at']))
         state['_media_on'] = state['_media_watch'] = state['_media_at'] = None
+        self.changed.emit()
         return outcome
 
     def pane_ended(self, pane):

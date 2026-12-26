@@ -215,6 +215,7 @@ class DirectFeatures(QObject):
         self.library = Library(Path(host.config_dir) / 'iptv-library.sqlite3')
         # How far movies and episodes were watched, and corrections to what a playlist's entries are.
         self.media_state = MediaState(Path(host.config_dir) / MEDIA_STATE_FILE)
+        self._agreed = {}
         # Every guide this app reads itself, for all playlists.
         self.epg = Epg(Path(host.config_dir) / 'epg.sqlite3')
         self.workers = Workers(self)
@@ -826,7 +827,8 @@ class DirectFeatures(QObject):
         """Read a playlist again, whichever is shown. ``done`` gets what went wrong, or ''."""
         if self.updating(source):
             return
-        session = DirectSession(self.directory, source, True, None, self.library, self.portals, self.media_context())
+        session = DirectSession(self.directory, source, True, None, self.library, self.portals,
+                                self.media_context(source=source))
         update = self._updates[source.state_id] = [session, '', done]
 
         def progress(message):
@@ -852,7 +854,8 @@ class DirectFeatures(QObject):
 
         Returns a ``Prepared``. ``add_prepared`` or ``drop_prepared`` follows.
         """
-        session = DirectSession(self.directory, source, True, None, self.library, self.portals, self.media_context())
+        session = DirectSession(self.directory, source, True, None, self.library, self.portals,
+                                self.media_context(source=source))
         prepared = self._prepared[source.state_id] = Prepared(source, session)
         directory = self.directory
 
@@ -968,9 +971,20 @@ class DirectFeatures(QObject):
         state = self.media_state
         self.workers.in_turn(lambda: state.get(item.source_id, item.kind, item.key), done)
 
-    def media_context(self, staged=None, accept=''):
-        """What a session needs to read a source's movies and series."""
+    def media_context(self, staged=None, accept='', source=None):
+        """What a session needs to read a source's movies and series.
+
+        With ``source``, what the user agreed to for its next reading is used, once.
+        """
+        agreed = self._agreed.pop(source.state_id, None) if source is not None else None
+        if agreed is not None:
+            staged, accept = agreed
         return MediaContext(self.media_state, staged, accept)
+
+    def agree(self, source, accept='', staged=None):
+        """For the next reading of ``source``: the saved revision the user agreed to replace although a part
+        of it becomes empty, and corrections to read it with."""
+        self._agreed[source.state_id] = (staged, accept)
 
     def remove_source(self, source):
         """Forget a playlist, its choices and its guide. Recorded files stay."""

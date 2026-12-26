@@ -407,7 +407,12 @@ class PlayerToolbar(QWidget):
         self.menu_btn = menu_button(menu, icons_dir)
         self.layout().addWidget(self.menu_btn)
 
-    def show_side_words(self, recordings):
+    def show_side_words(self, recordings, media=''):
+        """``media`` is 'movies' or 'series' while that list is beside the player."""
+        if media:
+            describe(self.sidebar_btn, f"{media.capitalize()} sidebar", f"Shows or hides the list of {media}.")
+            self.sidebar_btn.setToolTip(f"Show or hide the list of {media}")
+            return
         name, listed = ("Recordings sidebar", "list of recordings") if recordings else ("Channel sidebar", "channel list")
         describe(self.sidebar_btn, name, f"Shows or hides the {listed}.")
         self.sidebar_btn.setToolTip("Show or hide the list of recordings" if recordings else "Show or hide the channel sidebar")

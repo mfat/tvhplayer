@@ -65,7 +65,7 @@ class PlaylistProvider(SourceProvider):
     def open(self, entry, refresh=False, last_key=None):
         features = self._features
         return DirectSession(features.directory, entry, refresh, last_key, features.library, features.portals,
-                             features.media_context())
+                             features.media_context(source=entry if refresh else None))
 
     def label(self, entry):
         return 'playlist', IPTV_TYPES.get(entry.source_type, 'IPTV')

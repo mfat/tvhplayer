@@ -23,6 +23,10 @@ except ImportError:
 VIEW_CHANNELS = 'channels'
 VIEW_GUIDE = 'guide'
 VIEW_RECORDINGS = 'recordings'
+# Shown only for a source that has them.
+VIEW_MOVIES = 'movies'
+VIEW_SERIES = 'series'
+MEDIA_VIEWS = (VIEW_MOVIES, VIEW_SERIES)
 
 _COUNT = re.compile(r' \([\d,]+\)$')
 
@@ -69,6 +73,8 @@ class ViewRail(QWidget):
         self.buttons = {}
         for view, name, icon, key in (
             (VIEW_CHANNELS, "Channels", 'view_channels.svg', ''),
+            (VIEW_MOVIES, "Movies", 'view_movies.svg', ''),
+            (VIEW_SERIES, "Series", 'view_series.svg', ''),
             (VIEW_GUIDE, "Program Guide", 'event_note.svg', "Ctrl+G"),
             (VIEW_RECORDINGS, "Recordings", 'view_recordings.svg', ''),
         ):
@@ -79,6 +85,8 @@ class ViewRail(QWidget):
             self._group.addButton(button)
             self.buttons[view] = button
             layout.addWidget(button)
+            if view in MEDIA_VIEWS:
+                button.hide()
         layout.addStretch(1)
         self.settings_btn = self._button(icons_dir / 'settings.svg', "Settings", "Ctrl+,")
         self.settings_btn.clicked.connect(lambda _checked: self.settings_clicked.emit())
@@ -96,6 +104,10 @@ class ViewRail(QWidget):
 
     def show_view(self, view):
         self.buttons[view].setChecked(True)
+
+    def set_available(self, view, on):
+        """Whether the selected source has movies, or series."""
+        self.buttons[view].setVisible(on)
 
 
 class GroupDelegate(QStyledItemDelegate):

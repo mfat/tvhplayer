@@ -60,7 +60,11 @@ try:
     from .recordings_popup import RecordingsButton, RecordingsPopup
     from .recordings_view import RecordingsPane
     from .player_toolbar import NoticeButton, NowPlaying, PlayerToolbar, menu_button
-    from .sidebar import GroupEdge, GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
+    from .sidebar import (
+        MEDIA_VIEWS, GroupEdge, GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_MOVIES, VIEW_RECORDINGS, VIEW_SERIES, ViewRail,
+    )
+    from .media_view import MediaPane
+    from .media_window import MediaWindow
     from .core.tvheadend import record_programme
     from .core.channel_info import is_filled
     from .calls import AddressQueue, ServerCall
@@ -185,7 +189,11 @@ except ImportError:
     from recordings_popup import RecordingsButton, RecordingsPopup
     from recordings_view import RecordingsPane
     from player_toolbar import NoticeButton, NowPlaying, PlayerToolbar, menu_button
-    from sidebar import GroupEdge, GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
+    from sidebar import (
+        MEDIA_VIEWS, GroupEdge, GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_MOVIES, VIEW_RECORDINGS, VIEW_SERIES, ViewRail,
+    )
+    from media_view import MediaPane
+    from media_window import MediaWindow
     from core.tvheadend import record_programme
     from core.channel_info import is_filled
     from calls import AddressQueue, ServerCall
@@ -2536,6 +2544,8 @@ class ChannelFetch(QObject):
             print(f"Debug: Could not fetch channels: {e}")
             self._close_session()
             try:
+                # For whoever needs more than its words.
+                self.problem = e
                 self.failed.emit(str(e) or type(e).__name__)
             except RuntimeError:
                 pass
@@ -3178,6 +3188,11 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self.side_stack = QStackedWidget()
         self.side_stack.addWidget(self.lists)
         self.side_stack.addWidget(self.recordings_pane)
+        # The movies and the series of the selected source, each a view of its own.
+        self.media_panes = {VIEW_MOVIES: MediaPane(self, 'movie'), VIEW_SERIES: MediaPane(self, 'series')}
+        for pane in self.media_panes.values():
+            self.side_stack.addWidget(pane)
+        self.media_window = MediaWindow(self)
         left_layout.addWidget(self.side_stack, 1)
         
     
@@ -3738,6 +3753,9 @@ class MainWindow(BuiltinWindow, QMainWindow):
         if self._view == VIEW_RECORDINGS:
             self.recordings_pane.show_search(on)
             return
+        if self._view in MEDIA_VIEWS:
+            self.media_panes[self._view].show_search(on)
+            return
         self.search_box.setVisible(on)
         if on:
             self.search_box.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -3748,8 +3766,8 @@ class MainWindow(BuiltinWindow, QMainWindow):
     def _choose_view(self, view):
         # The guide opens once its channels are known, or says why it cannot.
         self.view_rail.show_view(self._view)
-        if view == VIEW_CHANNELS:
-            self.show_view(VIEW_CHANNELS)
+        if view == VIEW_CHANNELS or view in MEDIA_VIEWS:
+            self.show_view(view)
         elif view == VIEW_GUIDE:
             if self._view != VIEW_GUIDE:
                 self.show_guide()
@@ -3758,6 +3776,9 @@ class MainWindow(BuiltinWindow, QMainWindow):
 
     def _reload_view(self):
         self.fetch_channels(keep_place=True)
+        if self._view in MEDIA_VIEWS:
+            # An account lists these apart from its channels.
+            self.media_panes[self._view].refresh()
         if self._view == VIEW_GUIDE:
             self._guide.reload()
         elif self._view == VIEW_RECORDINGS:
@@ -3789,7 +3810,10 @@ class MainWindow(BuiltinWindow, QMainWindow):
             self.view_rail.setVisible(guide or self.detached is not None or self.player_toolbar.sidebar_btn.isChecked())
         finally:
             self.setUpdatesEnabled(True)
-        if not guide:
+        self.media_window.view_shown(view)
+        if view in MEDIA_VIEWS:
+            self.media_panes[view].focus_list()
+        elif not guide:
             listed = self.recordings_pane.list if view == VIEW_RECORDINGS else self.channel_views.currentWidget()
             target = listed if listed.isVisible() else self.video_frame
             target.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -3893,15 +3917,18 @@ class MainWindow(BuiltinWindow, QMainWindow):
         # A view of its own offers a recording, not a channel; once the view is there.
         QTimer.singleShot(0, self.start.refresh)
         recordings = view == VIEW_RECORDINGS
-        self.side_stack.setCurrentWidget(self.recordings_pane if recordings else self.lists)
-        self.left_pane.setAccessibleName("Recordings" if recordings else "Channels")
-        self.player_toolbar.show_side_words(recordings)
+        media = self.media_panes.get(view)
+        self.side_stack.setCurrentWidget(media if media is not None else self.recordings_pane if recordings else self.lists)
+        self.left_pane.setAccessibleName(media.name if media is not None else "Recordings" if recordings else "Channels")
+        self.player_toolbar.show_side_words(recordings, media.lower if media is not None else '')
         self._sync_plan_button()
-        searching = self.recordings_pane.is_searching() if recordings else not self.search_box.isHidden()
+        searching = (media.is_searching() if media is not None else self.recordings_pane.is_searching() if recordings
+                     else not self.search_box.isHidden())
         self.search_btn.blockSignals(True)
         self.search_btn.setChecked(searching)
         self.search_btn.blockSignals(False)
-        words = "Search recordings" if recordings else "Search channels and programs"
+        words = (f"Search {media.lower}" if media is not None else "Search recordings" if recordings
+                 else "Search channels and programs")
         describe(self.search_btn, words, "Shows or hides the search box.")
         self.search_btn.setToolTip(keys_text(f"{words} (Ctrl+F)"))
 
@@ -5506,7 +5533,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
         fetch.loaded.connect(lambda result, fetch=fetch: self._on_channels_loaded(fetch, result))
         fetch.failed.connect(lambda message, fetch=fetch: self._on_channels_failed(fetch, message))
         self._channel_fetch = fetch
-        if self._channels and self._channels_server == fetch.key:
+        if self._lists(fetch.key):
             self.channel_busy.show()
         else:
             self._clear_channels()
@@ -5589,7 +5616,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self.channel_busy.hide()
         # Any load counts: a reload for shown or hidden channels waits its turn after it.
         self._last_channel_reload = time.monotonic()
-        reload = bool(self._channels) and self._channels_server == fetch.key
+        reload = self._lists(fetch.key)
         url = fetch.server.get('url') or fetch.key
         if url != self._logo_server:
             self.logo_loader.forget()
@@ -5646,6 +5673,8 @@ class MainWindow(BuiltinWindow, QMainWindow):
                 # Cancellation allows another offer next launch, not on every reload.
                 self._setup_offer_this_session = True
                 QTimer.singleShot(0, self._offer_channel_setup)
+        elif self._catalog is not None and self._catalog.media.any:
+            self._show_channel_state("This source has no TV channels. You will find what it has under Movies and Series.")
         else:
             self._show_channel_state(
                 "This server has no channels yet." if self.current_server() is not None else "This source has no channels.")
@@ -5653,6 +5682,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
             self.statusbar.showMessage('Channels loaded. Some server preferences need attention; open Server Log for details.')
         else:
             self.statusbar.showMessage("Channels loaded successfully")
+        self.media_window.source_loaded(fetch, reload)
         self._guide_channels_changed()
         self._channel_list_settled()
         if self.server_guide is not None:
@@ -5749,9 +5779,10 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self._show_playing_on_load = False
         self.channel_busy.hide()
         name = fetch.name or 'the server'
-        if self._channels and self._channels_server == fetch.key:
+        if self._lists(fetch.key):
             # Keep the list from the last load; it is still useful.
-            self.statusbar.showMessage(f"Could not refresh channels from {name}: {message}")
+            if not self.media_window.refresh_failed(fetch):
+                self.statusbar.showMessage(f"Could not refresh channels from {name}: {message}")
             return
         self._clear_channels()
         if self._read_here():
@@ -5763,8 +5794,14 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self.statusbar.showMessage(f"Could not connect to {name}")
         self._channel_list_settled()
 
+    def _lists(self, key):
+        """Whether the window shows a list of source ``key``: channels, or movies and series without any."""
+        return self._channels_server == key and bool(
+            self._channels or self._catalog is not None and self._catalog.media.any)
+
     def _clear_channels(self):
         self._catalog = None
+        self.media_window.source_cleared()
         self.direct.source_closed()
         self._channels = []
         self._live_channels = {}
@@ -6153,6 +6190,13 @@ class MainWindow(BuiltinWindow, QMainWindow):
             self.call_server(lambda backend: backend.recording_url(row.source), begin)
         except Exception as error:
             begin(None, error)
+
+    def art_loader(self):
+        """What fetches and keeps posters, or None while the window closes."""
+        return self.media_window.art_loader()
+
+    def media_summary_changed(self, key, summary):
+        self.media_window.summary_changed(key, summary)
 
     def play_media(self, key, item, start=0.0):
         """Play a movie or an episode of the source saved as ``key`` in the selected pane, from ``start`` seconds."""
@@ -8760,6 +8804,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self.split.close_others()
         # While the player can still say where the movie is.
         self.media.leave(CLOSED)
+        self.media_window.shutdown()
         self._closing = True
         self._shutdown_started_at = time.monotonic()
         # Stop foreground work before waiting for the backend. A queued stream
