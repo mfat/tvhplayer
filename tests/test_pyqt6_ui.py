@@ -2272,6 +2272,10 @@ def test_quit_asks_while_recording_to_this_computer(monkeypatch, tmp_path):
     recorder.is_running = False
     assert window._confirm_quit() is True
     app.processEvents()
+    window._confirm_quit = lambda: True
+    window.builtin = None
+    window.close()
+    app.processEvents()
 
 
 @pytest.mark.builtin
@@ -2348,6 +2352,10 @@ def test_quit_asks_the_builtin_server_even_when_another_is_selected(monkeypatch,
     assert asked[0]['protocol'] == 'http'
     assert 'News Hour' in messages[0]
     app.processEvents()
+    window._confirm_quit = lambda: True
+    window.builtin = None
+    window.close()
+    app.processEvents()
 
 
 def test_status_is_repeated_on_the_picture_only_while_a_channel_shows(monkeypatch, tmp_path):
@@ -2369,6 +2377,10 @@ def test_status_is_repeated_on_the_picture_only_while_a_channel_shows(monkeypatc
     window.toggle_mute()
     window.toggle_mute()
     assert shown[1:] == ['Volume 40', 'Muted', 'Sound on']
+    app.processEvents()
+    window._confirm_quit = lambda: True
+    window.builtin = None
+    window.close()
     app.processEvents()
 
 

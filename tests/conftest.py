@@ -95,8 +95,11 @@ def free_closed_windows():
     from PyQt6.QtWidgets import QApplication
 
     app = QApplication.instance()
-    closed = [window for window in app.topLevelWidgets()
-              if type(window).__name__ == 'MainWindow' and getattr(window, '_close_resources_done', False)]
+    windows = [window for window in app.topLevelWidgets() if type(window).__name__ == 'MainWindow']
+    closed = [window for window in windows if getattr(window, '_close_resources_done', False)]
+    left_open = [window for window in windows if window not in closed and not hasattr(window, '_left_open')]
+    for window in left_open:
+        window._left_open = True
     for window in closed:
         # Its workers report to the window, which must still be there then.
         workers = [thread for thread in (getattr(child, '_thread', None) for child in window.children())
@@ -110,6 +113,8 @@ def free_closed_windows():
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         closed.clear()
         gc.collect()
+    # Its timers would go on, and what they do would fail some later test.
+    assert not left_open, 'the test left its main window open'
 
 
 def pytest_addoption(parser):
