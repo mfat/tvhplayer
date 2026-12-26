@@ -353,3 +353,165 @@ def test_quitting_closes_every_player(world):
     while not all(player.closed for player in world.made[:1]) and time.monotonic() < deadline:
         world.app.processEvents()
     assert world.made[0].closed and world.split._closing == set()
+
+
+# Once more
+
+def test_a_pane_that_failed_can_be_tried_again(world):
+    window, split = world.window, world.split
+    _play(world, 1)
+    split.add()
+    _play(world, 2)
+    behind, front = split.panes
+    assert behind.again_btn.isHidden() and front.again_btn.isHidden()
+    # One in the background: the click selects it too.
+    world.first._events.handlers['error'](None)
+    assert behind.again_btn.isVisible() and behind.again_btn.accessibleName() == 'Try Channel 1 again'
+    assert behind.rect().contains(behind.again_btn.geometry()) and front.again_btn.isHidden()
+    behind.again_btn.click()
+    assert split.selected is behind and world.first.urls == ['http://tv/c1', 'http://tv/c1']
+    assert behind.again_btn.isHidden() and front.player.is_playing()
+    # Twice in a row does not start it twice.
+    split.try_again(behind)
+    assert len(world.first.urls) == 2
+    # It fails again, now as the selected one.
+    window.player._events.handlers['error'](None)
+    assert behind.again_btn.isVisible()
+    behind.again_btn.click()
+    window.player._events.handlers['playing'](None)
+    assert window._playback_channel.name == 'Channel 1' and behind.again_btn.isHidden() and len(world.first.urls) == 3
+    # An empty pane, and one alone, have nothing to try.
+    split.add()
+    assert split.panes[2].again_btn.isHidden()
+    split.close_others()
+    assert split.panes[0].again_btn.isHidden()
+
+
+def test_what_failed_from_another_source_is_tried_from_there(world):
+    window, split = world.window, world.split
+    _play(world, 1)
+    split.add()
+    world.first._events.handlers['error'](None)
+    window._channels_server = 'other'
+    asked = []
+    window.watch_on = lambda *what: asked.append(what)
+    split.panes[0].again_btn.click()
+    assert asked == [('tv', 'c1', 'Channel 1')] and len(world.first.urls) == 1
+
+
+def test_a_recording_that_failed_goes_on_where_it_was_and_one_that_ended_is_over(world):
+    window, split = world.window, world.split
+    row = SimpleNamespace(key=('job', 1), path='/tmp/film.ts', title='Film', channel='City', when=lambda now: 'Today')
+    window.config['recording_positions'] = {'file|/tmp/film.ts': [900, 2700]}
+    started = []
+    window.play_recording(row)
+    split.add()
+    behind = split.panes[0]
+    world.first._events.handlers['error'](None)
+    assert behind.again_btn.accessibleName() == 'Try Film again'
+    window.play_recording = lambda row, start=0: started.append((row.title, start))
+    behind.again_btn.click()
+    assert started == [('Film', 900)]
+    del window.play_recording
+    window.play_recording(row)
+    world.first._events.handlers['playing'](None)
+    split.select(split.panes[1])
+    world.first._playing = False
+    split._stopped(behind)
+    assert _words(world)[0] == 'Film has ended' and behind.again_btn.isHidden()
+
+
+# A chosen number of panes
+
+def _grown(world):
+    for _ in range(12):
+        world.app.processEvents()
+
+
+def test_a_grid_is_filled_with_panes_one_at_a_time(world):
+    window, split = world.window, world.split
+    _play(world, 1)
+    split.set_grid(2, 2)
+    assert len(split.panes) == 1
+    _grown(world)
+    assert len(split.panes) == 4 and split.view.grid == (2, 2)
+    # What played goes on with its sound; the next channel goes to an empty pane.
+    assert world.first.is_playing() and split.heard is world.first and split.selected is split.panes[1]
+    _play(world, 2)
+    # Three across lie so, however wide the window is.
+    split.set_grid(1, 3)
+    _grown(world)
+    assert len(split.panes) == 3 and len({pane.y() for pane in split.panes}) == 1
+    assert [split.state(pane, '_playback_channel').name for pane in split.panes[:2]] == ['Channel 1', 'Channel 2']
+    split.set_grid(3, 1)
+    assert len({pane.x() for pane in split.panes}) == 1
+    split.fit()
+    assert split.view.grid is None and len(split.panes) == 3
+    # One more, or one less, is no longer that grid.
+    split.set_grid(1, 3)
+    split.add()
+    assert split.view.grid is None and len(split.panes) == 4
+    # Down to one, it is the one that is heard, though an empty one was selected.
+    assert window._playback_channel is None and split.heard is split.panes[1].player
+    split.set_grid(1, 1)
+    _grown(world)
+    assert len(split.panes) == 1 and split.view.grid is None
+    assert window._playback_active and window._playback_channel.name == 'Channel 2' and not window.player.is_muted()
+
+
+def test_choosing_again_or_casting_ends_the_filling_of_a_grid(world):
+    split = world.split
+    split.set_grid(3, 3)
+    world.app.processEvents()
+    split.set_grid(1, 2)
+    _grown(world)
+    assert len(split.panes) == 2
+    split.set_grid(3, 3)
+    split.close_others()
+    _grown(world)
+    assert len(split.panes) == 1 and split.view.grid is None
+    world.window.cast_manager = SimpleNamespace(is_connected=True)
+    split.set_grid(2, 2)
+    _grown(world)
+    assert len(split.panes) == 1
+    world.window.sync_split_button()
+    assert not world.window.player_toolbar.grid_btn.isEnabled()
+    world.window.cast_manager = SimpleNamespace(is_connected=False, is_playing=False, close=lambda: None)
+
+
+def test_the_number_of_panes_is_chosen_from_the_button(world):
+    window, split = world.window, world.split
+    toolbar = window.player_toolbar
+    picker = toolbar.grid_picker
+    toolbar.grid_btn.click()
+    assert picker.isVisible() and picker.words.text() == 'One picture' and picker.fit_btn.isHidden()
+    step = picker.cells.CELL + picker.cells.SPACE
+    spot = QPointF(step + 5, step + 5).toPoint()
+    QTest.mouseMove(picker.cells, spot)
+    assert picker.words.text() == '2 across, 2 down'
+    QTest.mouseClick(picker.cells, Qt.MouseButton.LeftButton, pos=spot)
+    _grown(world)
+    assert not picker.isVisible() and len(split.panes) == 4
+    # With the keys.
+    picker.closed_at = 0
+    toolbar.grid_btn.click()
+    assert picker.cells.at == (2, 2) and picker.fit_btn.isVisible()
+    QTest.keyClick(picker.cells, Qt.Key.Key_Right)
+    QTest.keyClick(picker.cells, Qt.Key.Key_Up)
+    assert picker.words.text() == '3 across, 1 down'
+    QTest.keyClick(picker.cells, Qt.Key.Key_Return)
+    _grown(world)
+    assert len(split.panes) == 3
+    # A provider that allows few streams.
+    window._direct_source = lambda: SimpleNamespace(max_streams=2, state_id='s', name='Mine')
+    window.direct.recordings.recording_count = lambda _id: 0
+    split.set_grid(1, 1)
+    picker.closed_at = 0
+    toolbar.grid_btn.click()
+    QTest.keyClick(picker.cells, Qt.Key.Key_Right)
+    QTest.keyClick(picker.cells, Qt.Key.Key_Right)
+    assert picker.cells.at == (1, 2)
+    split.set_grid(2, 2)
+    _grown(world)
+    assert len(split.panes) == 1
+    picker.hide()

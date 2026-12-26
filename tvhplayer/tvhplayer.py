@@ -4297,6 +4297,9 @@ class TVHeadendClient(QMainWindow):
         self._set_up_surface(self.video_frame)
         # Its first pane has that picture. More come with Split Player.
         self.split = SplitPlayer(self, self.video_frame, self._make_pane_player)
+        self.player_toolbar.grid_btn.clicked.connect(self._choose_grid)
+        self.player_toolbar.grid_picker.chosen.connect(self.split.set_grid)
+        self.player_toolbar.grid_picker.fit.connect(self.split.fit)
 
         splash_path = Path(self.icons_dir) / 'playerbg.svg'
         self.reminders = Reminders(self)
@@ -4578,7 +4581,11 @@ class TVHeadendClient(QMainWindow):
         self.sync_split_button()
 
     def sync_split_button(self):
-        self.player_toolbar.show_split_room(*self.split.room())
+        self.player_toolbar.show_split_room(*self.split.room(), grid=not self.cast_manager.is_connected)
+
+    def _choose_grid(self):
+        split = self.split
+        self.player_toolbar.open_grid(split.most(), len(split.panes), split.view.grid)
 
     def _show_sidebar(self, on):
         self.view_rail.setVisible(on or self._view == VIEW_GUIDE)
@@ -7320,7 +7327,7 @@ class TVHeadendClient(QMainWindow):
         ``watch`` follows the server's status meanwhile; a cast device reports its own.
         """
         self._awaiting_playback = True
-        self.split.selected.problem = ''
+        self.split.remember_start()
         self.split.sound_here()
         if hasattr(self, '_splash_idle_timer'):
             self._splash_idle_timer.stop()

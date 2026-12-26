@@ -9,16 +9,18 @@ play on without sound, and what they report comes here.
 import threading
 
 from PyQt6.QtCore import QEvent, QObject, QRect, Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import QLabel, QToolButton, QWidget
+from PyQt6.QtWidgets import QLabel, QPushButton, QToolButton, QWidget
 
 try:
     from .a11y import describe
     from .channel_view import CHANNEL_MIME
+    from .core.channel_info import channel_key
     from .direct_recordings import busy_message
     from .player_bar import svg_icon
 except ImportError:
     from a11y import describe
     from channel_view import CHANNEL_MIME
+    from core.channel_info import channel_key
     from direct_recordings import busy_message
     from player_bar import svg_icon
 
@@ -41,6 +43,7 @@ class Pane(QWidget):
     """One picture, with words in its place while there is none."""
 
     closed = pyqtSignal(object)
+    again = pyqtSignal(object)
 
     def __init__(self, serial, player, surface):
         super().__init__()
@@ -49,6 +52,8 @@ class Pane(QWidget):
         # pane counts its starts from a number of its own, so no two are alike.
         self.state = dict(IDLE, player=player, video_frame=surface, _play_generation=serial * 10 ** 6)
         self.problem = ''
+        # What was started here last: its source, and a channel or a recording.
+        self.tried = None
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         surface.setParent(self)
         self.words = QLabel(self)
@@ -67,6 +72,14 @@ class Pane(QWidget):
         self.close_btn.setToolTip("Close pane")
         self.close_btn.clicked.connect(lambda: self.closed.emit(self))
         self.close_btn.hide()
+        self.again_btn = QPushButton("Try Again", self)
+        self.again_btn.setAutoDefault(False)
+        self.again_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.again_btn.setStyleSheet(
+            'QPushButton { background: #2b2d2e; color: #ededed; border: 1px solid #5d6166; border-radius: 6px; padding: 5px 14px; }'
+            ' QPushButton:hover { background: #45484b; } QPushButton:focus { border-color: #8db8ea; }')
+        self.again_btn.clicked.connect(lambda: self.again.emit(self))
+        self.again_btn.hide()
         self.edge = 0
         self.show_edge(False, False)
 
@@ -76,18 +89,29 @@ class Pane(QWidget):
         self.close_btn.setVisible(split)
         self._place()
 
-    def say(self, text, over=False):
+    def say(self, text, over=False, again=''):
+        """``again`` names what the button under the words starts once more."""
         self.words.setText(text)
         self.words.setStyleSheet('color: #ededed; background: %s;' % ('rgba(0,0,0,150)' if over else '#000000'))
         self.words.setVisible(bool(text))
         self.words.raise_()
         self.close_btn.raise_()
+        self.again_btn.setVisible(bool(again))
+        self.again_btn.raise_()
+        if again:
+            describe(self.again_btn, f'Try {again} again')
+            self._place()
 
     def _place(self):
         inside = self.rect().adjusted(self.edge, self.edge, -self.edge, -self.edge)
         self.surface.setGeometry(inside)
         self.words.setGeometry(inside)
         self.close_btn.move(self.width() - 30, 6)
+        # Under the words, which are in the middle, or at the foot of a small pane.
+        size = self.again_btn.sizeHint()
+        text = max(0, self.words.heightForWidth(max(1, inside.width())) - 2 * self.words.margin())
+        top = min((self.height() + text) // 2 + 10, self.height() - size.height() - 6)
+        self.again_btn.setGeometry((self.width() - size.width()) // 2, top, size.width(), size.height())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -100,6 +124,8 @@ class PaneGrid(QWidget):
     def __init__(self):
         super().__init__()
         self.panes, self.alone = [], None
+        # (rows, columns) that the user asked for; without it the pictures are as large as they can be.
+        self.grid = None
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet('PaneGrid { background: #2b2d2e; }')
 
@@ -120,8 +146,8 @@ class PaneGrid(QWidget):
         if len(shown) == 1:
             shown[0].setGeometry(self.rect())
             return
-        columns = self.columns()
-        rows = -(-len(shown) // columns)
+        rows, columns = self.grid or (0, self.columns())
+        rows = max(rows, -(-len(shown) // columns))
         for number, pane in enumerate(shown):
             row, column = divmod(number, columns)
             left, right = self._cut(self.width(), columns, column)
@@ -150,6 +176,12 @@ class SplitPlayer(QObject):
         self.selected = self.sounding = self._new_pane(host.player, surface)
         self._over = None
         self._closing = set()
+        # How many panes a chosen grid still needs; one is added at a time, as each starts a player.
+        self._wanted = 0
+        self._growing = QTimer(self)
+        self._growing.setSingleShot(True)
+        self._growing.setInterval(0)
+        self._growing.timeout.connect(self._grow)
 
     # What there is
 
@@ -189,14 +221,22 @@ class SplitPlayer(QObject):
         surface = self.selected.surface
         return QRect(surface.mapTo(self.view, surface.rect().topLeft()), surface.size())
 
+    def _limit(self):
+        """``(streams that may run at a time, how many of them recordings use)``."""
+        source = self.host._direct_source()
+        limit = source.max_streams if source is not None and source.max_streams else MOST
+        return limit, self.host.direct.recordings.recording_count(source.state_id) if source is not None else 0
+
+    def most(self):
+        """How many panes there can be now."""
+        limit, recording = self._limit()
+        return max(1, min(limit, MOST) - recording)
+
     def room(self):
         """``(whether another pane fits, why not)``."""
-        host = self.host
-        if host.cast_manager.is_connected:
+        if self.host.cast_manager.is_connected:
             return False, "Not while a TV plays the channel"
-        source = host._direct_source()
-        limit = source.max_streams if source is not None and source.max_streams else MOST
-        recording = host.direct.recordings.recording_count(source.state_id) if source is not None else 0
+        limit, recording = self._limit()
         if len(self.panes) + recording >= min(limit, MOST):
             if limit >= MOST:
                 return False, f"{MOST} panes at most"
@@ -209,6 +249,7 @@ class SplitPlayer(QObject):
         pane = Pane(self._serial, player, surface)
         self._serial += 1
         pane.closed.connect(self.close)
+        pane.again.connect(self.try_again)
         pane.watch = QTimer(pane)
         pane.watch.setSingleShot(True)
         pane.watch.setInterval(GIVE_UP_MS)
@@ -231,13 +272,54 @@ class SplitPlayer(QObject):
     def add(self):
         if not self.room()[0]:
             return
+        self._forget_grid()
+        self.select(self._open())
+
+    def _open(self):
         player, surface = self._make()
         pane = self._new_pane(player, surface)
         player.attach(surface)
         player.set_muted(True)
         self.listen(pane, self.host._player_callback.emit)
         surface.show()
-        self.select(pane)
+        return pane
+
+    # A grid that was chosen
+
+    def _forget_grid(self):
+        self._wanted, self.view.grid = 0, None
+        self._growing.stop()
+
+    def set_grid(self, rows, columns):
+        """Have ``rows`` by ``columns`` panes. Those without a channel go first when there are too many."""
+        count = rows * columns
+        if self.host.cast_manager.is_connected or count > max(self.most(), len(self.panes)):
+            return
+        spare = sorted(reversed(self.panes), key=lambda pane: (self.is_busy(pane), pane is self.sounding, pane is self.selected))
+        for pane in spare[:max(0, len(self.panes) - count)]:
+            self.close(pane)
+        self._forget_grid()
+        if count > 1:
+            self._wanted, self.view.grid = count, (rows, columns)
+            self._growing.start()
+        self.show()
+
+    def fit(self):
+        """The same panes, laid out by themselves again."""
+        self._forget_grid()
+        self.show()
+
+    def _grow(self):
+        if self.host._closing or len(self.panes) >= self._wanted or not self.room()[0]:
+            self._wanted = 0
+            return
+        self._open()
+        if self.is_busy(self.selected):
+            # The next channel goes to the first empty one.
+            self.select(next(pane for pane in self.panes if not self.is_busy(pane)))
+        self.show()
+        self.host.sync_split_button()
+        self._growing.start()
 
     def select(self, pane):
         host, old = self.host, self.selected
@@ -263,6 +345,7 @@ class SplitPlayer(QObject):
     def close(self, pane):
         if not self.split or pane not in self.panes:
             return
+        self._forget_grid()
         host = self.host
         place = self.panes.index(pane)
         if pane is self.selected:
@@ -305,6 +388,7 @@ class SplitPlayer(QObject):
 
     def close_others(self):
         """Only the selected pane stays, as before a Chromecast takes over or the window goes."""
+        self._forget_grid()
         for pane in [pane for pane in self.panes if pane is not self.selected]:
             self.close(pane)
 
@@ -361,6 +445,7 @@ class SplitPlayer(QObject):
         # As with one player, a channel's output may go for a moment; a recording comes to its end.
         if pane.state['_recording_on'] is not None and pane.state['_playback_active'] and not pane.player.is_playing():
             self.host.keep_position_of(pane.state['_recording_place'], None)
+            pane.tried = None
             self._end(pane, f"{pane.state['_recording_on'].title} has ended")
 
     def _end(self, pane, words):
@@ -381,6 +466,28 @@ class SplitPlayer(QObject):
                 return True
         return False
 
+    # Once more
+
+    def remember_start(self):
+        """The selected pane starts something: what, for when it does not work."""
+        host = self.host
+        self.selected.problem = ''
+        self.selected.tried = host._playback_server, host._playback_channel, host._recording_on
+
+    def try_again(self, pane):
+        if pane not in self.panes or pane.tried is None or self.is_busy(pane):
+            return
+        host = self.host
+        source, channel, recording = pane.tried
+        self.select(pane)
+        if recording is not None:
+            kept = host.config['recording_positions'].get(host.recording_key(recording))
+            host.play_recording(recording, start=kept[0] if kept else 0)
+        elif source == host._channels_server:
+            host.play_channel_by_data(channel)
+        else:
+            host.watch_on(source, channel_key(channel), channel.name)
+
     # What is seen
 
     def show(self):
@@ -393,8 +500,15 @@ class SplitPlayer(QObject):
             pane.close_btn.setAccessibleName(f'Close pane {number}')
             if split:
                 describe(pane.surface, f"Pane {number}: {name or 'nothing playing'}")
-            pane.say(*self._words(pane, chosen, name))
+            pane.say(*self._words(pane, chosen, name), again=self._again(pane))
         self.view.arrange()
+
+    def _again(self, pane):
+        """The name of what can be tried once more in a pane, or nothing."""
+        if not self.split or not pane.problem or pane.tried is None or pane is self._over or self.is_busy(pane):
+            return ''
+        _source, channel, recording = pane.tried
+        return channel.name if channel is not None else recording.title if recording is not None else ''
 
     def _words(self, pane, chosen, name):
         dragged = self.host.channel_model.dragged

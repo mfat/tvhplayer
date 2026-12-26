@@ -2,8 +2,8 @@
 
 import time
 
-from PyQt6.QtCore import QPoint, QRectF, QSize, Qt, QTimer
-from PyQt6.QtGui import QColor, QFontMetrics, QPainter, QPalette
+from PyQt6.QtCore import QPoint, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QFontMetrics, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
     QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QStyle, QStyleOptionToolButton, QStylePainter, QToolButton,
     QVBoxLayout, QWidget,
@@ -202,6 +202,122 @@ class QualityMeter(QToolButton):
                          Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.quality.text)
 
 
+class GridCells(QWidget):
+    """Three by three squares. The pointer or the arrow keys choose how many of them become panes."""
+
+    SIDES, CELL, SPACE = 3, 34, 5
+    picked = pyqtSignal(int, int)
+    pointed = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.most, self.at = self.SIDES ** 2, (1, 1)
+        self.setFixedSize(*[self.SIDES * self.CELL + (self.SIDES - 1) * self.SPACE] * 2)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def allowed(self, rows, columns):
+        return rows * columns <= self.most
+
+    def point(self, rows, columns):
+        rows, columns = (max(1, min(self.SIDES, side)) for side in (rows, columns))
+        if self.allowed(rows, columns) and (rows, columns) != self.at:
+            self.at = rows, columns
+            self.update()
+            self.pointed.emit()
+
+    def _cell(self, position):
+        step = self.CELL + self.SPACE
+        return int(position.y()) // step + 1, int(position.x()) // step + 1
+
+    def mouseMoveEvent(self, event):
+        self.point(*self._cell(event.position()))
+
+    def mouseReleaseEvent(self, event):
+        cell = self._cell(event.position())
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()) and self.allowed(*cell):
+            self.point(*cell)
+            self.picked.emit(*self.at)
+
+    def keyPressEvent(self, event):
+        rows, columns = self.at
+        key = event.key()
+        step = {Qt.Key.Key_Up: (-1, 0), Qt.Key.Key_Down: (1, 0), Qt.Key.Key_Left: (0, -1), Qt.Key.Key_Right: (0, 1)}.get(key)
+        if step is not None:
+            self.point(rows + step[0], columns + step[1])
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.picked.emit(*self.at)
+        else:
+            super().keyPressEvent(event)
+
+    def paintEvent(self, _event):
+        painter, palette = QPainter(self), self.palette()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        ink, chosen = palette.color(QPalette.ColorRole.Text), palette.color(QPalette.ColorRole.Highlight)
+        for row in range(self.SIDES):
+            for column in range(self.SIDES):
+                on = row < self.at[0] and column < self.at[1]
+                edge = QColor(chosen if on else ink)
+                if not on:
+                    edge.setAlpha(110 if self.allowed(row + 1, column + 1) else 35)
+                fill = QColor(chosen)
+                fill.setAlpha(90 if on else 0)
+                painter.setPen(QPen(edge, 1.5))
+                painter.setBrush(fill)
+                step = self.CELL + self.SPACE
+                painter.drawRoundedRect(QRectF(column * step + 1, row * step + 1, self.CELL - 2, self.CELL - 2), 4, 4)
+
+
+class GridPicker(RoundPopup):
+    """How many panes the player has, and how they lie."""
+
+    chosen = pyqtSignal(int, int)
+    fit = pyqtSignal()
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName('gridPicker')
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 10, 12, 12)
+        layout.setSpacing(8)
+        self.words = QLabel()
+        self.words.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(self.words)
+        self.cells = GridCells()
+        self.cells.pointed.connect(self._say)
+        self.cells.picked.connect(self._picked)
+        layout.addWidget(self.cells, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.fit_btn = QPushButton("Arrange Automatically")
+        self.fit_btn.setAutoDefault(False)
+        self.fit_btn.clicked.connect(lambda: (self.hide(), self.fit.emit()))
+        layout.addWidget(self.fit_btn)
+        self.closed_at = 0.0
+
+    def offer(self, most, count, grid):
+        """``most`` panes can be had, and there are ``count`` now, in a chosen ``grid`` or by themselves."""
+        self.cells.most = max(most, count)
+        # The first that has as many panes, side by side rather than one over the other.
+        shapes = [(rows, columns) for rows in range(1, 4) for columns in range(1, 4)]
+        self.cells.at = grid or next((shape for shape in shapes if shape[0] * shape[1] >= count and self.cells.allowed(*shape)), (1, 1))
+        self.fit_btn.setVisible(grid is not None)
+        self._say()
+        self.adjustSize()
+
+    def _say(self):
+        rows, columns = self.cells.at
+        words = "One picture" if rows * columns == 1 else f"{columns} across, {rows} down"
+        self.words.setText(words)
+        describe(self.cells, f"Panes: {words}", "Use the arrow keys to choose, and Enter to set.")
+
+    def _picked(self, rows, columns):
+        self.hide()
+        self.chosen.emit(rows, columns)
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.closed_at = time.monotonic()
+
+
 def menu_button(menu, icons_dir):
     """A button for the app's menu, at the end of a view's top row. F10 opens it, as it does a menu bar."""
     button = IconToolButton(icons_dir / 'menu.svg', 18)
@@ -265,8 +381,17 @@ class PlayerToolbar(QWidget):
         layout.addWidget(self.meter)
         self.split_btn = IconToolButton(icons_dir / 'split.svg', 18)
         describe(self.split_btn, "Split player", "Plays another channel beside this one.")
+        self.grid_btn = IconToolButton(icons_dir / 'chevron_down.svg', 12)
+        self.grid_btn.setFixedWidth(24)
+        describe(self.grid_btn, "Number of panes", "Chooses how many channels play at once and how they lie.")
+        self.grid_btn.setToolTip("Choose how many panes")
+        self.grid_picker = GridPicker(self)
         self.show_split_room(True, '')
-        layout.addWidget(self.split_btn)
+        both = QHBoxLayout()
+        both.setSpacing(2)
+        both.addWidget(self.split_btn)
+        both.addWidget(self.grid_btn)
+        layout.addLayout(both)
         self._message_timer = QTimer(self)
         self._message_timer.setSingleShot(True)
         self._message_timer.setInterval(MESSAGE_MS)
@@ -281,7 +406,18 @@ class PlayerToolbar(QWidget):
         describe(self.sidebar_btn, name, f"Shows or hides the {listed}.")
         self.sidebar_btn.setToolTip("Show or hide the list of recordings" if recordings else "Show or hide the channel sidebar")
 
-    def show_split_room(self, room, why):
+    def open_grid(self, most, count, grid):
+        picker = self.grid_picker
+        # The press that closed it is also a click on the button.
+        if time.monotonic() - picker.closed_at < 0.2:
+            return
+        picker.offer(most, count, grid)
+        picker.move(self.grid_btn.mapToGlobal(QPoint(self.grid_btn.width() - picker.width(), self.grid_btn.height() + 6)))
+        picker.show()
+        picker.cells.setFocus(Qt.FocusReason.PopupFocusReason)
+
+    def show_split_room(self, room, why, grid=True):
+        self.grid_btn.setEnabled(grid)
         if self.split_btn.isEnabled() != room or self.split_btn.toolTip() != (why or "Add a player pane"):
             self.split_btn.setEnabled(room)
             self.split_btn.setToolTip(why or "Add a player pane")
