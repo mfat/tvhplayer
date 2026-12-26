@@ -4563,9 +4563,15 @@ class TVHeadendClient(QMainWindow):
 
     def _make_pane_player(self):
         # Without timeshift on disk, whose size is meant for one player.
-        player, surface = self._new_player(), self._new_video_surface()
-        self._set_up_player(player)
-        self._set_up_surface(surface)
+        player = self._new_player()
+        try:
+            surface = self._new_video_surface()
+            self._set_up_player(player)
+            self._set_up_surface(surface)
+        except Exception:
+            # Nobody else has it yet, and it has no graphics.
+            player.close()
+            raise
         return player, surface
 
     def pane_selected(self):
@@ -7045,11 +7051,15 @@ class TVHeadendClient(QMainWindow):
                 self._leave_recording()
                 self._playback_start_failed(error)
                 return
-            self.player.set_languages(*self._languages_for(self._watched_languages()))
-            if start:
-                self.player.play(address, start=start)
-            else:
-                self.player.play(address)
+            try:
+                self.player.set_languages(*self._languages_for(self._watched_languages()))
+                if start:
+                    self.player.play(address, start=start)
+                else:
+                    self.player.play(address)
+            except Exception as problem:
+                self._leave_recording()
+                self._playback_start_failed(problem)
 
         if row.key[0] != 'server':
             begin(row.path)

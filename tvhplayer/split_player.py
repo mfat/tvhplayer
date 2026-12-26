@@ -224,25 +224,27 @@ class SplitPlayer(QObject):
         return QRect(surface.mapTo(self.view, surface.rect().topLeft()), surface.size())
 
     def _limit(self):
-        """``(streams that may run at a time, how many of them recordings use)``."""
+        """How many streams the source that is shown allows at a time."""
         source = self.host._direct_source()
-        limit = source.max_streams if source is not None and source.max_streams else MOST
-        return limit, self.host.direct.recordings.recording_count(source.state_id) if source is not None else 0
+        return source.max_streams if source is not None and source.max_streams else MOST
 
     def most(self):
-        """How many panes there can be now."""
-        limit, recording = self._limit()
-        return max(1, min(limit, MOST) - recording)
+        """How many panes there can be now. An empty one is for the source that is shown."""
+        source = self.host._direct_source()
+        if source is None or not source.max_streams:
+            return MOST
+        left = source.max_streams - self.host.direct.recordings.recording_count(source.state_id)
+        elsewhere = sum(map(self.is_busy, self.panes)) - self.playing_from('direct:' + source.state_id)
+        return max(1, min(MOST, elsewhere + max(0, left)))
 
     def room(self):
         """``(whether another pane fits, why not)``."""
         if self.host.cast_manager.is_connected:
             return False, "Not while a TV plays the channel"
-        limit, recording = self._limit()
-        if len(self.panes) + recording >= min(limit, MOST):
-            if limit >= MOST:
-                return False, f"{MOST} panes at most"
-            return False, busy_message(limit).rstrip('.')
+        if len(self.panes) >= MOST:
+            return False, f"{MOST} panes at most"
+        if len(self.panes) >= self.most():
+            return False, busy_message(self._limit()).rstrip('.')
         return True, ''
 
     # Panes that come and go
@@ -285,15 +287,29 @@ class SplitPlayer(QObject):
         if not self.room()[0]:
             return
         self._forget_grid()
-        self.select(self._open())
+        pane = self._open()
+        if pane is not None:
+            self.select(pane)
 
     def _open(self):
-        player, surface = self._make()
-        pane = self._new_pane(player, surface)
-        player.attach(surface)
-        player.set_muted(True)
-        self.listen(pane, self.host._player_callback.emit)
-        surface.show()
+        """A new pane, or None when it could not be made. The others play on."""
+        pane = None
+        try:
+            player, surface = self._make()
+            pane = self._new_pane(player, surface)
+            player.attach(surface)
+            player.set_muted(True)
+            self.listen(pane, self.host._player_callback.emit)
+            surface.show()
+        except Exception as error:
+            print(f'Debug: Could not open a pane: {error}')
+            if pane is not None:
+                self.panes.remove(pane)
+                pane.hide()
+                self._put_away(pane)
+                self.view.arrange()
+            self.host.statusbar.showMessage("Another pane could not be opened")
+            return None
         return pane
 
     # A grid that was chosen
@@ -325,7 +341,11 @@ class SplitPlayer(QObject):
         if self.host._closing or len(self.panes) >= self._wanted or not self.room()[0]:
             self._wanted = 0
             return
-        self._open()
+        if self._open() is None:
+            self._forget_grid()
+            self.show()
+            self.host.sync_split_button()
+            return
         if self.is_busy(self.selected):
             # The next channel goes to the first empty one.
             self.select(next(pane for pane in self.panes if not self.is_busy(pane)))
@@ -442,9 +462,14 @@ class SplitPlayer(QObject):
             self._failed(pane)
             return
         host = self.host
-        pane.player.set_languages(*host._languages_for(host._watched_languages()))
         more = {name: value for name, value in (('headers', headers), ('start', start)) if value}
-        pane.player.play(address, **more)
+        try:
+            pane.player.set_languages(*host._languages_for(host._watched_languages()))
+            pane.player.play(address, **more)
+        except Exception as problem:
+            print(f'Debug: Could not start a pane: {problem}')
+            self._failed(pane)
+            return
         channel = pane.state['_playback_channel']
         if channel is not None:
             pane.state['_stream'] = host.new_stream(channel, address)

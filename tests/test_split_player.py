@@ -596,3 +596,70 @@ def test_players_that_do_not_end_are_waited_for_once(world, capsys):
         let_go.set()
     split.finish()
     assert not split._closing
+
+
+# A pane that cannot be made or started
+
+
+@pytest.mark.parametrize('stage', ['player', 'surface', 'attach'])
+def test_a_pane_that_cannot_be_opened_leaves_the_others(world, monkeypatch, stage):
+    window, split = world.window, world.split
+    _play(world, 1)
+
+    def fail(*_args):
+        raise RuntimeError('no engine')
+
+    if stage == 'player':
+        monkeypatch.setattr(window, '_new_player', fail)
+    elif stage == 'surface':
+        monkeypatch.setattr(window, '_new_video_surface', fail)
+    else:
+        monkeypatch.setattr(Player, 'attach', fail)
+    window.player_toolbar.split_btn.click()
+    split.finish()
+    assert window.status_label.text() == 'Another pane could not be opened'
+    assert len(split.panes) == 1 and window._playback_active and world.first.is_playing() and not world.first.is_muted()
+    assert all(player.closed for player in world.made)
+    # A grid gives up as well, and does not go on trying.
+    split.set_grid(2, 2)
+    _grown(world)
+    split.finish()
+    assert len(split.panes) == 1 and split.view.grid is None and len(world.made) <= 2
+    monkeypatch.undo()
+
+
+def test_a_pane_in_the_background_that_cannot_start(world):
+    split = world.split
+    _play(world, 1)
+    split.add()
+    _play(world, 2, starts=False)
+    pane = split.selected
+    split.select(split.panes[0])
+
+    def fail(*_args, **_more):
+        raise RuntimeError('mpv')
+
+    pane.player.play = fail
+    split.play_behind(pane, 'http://tv/c2')
+    assert _words(world)[1] == 'Channel 2 does not play right now.' and not split.is_busy(pane)
+    assert world.first.is_playing()
+
+
+def test_streams_of_another_source_do_not_count_for_a_provider(world):
+    window, split = world.window, world.split
+    _play(world, 1)
+    split.add()
+    _play(world, 2)
+    window._direct_source = lambda: SimpleNamespace(max_streams=2, state_id='s', name='Mine')
+    window._channels_server = 'direct:s'
+    count = [0]
+    window.direct.recordings.recording_count = lambda _id: count[0]
+    assert split.most() == 4 and split.room() == (True, '')
+    count[0] = 1
+    assert split.most() == 3 and split.room()[0]
+    count[0] = 2
+    assert not split.room()[0]
+    count[0] = 0
+    split.add()
+    split.add()
+    assert len(split.panes) == 4 and split.room() == (False, 'Your provider allows 2 streams at a time')
