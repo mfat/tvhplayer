@@ -28,6 +28,34 @@ def test_sanitize_hides_secrets():
     assert 'http://tvhplayer:***@127.0.0.1:9981/stream' in clean
 
 
+@pytest.mark.parametrize('text', [
+    'Debug: mpv error ffmpeg: http://tv.example:8080/series/alice/s3cretpw/991.mkv failed',
+    'Opening http://tv.example/movie/alice/s3cretpw/17.mp4',
+    'Opening https://tv.example/live/alice/s3cretpw/12.ts?token=abc',
+    'Opening http://tv.example/panel/live/alice/s3cretpw/12.m3u8',
+    'Opening http://tv.example/timeshift/alice/s3cretpw/60/2026-01-01:10-00/12.ts',
+    'Opening http://tv.example:8080/alice/s3cretpw/12',
+    'Opening http://tv.example:8080/alice/s3cretpw/12.ts, then waiting',
+    'GET http://tv.example/get.php?username=alice&password=s3cretpw&type=m3u_plus',
+    'GET http://tv.example/player_api.php?username=alice&password=s3cretpw&action=get_series',
+])
+def test_sanitize_hides_a_login_inside_an_address(text):
+    clean = logs.sanitize(text)
+    assert 'alice' not in clean and 's3cretpw' not in clean
+    assert 'tv.example' in clean
+
+
+@pytest.mark.parametrize('text', [
+    'Playing http://127.0.0.1:9981/stream/channelnumber/12',
+    'Playing http://127.0.0.1:9981/stream/channel/0a1b2c',
+    'Playing http://192.168.1.5:5004/auto/v12',
+    'See https://github.com/mfat/tvhplayer/issues/119',
+    'Loading http://tv.example/hls/news/index.m3u8',
+])
+def test_sanitize_leaves_an_address_without_a_login_readable(text):
+    assert logs.sanitize(text) == text
+
+
 @pytest.fixture
 def restore_logging():
     stdout, stderr = sys.stdout, sys.stderr

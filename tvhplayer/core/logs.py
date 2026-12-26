@@ -36,6 +36,15 @@ _SECRET_VALUE = re.compile(
 )
 _URL_LOGIN = re.compile(r'(?i)\b([a-z][a-z0-9+.-]*://[^/\s:@]+):[^@\s/]+@')
 _AUTHORIZATION = re.compile(r'(?i)(\bauthorization\s*:\s*(?:basic|digest|bearer)\s+)[^\r\n]+')
+# An Xtream Codes address has the login in its path: /series/<user>/<password>/<id>.mkv.
+_PATH_LOGIN = re.compile(
+    r'(?i)(\b[a-z][a-z0-9+.-]*://[^/\s]+(?:/[^/\s?#]+)*?/(?:live|movie|series|timeshift)/)[^/\s?#]+/[^/\s?#]+(?=/)')
+# A channel of such a server is also listed as /<user>/<password>/<number>. A TVHeadend
+# server's own addresses look alike and hold no login.
+_BARE_PATH_LOGIN = re.compile(
+    r'(?i)(\b[a-z][a-z0-9+.-]*://[^/\s]+/)(?!(?:stream|play|dvrfile|imagecache|api|xmltv)/)[^/\s?#]+/[^/\s?#]+'
+    r'(?=/\d+(?:\.(?:ts|m3u8|mp4|mkv))?(?:[?#\s"\',;)\]]|$))')
+_QUERY_USER = re.compile(r'(?i)([?&]username=)[^&\s"\']+')
 
 
 def log_dir() -> Path:
@@ -53,8 +62,11 @@ def log_dir() -> Path:
 
 
 def sanitize(text: str) -> str:
-    """Hide passwords, URL logins, and auth headers."""
+    """Hide passwords, logins in an address, and auth headers."""
     text = _URL_LOGIN.sub(r'\1:***@', str(text))
+    text = _PATH_LOGIN.sub(r'\1***/***', text)
+    text = _BARE_PATH_LOGIN.sub(r'\1***/***', text)
+    text = _QUERY_USER.sub(r'\1***', text)
     text = _AUTHORIZATION.sub(r'\1***', text)
     return _SECRET_VALUE.sub(r'\1***', text)
 
