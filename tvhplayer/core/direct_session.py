@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from . import features
+from . import features, xtream_media
 from .channel_info import channel_key
 from .direct_playlist import DirectPlaylist
 from .iptv_catalog import StaleCatalog
@@ -20,8 +20,8 @@ def direct_key(source) -> str:
 DIRECT_CAPABILITIES = frozenset((Capability.GUIDE, Capability.LOCAL_RECORDING, Capability.CAST))
 
 
-# A playlist file names its movies and episodes among its channels.
-ON_DEMAND_TYPES = ('m3u',)
+# A playlist file names its movies and episodes among its channels. An account lists them when asked.
+ON_DEMAND_TYPES = ('m3u', 'xc')
 
 
 def direct_info(source) -> SourceInfo:
@@ -85,6 +85,28 @@ class DirectSession(SourceSession):
     def media_sections(self):
         return self._media(lambda _media, catalog: self._playlist._summary(catalog))
 
+    def refresh_media(self, section, progress=None, accept=''):
+        self._check()
+        playlist = self._playlist
+        if playlist.media_context is not None and accept:
+            playlist.media_context.accept = accept
+        try:
+            playlist.refresh_media(section, progress)
+        except Exception:
+            self._check()
+            raise
+        return self.media_sections()
+
+    def media_details(self, item):
+        return self._media(lambda media, _catalog: media.details(item.section, item.revision, item.key))
+
+    def _with_episodes(self, revision, show):
+        """An account's show gets its episodes the first time it is opened."""
+        playlist = self._playlist
+        if show and playlist.source.source_type == 'xc':
+            self._check()
+            xtream_media.fetch_episodes(playlist.source, playlist.open, revision, show, lambda: self.closed)
+
     def media_groups(self, section, revision):
         return self._media(lambda media, _catalog: media.groups(section, revision))
 
@@ -92,9 +114,11 @@ class DirectSession(SourceSession):
         return self._media(lambda media, _catalog: media.page(section, revision, after, group, text, lambda: self.closed))
 
     def media_seasons(self, revision, show):
+        self._with_episodes(revision, show)
         return self._media(lambda media, _catalog: media.seasons(SERIES, revision, show))
 
     def media_episodes(self, revision, show, season=None, after=0):
+        self._with_episodes(revision, show)
         return self._media(lambda media, _catalog: media.episodes(SERIES, revision, show, season, after,
                                                                  lambda: self.closed))
 
@@ -122,4 +146,8 @@ class DirectSession(SourceSession):
                     raise
                 return media.stream(item.section, revision, item.key)
 
-        return Stream(*self._media(find))
+        address, headers = self._media(find)
+        if self._playlist.source.source_type == 'xc':
+            # Saved without the login, which is put in as it is now.
+            address, headers = xtream_media.address(self._playlist.source, item.section, address)
+        return Stream(address, headers)

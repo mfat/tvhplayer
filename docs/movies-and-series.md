@@ -41,6 +41,16 @@ What was watched is kept under a key that outlasts a refresh:
 
 Before a saved position is used, the title under its key is compared with what was watched (`same_title`): another account, other episode numbers, another year or a title that shares no word with the old one means the number went to something else.
 
+## An Xtream Codes account
+
+An account lists its movies and series when asked, apart from its channels (`core/xtream_media.py`). Opening an account asks for its channels only.
+
+- Each section is fetched to a file and saved as a whole, with a revision of its own. Reading the channels again leaves both sections as they are, and a section that fails leaves the other and the channels.
+- The list of series has no episodes. A show's episodes are asked for the first time it is opened, once however many ask at the same moment, and kept until the section is read again. An answer that arrives after that is dropped.
+- A title is saved by the account's number and file ending, without the login. Its address is made when it is played, with the login of now, so a changed password keeps everything. Another user of the same server sees nothing of the first.
+- An entry without a number or a file ending is left out. Neither is guessed.
+- An account with movies and series but no channels is a source.
+
 ## Refreshing
 
 - Movies and episodes are staged in the same transaction as the channels and published together. Stopping, a failure, a full disk or a killed process leaves the list saved before.

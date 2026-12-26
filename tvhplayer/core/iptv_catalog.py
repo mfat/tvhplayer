@@ -93,12 +93,14 @@ class SectionLost(PlaylistError):
     # Its numbers are kept when it is raised in another process.
     carried = True
 
-    def __init__(self, before, after, revision):
-        super().__init__(lost_message(before, after))
-        self.before, self.after, self.revision = tuple(before), tuple(after), revision
+    def __init__(self, before, after, revision, what=''):
+        # ``what`` names what is gone where it is not one of the three, as an account's series.
+        super().__init__(f'The provider no longer lists its {what}. The list saved before was kept.' if what
+                         else lost_message(before, after))
+        self.before, self.after, self.revision, self.what = tuple(before), tuple(after), revision, what
 
     def __reduce__(self):
-        return type(self), (self.before, self.after, self.revision)
+        return type(self), (self.before, self.after, self.revision, self.what)
 
 
 def _counted(number, one, many):
@@ -457,7 +459,8 @@ class Catalog:
                 self.db.executemany('INSERT INTO member VALUES(?,?,?)', members)
                 if progress:
                     progress(size + (writer.playable if writer else 0))
-            if not size and not (writer and writer.playable):
+            # An account may have movies and series only: they are asked for apart from its channels.
+            if not size and not (writer and writer.playable) and not (media is not None and self.xc):
                 raise PlaylistError(TURNED_OFF if left_out else
                                     'TVHplayer cannot play any of these channels by itself. A TVHeadend server may be able to.'
                                     if skipped else 'This playlist has no channels.')
@@ -468,10 +471,13 @@ class Catalog:
                 self.db.execute('INSERT INTO search(rowid,folded,number) SELECT id,folded,number FROM channel')
             revision = uuid.uuid4().hex
             self.db.execute('INSERT INTO meta VALUES(?,?,?,?)', (revision, self.fingerprint, size, indexed))
-            if writer is not None:
-                after = (size, writer.movies, writer.episodes)
+            if media is not None:
+                # Where movies and series are not read here, only the channels can be lost.
+                after = (size, writer.movies, writer.episodes) if writer is not None else (size, *before[1][1:]) \
+                    if before else (size, 0, 0)
                 if before and before[0] != media.accept and any(was and not now for was, now in zip(before[1], after)):
                     raise SectionLost(before[1], after, before[0])
+            if writer is not None:
                 writer.publish(revision, live=revision, rules=media.rules_id)
             # ``details`` may know of movies and episodes that were not read at all.
             said = dict(dict(skipped=skipped, skipped_names=json.dumps(reasons) if reasons else '',

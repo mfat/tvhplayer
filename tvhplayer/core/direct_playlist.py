@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 
 from . import features
+from . import xtream_media
 from .catalog_import import run_import
 from .iptv_catalog import Catalog, StaleCatalog
 from .media_catalog import MOVIES, SERIES, MediaImport, MediaSummary
@@ -115,6 +116,9 @@ class DirectPlaylist:
 
     def _media_import(self):
         """``(how to tell movies and episodes, the corrections used)``, or ``(None, None)`` for channels only."""
+        if self.media_context is not None and self.source.source_type == 'xc':
+            # Its movies and series are fetched apart. Its channels may be none, and are not lost unasked.
+            return MediaImport.of(self.source, None, self.media_context.accept), None
         # With both turned off the list is read as for channels only, which passes over the rest at once.
         if not self._reads_media() or not (self.source.movies or self.source.series):
             return None, None
@@ -127,6 +131,22 @@ class DirectPlaylist:
             return MediaSummary()
         wanted = tuple(section for section, on in ((MOVIES, self.source.movies), (SERIES, self.source.series)) if on)
         return db.media.summary(wanted, supported=self.source.source_type in ('m3u', 'xc'))
+
+    def refresh_media(self, section, progress=None):
+        """Ask an account for one section and save it. The channels and the other section stay as they are."""
+        if self.media_context is None or self.source.source_type != 'xc':
+            return
+        if progress:
+            progress('Downloading movies…' if section == MOVIES else 'Downloading series…')
+        with self.open() as db:
+            provider = db.provider
+        fetched = xtream_media.fetch_section(self.source, section, self._part(), provider, self.cancelled.is_set)
+        try:
+            with self.open() as db:
+                xtream_media.save_section(db, fetched, self.cancelled.is_set,
+                                          accept=self.media_context.accept)
+        finally:
+            fetched.close()
 
     def _part(self):
         """Where to save a download, once those a crash left behind are gone."""

@@ -102,6 +102,8 @@ class Section:
     # Episodes without a show.
     loose: int = 0
     refreshed: int = 0
+    # An account's series: a show's episodes are asked for when it is opened, so ``playable`` counts shows.
+    lazy: bool = False
 
     @property
     def shown(self):
@@ -355,8 +357,11 @@ class MediaWriter:
     def playable(self):
         return self.movies + self.episodes
 
-    def publish(self, revision, live='', account='', rules=''):
-        """Finish the staged sections under ``revision``. Nothing is visible before the caller commits."""
+    def publish(self, revision, live='', account='', rules='', lazy=False):
+        """Finish the staged sections under ``revision``. Nothing is visible before the caller commits.
+
+        ``lazy`` says that the episodes of the shows are not listed yet.
+        """
         db = self.db
         self.flush()
         for statement in _INDEXES:
@@ -377,6 +382,7 @@ class MediaWriter:
                 db.execute(f'INSERT INTO media_search_{section}(rowid,folded) '
                            "SELECT id,folded FROM media_item WHERE section=? AND folded<>''", (section,))
             items, playable, loose = ((self.movies, self.movies, 0) if section == MOVIES
+                                      else (self.shows, self.shows, -1) if lazy
                                       else (self.shows, self.episodes, self.loose))
             db.execute('INSERT INTO media_section VALUES(?,?,?,?,?,?,?,?,?,?,?)',
                        (section, FORMAT, revision, live, account, items, playable, loose, now, int(indexed), rules))
@@ -453,7 +459,7 @@ class MediaReader:
             if row is None:
                 return Section(STALE if stale and kind in stale else NEVER)
             revision, items, playable, loose, refreshed, _indexed, _rules = row
-            return Section(READY if playable else EMPTY, revision, items, playable, loose, refreshed)
+            return Section(READY if playable else EMPTY, revision, items, playable, max(loose, 0), refreshed, loose < 0)
 
         return MediaSummary(section(MOVIES), section(SERIES))
 
@@ -593,6 +599,19 @@ class MediaReader:
             except ValueError:
                 return None
             return self._item(section, revision, *row) if row else None
+
+    def details(self, section, revision, key):
+        """What else the provider said of an item, by name: a plot, a genre. Empty where it said nothing."""
+        with self._catalog._transaction(lambda: False):
+            self._section(section, revision)
+            try:
+                row = self.db.execute('SELECT extra FROM media_item WHERE identity=? AND section=?',
+                                      (bytes.fromhex(key), section)).fetchone()
+            except ValueError:
+                row = None
+        said = json.loads(row[0]) if row and row[0] else {}
+        # The provider's own number of a title is nobody else's business.
+        return {name: value for name, value in said.items() if name != 'id'}
 
     def after(self, section, revision, key):
         """The episode that follows ``key`` in its show, or None when that is not certain.

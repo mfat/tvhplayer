@@ -162,6 +162,18 @@ class SourceSession(ABC):
         """What is saved of each section now: its state, revision and counts."""
         raise NotImplementedError
 
+    def refresh_media(self, section: str, progress: Callable[[str], None] = None, accept: str = '') -> MediaSummary:
+        """Read one section again where it is read apart from the channels, and say what is saved now.
+
+        Asks the provider. A source whose sections come with its channels changes nothing.
+        ``accept`` is the revision the user agreed to replace although it becomes empty.
+        """
+        raise NotImplementedError
+
+    def media_details(self, item) -> dict:
+        """What else the provider said of an item, by name."""
+        raise NotImplementedError
+
     def media_groups(self, section: str, revision: str) -> list:
         """``(id, name, how many)`` of each category."""
         raise NotImplementedError

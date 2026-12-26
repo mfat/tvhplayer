@@ -47,7 +47,7 @@ def test_only_a_source_that_has_them_says_so(monkeypatch):
     monkeypatch.setattr(features, 'MOVIES_AND_SERIES', True)
     assert direct_info(playlist).supports(Capability.ON_DEMAND) and direct_info(playlist).supports(Capability.GUIDE)
     assert not direct_info(portal).supports(Capability.ON_DEMAND)
-    assert not direct_info(account).supports(Capability.ON_DEMAND)
+    assert direct_info(account).supports(Capability.ON_DEMAND)
 
 
 def test_a_session_that_has_none_is_not_asked():
