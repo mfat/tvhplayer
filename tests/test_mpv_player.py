@@ -668,7 +668,8 @@ def test_real_libmpv_plays_a_title_from_a_place_and_says_where_it_is(tmp_path):
         assert _wait(lambda: seen == ['playing'])
         at = _wait(player.elapsed)
         # It began where it was told to, and its length and whether it can be moved in are known.
-        assert 2.0 <= at.seconds < 3.5 and abs(at.length - 6.0) < 0.2 and at.seekable and not at.paused
+        # mpv begins a hair before the place on some versions (1.999998).
+        assert 1.9 <= at.seconds < 3.5 and abs(at.length - 6.0) < 0.2 and at.seekable and not at.paused
         player._mpv.pause = True
         assert _wait(lambda: player.elapsed().paused)
         player.seek_to(4.5)
