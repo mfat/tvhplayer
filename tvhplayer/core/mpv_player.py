@@ -73,6 +73,7 @@ class MpvPlayer(Player):
         self._timeshift_active = False
         self._timeshift_store = (None, 0)
         self._disk_limit = 0
+        self._watches_disk = False
         self._stream_serial = 0
         # mpv's number for what plays, None after a stop, and the last one it gave.
         self._entry = None
@@ -329,12 +330,7 @@ class MpvPlayer(Player):
                 return None
             position = self._mpv.time_pos
             state = self._mpv.demuxer_cache_state or {}
-            if self._disk_limit and state.get('file-cache-bytes', 0) >= self._disk_limit:
-                # Disabling writes preserves the existing file and seekable data.
-                # The file is released when this channel closes. Polling allows
-                # up to one poll interval of additional writes.
-                self._mpv['cache-on-disk'] = False
-                self._disk_limit = 0
+            self._keep_disk_limit(state)
         except Exception:
             return self._last_buffered
         ranges = [(r['start'], r['end']) for r in state.get('seekable-ranges') or []]
@@ -344,6 +340,20 @@ class MpvPlayer(Player):
         start, end = max(here, key=lambda r: r[1])
         self._last_buffered = (position, start, end)
         return self._last_buffered
+
+    def _keep_disk_limit(self, state):
+        if self._disk_limit and state.get('file-cache-bytes', 0) >= self._disk_limit:
+            # Disabling writes preserves the existing file and seekable data.
+            # The file is released when this channel closes. A little more is
+            # written until mpv says how much there is.
+            self._disk_limit = 0
+            self._mpv.command_async('set', 'cache-on-disk', 'no')
+
+    def _on_cache_state(self, _name, state):
+        """On mpv's event thread, also while nobody asks for the timeshift, as in a pane in the background."""
+        # Until mpv opens the new stream, this may still be about the one before.
+        if self._entry is not None and self._started_entry >= self._entry:
+            self._keep_disk_limit(state or {})
 
     def _live_position(self, buffered):
         """Presentation position of live TV, excluding the demuxer's read-ahead.
@@ -469,6 +479,9 @@ class MpvPlayer(Player):
         if folder:
             Path(folder).mkdir(parents=True, exist_ok=True)
             self._disk_limit = max(int(size_bytes), 1)
+            if not self._watches_disk:
+                self._watches_disk = True
+                self._mpv.observe_property('demuxer-cache-state', self._on_cache_state)
             self._mpv['cache'] = 'yes'
             self._mpv['demuxer-cache-dir'] = str(folder)
             self._mpv['cache-on-disk'] = True

@@ -51,6 +51,12 @@ class _Mpv:
         self.deinterlace = 'no'
         self.track_list = []
         self.terminated = False
+        self.kind = 'no no none mpegts'
+        self.observed = {}
+
+    def observe_property(self, name, handler):
+        assert name not in self.observed
+        self.observed[name] = handler
 
     def option_info(self, name):
         assert name == 'deinterlace'
@@ -85,6 +91,12 @@ class _Mpv:
 
     def command_async(self, *args):
         self.messages.append(args)
+        if args[0] == 'set':
+            self.props[args[1]] = {'yes': True, 'no': False}[args[2]]
+        if args[0] == 'expand-text' and 'seekable' in args[1]:
+            answer = Future()
+            answer.set_result(self.kind)
+            return answer
         if args[0] == 'dump-cache':
             self.dump_future = Future()
             return self.dump_future
@@ -488,6 +500,29 @@ def test_disk_timeshift_stops_writes_at_limit_and_rearms_next_channel(engine, tm
     assert mpv.props['cache-on-disk'] is True
     player.play('http://localhost/third')
     assert mpv.props['cache-on-disk'] is False
+
+
+def test_the_disk_limit_holds_while_nobody_asks_for_the_timeshift(engine, tmp_path):
+    player, mpv, _seen = engine
+    player.play('http://localhost/memory')
+    assert not mpv.observed
+    player.set_timeshift_store(str(tmp_path), 1000)
+    player.play('http://localhost/live')
+    tell = mpv.observed['demuxer-cache-state']
+    tell('demuxer-cache-state', None)
+    tell('demuxer-cache-state', {'file-cache-bytes': 999})
+    assert mpv.props['cache-on-disk'] is True
+    tell('demuxer-cache-state', {'file-cache-bytes': 1000})
+    assert mpv.props['cache-on-disk'] is False
+    player.play('http://localhost/next')
+    assert mpv.props['cache-on-disk'] is True
+    # What mpv still says of the last stream does not stop the next one's.
+    player._started_entry = 2
+    tell('demuxer-cache-state', {'file-cache-bytes': 5000})
+    assert mpv.props['cache-on-disk'] is True
+    player.stop()
+    tell('demuxer-cache-state', {'file-cache-bytes': 5000})
+    assert mpv.props['cache-on-disk'] is True
 
 
 def _clock(monkeypatch):
