@@ -1323,12 +1323,12 @@ class TvSourcesDialog(QDialog):
     def _edit_plain(self):
         source = self._selected_extra()
         if source.provider.edit(source.entry, self):
-            self._host.plain_source_changed(source.key)
+            self._host.source_changed(source.key)
             self._list_servers(self.server_list.currentRow())
 
     def _remove_plain(self):
         source = self._selected_extra()
-        self._host.remove_plain_source(source)
+        self._host.remove_source(source)
         self._direct_removed(source.info.name)
 
     def _direct_removed(self, _name):
@@ -4083,23 +4083,23 @@ class MainWindow(BuiltinWindow, QMainWindow):
         """The sources of every kind that has no page of its own in TV Sources."""
         return [source for source in self.sources.all() if source.provider.plain_page]
 
-    def add_plain_source(self, provider, parent):
-        """Let ``provider`` ask for a new source, and show it. Its key, or None."""
-        key = provider.add(parent)
-        if key:
-            self._fill_source_picker(key)
-            self._source_changed()
-        return key
+    # What any kind of source goes through, whichever page asked for it. The provider saves.
 
-    def plain_source_changed(self, key):
-        """The user edited it. Its list is read again when it is shown."""
-        self._fill_source_picker(self._shown_key())
+    def source_added(self, key):
+        """Show the source just saved as ``key``."""
+        self._fill_source_picker(key)
+        self._source_changed()
+
+    def source_changed(self, key, reload=True):
+        """It was edited. Its list is read again when it is shown, unless only its name is new."""
+        shown = self._shown_key()
+        self._fill_source_picker(shown)
         self.save_config()
-        if self._shown_key() == key:
+        if reload and shown == key:
             self.fetch_channels(keep_place=True)
 
-    def remove_plain_source(self, source):
-        """Forget it. The source shown stays unless it is this one."""
+    def remove_source(self, source):
+        """Forget a ``SavedSource``, shown or not. The one shown stays unless it is this one."""
         shown = self._shown_key()
         source.provider.remove(source.entry)
         self._fill_source_picker('' if shown == source.key else shown)
@@ -4107,6 +4107,15 @@ class MainWindow(BuiltinWindow, QMainWindow):
             self._source_changed()
         else:
             self.save_config()
+        # Nothing reads its files any more.
+        source.provider.forget(source.entry)
+
+    def add_plain_source(self, provider, parent):
+        """Let ``provider`` ask for a new source, and show it. Its key, or None."""
+        key = provider.add(parent)
+        if key:
+            self.source_added(key)
+        return key
 
     def _chosen_source(self):
         """The ``SavedSource`` of the row chosen in the picker, or None."""
@@ -4160,21 +4169,15 @@ class MainWindow(BuiltinWindow, QMainWindow):
         """Add a playlist and show it. ``read`` is whether its list was just read."""
         self.playlists.put(source)
         self._refresh_direct = not read
-        self._save_direct_selection(source)
+        self.source_added(self.playlists.info(source).key)
 
     def remove_direct_source(self, source):
-        """Forget a playlist, shown or not. The one shown stays unless it is this one."""
-        shown, key = self._direct_source(), self._shown_key()
-        if source not in self._direct_sources:
+        """Forget a playlist, shown or not."""
+        saved = self.sources.find(self.playlists.info(source).key)
+        if saved is None:
             return
-        self.playlists.remove(source)
-        if source is shown:
-            self._save_direct_selection(None)
-        else:
-            self._fill_source_picker(key)
-            self.save_config()
+        self.remove_source(saved)
         self._show_playlist_warning()
-        self.playlists.forget(source)
 
     def direct_source_updated(self, source):
         """Its saved list is new: show it, when it is the one shown."""
@@ -4201,11 +4204,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
     def direct_source_edited(self, source, moved=False):
         """Its settings changed, and with ``moved`` where it is read from."""
         self._store_direct_sources()
-        key = self.playlists.info(source).key
-        self.server_combo.rename_source([item.key for item in self.sources.all()].index(key), source.name)
-        self.save_config()
-        if moved and source is self._direct_source():
-            self.fetch_channels(keep_place=True)
+        self.source_changed(self.playlists.info(source).key, reload=moved)
 
     def update_others_when_due(self):
         """Read a playlist that is not shown again when its automatic update is due, one at a time."""
@@ -4303,11 +4302,6 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self.sync_recording_indicator()
         self._sync_record_controls()
         self._refresh_tasks(server=False)
-
-    def _save_direct_selection(self, source):
-        self._store_direct_sources()
-        self._fill_source_picker(self.playlists.info(source).key if source else '')
-        self._source_changed()
 
     def current_server(self):
         """The TVHeadend server chosen in the picker, or None, also while another kind of source is."""
@@ -7839,7 +7833,8 @@ class MainWindow(BuiltinWindow, QMainWindow):
         servers = with_set_aside(with_server_ids(servers), self._servers_aside)
         previous_key, previous_account = server_connection_key(shown), account_key(shown) if shown else None
         connections = {account_key(server): server_connection_key(server) for server in self.servers}
-        direct = self._direct_source()
+        # A source that is no server stays the one shown.
+        kept = self._shown_key() if self._read_here() else ''
         self.servers = self._usable_servers(
             servers,
             self.config['builtin_http_port'],
@@ -7860,7 +7855,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
             if key in connections and connections[key] != server_connection_key(server):
                 self._connection_changes[key] = self._connection_changes.get(key, 0) + 1
         self._fill_source_picker(
-            self.playlists.info(direct).key if direct else account_key(self.servers[selected]) if 0 <= selected < len(self.servers) else '')
+            kept or (account_key(self.servers[selected]) if 0 <= selected < len(self.servers) else ''))
         self.save_config()
         if server_connection_key(self.current_server()) != previous_key:
             # Another login may see other channels, though the entry is the same one.

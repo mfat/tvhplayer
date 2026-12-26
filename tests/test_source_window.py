@@ -931,3 +931,40 @@ def test_what_a_third_kind_does_not_declare_stays_off(radio):
         ask(channel)
         assert said and 'not available' in said[-1], ask.__name__
     assert provider.asked == [] and not window._server_calls
+
+
+def test_every_kind_is_added_changed_and_removed_through_its_provider(radio):
+    """The window has one way for all of them, and the source shown stays."""
+    app, _ui, window, provider = radio()
+    shown = window._shown_key()
+    assert shown == 'radio:One'
+    # Another playlist is edited, then removed.
+    home, = window.direct_sources()
+    saved = window.sources.find(window.playlists.info(home).key)
+    home.name = 'House'
+    window.direct_source_edited(home)
+    assert window.server_combo.itemText(2) == 'House' and window._shown_key() == shown
+    forgotten = []
+    window.playlists.forget = forgotten.append
+    window.remove_direct_source(home)
+    assert window.direct_sources() == [] and forgotten == [home] and window._shown_key() == shown
+    assert window.config['direct_playlists'] == []
+    # Removed again, as by a second click.
+    window.remove_direct_source(home)
+    assert forgotten == [home]
+    # The one shown is removed by its provider: nothing is shown then, and its session is closed.
+    provider.remove = provider.saved.remove
+    session = provider.sessions[-1]
+    window.remove_source(window.sources.find(shown))
+    assert window._shown_key() == '' and session.closed and window.server_combo.count() == 1
+    app.processEvents()
+
+
+@pytest.mark.servers
+def test_editing_servers_leaves_a_third_kind_shown(radio):
+    app, _ui, window, _provider = radio()
+    window._apply_servers([{'name': 'NAS', 'url': 'http://nas.invalid:9981'}])
+    assert window._shown_key() == 'radio:One' and window._channels
+    window._apply_servers([])
+    assert window._shown_key() == 'radio:One'
+    app.processEvents()

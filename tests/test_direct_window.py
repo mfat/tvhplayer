@@ -1295,7 +1295,8 @@ def test_playlists_that_are_not_watched_are_updated_when_due(tv, monkeypatch):
     # Also with a server, or nothing, chosen.
     tv.window._direct_source().last_updated -= 25 * 3600
     tv.window._playlist_retry.clear()
-    tv.window._save_direct_selection(None)
+    tv.window._fill_source_picker('')
+    tv.window._source_changed()
     tv.features._every_minute()
     assert read[2:] == ['Two']
     tv.settle()

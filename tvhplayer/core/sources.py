@@ -53,8 +53,11 @@ class SourceProvider(ABC):
         return False
 
     def remove(self, entry) -> None:
-        """Forget ``entry`` and what was read from it. The user has agreed."""
+        """Take ``entry`` out of what is saved. The user has agreed."""
         raise NotImplementedError
+
+    def forget(self, entry) -> None:
+        """Delete what was read from an entry that was removed. Called last, when nothing uses it."""
 
     def label(self, entry):
         """``(icon, words)``: which picture it has in the list, and what kind it is."""

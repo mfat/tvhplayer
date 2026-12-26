@@ -464,6 +464,7 @@ def test_apply_persists_and_only_reloads_changed_active_connection(ui, monkeypat
         _usable_servers = staticmethod(ui.MainWindow._usable_servers)
         _direct_source = ui.MainWindow._direct_source
         _shown_key = ui.MainWindow._shown_key
+        _read_here = ui.MainWindow._read_here
         selected_source = ui.MainWindow.selected_source
         _chosen_of = ui.MainWindow._chosen_of
         _chosen_source = ui.MainWindow._chosen_source
