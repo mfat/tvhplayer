@@ -2,7 +2,7 @@
 
 **Status: proposed, nothing is built. Work starts only when the maintainer approves it.** Watch and record from an HDHomeRun without a Tvheadend server.
 
-This is the plan for [#125](https://github.com/mfat/tvhplayer/issues/125), revised after comparing the two. Its acceptance tests apply here unless a step says otherwise. [Where this differs](#where-this-differs-from-125) lists every departure and why.
+This plan takes the place of [#125](https://github.com/mfat/tvhplayer/issues/125), which is closed. Its acceptance tests are under [Tests](#tests), sorted by the steps here. Casting is [#126](https://github.com/mfat/tvhplayer/issues/126). [Where this differs](#where-this-differs-from-125) lists every departure and why.
 
 ## Goal
 
@@ -172,18 +172,82 @@ Each step is one or more commits on `main`, with tests, and leaves the app usabl
 
 ## Tests
 
-A local fake device serves the three JSON files and streams, and can be slow, busy, moved or gone. Nothing in the tests uses a real one.
+A local fake device serves discovery replies, the three JSON files and a short MPEG-TS file. It counts open streams, and can be slow, busy, moved, restarted or gone. No test uses a real device or an outside service. Order is set with events and controlled clocks, not by waiting.
 
-| Area | Cases |
-|---|---|
-| Discovery | None, one, several, two networks, cancelled, closed while looking |
-| Lineup | Empty, broken, too large, radio, protected, not subscribed, channel removed while it plays, `7.1` and `7.10`, a number given to another station |
-| Address | Moved, another device at the old address, gone, answer after the source was changed or removed |
-| Shared stream | First reader fails, slow reader, pane closed while recording, last reader gone, quitting |
-| Tuners | Two starts for the last one, busy at the start, busy with other devices, `status.json` missing, repeated channel changes |
-| Settings | Kept after a restart, opened by an earlier version and back |
-| Builds | Full suite, with `tests/test_import_boundary.py` and `tests/test_smaller_builds.py` in it |
-| Platforms | Linux and Windows in CI, the macOS run by hand for discovery |
+A step is done when its tests pass, besides what it says itself.
+
+### Step 1: find and read a device
+
+- [ ] Discovery with no device, one and several, on several network interfaces, with duplicate replies, invalid packets and blocked broadcasts
+- [ ] Discovery that times out, is cancelled, is repeated, or ends after its window was closed
+- [ ] An address typed by hand: a device, another kind of device, nothing there
+- [ ] The lineup empty, malformed, cut short and too large
+- [ ] The Windows server's discovery still works with the moved code
+
+### Step 2: the source, its channels and playback
+
+- [ ] Browsing opens no stream, playing opens one, and stopping closes it
+- [ ] Pause, seek, return to live and reconnect, also when the source is no longer the one shown
+- [ ] Protected and unsubscribed channels, and radio
+- [ ] Two devices with the same channel number, and `7.1` beside `7.10`
+- [ ] A changed address, another device at the old one, and a device that is gone
+- [ ] A late reply after the source was switched, changed or removed
+- [ ] A cancelled import and a failed refresh leave the saved list as it was
+- [ ] A channel removed from the lineup while it plays
+
+### Step 3: Add TV Source
+
+- [ ] Adding, editing and removing by keyboard, and a device that was added before
+- [ ] The choice of source survives a restart, and opening the settings in an earlier version and back
+
+### Step 4: favorites, own names and the user's guide
+
+- [ ] Rename and favorite a channel while the list is refreshed
+- [ ] Favorites, names, numbers and hidden channels survive a restart offline and a new address
+- [ ] A channel number used again for another station asks the user
+- [ ] A failed guide update keeps the last good guide, and live TV works without one
+
+### Step 5: recording and tuner limits
+
+On a fake device with two tuners:
+
+- [ ] A and B play together. C fails cleanly while both are in use, and starts once one is closed.
+- [ ] Two starts at once for the last tuner: one gets it
+- [ ] Another program has a tuner, or all of them
+- [ ] `status.json` missing, or without some of its fields
+- [ ] The device restarts while it plays and while it records
+- [ ] Channels changed again and again, also while the status is read
+- [ ] Planned recordings that overlap, the app restarted during one, and one cancelled while its address is looked for
+- [ ] A recording keeps its source when the user shows another
+- [ ] A recording that finds no tuner says so and leaves what plays alone
+
+### Step 6: one tuner for a channel
+
+- [ ] Watch A, record A and watch B: exactly two streams
+- [ ] Close A's pane: its recording goes on. Stop the recording: one tuner is freed.
+- [ ] Two readers that open a channel at the same moment share one stream
+- [ ] The first reader fails to open, a slow reader, repeated reconnects, and quitting
+- [ ] Casting: the list in #126
+
+### Step 7: SiliconDust's guide
+
+- [ ] The access code changes between two downloads
+- [ ] The access code and the address with it are in no setting, saved file, log or error message
+- [ ] An empty guide, a failed one and a cancelled one keep what was there
+
+### Later: scanning and several devices
+
+Only if these are built:
+
+- [ ] A second device takes over when the first is busy or gone, and never with a station the user did not confirm
+- [ ] A scan during a recording, and one that fails or is interrupted, keep the list from before
+
+### Every step
+
+- [ ] The full suite, with `tests/test_import_boundary.py` and `tests/test_smaller_builds.py` in it. The first is extended to play from an HDHomeRun without loading any server module.
+- [ ] Existing playlists, remote TVHeadend servers and tuner setup in the built-in server work as before
+- [ ] Linux and Windows in CI, and the macOS run by hand for discovery
+- [ ] Tried on a real device on Linux with the Flatpak, on Windows without WSL, and on macOS. Results are written down with model, firmware and system, and what was not tried.
 
 ## Risks
 
