@@ -46,6 +46,19 @@ def test_sanitize_hides_a_login_inside_an_address(text):
 
 
 @pytest.mark.parametrize('text', [
+    'Opening https://files.example/a/b/film.mkv?sig=s3cretpw&expires=1700000000',
+    'Opening https://files.example/film.mkv?expires=1&Signature=s3cretpw&Key-Pair-Id=s3cretpw',
+    'Opening https://files.example/film.m3u8?hdnts=exp=1~acl=/*~hmac=s3cretpw',
+    'Opening https://files.example/film.mkv?wmsAuthSign=s3cretpw',
+    'Opening https://files.example/film.mkv?x=1&md5=s3cretpw&st=s3cretpw',
+    'Opening https://files.example/film.mkv?X-Amz-Signature=s3cretpw&X-Amz-Credential=s3cretpw',
+])
+def test_sanitize_hides_what_signs_an_address(text):
+    clean = logs.sanitize(text)
+    assert 's3cretpw' not in clean and 'files.example' in clean and 'film.m' in clean
+
+
+@pytest.mark.parametrize('text', [
     'Playing http://127.0.0.1:9981/stream/channelnumber/12',
     'Playing http://127.0.0.1:9981/stream/channel/0a1b2c',
     'Playing http://192.168.1.5:5004/auto/v12',

@@ -45,6 +45,10 @@ _BARE_PATH_LOGIN = re.compile(
     r'(?i)(\b[a-z][a-z0-9+.-]*://[^/\s]+/)(?!(?:stream|play|dvrfile|imagecache|api|xmltv)/)[^/\s?#]+/[^/\s?#]+'
     r'(?=/\d+(?:\.(?:ts|m3u8|mp4|mkv))?(?:[?#\s"\',;)\]]|$))')
 _QUERY_USER = re.compile(r'(?i)([?&]username=)[^&\s"\']+')
+# What signs a stream's address for one viewer, as providers and their file hosts name it.
+_QUERY_SIGNED = re.compile(
+    r'(?i)([?&](?:sig|sign|signature|auth|authkey|auth_key|hash|md5|hmac|st|wmsauthsign|hdnts|hdnea|policy'
+    r'|key-pair-id|x-amz-signature|x-amz-credential|x-amz-security-token|pass|pwd)=)[^&\s"\']+')
 
 
 def log_dir() -> Path:
@@ -67,6 +71,7 @@ def sanitize(text: str) -> str:
     text = _PATH_LOGIN.sub(r'\1***/***', text)
     text = _BARE_PATH_LOGIN.sub(r'\1***/***', text)
     text = _QUERY_USER.sub(r'\1***', text)
+    text = _QUERY_SIGNED.sub(r'\1***', text)
     text = _AUTHORIZATION.sub(r'\1***', text)
     return _SECRET_VALUE.sub(r'\1***', text)
 
