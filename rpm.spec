@@ -94,9 +94,10 @@ find %{buildroot}%{_datadir}/%{name} -type d -name __pycache__ -prune -exec rm -
 sed -i '1{/^#!/d}' %{buildroot}%{_datadir}/%{name}/mpv.py
 
 mkdir -p %{buildroot}%{_bindir}
+# -s: a PyQt6 the user installed with pip must not stand in for the packaged one (#105).
 cat > %{buildroot}%{_bindir}/%{name} << 'EOF'
 #!/bin/sh
-exec %{python3} %{_datadir}/%{name}/tvhplayer.py "$@"
+exec %{python3} -s %{_datadir}/%{name}/tvhplayer.py "$@"
 EOF
 chmod 755 %{buildroot}%{_bindir}/%{name}
 

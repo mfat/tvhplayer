@@ -9,6 +9,7 @@ Run from outside the source tree so the installed copy is imported.
 
 import importlib
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -63,6 +64,26 @@ try:
     import pychromecast  # noqa: F401
 except ImportError as exc:
     sys.exit(f'pychromecast is not installed: {exc}')
+
+# A PyQt6 installed with pip for this user must not be used by the packaged app (#105).
+# --background returns once everything is imported: start at login is off here.
+with tempfile.TemporaryDirectory() as home:
+    environ = {key: value for key, value in os.environ.items()
+               if not key.startswith(('XDG_', 'PYTHON', 'TVHPLAYER_'))}
+    environ['HOME'] = home
+    user_site = Path(subprocess.check_output(
+        ['/usr/bin/python3', '-c', 'import site; print(site.getusersitepackages())'],
+        env=environ, text=True, timeout=30).strip())
+    (user_site / 'PyQt6').mkdir(parents=True)
+    (user_site / 'PyQt6' / '__init__.py').write_text("raise ImportError('PyQt6 of the user')\n", encoding='utf-8')
+    shadowed = subprocess.run(['/usr/bin/python3', '-c', 'import PyQt6'], env=environ,
+                              capture_output=True, text=True, timeout=30)
+    if 'PyQt6 of the user' not in shadowed.stderr:
+        sys.exit("The check for the user's own PyQt6 did not set one up")
+    started = subprocess.run(['/usr/bin/tvhplayer', '--background'], env=environ,
+                             capture_output=True, text=True, timeout=60)
+    if started.returncode or 'Error starting application' in started.stdout:
+        sys.exit(f"The app does not start beside the user's own PyQt6:\n{started.stdout}{started.stderr}")
 
 from PyQt6.QtCore import QCoreApplication, QEventLoop, QTimer  # noqa: E402
 

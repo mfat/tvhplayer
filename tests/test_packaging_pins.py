@@ -1,5 +1,6 @@
 """The Flatpak, deb, and rpm packages must carry the same built-in Tvheadend."""
 
+import re
 import shlex
 from pathlib import Path
 
@@ -111,3 +112,12 @@ def test_flatpak_ffmpeg_has_the_encoder_conversions_use():
     assert named['x264'] < named['ffmpeg']
     options = modules[named['ffmpeg']]['config-opts']
     assert '--enable-libx264' in options and '--enable-gpl' in options
+
+
+@pytest.mark.parametrize('recipe', ['debian/rules', 'rpm.spec', 'packaging/appimage/build-appimage.sh'])
+def test_linux_launchers_ignore_the_users_own_python_packages(recipe):
+    # A PyQt6 from pip in the home folder stopped the .deb from starting (#105).
+    launchers = [line for line in (ROOT / recipe).read_text(encoding='utf-8').splitlines()
+                 if 'exec ' in line and 'python3' in line and 'tvhplayer.py' in line]
+    assert len(launchers) == 1
+    assert re.search(r'python3[}"]? -s \S*tvhplayer\.py', launchers[0])

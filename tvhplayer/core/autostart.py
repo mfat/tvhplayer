@@ -29,7 +29,9 @@ def launch_command():
             executable = str(pythonw)
     # Execute the installed/source script directly, independently of the login
     # working directory, while preserving the current virtual environment.
-    return [executable, str(Path(__file__).resolve().parents[1] / 'tvhplayer.py'), '--background']
+    # The Linux packages' launcher runs Python with -s; the login entry does too.
+    options = ['-s'] if sys.platform.startswith('linux') and sys.flags.no_user_site else []
+    return [executable, *options, str(Path(__file__).resolve().parents[1] / 'tvhplayer.py'), '--background']
 
 
 def desktop_exec(command):
@@ -107,8 +109,8 @@ def set_enabled(enabled):
     _write(path, _registration_data())
 
 
-def _registration_data():
-    command = launch_command()
+def _registration_data(command=None):
+    command = command or launch_command()
     if sys.platform == 'darwin':
         data = plistlib.dumps({
             'Label': APP_ID + '.login', 'ProgramArguments': command,
@@ -120,6 +122,25 @@ def _registration_data():
                 f'Exec={desktop_exec(command)}\n'
                 f'Icon={APP_ID}\nTerminal=false\nStartupNotify=false\n').encode('utf-8')
     return data
+
+
+def upgrade():
+    """Rewrite an entry made before the packages ran Python with -s; leave any other alone.
+
+    Without this it would no longer be recognized, and login startup would turn itself off.
+    """
+    if not sys.platform.startswith('linux'):
+        return
+    command = launch_command()
+    if command[1:2] != ['-s']:
+        return
+    path = _registration_path()
+    try:
+        outdated = path.read_bytes() == _registration_data([command[0], *command[2:]])
+    except FileNotFoundError:
+        return
+    if outdated:
+        _write(path, _registration_data(command))
 
 
 def is_enabled():

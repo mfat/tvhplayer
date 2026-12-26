@@ -46,7 +46,8 @@ override_dh_auto_install:
 		$(PKG)/usr/share/metainfo/io.github.mfat.tvhplayer.metainfo.xml
 
 	mkdir -p $(PKG)/usr/bin
-	printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 /usr/share/tvhplayer/tvhplayer.py "$$@"' \
+	# -s: a PyQt6 the user installed with pip must not stand in for the packaged one (#105).
+	printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -s /usr/share/tvhplayer/tvhplayer.py "$$@"' \
 		> $(PKG)/usr/bin/tvhplayer
 	chmod 755 $(PKG)/usr/bin/tvhplayer
 

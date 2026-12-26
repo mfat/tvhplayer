@@ -188,7 +188,12 @@ def watch(app, callback):
         clear_cache()
         callback()
 
-    signal = getattr(app.styleHints(), "colorSchemeChanged", None)
+    try:
+        signal = getattr(app.styleHints(), "colorSchemeChanged", None)
+    except TypeError:
+        # PyQt6 older than 6.5 on a newer Qt, as pip can install them: the signal
+        # is there, but PyQt6 does not know its argument (#105). The portal still tells.
+        signal = None
     if signal is not None:
         signal.connect(on_qt_change)
     try:

@@ -108,6 +108,45 @@ def test_appimage_registration_uses_original_file(monkeypatch, tmp_path):
     assert autostart.launch_command() == [str(tmp_path / 'TVH Player.AppImage'), '--background']
 
 
+@pytest.fixture
+def isolated(monkeypatch, tmp_path):
+    """The app as the Linux packages start it: python3 -s."""
+    monkeypatch.delenv('FLATPAK_ID', raising=False)
+    monkeypatch.delenv('APPIMAGE', raising=False)
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path))
+    # A stand-in: pytest itself reads the real sys.flags.
+    monkeypatch.setattr(autostart, 'sys', types.SimpleNamespace(
+        platform='linux', executable='/usr/bin/python3', flags=types.SimpleNamespace(no_user_site=1)))
+    return tmp_path / 'autostart/io.github.mfat.tvhplayer-login.desktop'
+
+
+def test_login_start_ignores_the_users_python_packages_as_the_launcher_does(isolated, monkeypatch):
+    command = autostart.launch_command()
+    assert command[1] == '-s' and command[2].endswith('tvhplayer.py')
+    monkeypatch.setattr(autostart.sys, 'flags', types.SimpleNamespace(no_user_site=0))
+    assert '-s' not in autostart.launch_command()
+
+
+def test_an_older_login_entry_is_upgraded_and_stays_on(isolated):
+    command = autostart.launch_command()
+    isolated.parent.mkdir()
+    isolated.write_bytes(autostart._registration_data([command[0], *command[2:]]))
+    assert not autostart.is_enabled()
+    autostart.upgrade()
+    autostart.upgrade()
+    assert autostart.is_enabled()
+    assert '"-s"' in isolated.read_text()
+
+
+def test_upgrade_leaves_a_missing_or_foreign_login_entry_alone(isolated):
+    autostart.upgrade()
+    assert not isolated.exists()
+    isolated.parent.mkdir()
+    isolated.write_text('[Desktop Entry]\nExec=/somewhere/else\n')
+    autostart.upgrade()
+    assert isolated.read_text() == '[Desktop Entry]\nExec=/somewhere/else\n'
+
+
 @pytest.mark.parametrize('enabled', [False, True])
 def test_background_login_entry_respects_preference_and_never_shows_window(tmp_path, enabled):
     # Separate application event loop: do not quit pytest's shared QApplication.

@@ -36,6 +36,7 @@ class BackgroundMode(QObject):
         self.startup_problem = ''
         if not self.flatpak and self.window.config.get('start_at_login'):
             try:
+                autostart.upgrade()
                 if not autostart.is_enabled():
                     self.window.config['start_at_login'] = False
                     self.startup_problem = 'Login startup registration is missing or points to another app location. Enable it again to update it.'
