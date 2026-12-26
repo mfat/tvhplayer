@@ -954,6 +954,20 @@ class DirectFeatures(QObject):
 
     # The end
 
+    def save_progress(self, item, position, duration, generation, sequence, watched=False):
+        """Write down where a movie or an episode is, in turn with the other changes to the user's files."""
+        state = self.media_state
+
+        def write():
+            state.save(item, position, duration, generation, sequence, watched)
+
+        self.workers.in_turn(write)
+
+    def progress_of(self, item, done):
+        """``done(Progress or None, error)``: how far ``item`` was watched."""
+        state = self.media_state
+        self.workers.in_turn(lambda: state.get(item.source_id, item.kind, item.key), done)
+
     def media_context(self, staged=None, accept=''):
         """What a session needs to read a source's movies and series."""
         return MediaContext(self.media_state, staged, accept)

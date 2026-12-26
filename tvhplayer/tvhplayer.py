@@ -50,6 +50,7 @@ try:
     from .reminders import Reminders
     from .round_corners import RoundCorners
     from .split_player import SplitPlayer
+    from .media_playing import BUSY as MEDIA_BUSY, CLOSED, FAILED, NOT_SEEKABLE, REPLACED, STOPPED, MediaPlaying
     from .core.recording_rows import look_at_files
     from .core.suggestions import clean_sources, keep_position
     from .core.teams import clean_favorites
@@ -174,6 +175,7 @@ except ImportError:
     from reminders import Reminders
     from round_corners import RoundCorners
     from split_player import SplitPlayer
+    from media_playing import BUSY as MEDIA_BUSY, CLOSED, FAILED, NOT_SEEKABLE, REPLACED, STOPPED, MediaPlaying
     from core.recording_rows import look_at_files
     from core.suggestions import clean_sources, keep_position
     from core.teams import clean_favorites
@@ -2861,6 +2863,9 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self._playing_event = None
         # The row of the recording that plays, instead of a channel.
         self._recording_on, self._held_position, self._recording_place, self._position_kept = None, None, None, 0.0
+        # The movie or episode that plays, instead of a channel or a recording: see media_playing.
+        self._media_on = self._media_watch = self._media_at = None
+        self.media = MediaPlaying(self)
         self._view, self._guide, self.mini_player = VIEW_CHANNELS, None, None
         # The window that has the player, while it is out of this one.
         self.detached = None
@@ -3667,6 +3672,8 @@ class MainWindow(BuiltinWindow, QMainWindow):
         name, recorded = channel.name if channel is not None else '', self._recording_on
         if recorded is not None:
             name, details = recorded.title, ' · '.join(filter(None, (recorded.channel, recorded.when(int(time.time())))))
+        elif self._media_on is not None:
+            name, details = self._media_on.name, ''
         self.player_toolbar.now.show_playing(name, details)
         if self.detached is not None:
             self._sync_window_title(channel)
@@ -4559,7 +4566,8 @@ class MainWindow(BuiltinWindow, QMainWindow):
 
     def _sync_window_title(self, playing):
         """Put the channel that is on in the title bar, so the taskbar shows it too."""
-        name = playing.name if playing is not None else self._recording_on.title if self._recording_on is not None else ''
+        name = (playing.name if playing is not None else self._recording_on.title if self._recording_on is not None
+                else self._media_on.name if self._media_on is not None else '')
         title = f"{name} – TVHplayer" if name else "TVHplayer"
         if self.windowTitle() != title:
             self.setWindowTitle(title)
@@ -6063,6 +6071,8 @@ class MainWindow(BuiltinWindow, QMainWindow):
             or getattr(self, '_awaiting_playback', False)
             or self.cast_manager.is_connected
             or self._recording_on is not None
+            # A movie has a beginning and an end, and no live buffer to move in.
+            or self._media_on is not None
         ):
             self._held_timeshift = None
             return None
@@ -6081,7 +6091,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
             timer.start()
         elif not playing_here:
             timer.stop()
-        recorded = self._recording_position()
+        recorded = self._recording_position() or self.media.position()
         shown = state is not None or recorded is not None
         self.controls_bar.set_recorded(recorded)
         self.controls_bar.set_timeshift(state)
@@ -6144,6 +6154,17 @@ class MainWindow(BuiltinWindow, QMainWindow):
         except Exception as error:
             begin(None, error)
 
+    def play_media(self, key, item, start=0.0):
+        """Play a movie or an episode of the source saved as ``key`` in the selected pane, from ``start`` seconds."""
+        return self.media.play(key, item, start)
+
+    def play_media_again(self, key, item):
+        """Once more, from where it was left."""
+        def play(saved, _error=None):
+            self.media.play(key, item, saved.position if saved is not None and saved.resumes else 0.0)
+
+        self.direct.progress_of(item, play)
+
     def recording_key(self, row):
         """What the place in a recording is kept under: its file, or its id on the server."""
         if row.key[0] != 'server':
@@ -6169,7 +6190,9 @@ class MainWindow(BuiltinWindow, QMainWindow):
         if place is not None and keep_position(self.config['recording_positions'], place, seconds, length):
             self.save_config()
 
-    def _leave_recording(self):
+    def _leave_recording(self, why=REPLACED):
+        """The selected pane plays its recording, or its movie, no more. ``why`` says how a movie ended."""
+        self.media.leave(why)
         self._keep_position()
         self._recording_on = self._held_position = None
         self.controls_bar.set_recorded(None)
@@ -6186,17 +6209,25 @@ class MainWindow(BuiltinWindow, QMainWindow):
         return self._held_position
 
     def seek_recording(self, seconds):
-        state = self._recording_position()
+        state = self._recording_position() or self.media.position()
         if state is None:
             return
         # Not quite to the end, which would end it at once.
         seconds = max(0.0, min(float(seconds), state.length - 1))
+        if self._media_on is not None:
+            if not self._media_at.seekable:
+                self.statusbar.showMessage(NOT_SEEKABLE)
+                return
+            self.player.seek_to(seconds)
+            self.media.moved(seconds)
+            self.controls_bar.set_recorded(state._replace(seconds=seconds))
+            return
         self.player.seek_to(seconds)
         self._held_position = state._replace(seconds=seconds)
         self.controls_bar.set_recorded(self._held_position)
 
     def set_recording_speed(self, speed):
-        if self._recording_on is not None:
+        if self._recording_on is not None or self._media_on is not None:
             self.player.set_speed(speed)
 
     def _add_track_menus(self, menu):
@@ -6235,16 +6266,17 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self.controls_bar.popup_above(menu, self.controls_bar.tracks_btn)
 
     def toggle_pause(self):
-        state = self._recording_position() or self._timeshift_state()
+        state = self._recording_position() or self.media.at() or self._timeshift_state()
         if state is None:
             return
         paused = not state.paused
         self.player.set_paused(paused)
+        self.media.moved()
         self.statusbar.showMessage("Paused" if paused else "Resumed")
         self._sync_timeshift()
 
     def skip_timeshift(self, seconds):
-        recorded = self._recording_position()
+        recorded = self._recording_position() or self.media.position()
         if recorded is not None:
             self.seek_recording(recorded.seconds + (seconds if seconds < 0 else RECORDING_SKIP_SECONDS))
             return
@@ -6289,7 +6321,8 @@ class MainWindow(BuiltinWindow, QMainWindow):
             return
         server_side = self._supports(Capability.SERVER_RECORDING)
         here = self._supports(Capability.LOCAL_RECORDING)
-        bar.record_btn.setEnabled(server_side or here)
+        # What plays in the selected pane is what the button would record, and a movie is not recorded.
+        bar.record_btn.setEnabled((server_side or here) and self._media_on is None)
         bar.set_single_record(server_side and not here)
         channel = self.active_channel()
         local = bool(self._local_jobs_for(channel))
@@ -6344,7 +6377,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self._awaiting_playback = False
         self._playback_active = False
         self._playback_channel = None
-        self._leave_recording()
+        self._leave_recording(STOPPED)
         self._mark_playing_channel()
         self._set_playback_spinner(False)
         self._sync_play_button()
@@ -6544,6 +6577,10 @@ class MainWindow(BuiltinWindow, QMainWindow):
         elif self._recording_on is not None:
             self._sync_timeshift()
             self.statusbar.showMessage(f"Playing: {self._recording_on.title}")
+        elif self._media_on is not None:
+            self.media.started()
+            self._sync_timeshift()
+            self.statusbar.showMessage(f"Playing: {self._media_on.name}")
         if channel is not None:
             self._show_on_picture(f"{number_text(channel)}  {channel.name}" if channel.number else channel.name)
 
@@ -6560,10 +6597,14 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self._playback_active = False
         self._sync_play_button()
         broken, self._playback_channel = self._playback_channel, None
-        self._leave_recording()
+        title = self._media_on.name if self._media_on is not None else ''
+        self._leave_recording(FAILED)
         self._mark_playing_channel()
         self._set_playback_spinner(False)
         self._protect_video_surface(False)
+        if title:
+            self._show_playback_problem(f"{title} does not play right now.")
+            return
         stream = getattr(self, '_stream', None)
         if stream is not None:
             # The server's reason may still be on its way; it replaces this message when it comes.
@@ -6662,6 +6703,12 @@ class MainWindow(BuiltinWindow, QMainWindow):
     def _on_playback_stopped(self):
         # A menu or resize can make the engine tear down its output for a moment.
         # Do not treat that as a real stop or the splash will flash.
+        if self._media_on is not None and self._playback_active and not self.player.is_playing():
+            # A movie ran out. Whether it was finished is for where it stopped to say; it is not started again.
+            item, outcome = self.media.ended()
+            self.stop_playback()
+            self.media.announce(item, outcome)
+            return
         if self._recording_on is not None and self._playback_active and not self.player.is_playing():
             # It came to its end, which a channel does not have.
             title = self._recording_on.title
@@ -8711,6 +8758,8 @@ class MainWindow(BuiltinWindow, QMainWindow):
         # Its window goes with this one, and next time the player is in here.
         self.attach_player()
         self.split.close_others()
+        # While the player can still say where the movie is.
+        self.media.leave(CLOSED)
         self._closing = True
         self._shutdown_started_at = time.monotonic()
         # Stop foreground work before waiting for the backend. A queued stream
@@ -10436,6 +10485,10 @@ class MainWindow(BuiltinWindow, QMainWindow):
 
         With nothing playing from this list, count from the selected row.
         """
+        if self._media_on is not None:
+            # Next and previous are for channels. A movie is not ended by a slip of the hand.
+            self.statusbar.showMessage(MEDIA_BUSY)
+            return
         if self.channel_list.rowCount() == 0:
             self.statusbar.showMessage("No channels to switch to")
             return

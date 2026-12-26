@@ -17,12 +17,14 @@ try:
     from .a11y import describe
     from .channel_view import CHANNEL_MIME
     from .core.channel_info import channel_key
+    from .core.media_playback import CLOSED, FAILED, PREEMPTED
     from .core.stream_quality import Stalls
     from .player_bar import svg_icon
 except ImportError:
     from a11y import describe
     from channel_view import CHANNEL_MIME
     from core.channel_info import channel_key
+    from core.media_playback import CLOSED, FAILED, PREEMPTED
     from core.stream_quality import Stalls
     from player_bar import svg_icon
 
@@ -44,6 +46,8 @@ IDLE = {
     'player': None, 'video_frame': None, '_playback_channel': None, '_playback_server': None, '_playback_active': False,
     '_awaiting_playback': False, '_stream': None, '_recording_on': None, '_held_position': None, '_recording_place': None,
     '_position_kept': 0.0, '_playing_event': None, '_play_generation': 0, '_resolving': None,
+    # The movie or episode that plays, what follows this start of it, and where the player last said it was.
+    '_media_on': None, '_media_watch': None, '_media_at': None,
 }
 STATE = tuple(IDLE)
 
@@ -405,6 +409,8 @@ class SplitPlayer(QObject):
             self.select(self.panes[place - 1 if place else 1])
         elif pane.state['_recording_on'] is not None:
             host.keep_position_of(pane.state['_recording_place'], pane.player.position())
+        elif pane.state['_media_on'] is not None:
+            host.media.pane_left(pane, CLOSED)
         pane.watch.stop()
         pane.retry.stop()
         pane.frozen.stop()
@@ -501,6 +507,7 @@ class SplitPlayer(QObject):
         pane.state.update(_awaiting_playback=False, _playback_active=True)
         if pane.state['_stream'] is not None:
             pane.state['_stream']['started'] = True
+        self.host.media.pane_started(pane)
         pane.problem = ''
         self.show()
 
@@ -509,13 +516,18 @@ class SplitPlayer(QObject):
             return
         if pane.tries and self.reconnect(pane):
             return
-        channel, row = pane.state['_playback_channel'], pane.state['_recording_on']
-        name = channel.name if channel is not None else row.title if row is not None else 'This'
-        self._end(pane, f'{name} does not play right now.')
+        channel, row, media = pane.state['_playback_channel'], pane.state['_recording_on'], pane.state['_media_on']
+        name = (channel.name if channel is not None else row.title if row is not None
+                else media.name if media is not None else 'This')
+        self._end(pane, f'{name} does not play right now.', FAILED)
 
     def _stopped(self, pane):
         # As with one player, a channel's output may go for a moment; a recording comes to its end.
-        if pane.state['_recording_on'] is not None and pane.state['_playback_active'] and not pane.player.is_playing():
+        if pane.state['_media_on'] is not None and pane.state['_playback_active'] and not pane.player.is_playing():
+            # A movie ran out. It is never started again by itself.
+            pane.tried = None
+            self._end(pane, self.host.media.pane_ended(pane))
+        elif pane.state['_recording_on'] is not None and pane.state['_playback_active'] and not pane.player.is_playing():
             self.host.keep_position_of(pane.state['_recording_place'], None)
             pane.tried = None
             self._end(pane, f"{pane.state['_recording_on'].title} has ended")
@@ -640,7 +652,9 @@ class SplitPlayer(QObject):
             pane.player.stop()
             self._lost(pane)
 
-    def _end(self, pane, words):
+    def _end(self, pane, words, why=PREEMPTED):
+        """The pane plays no more and says ``words``. ``why`` is for a movie, whose place is kept."""
+        self.host.media.pane_left(pane, why)
         pane.watch.stop()
         pane.retry.stop()
         kept = pane.state['_play_generation'] + 1
@@ -668,15 +682,17 @@ class SplitPlayer(QObject):
         self.selected.tries, self.selected.playing_since = 0, None
         self.selected.retry.stop()
         self.selected.watch.stop()
-        self.selected.tried = host._playback_server, host._playback_channel, host._recording_on
+        self.selected.tried = host._playback_server, host._playback_channel, host._recording_on, host._media_on
 
     def try_again(self, pane):
         if pane not in self.panes or pane.tried is None or self.is_busy(pane):
             return
         host = self.host
-        source, channel, recording = pane.tried
+        source, channel, recording, media = pane.tried
         self.select(pane)
-        if recording is not None:
+        if media is not None:
+            host.play_media_again(source, media)
+        elif recording is not None:
             kept = host.config['recording_positions'].get(host.recording_key(recording))
             host.play_recording(recording, start=kept[0] if kept else 0)
         elif source == host._channels_server:
@@ -691,8 +707,8 @@ class SplitPlayer(QObject):
         for number, pane in enumerate(self.panes, start=1):
             chosen = pane is self.selected
             pane.show_edge(split, pane is self._over if self._over is not None else chosen)
-            channel = self.state(pane, '_playback_channel')
-            name = channel.name if channel is not None else ''
+            channel, media = self.state(pane, '_playback_channel'), self.state(pane, '_media_on')
+            name = channel.name if channel is not None else media.name if media is not None else ''
             pane.close_btn.setAccessibleName(f'Close pane {number}')
             if split:
                 describe(pane.surface, f"Pane {number}: {name or 'nothing playing'}")
@@ -703,8 +719,9 @@ class SplitPlayer(QObject):
         """The name of what can be tried once more in a pane, or nothing."""
         if not self.split or not pane.problem or pane.tried is None or pane is self._over or self.is_busy(pane):
             return ''
-        _source, channel, recording = pane.tried
-        return channel.name if channel is not None else recording.title if recording is not None else ''
+        _source, channel, recording, media = pane.tried
+        return (channel.name if channel is not None else recording.title if recording is not None
+                else media.name if media is not None else '')
 
     def _words(self, pane, chosen, name):
         dragged = self.host.channel_model.dragged
