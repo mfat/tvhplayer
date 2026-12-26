@@ -13,6 +13,9 @@ SOON_SECONDS = 30 * 60
 # Channels of a group that are looked at.
 MOST_OF_GROUP = 60
 MOST_POSITIONS = 200
+MOST_HIDDEN, MOST_DISMISSED = 500, 500
+# A show that was put away is forgotten this long after it began.
+DISMISSED_SECONDS = 24 * 3600
 
 
 def clean_sources(raw):
@@ -21,6 +24,25 @@ def clean_sources(raw):
         return [FAVORITES, RECENTS]
     return list(dict.fromkeys(item for item in raw if item in (FAVORITES, RECENTS)
                               or isinstance(item, str) and item.startswith(GROUP) and len(item) > len(GROUP)))
+
+
+def show_name(title):
+    """The same for every airing of a show, however its title is written."""
+    return ' '.join(str(title or '').split()).casefold()
+
+
+def clean_hidden(raw):
+    """Shows never to suggest again, by name."""
+    names = [show_name(name) for name in raw if isinstance(name, str)] if isinstance(raw, list) else []
+    return list(dict.fromkeys(name for name in names if name))[-MOST_HIDDEN:]
+
+
+def clean_dismissed(raw, now=None):
+    """Shows put away this once, as [name, start]. Those long over are left out."""
+    since = (time.time() if now is None else now) - DISMISSED_SECONDS
+    kept = [item for item in raw if isinstance(item, list) and len(item) == 2 and isinstance(item[0], str)
+            and type(item[1]) is int and item[1] > since] if isinstance(raw, list) else []
+    return kept[-MOST_DISMISSED:]
 
 
 @dataclass(frozen=True)
@@ -53,8 +75,8 @@ def is_on(event, now):
     return event is not None and event.start <= now and (not event.stop or event.stop > now)
 
 
-def suggest(liked, last_key, key_of, now) -> Suggestions:
-    """``liked`` in the order of preference. The last channel is offered by itself, so only what follows on it counts."""
+def suggest(liked, last_key, key_of, now, unwanted=lambda show: False, most=MOST) -> Suggestions:
+    """``liked`` in the order of preference, without the shows that are ``unwanted``. The last channel is offered by itself, so only what follows on it counts."""
     result, seen = Suggestions(), set()
     soon = []
     for item in liked:
@@ -65,11 +87,11 @@ def suggest(liked, last_key, key_of, now) -> Suggestions:
         line = f'{item.channel.name} · {item.why}'
         current, following = item.now, item.next
         if (key != last_key and is_on(current, now) and current.stop and current.stop - now >= WORTH_SECONDS
-                and len(result.on_now) < MOST):
+                and len(result.on_now) < most and not unwanted(current)):
             result.on_now.append(Show(current.title, line, item.channel, current.start, current.stop, current))
-        if following is not None and 0 < following.start - now <= SOON_SECONDS:
+        if following is not None and 0 < following.start - now <= SOON_SECONDS and not unwanted(following):
             soon.append(Show(following.title, line, item.channel, following.start, following.stop, following))
-    result.soon = sorted(soon, key=lambda show: show.start)[:MOST]
+    result.soon = sorted(soon, key=lambda show: show.start)[:most]
     return result
 
 

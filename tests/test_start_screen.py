@@ -303,3 +303,89 @@ def test_a_recording_goes_on_where_it_was_left(world, monkeypatch):  # noqa: F81
     screen.card_widgets['other'].click()
     world.calls.pop()[1]('http://tv/film', None)
     assert started == [('http://tv/film', 0), ('http://tv/film', 754), ('http://tv/film', 0)]
+
+
+# Shows and channels that are not wanted here
+
+def _choose(server, row, words):
+    server.screen._rows[row][0].drop_btn.click()
+    menu = server.screen.drop_menu
+    next(action for action in menu.actions() if action.text() == words).trigger()
+    menu.close()
+    _settle(server.app)
+
+
+def test_a_suggestion_is_put_away_once_or_for_good(server):
+    _watched(server, 'news', 'kids')
+    window, screen = server.window, server.screen
+    assert screen._rows[0][0].drop_btn.accessibleName() == "Don't show Match"
+    _choose(server, 0, 'Not This Time')
+    assert 'Match' not in [title for title, _line in _rows(screen)] and server.played == []
+    # The next airing is another one.
+    now = int(time.time())
+    window._now_next['sport'] = NowNext(EpgEvent(start=now - 60, stop=now + 5000, title='Match'))
+    window.start.refresh()
+    assert ('Match', 'Sport · Favorite') in _rows(screen)
+    place = [title for title, _line in _rows(screen)].index('Match')
+    _choose(server, place, "Don't Suggest This Show Again")
+    window._now_next['kids'] = NowNext(EpgEvent(start=now - 30, stop=now + 6000, title=' MATCH '))
+    window.start.refresh()
+    assert not any('match' in title.casefold() for title, _line in _rows(screen))
+    # It stays so, and Settings brings it back.
+    assert _normalize(dict(window.config))['hidden_shows'] == ['match']
+    dialog = window.show_settings()
+    dialog.show_page('Playback')
+    assert dialog._hidden_row.description.text() == '1 show is not suggested.'
+    dialog.hidden_btn.click()
+    assert dialog._hidden_row.description.text() == 'No show is hidden.' and not dialog.hidden_btn.isEnabled()
+    assert any('Match' == title for title, _line in _rows(screen))
+
+
+def test_all_suggestions_are_cleared_until_there_are_new_ones(server):
+    _watched(server, 'news', 'kids')
+    window, screen = server.window, server.screen
+    from PyQt6.QtWidgets import QPushButton
+    link = lambda: next((b for b in screen.offer.findChildren(QPushButton) if b.text() == 'Clear Suggestions' and b.isVisible()), None)
+    link().click()
+    _settle(server.app)
+    # Not even those there was no room for, and the last channel stays.
+    assert _rows(screen) == [] and link() is None and screen.card_widgets['name'].text() == 'News'
+    now = int(time.time())
+    window._now_next['kids'] = _entry(now, 4000, 'New Cartoon', 'Later')
+    window.start.refresh()
+    assert _rows(screen) == [('New Cartoon', 'Kids · Recent')]
+
+
+def test_recents_are_cleared_for_a_source_and_for_all(server):
+    window = server.window
+    window._refresh_tag_combo()
+    window._fill_channel_rows()
+    window.config['recent_channels'] = {'tv': ['news'], 'other': ['x']}
+    window.tag_combo.setCurrentIndex(1)
+    window._apply_channel_filter()
+    dialog = window.show_settings()
+    dialog.show_page('Playback')
+    assert window.channel_model.rowCount() == 1 and dialog.recents_btn.isEnabled()
+    from PyQt6.QtGui import QContextMenuEvent
+    from PyQt6.QtWidgets import QMenu
+    groups = window.tag_row
+    for row, offered in ((2, False), (1, True)):
+        spot = groups.visualRect(groups.model().index(row, 0)).center()
+        server.app.sendEvent(groups.viewport(), QContextMenuEvent(QContextMenuEvent.Reason.Mouse, spot, groups.viewport().mapToGlobal(spot)))
+        menus = [menu for menu in groups.findChildren(QMenu) if menu.isVisible()]
+        assert bool(menus) is offered
+    menus[0].actions()[0].trigger()
+    menus[0].close()
+    assert window.config['recent_channels'] == {'other': ['x']} and window.channel_model.rowCount() == 0
+    assert server.screen._state.card is None and dialog.recents_btn.isEnabled()
+    dialog.recents_btn.click()
+    assert window.config['recent_channels'] == {} and not dialog.recents_btn.isEnabled()
+
+
+def test_lists_of_unwanted_shows_that_were_damaged_or_are_old():
+    from tvhplayer.core.suggestions import MOST_DISMISSED, MOST_HIDDEN, clean_dismissed, clean_hidden
+
+    assert clean_hidden('x') == clean_hidden([1, '', '  ']) == [] and clean_hidden(['A  b', 'a B']) == ['a b']
+    assert len(clean_hidden([str(n) for n in range(900)])) == MOST_HIDDEN
+    assert clean_dismissed([['a', NOW], ['b', NOW - 90000], ['c'], 'd', [1, NOW], ['e', True]], NOW) == [['a', NOW]]
+    assert len(clean_dismissed([['a', NOW + n] for n in range(900)], NOW)) == MOST_DISMISSED

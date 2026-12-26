@@ -4260,6 +4260,7 @@ class TVHeadendClient(QMainWindow):
         self.tag_row = GroupList(self.tag_combo, self.left_pane)
         self.tag_row.choose_width(self.config['group_list_width'])
         self.tag_edge = GroupEdge(self.tag_row, self.lists)
+        self.tag_row.clear_recents.connect(lambda: self.clear_recent_channels(self._channels_server))
         self.tag_edge.changed.connect(self._remember_group_width)
         self._show_groups(self.channel_options['tag_filter'])
         lists_layout.addWidget(self.tag_row)
@@ -10269,6 +10270,34 @@ class TVHeadendClient(QMainWindow):
         self.config['suggest_from'] = clean_sources(chosen)
         self.save_config()
         self.start.refresh()
+
+    def hidden_shows(self):
+        return self.config['hidden_shows']
+
+    def show_hidden_shows(self):
+        """Suggest again what the user had put away."""
+        self.config['hidden_shows'], self.config['dismissed_shows'] = [], []
+        self.save_config()
+        self.start.refresh()
+
+    def has_recent_channels(self):
+        return bool(self.config['recent_channels'])
+
+    def clear_recent_channels(self, source=None):
+        """Forget which channels were watched, of one source or of all."""
+        if source is None:
+            self.config['recent_channels'] = {}
+        else:
+            self.config['recent_channels'].pop(source, None)
+        self.save_config()
+        self.sync_suggestion_settings()
+        if self.tag_combo.currentData() == RECENTS:
+            self._apply_channel_filter()
+        self.start.refresh()
+
+    def sync_suggestion_settings(self):
+        if self._settings_dialog is not None:
+            self._settings_dialog.sync_suggestions()
 
     def favorite_teams(self):
         return self.config['teams']

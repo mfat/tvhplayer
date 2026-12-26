@@ -771,6 +771,12 @@ def test_settings_toggle_hiding_and_check_now(app, monkeypatch):
         def suggestion_groups(self):
             return []
 
+        def hidden_shows(self):
+            return []
+
+        def has_recent_channels(self):
+            return False
+
         def favorite_teams(self):
             return []
 

@@ -356,6 +356,14 @@ class SettingsDialog(QDialog):
         describe(self.look_up_check, description=LOOK_UP_HELP)
         self.look_up_check.toggled.connect(host.set_looks_up_shows)
         group.add_row(SettingRow('Look up shows &online', LOOK_UP_HELP, self.look_up_check))
+        self.hidden_btn = QPushButton('Show &Again')
+        self.hidden_btn.clicked.connect(lambda: (host.show_hidden_shows(), self.sync_suggestions()))
+        self._hidden_row = group.add_row(SettingRow('Hidden shows', ' ', self.hidden_btn))
+        self.recents_btn = QPushButton('C&lear')
+        describe(self.recents_btn, 'Clear recent channels')
+        self.recents_btn.clicked.connect(lambda: (host.clear_recent_channels(), self.sync_suggestions()))
+        group.add_row(SettingRow('Recent channels', 'The channels you watched last, from all your sources.', self.recents_btn))
+        self.sync_suggestions()
         self._suggest_row.setEnabled(self.suggest_check.isChecked())
         self._team_row.setEnabled(self.suggest_check.isChecked())
 
@@ -365,6 +373,15 @@ class SettingsDialog(QDialog):
             self._team_row.setEnabled(on)
 
         self.suggest_check.toggled.connect(switched)
+
+    def sync_suggestions(self):
+        """What can be brought back or cleared, also after that was changed in the main window."""
+        count = len(self._host.hidden_shows())
+        words = 'No show is hidden.' if not count else '1 show is not suggested.' if count == 1 else f'{count} shows are not suggested.'
+        self._hidden_row.description.setText(words)
+        describe(self.hidden_btn, 'Show hidden shows again', words)
+        self.hidden_btn.setEnabled(bool(count))
+        self.recents_btn.setEnabled(self._host.has_recent_channels())
 
     def _show_teams(self):
         chips, names = [], self._host.favorite_teams()

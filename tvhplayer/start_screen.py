@@ -4,8 +4,8 @@ import time
 from pathlib import Path
 
 from PyQt6.QtCore import QEvent, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QPixmap
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtGui import QCursor, QPixmap
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 try:
     from .a11y import describe, explain
@@ -17,6 +17,8 @@ except ImportError:
 # Smaller than this only the logo fits, as in the corner of the guide.
 LEAST = QSize(330, 210)
 WIDTH = 500
+CROSS_SVG = ('<svg viewBox="0 0 12 12" fill="none" stroke="{c}" stroke-width="1.5" stroke-linecap="round">'
+             '<path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>')
 PLAY_SVG = '<svg viewBox="0 0 24 24"><path d="M8 19V5l11 7z" fill="{c}"/></svg>'
 STYLE = '''
 #idle_splash { background-color: black; }
@@ -38,6 +40,8 @@ STYLE = '''
 #idle_splash QPushButton[small="true"]:checked { background: #b5d1f4; color: #15396b; border-color: #b5d1f4; }
 #idle_splash QPushButton[row="true"] { background: transparent; border: none; border-radius: 6px; }
 #idle_splash QPushButton[row="true"]:hover { background: #1d1f20; }
+#idle_splash QPushButton[drop="true"] { background: transparent; border: 2px solid transparent; border-radius: 4px; padding: 0; }
+#idle_splash QPushButton[drop="true"]:hover { background: #45484b; }
 #idle_splash QPushButton[link="true"] { background: transparent; border: none; color: #a9adb1; font-size: 12px;
     text-decoration: underline; padding: 2px 4px; }
 #idle_splash QPushButton:focus { border: 2px solid #8db8ea; }
@@ -72,7 +76,7 @@ def _button(text, kind, slot):
 class ShowRow(QPushButton):
     """A show with its channel. The whole row plays it, or a button at its end does something else with it."""
 
-    def __init__(self, watch=None, remind=None):
+    def __init__(self, watch=None, remind=None, drop=None):
         super().__init__()
         self.setProperty('row', True)
         self.setAutoDefault(False)
@@ -103,6 +107,13 @@ class ShowRow(QPushButton):
             self.clicked.connect(lambda _checked: watch())
         else:
             self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.drop_btn = None
+        if drop is not None:
+            self.drop_btn = _button('', 'drop', drop)
+            self.drop_btn.setIcon(svg_icon(CROSS_SVG, '#a9adb1', 12))
+            self.drop_btn.setFixedSize(26, 26)
+            self.drop_btn.setToolTip("Don't show this")
+            row.addWidget(self.drop_btn)
 
     def sizeHint(self):
         return QSize(200, 48)
@@ -293,7 +304,9 @@ class StartScreen(QWidget):
                 # One that is on can be watched, and one to come can only be waited for.
                 remind = state.is_ahead(show)
                 row = ShowRow(None if remind else lambda show=show: self.host.watch_suggested(show),
-                              (lambda show=show: self.host.toggle_reminder(show)) if remind and state.reminds else None)
+                              (lambda show=show: self.host.toggle_reminder(show)) if remind and state.reminds else None,
+                              lambda show=show: self._ask_to_drop(show))
+                describe(row.drop_btn, f"Don't show {show.title}")
                 row.title.setText(show.title)
                 row.line.setText(show.line)
                 self._rows.append((row, show, remind))
@@ -305,11 +318,24 @@ class StartScreen(QWidget):
             line = QHBoxLayout(holder)
             line.setContentsMargins(0, 0, 8, 0)
             line.addStretch(1)
+            if state.sections:
+                clear = _button('Clear Suggestions', 'link', self.host.dismiss_all)
+                clear.setToolTip("Others appear when they are about to begin")
+                line.addWidget(clear)
             line.addWidget(link)
             self._add(holder)
         self._fit_parts()
         if had_focus and 'main' in self.card_widgets:
             self.card_widgets['main'].setFocus()
+
+    def _ask_to_drop(self, show):
+        """Only this time, or for good. The row may be gone by the time that is chosen, so the menu is the screen's."""
+        menu = self.drop_menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.addAction("Not This Time").triggered.connect(lambda: self.host.dismiss(show))
+        menu.addAction("Don't Suggest This Show Again").triggered.connect(lambda: self.host.hide_show(show))
+        button = next((row.drop_btn for row, shown, _remind in self._rows if shown is show), None)
+        menu.popup(button.mapToGlobal(button.rect().bottomLeft()) if button is not None else QCursor.pos())
 
     def _words(self, words):
         """A title with what to do, in the middle."""

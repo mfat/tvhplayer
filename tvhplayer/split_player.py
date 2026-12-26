@@ -74,6 +74,7 @@ class Pane(QWidget):
         self.close_btn.hide()
         self.again_btn = QPushButton("Try Again", self)
         self.again_btn.setAutoDefault(False)
+        self.again_btn.setToolTip("Plays it here once more")
         self.again_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.again_btn.setStyleSheet(
             'QPushButton { background: #2b2d2e; color: #ededed; border: 1px solid #5d6166; border-radius: 6px; padding: 5px 14px; }'

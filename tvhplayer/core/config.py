@@ -27,7 +27,7 @@ from .recents import clean_recents
 from .guide_policy import clean_policy
 from .reminders import clean_reminders
 from .teams import clean_favorites
-from .suggestions import FAVORITES, RECENTS, clean_positions, clean_sources
+from .suggestions import FAVORITES, RECENTS, clean_dismissed, clean_hidden, clean_positions, clean_sources
 from .recorder import DEFAULT_FORMAT, RECORDING_FORMATS
 from .urls import pin_http_port
 
@@ -103,6 +103,9 @@ def default_config():
         # Shows to watch while nothing plays, and which channels they are from.
         'suggestions': True,
         'suggest_from': [FAVORITES, RECENTS],
+        # Shows never to suggest again, and those put away this once.
+        'hidden_shows': [],
+        'dismissed_shows': [],
         # Names of shows are sent to TVmaze only once the user turns this on.
         'look_up_shows': False,
         # Teams and leagues whose matches are suggested.
@@ -296,6 +299,8 @@ def _normalize(data):
     cfg.pop('tasks_visible', None)
     cfg['suggestions'] = cfg.get('suggestions') is not False
     cfg['suggest_from'] = clean_sources(cfg.get('suggest_from'))
+    cfg['hidden_shows'] = clean_hidden(cfg.get('hidden_shows'))
+    cfg['dismissed_shows'] = clean_dismissed(cfg.get('dismissed_shows'))
     cfg['recording_positions'] = clean_positions(cfg.get('recording_positions'))
     cfg['online_guides'] = clean_policy(cfg.get('online_guides'))
     cfg['look_up_shows'] = cfg.get('look_up_shows') is True

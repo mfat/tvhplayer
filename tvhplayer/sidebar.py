@@ -5,17 +5,19 @@ import re
 from PyQt6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QApplication, QButtonGroup, QListView, QStyle, QStyledItemDelegate, QStyleOption, QStyleOptionViewItem,
-    QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QButtonGroup, QListView, QMenu, QStyle, QStyledItemDelegate, QStyleOption,
+    QStyleOptionViewItem, QVBoxLayout, QWidget,
 )
 
 try:
     from . import ui_theme
     from .a11y import describe, keys_text
+    from .catalog_view import RECENTS
     from .player_bar import IconToolButton
 except ImportError:
     import ui_theme
     from a11y import describe, keys_text
+    from catalog_view import RECENTS
     from player_bar import IconToolButton
 
 VIEW_CHANNELS = 'channels'
@@ -134,6 +136,7 @@ class GroupList(QListView):
     WIDTH = 104
     # Many playlists begin their groups' names alike, such as with a country.
     WIDEST = 190
+    clear_recents = pyqtSignal()
     # What a width chosen with the edge beside the list is kept within.
     LEAST, MOST = 60, 400
     # Enough to know how long the names are; a playlist can have thousands.
@@ -196,6 +199,15 @@ class GroupList(QListView):
         if event.type() == QEvent.Type.FontChange and self.model() is not None:
             self._fitted = None
             self._fit()
+
+    def contextMenuEvent(self, event):
+        index = self.currentIndex() if event.reason() == event.Reason.Keyboard else self.indexAt(event.pos())
+        if index.isValid() and index.data(Qt.ItemDataRole.UserRole) == RECENTS:
+            menu = QMenu(self)
+            menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            menu.addAction("Clear Recents").triggered.connect(lambda: self.clear_recents.emit())
+            at = self.visualRect(index).bottomLeft() if event.reason() == event.Reason.Keyboard else event.pos()
+            menu.popup(self.viewport().mapToGlobal(at))
 
     def _chosen(self, index, _old):
         # While the groups are filled in, rows come and go: that is no choice.

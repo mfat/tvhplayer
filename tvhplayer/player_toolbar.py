@@ -289,6 +289,7 @@ class GridPicker(RoundPopup):
         layout.addWidget(self.cells, 0, Qt.AlignmentFlag.AlignHCenter)
         self.fit_btn = QPushButton("Arrange Automatically")
         self.fit_btn.setAutoDefault(False)
+        self.fit_btn.setToolTip("Makes the pictures as large as the window allows")
         self.fit_btn.clicked.connect(lambda: (self.hide(), self.fit.emit()))
         layout.addWidget(self.fit_btn)
         self.closed_at = 0.0

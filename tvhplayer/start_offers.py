@@ -14,7 +14,8 @@ try:
     from .core.config import default_cache_dir
     from .core.proxy import configure_session
     from .core.suggestions import (
-        FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, Show, is_on, left_words, starts_words, suggest,
+        FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, Show, clean_dismissed, clean_hidden, is_on, left_words, show_name,
+        starts_words, suggest,
     )
     from .core.urls import http_auth
     from .show_lookup import ShowLookup
@@ -27,7 +28,8 @@ except ImportError:
     from core.config import default_cache_dir
     from core.proxy import configure_session
     from core.suggestions import (
-        FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, Show, is_on, left_words, starts_words, suggest,
+        FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, Show, clean_dismissed, clean_hidden, is_on, left_words, show_name,
+        starts_words, suggest,
     )
     from core.urls import http_auth
     from show_lookup import ShowLookup
@@ -104,6 +106,46 @@ class StartOffers(QObject):
     def watch_suggested(self, show):
         self.window.play_channel_by_data(show.channel)
 
+    # Shows the user does not want to see here
+
+    def _unwanted(self):
+        config = self.window.config
+        hidden, dismissed = set(config['hidden_shows']), {tuple(item) for item in config['dismissed_shows']}
+
+        def unwanted(show):
+            name = show_name(show.title)
+            return name in hidden or (name, show.start) in dismissed
+        return unwanted
+
+    def _put_away(self, shows):
+        config = self.window.config
+        config['dismissed_shows'] = clean_dismissed(
+            [*config['dismissed_shows'], *([show_name(show.title), int(show.start)] for show in shows)])
+        self.window.save_config()
+        self.refresh()
+
+    def dismiss(self, show):
+        """Not this time; the show's next airing may be suggested."""
+        self._put_away([show])
+
+    def dismiss_all(self):
+        """Everything that could be suggested now, not only what there is room for."""
+        now = int(time.time())
+        known, now_next, groups = self._channels()
+        recents = [key for key in self.window._recent_keys() if key in known]
+        last = recents[0] if recents else None
+        liked = self._liked(known, now_next, groups, last, recents)
+        found = suggest(liked, last, channel_key, now, self._unwanted(), most=len(liked))
+        self._put_away([*found.on_now, *found.soon, *self.teams.shown(now)])
+
+    def hide_show(self, show):
+        """Never again, on any channel, until Settings brings it back."""
+        config = self.window.config
+        config['hidden_shows'] = clean_hidden([*config['hidden_shows'], show.title])
+        self.window.save_config()
+        self.window.sync_suggestion_settings()
+        self.refresh()
+
     def refresh(self):
         self.window.idle_splash.refresh()
 
@@ -132,9 +174,10 @@ class StartOffers(QObject):
         sections, settings = [], bool(window.config['suggestions'])
         if settings:
             liked = self._liked(known, now_next, groups, last, recents)
-            found = suggest(liked, last, channel_key, now)
+            unwanted = self._unwanted()
+            found = suggest(liked, last, channel_key, now, unwanted)
             games = [Show(match.title, match_line(match), match.channels[0], match.start, match.stop, match.event)
-                     for match in self.teams.shown(now)[:MOST_MATCHES]]
+                     for match in [match for match in self.teams.shown(now) if not unwanted(match)][:MOST_MATCHES]]
             sections = [part for part in (("Your teams", games), ("On now", found.on_now), ("Starting soon", found.soon)) if part[1]]
 
         def when(show, remind):
