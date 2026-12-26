@@ -451,6 +451,7 @@ def remote(tv, *names):
     tv.window._fill_source_picker('direct:' + shown.state_id if shown else '')
 
 
+@pytest.mark.servers
 def test_the_window_lists_servers_and_direct_playlists(tv, manager):
     tv.add(guide=False)
     second(tv)
@@ -499,6 +500,7 @@ def test_the_list_says_what_type_each_source_is(tv, manager):
     tv.server_calls.clear()
 
 
+@pytest.mark.servers
 def test_the_source_menu_says_what_type_each_source_is(tv):
     from PyQt6.QtCore import Qt
     from PyQt6.QtGui import QColor, QPalette
@@ -524,6 +526,7 @@ def test_the_source_menu_says_what_type_each_source_is(tv):
     assert combo.itemText(1) == 'Home' and combo.count() == 4
 
 
+@pytest.mark.servers
 def test_a_playlist_cannot_be_reached_past_unsaved_changes(tv, manager, monkeypatch):
     tv.add(guide=False)
     remote(tv, 'Remote')
@@ -540,6 +543,7 @@ def test_a_playlist_cannot_be_reached_past_unsaved_changes(tv, manager, monkeypa
     assert tv.window._direct_source() is tv.source
 
 
+@pytest.mark.servers
 def test_a_new_server_has_no_networks_until_it_is_saved(tv, manager):
     tv.add(guide=False)
     remote(tv, 'Remote')
@@ -654,6 +658,7 @@ def test_the_logo_is_seen_on_a_selected_row(tv):
     assert LOGO_BLUE in (tv.window.icons_dir / SOURCE_ICONS['server']).read_text()
 
 
+@pytest.mark.servers
 def test_a_server_and_a_playlist_have_the_same_kind_of_page(tv, manager):
     tv.add(guide=False)
     remote(tv, 'Remote', 'Second')
@@ -670,6 +675,7 @@ def test_a_server_and_a_playlist_have_the_same_kind_of_page(tv, manager):
     assert (page.header.geometry().size(), page.header.mapTo(dialog, page.header.rect().topLeft())) == place
 
 
+@pytest.mark.servers
 def test_the_built_in_server_has_one_button_to_start_it(tv, manager, monkeypatch):
     from PyQt6.QtCore import QObject, pyqtSignal
 
@@ -697,6 +703,7 @@ def test_the_built_in_server_has_one_button_to_start_it(tv, manager, monkeypatch
     tv.server_calls.clear()
 
 
+@pytest.mark.servers
 def test_servers_say_how_many_channels_they_have(tv, manager, monkeypatch):
     import threading
     remote(tv, 'Remote', 'Second')
@@ -759,6 +766,7 @@ def test_servers_say_how_many_channels_they_have(tv, manager, monkeypatch):
     assert lines(dialog)[0][1] == '44 channels'
 
 
+@pytest.mark.servers
 def test_leaving_the_connection_of_a_server(tv, manager, monkeypatch):
     remote(tv, 'Remote')
     dialog = manager()
@@ -786,6 +794,7 @@ def test_leaving_the_connection_of_a_server(tv, manager, monkeypatch):
     tv.server_calls.clear()
 
 
+@pytest.mark.servers
 def test_languages_set_at_the_networks_are_not_undone_by_save(tv, manager):
     remote(tv, 'Remote')
     dialog = manager()
@@ -800,6 +809,7 @@ def test_languages_set_at_the_networks_are_not_undone_by_save(tv, manager):
     tv.server_calls.clear()
 
 
+@pytest.mark.servers
 def test_the_window_waits_for_a_job_on_a_server(tv, manager, monkeypatch):
     remote(tv, 'Remote', 'Second')
     dialog = manager()
@@ -812,6 +822,7 @@ def test_the_window_waits_for_a_job_on_a_server(tv, manager, monkeypatch):
     assert dialog.server_list.isEnabled() and dialog.add_btn.isEnabled() and dialog.edit_btn.isEnabled()
 
 
+@pytest.mark.servers
 def test_networks_of_a_removed_server_stay_listed_until_they_are_gone(tv, manager, monkeypatch):
     from tvhplayer.core.saved_servers import server_key
     tv.add(guide=False)
@@ -1464,6 +1475,7 @@ def rename(header, name, keep=True):
     header.title_edit.ended.emit(keep)
 
 
+@pytest.mark.servers
 def test_playlists_and_servers_are_renamed_by_their_title(tv, manager):
     tv.add(guide=False)
     second(tv)
@@ -1489,6 +1501,7 @@ def test_playlists_and_servers_are_renamed_by_their_title(tv, manager):
     assert tv.window._direct_source().name == 'Films'
 
 
+@pytest.mark.servers
 def test_the_page_says_why_a_server_does_not_answer(tv, manager, monkeypatch):
     remote(tv, 'Remote', 'Second')
     tests = []
@@ -1669,6 +1682,7 @@ def test_the_user_agent_is_chosen_by_name(tv, manager):
     tv.settle()
 
 
+@pytest.mark.servers
 def test_renaming_a_server_does_not_lose_what_was_typed_in_its_connection(tv, manager, monkeypatch):
     remote(tv, 'Remote')
     dialog = manager()

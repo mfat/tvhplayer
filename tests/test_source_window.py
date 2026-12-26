@@ -7,6 +7,7 @@ from contextlib import nullcontext
 import pytest
 
 from tests.test_pyqt6_ui import _make_player, _wait_for_channels, _wait_until
+from tvhplayer import local_server
 from tvhplayer.core.iptv_catalog import PAGE_SIZE
 from tvhplayer.core.models import Channel
 from tvhplayer.core.playlist_source import PlaylistSource
@@ -83,9 +84,10 @@ class Window:
             json.dumps({'servers': list(servers), 'last_server': -1}), encoding='utf-8')
 
         def prepare(ui):
-            monkeypatch.setattr(ui, 'windows_backend_enabled', lambda: True)
-            monkeypatch.setattr(ui, 'create_supervisor', ui.BuiltinSupervisor)
-            monkeypatch.setattr(ui.BuiltinSupervisor, 'start', lambda *a: self.server_calls.append('start'))
+            if local_server.PRESENT:
+                monkeypatch.setattr(ui, 'windows_backend_enabled', lambda: True)
+                monkeypatch.setattr(ui, 'create_supervisor', ui.BuiltinSupervisor)
+                monkeypatch.setattr(ui.BuiltinSupervisor, 'start', lambda *a: self.server_calls.append('start'))
             monkeypatch.setattr(ui.TVHeadendClient, 'ensure_server_ready',
                                 lambda *a: self.server_calls.append('setup'))
             monkeypatch.setattr(ui, 'create_backend', lambda *a: self.server_calls.append('connect'))
@@ -160,6 +162,7 @@ def test_another_backend_loads_and_plays_without_a_server(fake):
     assert not t.server_calls
 
 
+@pytest.mark.servers
 def test_commands_follow_what_the_source_can_do(fake):
     server = {'name': 'Remote', 'url': 'http://test.invalid:9981'}
     t = fake([server])

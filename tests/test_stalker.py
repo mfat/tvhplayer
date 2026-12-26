@@ -18,7 +18,8 @@ from tvhplayer.core.stalker import (
     LOGIN_NEEDED, LOGIN_REFUSED, NO_LIST, PORTAL_FAILED, PORTAL_REFUSED, Portal, clean_mac, decode_reply, endpoints,
     guide_rows, load_portal, needs_new_link, portal_account, portal_identity, portal_location, portal_name,
 )
-from tvhplayer.core.stalker_helper import PortalHelper, channel_path, moved_channels, read_path
+from tvhplayer.core.stalker_helper import PortalHelper, channel_path, read_path
+from tvhplayer.core.playlist_sync import moved_channels
 
 STATE = 'a' * 32
 

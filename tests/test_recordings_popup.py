@@ -164,6 +164,7 @@ def test_stopping_does_not_freeze_the_window_and_is_asked_once(monkeypatch, tmp_
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_a_conversion_is_cancelled_and_a_finished_one_is_listed(world, monkeypatch, tmp_path):
     window = world.window
     source, target = tmp_path / 'a.ts', tmp_path / 'a_edit.mp4'

@@ -29,15 +29,13 @@ import threading
 import time
 import weakref
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Dict, List, Optional
-from urllib.parse import urlsplit
+from typing import Dict, Optional
 
 import requests
 
 from .dns_errors import dns_problem
 from .errors import PlaylistError
 from .guide_feeds import DOWNLOAD_FAILED, GuideError
-from .stream_commands import _quote, ffmpeg_input, tvh_split
 from .playlist_source import valid_state_id
 from .proxy import configure_session
 from .stalker import GUIDE_CUT_SHORT, Portal, PortalError, SessionEnded, write_guide
@@ -102,29 +100,6 @@ def read_path(path: str):
         return match[1], base64.urlsafe_b64decode(code + '=' * (-len(code) % 4)).decode('utf-8')
     except (binascii.Error, UnicodeDecodeError):
         return None
-
-
-def moved_channels(rows, port: int) -> List[dict]:
-    """Mux changes that point portal channels at the helper's current port."""
-    changes = []
-    for row in rows:
-        url = row.get('iptv_url') or ''
-        # Reading every command of a large playlist takes seconds; most have no such address.
-        if '/portal/' not in url or not url.startswith('pipe://') or not row.get('uuid'):
-            continue
-        wrapped = ffmpeg_input(url[7:])
-        if wrapped is None:
-            continue
-        try:
-            parts = urlsplit(wrapped[0])
-            ours = parts.hostname == '127.0.0.1' and read_path(parts.path) is not None and parts.port != port
-        except ValueError:
-            continue
-        if ours:
-            args = tvh_split(url[7:])
-            args[args.index('-i') + 1] = f'http://127.0.0.1:{port}{parts.path}'
-            changes.append({'uuid': row['uuid'], 'iptv_url': 'pipe://' + ' '.join(_quote(arg) for arg in args)})
-    return changes
 
 
 class PortalHelper:

@@ -29,14 +29,10 @@ from datetime import datetime
 from pathlib import Path
 
 from .ffmpeg_starter import install_starter, starter_path
-from .playlist_sync import guest_ffmpeg_changes, retarget_commands
-from .saved_servers import is_builtin_server
-from .stalker_helper import moved_channels
+from .playlist_sync import guest_ffmpeg_changes, moved_channels, retarget_commands
+from .saved_servers import _usable_port
 from .tvh_admin import ADMIN_GRID_LIMIT, SAVE_BATCH
 
-BUILTIN_NAME = 'Built-in Server'
-STANDARD_HTTP_PORT = 9981
-STANDARD_HTSP_PORT = 9982
 PORT_LOW = 20000
 PORT_HIGH = 45000
 MAX_BIND_ATTEMPTS = 3
@@ -70,13 +66,6 @@ def platform_supports_builtin() -> bool:
     """Native Linux, or the explicitly enabled experimental Windows backend."""
     from .builtin_runtime import windows_backend_enabled
     return sys.platform.startswith('linux') or windows_backend_enabled()
-
-
-def builtin_requests_ready(server, running: bool) -> bool:
-    """A built-in entry can be used once its child is listening."""
-    if not is_builtin_server(server):
-        return True
-    return bool(running) and bool((server.get('url') or '').strip())
 
 
 HOST_BIN_DIRS = {'/bin', '/usr/bin', '/usr/local/bin', '/sbin', '/usr/sbin'}
@@ -355,18 +344,6 @@ def stop_leftover_servers(config_dir, timeout=10.0, proc='/proc') -> list[int]:
     return leftovers
 
 
-def _usable_port(port, blocked) -> bool:
-    try:
-        port = int(port)
-    except (TypeError, ValueError):
-        return False
-    if port < 1 or port > 65535:
-        return False
-    if port in (STANDARD_HTTP_PORT, STANDARD_HTSP_PORT):
-        return False
-    return port not in blocked
-
-
 def _pick_port(rng, blocked) -> int:
     for _ in range(200):
         port = rng.randint(PORT_LOW, PORT_HIGH)
@@ -642,187 +619,3 @@ def use_guest_ffmpeg(http_port, username='', password='', cancel=None):
         if not _post(http_port, 'api/idnode/save', {'node': node}, username, password, timeout=2):
             return -1
     return len(changes)
-
-
-def ensure_builtin_server(servers, http_port=0, htsp_port=0, username='', password='', available=None):
-    """Return a server list that contains one permanent built-in entry.
-
-    ``available`` False drops the entry, as when no Tvheadend is packaged.
-    """
-    servers = list(servers or [])
-    if available is None:
-        available = platform_supports_builtin()
-    if not available:
-        return [server for server in servers if not is_builtin_server(server)]
-    url = ''
-    htsp = STANDARD_HTSP_PORT
-    if _usable_port(http_port, ()) and _usable_port(htsp_port, (int(http_port),)):
-        url = f'http://127.0.0.1:{int(http_port)}'
-        htsp = int(htsp_port)
-    found = False
-    kept = []
-    for server in servers:
-        if not is_builtin_server(server):
-            kept.append(server)
-            continue
-        if found:
-            continue
-        found = True
-        entry = dict(server)
-        entry['name'] = BUILTIN_NAME
-        entry['builtin'] = True
-        entry['protocol'] = 'htsp'
-        entry['username'] = username
-        entry['password'] = password
-        if url:
-            entry['url'] = url
-            entry['htsp_port'] = htsp
-        kept.append(entry)
-    if not found:
-        kept.append({
-            'name': BUILTIN_NAME,
-            'url': url,
-            'username': username,
-            'password': password,
-            'protocol': 'htsp',
-            'htsp_port': htsp,
-            'builtin': True,
-        })
-    return kept
-
-
-def apply_builtin_endpoint(servers, http_port: int, htsp_port: int, username='', password=''):
-    updated = []
-    for server in servers or []:
-        if not is_builtin_server(server):
-            updated.append(server)
-            continue
-        entry = dict(server)
-        entry['url'] = f'http://127.0.0.1:{int(http_port)}'
-        entry['htsp_port'] = int(htsp_port)
-        entry['username'] = username
-        entry['password'] = password
-        entry['builtin'] = True
-        entry['name'] = BUILTIN_NAME
-        updated.append(entry)
-    return updated
-
-
-def find_builtin_server(servers):
-    for server in servers or []:
-        if is_builtin_server(server):
-            return server
-    return None
-
-
-def recording_titles(entries) -> list[str]:
-    """Titles of DVR rows that are recording right now."""
-    titles = []
-    for entry in entries or []:
-        category = entry.category() if hasattr(entry, 'category') else ''
-        if category != 'recording':
-            continue
-        title = getattr(entry, 'title', '') or 'Untitled'
-        titles.append(str(title))
-    return titles
-
-
-def upcoming_recordings(entries, now=None) -> list:
-    """Enabled DVR rows still waiting to record, soonest first."""
-    now = time.time() if now is None else now
-    upcoming = []
-    for entry in entries or []:
-        category = entry.category() if hasattr(entry, 'category') else ''
-        if category != 'upcoming':
-            continue
-        raw = getattr(entry, 'raw', None) or {}
-        enabled = raw.get('enabled', True)
-        if isinstance(enabled, str):
-            enabled = enabled.strip().lower() not in ('0', 'false', 'no', 'off', '')
-        if not enabled:
-            continue
-        start = int(getattr(entry, 'start', 0) or 0)
-        stop = start + int(getattr(entry, 'duration', 0) or 0)
-        if max(start, stop) <= now:
-            continue
-        upcoming.append(entry)
-    return sorted(upcoming, key=lambda entry: entry.start or 0)
-
-
-def when_text(start, now=None) -> str:
-    """``today at 21:00``, ``tomorrow at 06:30`` or ``Sat 31 Oct at 20:15``."""
-    now = time.time() if now is None else now
-    moment = datetime.fromtimestamp(start)
-    days = (moment.date() - datetime.fromtimestamp(now).date()).days
-    clock = moment.strftime('%H:%M')
-    if days <= 0:
-        return f'today at {clock}'
-    if days == 1:
-        return f'tomorrow at {clock}'
-    return f"{moment.strftime('%a %d %b')} at {clock}"
-
-
-def quit_confirmation(
-    titles,
-    lookup_failed: bool,
-    upcoming=(),
-    local_recording: str = '',
-    playlist_updates=(),
-    now=None,
-    conversions=(),
-    planned=(),
-) -> str | None:
-    """Text for the quit dialog, or None when quit can proceed.
-
-    ``titles`` and ``upcoming`` come from the built-in server; ``lookup_failed``
-    says its recording list could not be read. ``local_recording`` names what is
-    being recorded to this computer; ``conversions`` names recordings being
-    converted for editing. ``playlist_updates`` only adds a note when
-    there is already a reason to ask.
-    """
-    reasons = []
-    if local_recording:
-        reasons.append(
-            f'A recording to this computer is in progress: {local_recording}. '
-            'Quitting stops it and the file ends there.'
-        )
-    if conversions:
-        reasons.append(
-            f'Converting for editing: {", ".join(conversions)}. '
-            'Quitting stops the conversion; the original recording is kept.'
-        )
-    if titles:
-        names = ', '.join(titles)
-        reasons.append(
-            f'A recording is in progress on the built-in server: {names}. '
-            'Quitting stops this recording.'
-        )
-    if upcoming:
-        first = upcoming[0]
-        title = getattr(first, 'title', '') or 'Untitled'
-        text = f'{title} {when_text(first.start, now)}'
-        if len(upcoming) > 1:
-            text += f' (and {len(upcoming) - 1} more)'
-        reasons.append(
-            f'Recordings are scheduled on the built-in server. Next: {text}. '
-            'They will not be recorded while TVHplayer is closed.'
-        )
-    if planned:
-        first = planned[0]
-        text = f'{first.title} {when_text(first.start, now)}'
-        if len(planned) > 1:
-            text += f' (and {len(planned) - 1} more)'
-        reasons.append(f'Recordings are planned. Next: {text}. They will not be recorded while TVHplayer is closed.')
-    if lookup_failed and not titles and not upcoming:
-        reasons.append(
-            'The built-in server is running and its recording list could not be read. '
-            'Quitting stops the built-in server.'
-        )
-    if not reasons:
-        return None
-    if playlist_updates:
-        reasons.append(
-            f'A playlist update is still running ({", ".join(playlist_updates)}). '
-            'It runs again the next time the built-in server starts.'
-        )
-    return '\n\n'.join(reasons + ['Are you sure you want to quit?'])

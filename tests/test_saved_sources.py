@@ -103,6 +103,7 @@ def test_servers_set_aside_come_back_in_their_places():
     assert with_set_aside([], set_aside(everything, [])) == everything
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('chosen, shown', ((0, None), (2, 'NAS')))
 def test_the_built_in_server_outlives_a_run_without_it(monkeypatch, tmp_path, chosen, shown):
     """Its languages, and that it was chosen, were lost by the first save."""
@@ -132,6 +133,7 @@ def test_the_built_in_server_outlives_a_run_without_it(monkeypatch, tmp_path, ch
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_the_choice_waits_for_its_server_until_another_is_made(monkeypatch, tmp_path):
     write(tmp_path, servers=[BUILTIN, NAS], last_server=0)
 

@@ -42,7 +42,6 @@ def in_batches(ids: List[int], size: int = EVENT_BATCH):
     return [ids[start:start + size] for start in range(0, len(ids), size)]
 
 
-
 class TvhBackend(ABC):
     """One connection to a TVHeadend server (HTTP JSON or HTSP).
 
@@ -485,10 +484,3 @@ def create_backend(server) -> TvhBackend:
     from .http_backend import HttpBackend
 
     return HttpBackend(config)
-
-
-def channel_sort_key(channel: Channel):
-    """Number, then sub-channel (2 before 2.1 before 2.2 before 2.10), then name,
-    as Tvheadend orders channels. Channels without a number go last."""
-    number = channel.number if channel.number else float('inf')
-    return (number, channel.number_minor or 0, (channel.name or '').lower())

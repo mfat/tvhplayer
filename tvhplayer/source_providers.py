@@ -4,11 +4,11 @@ They read the window's own lists, which is where both are edited and saved.
 """
 
 try:
-    from .core.server_session import ServerSession, server_info
+    from .core.tvheadend import server_info, ServerSession
     from .core.sources import SourceProvider
     from .sources_panel import IPTV_TYPES
 except ImportError:
-    from core.server_session import ServerSession, server_info
+    from core.tvheadend import server_info, ServerSession
     from core.sources import SourceProvider
     from sources_panel import IPTV_TYPES
 

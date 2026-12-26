@@ -459,7 +459,7 @@ class CastManager(QObject):
         return f'{problem} {advice}' if self._profiles else problem
 
     def _prepare_channel(self, connection, request, cast, device, server, channel, profile, candidates=None):
-        from .backend import create_backend
+        from .tvheadend import create_backend
         from .saved_servers import account_key
         backend = None
         try:
@@ -733,7 +733,7 @@ class CastManager(QObject):
         self._submit(self._read_profiles, server, key, worker=self._streams)
 
     def _read_profiles(self, server, key):
-        from .backend import create_backend
+        from .tvheadend import create_backend
         backend = None
         try:
             backend = create_backend(server)

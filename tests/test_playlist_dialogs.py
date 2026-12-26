@@ -1310,7 +1310,7 @@ def test_choose_window_selects_groups_and_searches(app):
 def test_choose_window_stays_quick_with_a_huge_playlist(app):
     # Opening it took 2 seconds for 50000 channels, and each click or key in
     # Search a third of a second, because every row was a widget item.
-    from tvhplayer.core.stream_commands import ChannelPlan
+    from tvhplayer.core.playlist_source import ChannelPlan
     plans = [ChannelPlan(f'id:{i}', f'Channel {i}', 'x', groups=[f'Group {i % 300}']) for i in range(50000)]
     source = PlaylistSource('big', '/tmp/big.m3u', 'builtin')
     started = time.perf_counter()
@@ -1339,7 +1339,7 @@ def test_job_adds_only_the_chosen_channels(app, tmp_path):
     host.hide_dead = False
     source = PlaylistSource('news', _playlist(tmp_path, GROUPS), 'builtin')
 
-    from tvhplayer.core.playlist_sync import choose_channels
+    from tvhplayer.core.playlist_source import choose_channels
 
     def keep_news(plans, chosen):
         choose_channels(chosen, plans, ['name:A', 'name:B'])

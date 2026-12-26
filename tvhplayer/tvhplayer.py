@@ -36,9 +36,8 @@ try:
 except ImportError:
     import resources_rc  # noqa: F401  # source-tree fallback; registers Qt icons
 try:
-    from .core.backend import create_backend
+    from .core.tvheadend import PRESENT as HAS_SERVERS, create_backend, failed_channels, retest_entry, ServerLogFeed, ServerSession, TvhAdmin
     from .core.source_session import Capability, CatalogSnapshot, DirectSession, direct_info, stream_apart
-    from .core.server_session import ServerSession
     from .catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
     from .core.sources import SourceRegistry
     from .source_providers import PlaylistProvider, ServerProvider
@@ -62,10 +61,14 @@ try:
     from .player_toolbar import NoticeButton, NowPlaying, PlayerToolbar, menu_button
     from .sidebar import GroupEdge, GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
     from .core.filled_guide import is_filled, record_programme
-    from .core.builtin_server import (
-        apply_builtin_endpoint, builtin_config_dir, ensure_builtin_server, find_builtin_server, find_bundled_binary,
-        builtin_requests_ready, platform_supports_builtin, quit_confirmation, recording_titles, upcoming_recordings,
+    from .local_server import (
+        builtin_config_dir, BuiltinSupervisor, create_supervisor, find_bundled_binary, platform_supports_builtin,
+        windows_backend_dir, windows_backend_enabled, windows_backend_offer, windows_download_root, windows_image_dir,
     )
+    from .core.saved_servers import (
+        apply_builtin_endpoint, ensure_builtin_server, find_builtin_server, builtin_requests_ready,
+    )
+    from .core.quitting import quit_confirmation, recording_titles, upcoming_recordings
     from .core.config import DEFAULT_THEME, ConfigStore, default_cache_dir
     from .core.chromecast import CastManager
     from .core.cast_profiles import AUTO_PROFILE
@@ -75,10 +78,9 @@ try:
     from .core.guide_update import GuideSearch
     from .core.xmltv import is_local_server
     from .core.logs import SERVER_LOG, configure_logging, log_dir
-    from .core.dvr import instant_recording_title
+    from .core.channel_info import instant_recording_title
     from .core.dns_errors import dns_problem, report_server_line, server_dns_failure, server_problem
     from .core.errors import TvhAuthError, TvhConnectionError, TvhError
-    from .core.server_log import ServerLogFeed
     from .core.models import PROTOCOL_HTTP, PROTOCOL_HTSP, Channel, DvrEntryUpdate, new_server_id, recordings_to_stop, with_server_ids
     from .core.urls import http_base_url, append_profile, insert_basic_auth
     from .core.recorder import DEFAULT_FORMAT, STALL_LIMIT, LocalRecorder, free_path, parse_ffmpeg_options
@@ -88,7 +90,6 @@ try:
     from .core.mpv_player import MpvPlayer
     from .core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from .core.playlist import read_account
-    from .core.playlist_sync import failed_channels, retest_entry
     from .core.saved_servers import account_key, find_server, is_builtin_server, server_key, set_aside, with_set_aside
     from .core.playlist_source import (
         PlaylistSource, same_source, saved_source_key, source_key, account_is_due, account_state, update_is_due,
@@ -99,10 +100,6 @@ try:
         starting_caption, stream_path, stream_reason,
     )
     from .background import BackgroundMode
-    from .builtin_supervisor import BuiltinSupervisor
-    from .core.builtin_runtime import (
-        create_supervisor, windows_backend_dir, windows_backend_enabled, windows_backend_offer, windows_download_root, windows_image_dir,
-    )
     from . import cursor_debug
     from . import spinner_debug
     from . import window_frame
@@ -144,7 +141,6 @@ try:
     from .core.channel_edit import ChannelEditor, check_number, favourites_tag, is_favourite, number_text
     from .core.stream_quality import StreamWatch, parse_stats, server_quality
     from .core.recents import remember as remember_recent
-    from .core.tvh_admin import TvhAdmin
     from .core.conflicts import conflict_key, find_conflicts, read_tuner_use
     from .core.picons import STYLE_DARK, STYLE_LIGHT, PiconIndex, default_picon_dir, download_pack
     from .guide_view import GuidePane
@@ -177,9 +173,8 @@ try:
     )
 except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from core.backend import create_backend
+    from core.tvheadend import PRESENT as HAS_SERVERS, create_backend, failed_channels, retest_entry, ServerLogFeed, ServerSession, TvhAdmin
     from core.source_session import Capability, CatalogSnapshot, DirectSession, direct_info, stream_apart
-    from core.server_session import ServerSession
     from catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
     from core.sources import SourceRegistry
     from source_providers import PlaylistProvider, ServerProvider
@@ -203,10 +198,14 @@ except ImportError:
     from player_toolbar import NoticeButton, NowPlaying, PlayerToolbar, menu_button
     from sidebar import GroupEdge, GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
     from core.filled_guide import is_filled, record_programme
-    from core.builtin_server import (
-        apply_builtin_endpoint, builtin_config_dir, ensure_builtin_server, find_builtin_server, find_bundled_binary,
-        builtin_requests_ready, platform_supports_builtin, quit_confirmation, recording_titles, upcoming_recordings,
+    from local_server import (
+        builtin_config_dir, BuiltinSupervisor, create_supervisor, find_bundled_binary, platform_supports_builtin,
+        windows_backend_dir, windows_backend_enabled, windows_backend_offer, windows_download_root, windows_image_dir,
     )
+    from core.saved_servers import (
+        apply_builtin_endpoint, ensure_builtin_server, find_builtin_server, builtin_requests_ready,
+    )
+    from core.quitting import quit_confirmation, recording_titles, upcoming_recordings
     from core.config import DEFAULT_THEME, ConfigStore, default_cache_dir
     from core.chromecast import CastManager
     from core.cast_profiles import AUTO_PROFILE
@@ -216,10 +215,9 @@ except ImportError:
     from core.guide_update import GuideSearch
     from core.xmltv import is_local_server
     from core.logs import SERVER_LOG, configure_logging, log_dir
-    from core.dvr import instant_recording_title
+    from core.channel_info import instant_recording_title
     from core.dns_errors import dns_problem, report_server_line, server_dns_failure, server_problem
     from core.errors import TvhAuthError, TvhConnectionError, TvhError
-    from core.server_log import ServerLogFeed
     from core.models import PROTOCOL_HTTP, PROTOCOL_HTSP, Channel, DvrEntryUpdate, new_server_id, recordings_to_stop, with_server_ids
     from core.urls import http_base_url, append_profile, insert_basic_auth
     from core.recorder import DEFAULT_FORMAT, STALL_LIMIT, LocalRecorder, free_path, parse_ffmpeg_options
@@ -229,7 +227,6 @@ except ImportError:
     from core.mpv_player import MpvPlayer
     from core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from core.playlist import read_account
-    from core.playlist_sync import failed_channels, retest_entry
     from core.saved_servers import account_key, find_server, is_builtin_server, server_key, set_aside, with_set_aside
     from core.playlist_source import (
         PlaylistSource, same_source, saved_source_key, source_key, account_is_due, account_state, update_is_due,
@@ -240,10 +237,6 @@ except ImportError:
         starting_caption, stream_path, stream_reason,
     )
     from background import BackgroundMode
-    from builtin_supervisor import BuiltinSupervisor
-    from core.builtin_runtime import (
-        create_supervisor, windows_backend_dir, windows_backend_enabled, windows_backend_offer, windows_download_root, windows_image_dir,
-    )
     import cursor_debug
     import spinner_debug
     import window_frame
@@ -285,7 +278,6 @@ except ImportError:
     from core.channel_edit import ChannelEditor, check_number, favourites_tag, is_favourite, number_text
     from core.stream_quality import StreamWatch, parse_stats, server_quality
     from core.recents import remember as remember_recent
-    from core.tvh_admin import TvhAdmin
     from core.conflicts import conflict_key, find_conflicts, read_tuner_use
     from core.picons import STYLE_DARK, STYLE_LIGHT, PiconIndex, default_picon_dir, download_pack
     from guide_view import GuidePane
@@ -421,6 +413,10 @@ def subtitle_delay_text(seconds):
     if not seconds:
         return "Subtitles at their normal time"
     return f"Subtitles {abs(seconds):g} s {'later' if seconds > 0 else 'earlier'}"
+
+
+ADD_WORDS = "Add IPTV, a TVHeadend server, an antenna, cable or satellite" if HAS_SERVERS else "Add IPTV"
+SOURCES_WORDS = "Your playlists and TVHeadend servers" if HAS_SERVERS else "Your playlists"
 
 
 class AccountCheck(QThread):
@@ -1135,7 +1131,7 @@ class TvSourcesDialog(QDialog):
         )
         left_layout.addWidget(self.server_list, 1)
         self.add_btn = QPushButton("+ &Add TV Source…")
-        explain(self.add_btn, "Add IPTV, a TVHeadend server, an antenna, cable or satellite", "Add TV source")
+        explain(self.add_btn, ADD_WORDS, "Add TV source")
         self.add_btn.clicked.connect(self.add_source)
         self.add_btn.setVisible(self._host is not None)
         left_layout.addWidget(self.add_btn)
@@ -1252,7 +1248,7 @@ class TvSourcesDialog(QDialog):
         row.addWidget(self.remove_btn, 0, Qt.AlignmentFlag.AlignLeft)
         row.addWidget(self.confirm)
         self.networks = None
-        if self._host is not None:
+        if HAS_SERVERS and self._host is not None:
             self.networks = NetworksView(self._host)
             self.networks.busy_changed.connect(self._networks_busy)
             self.networks.languages_changed.connect(self._take_languages)
@@ -2209,6 +2205,7 @@ class TvSourcesDialog(QDialog):
     def done(self, result):
         if not self._closed and self.networks is not None:
             self.networks.close_down()
+        if not self._closed and self._host is not None:
             self.direct_page.stop()
         self._closed = True
         self._counting.clear()
@@ -2906,15 +2903,17 @@ class ChannelListState(QWidget):
         self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.message)
         try:
-            from .windows_setup_checks import WindowsSetupChecks
+            from .local_server import PRESENT, WindowsSetupChecks
         except ImportError:
-            from windows_setup_checks import WindowsSetupChecks
-        self.checklist = WindowsSetupChecks(self)
-        self.checklist.action_requested.connect(self.setup_action)
-        self.checklist.hide()
-        layout.addWidget(self.checklist)
+            from local_server import PRESENT, WindowsSetupChecks
+        # Only a build with the built-in server has something to check.
+        self.checklist = WindowsSetupChecks(self) if PRESENT else None
+        if self.checklist is not None:
+            self.checklist.action_requested.connect(self.setup_action)
+            self.checklist.hide()
+            layout.addWidget(self.checklist)
         self.add_btn = QPushButton("&Add TV Source…", self)
-        explain(self.add_btn, "Open a playlist or add channels to a TVHeadend server")
+        explain(self.add_btn, "Open a playlist or add channels to a TVHeadend server" if HAS_SERVERS else "Open a playlist")
         self.add_btn.hide()
         layout.addWidget(self.add_btn, 0, Qt.AlignmentFlag.AlignHCenter)
         self.retry_btn = QPushButton("&Retry", self)
@@ -2924,7 +2923,8 @@ class ChannelListState(QWidget):
         layout.addStretch(2)
 
     def show_state(self, text, busy=False, retry=False):
-        self.checklist.hide()
+        if self.checklist is not None:
+            self.checklist.hide()
         self.add_btn.hide()
         self.ring.setVisible(busy)
         self.retry_btn.setVisible(retry)
@@ -3693,7 +3693,7 @@ class TVHeadendClient(QMainWindow):
         self.direct.accounts_changed(self._direct_sources)
         self.server_guide = ServerGuide(self, self.direct.epg, self.direct.workers)
         self._builtin_binary = find_bundled_binary() if platform_supports_builtin() and not windows_backend_enabled() else None
-        self.servers = ensure_builtin_server(
+        self.servers = self._usable_servers(
             self.config_store.servers,
             self.config['builtin_http_port'],
             self.config['builtin_htsp_port'],
@@ -3703,7 +3703,8 @@ class TVHeadendClient(QMainWindow):
         self._servers_aside = set_aside(self.config_store.servers, self.servers)
         # Every kind of source, in the order of the picker: its rows are those of sources.all().
         self.sources = SourceRegistry()
-        self.sources.register(ServerProvider(self))
+        if HAS_SERVERS:
+            self.sources.register(ServerProvider(self))
         self.sources.register(PlaylistProvider(self))
         self._backend = None
         self._backend_key = None
@@ -4049,11 +4050,11 @@ class TVHeadendClient(QMainWindow):
 
         self.add_source_action = QAction("&Add TV Source…", self)
         self.add_source_action.setShortcut("Ctrl+I")
-        self.add_source_action.setStatusTip("Add IPTV, a TVHeadend server, an antenna, cable or satellite")
+        self.add_source_action.setStatusTip(ADD_WORDS)
         self.add_source_action.triggered.connect(lambda: self.show_add_source())
 
         self.sources_action = QAction("&TV Sources…", self)
-        self.sources_action.setStatusTip("Your playlists and TVHeadend servers")
+        self.sources_action.setStatusTip(SOURCES_WORDS)
         self.sources_action.triggered.connect(lambda: self.manage_sources())
 
         settings_action = QAction("S&ettings…", self)
@@ -4131,7 +4132,7 @@ class TVHeadendClient(QMainWindow):
         # A packaged server is an option, not consent to start it on first use.
         self._fill_source_picker(self.config['selected_source'])
         self.server_combo.currentIndexChanged.connect(self.on_server_changed)
-        describe(self.server_combo, "Source", "Playlist or TVHeadend server used for the channel list")
+        describe(self.server_combo, "Source", "Playlist or TVHeadend server used for the channel list" if HAS_SERVERS else "Playlist used for the channel list")
         
         self.manage_sources_btn = IconToolButton(self.icons_dir / 'source_playlist.svg', 18)
         self.manage_sources_btn.clicked.connect(lambda: self.manage_sources())
@@ -4142,7 +4143,7 @@ class TVHeadendClient(QMainWindow):
             "TV sources",
             "Opens the source you are watching from, among all of them.",
         )
-        self.manage_sources_btn.setToolTip("Your playlists and TVHeadend servers")
+        self.manage_sources_btn.setToolTip(SOURCES_WORDS)
         server_layout.addWidget(self.manage_sources_btn)
         # In its place while the recordings of a playlist are shown.
         self.plan_btn = IconToolButton(self.icons_dir / 'plus.svg', 18)
@@ -8832,6 +8833,11 @@ class TVHeadendClient(QMainWindow):
             self.servers[index][key] = value
             self.save_config()
 
+    @staticmethod
+    def _usable_servers(servers, *endpoint, available):
+        """Those of ``servers`` this build can use, with the built-in one where it is ``available``."""
+        return ensure_builtin_server(servers, *endpoint, available=available) if HAS_SERVERS else []
+
     def _apply_servers(self, servers):
         """Take the edited list of servers. The channels are loaded again only for another connection."""
         previous = self.server_combo.currentIndex()
@@ -8840,7 +8846,7 @@ class TVHeadendClient(QMainWindow):
         previous_key, previous_account = server_connection_key(shown), account_key(shown) if shown else None
         connections = {account_key(server): server_connection_key(server) for server in self.servers}
         direct = self._direct_source()
-        self.servers = ensure_builtin_server(
+        self.servers = self._usable_servers(
             servers,
             self.config['builtin_http_port'],
             self.config['builtin_htsp_port'],
@@ -9988,9 +9994,9 @@ class TVHeadendClient(QMainWindow):
             if offer is None:
                 return None
             try:
-                from .backend_download_dialog import BackendDownloadDialog
+                from .local_server import BackendDownloadDialog
             except ImportError:
-                from backend_download_dialog import BackendDownloadDialog
+                from local_server import BackendDownloadDialog
             dialog = self._backend_download = BackendDownloadDialog(
                 offer, windows_download_root(), windows_backend_dir(), self, update=self.builtin is not None)
             dialog.setWindowModality(Qt.WindowModality.WindowModal)
@@ -10032,23 +10038,23 @@ class TVHeadendClient(QMainWindow):
     @staticmethod
     def _builtin_setup_step(action):
         try:
-            from .windows_setup_checks import setup_step
+            from .local_server import setup_step
         except ImportError:
-            from windows_setup_checks import setup_step
+            from local_server import setup_step
         return setup_step(action)
 
     def _show_builtin_problem(self):
         try:
-            from .core.windows_prerequisites import failed_checks
+            from .local_server import failed_checks
         except ImportError:
-            from core.windows_prerequisites import failed_checks
+            from local_server import failed_checks
         issue = getattr(self.builtin, 'setup_issue', None)
         action = issue.action if issue else ('bios' if getattr(self.builtin, 'disabled', False) else 'diagnose')
         rows = getattr(self.builtin, 'setup_checks', []) or failed_checks([], action)
         try:
-            from .windows_setup_checks import problem_summary
+            from .local_server import problem_summary
         except ImportError:
-            from windows_setup_checks import problem_summary
+            from local_server import problem_summary
         diagnostic = getattr(self.builtin, 'last_error', '')
         summary = problem_summary(diagnostic) if diagnostic and action == 'diagnose' else 'The built-in server needs attention'
         step = self._builtin_setup_step(action) if issue else None
@@ -10095,9 +10101,9 @@ class TVHeadendClient(QMainWindow):
         if getattr(self.builtin, 'disabled', False):
             return
         try:
-            from .core.windows_prerequisites import pending_setup, restart_still_required
+            from .local_server import pending_setup, restart_still_required
         except ImportError:
-            from core.windows_prerequisites import pending_setup, restart_still_required
+            from local_server import pending_setup, restart_still_required
         # An unfinished setup is remembered. Someone who uses another server was
         # asked to install WSL at every start, with no way to say no.
         if not is_builtin_server(self.current_server()) and not self.config.get('builtin_autostart'):
@@ -10122,9 +10128,9 @@ class TVHeadendClient(QMainWindow):
             self._windows_setup_dialog.raise_()
             return self._windows_setup_dialog
         try:
-            from .windows_backend_setup import WindowsBackendSetup
+            from .local_server import WindowsBackendSetup
         except ImportError:
-            from windows_backend_setup import WindowsBackendSetup
+            from local_server import WindowsBackendSetup
         dialog = WindowsBackendSetup(self.builtin, parent or self)
         self._windows_setup_dialog = dialog
         def closed(_result):
@@ -10808,9 +10814,9 @@ class TVHeadendClient(QMainWindow):
     def set_extra_dns(self, enabled, address):
         """Save an extra WSLc DNS server. It is used the next time the server starts."""
         try:
-            from .core.windows_dns import DnsAddressError, canonical_dns_address
+            from .local_server import canonical_dns_address, DnsAddressError
         except ImportError:
-            from core.windows_dns import DnsAddressError, canonical_dns_address
+            from local_server import canonical_dns_address, DnsAddressError
         enabled = bool(enabled)
         text = '' if address is None else str(address)
         if enabled:

@@ -9,7 +9,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import requests
 
-from .backend import TvhBackend, channel_sort_key, in_batches
+from .backend import TvhBackend, in_batches
+from .channel_info import channel_sort_key
 from .dvr import (
     HttpRecordingFile,
     autorec_http_conf,

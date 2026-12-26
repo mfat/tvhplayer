@@ -13,14 +13,14 @@ from PyQt6.QtWidgets import QMessageBox
 
 try:
     from .core import convert
-    from .core.backend import create_backend
+    from .core.tvheadend import create_backend
     from .core.library import FAILED as ITEM_FAILED, MISSED, PENDING
     from .core.recorder import STALL_LIMIT
     from .core.recording_rows import join, left_words, span_words
     from .core.storage import format_size
 except ImportError:
     from core import convert
-    from core.backend import create_backend
+    from core.tvheadend import create_backend
     from core.library import FAILED as ITEM_FAILED, MISSED, PENDING
     from core.recorder import STALL_LIMIT
     from core.recording_rows import join, left_words, span_words

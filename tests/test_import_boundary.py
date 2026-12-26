@@ -18,7 +18,7 @@ CORE = ROOT / 'tvhplayer' / 'core'
 TVHEADEND = (
     'backend', 'http_backend', 'htsp_backend', 'htsp_connection', 'htsmsg', '_htsmsg', 'server_session',
     'dvr', 'guide', 'guide_process', 'server_log', 'tvh_admin', 'tuner_setup', 'tuner_sources', 'source_streams',
-    'playlist_sync', 'stream_commands', 'ffmpeg_starter', 'stalker_helper', 'portal_tunnel',
+    'playlist_sync', 'stream_commands', 'ffmpeg_starter', 'portal_tunnel',
     'builtin_server', 'builtin_runtime', 'backend_bundle', 'backend_download', 'container_dns',
     'windows_backend_paths', 'windows_backend_storage', 'windows_dns', 'windows_prerequisites', 'windows_wslc', 'wslc_guide',
 )
@@ -74,6 +74,7 @@ def run(code, *args):
     assert done.returncode == 0, done.stderr
 
 
+@pytest.mark.servers
 def test_the_modules_are_still_there():
     """A renamed module would pass every check below."""
     gone = [name for name in TVHEADEND if not list(CORE.glob(f'{name}.py')) + list(CORE.glob(f'{name}.c'))]

@@ -47,7 +47,7 @@ try:
         channel_key,
         progress,
     )
-    from .core.backend import channel_sort_key
+    from .core.channel_info import channel_sort_key
     from .catalog_view import CatalogPages
     from .core.channel_edit import number_text
     from .core.config import default_cache_dir
@@ -70,7 +70,7 @@ except ImportError:
         channel_key,
         progress,
     )
-    from core.backend import channel_sort_key
+    from core.channel_info import channel_sort_key
     from catalog_view import CatalogPages
     from core.channel_edit import number_text
     from core.config import default_cache_dir

@@ -39,15 +39,14 @@ try:
         page_area, run_unwatched,
     )
     from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
-    from .core.stream_commands import ChannelPlan
-    from .core.playlist_sync import choose_channels
+    from .core.tvheadend import (
+        change_source, drop_empty_channels, follow_new_channels, map_services, OtherSource, read_sources,
+        remove_networks, ServerSources, TunerSource, unused_streams,
+    )
+    from .core.playlist_source import ChannelPlan, choose_channels
     from .core.saved_servers import server_key
     from .core.playlist_source import (
         UPDATE_LABELS, PlaylistSource, account_state, find_source, same_source, unique_name,
-    )
-    from .core.tuner_setup import follow_new_channels, map_services
-    from .core.tuner_sources import (
-        OtherSource, ServerSources, TunerSource, change_source, drop_empty_channels, read_sources, remove_networks, unused_streams,
     )
     from .core.xmltv import is_local_server
     from .guide_dialogs import ChannelGuides, GuideDialog, guide_line
@@ -66,14 +65,13 @@ except ImportError:
         page_area, run_unwatched,
     )
     from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
-    from core.stream_commands import ChannelPlan
-    from core.playlist_sync import choose_channels
+    from core.tvheadend import (
+        change_source, drop_empty_channels, follow_new_channels, map_services, OtherSource, read_sources,
+        remove_networks, ServerSources, TunerSource, unused_streams,
+    )
+    from core.playlist_source import ChannelPlan, choose_channels
     from core.saved_servers import server_key
     from core.playlist_source import UPDATE_LABELS, PlaylistSource, account_state, find_source, same_source, unique_name
-    from core.tuner_setup import follow_new_channels, map_services
-    from core.tuner_sources import (
-        OtherSource, ServerSources, TunerSource, change_source, drop_empty_channels, read_sources, remove_networks, unused_streams,
-    )
     from core.xmltv import is_local_server
     from guide_dialogs import ChannelGuides, GuideDialog, guide_line
     from player_bar import file_icon

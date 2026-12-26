@@ -326,7 +326,7 @@ def test_rows_arriving_in_any_order_take_their_final_places():
     import random
 
     from tvhplayer.channel_view import COL_NAME
-    from tvhplayer.core.backend import channel_sort_key
+    from tvhplayer.core.channel_info import channel_sort_key
     from tvhplayer.core.channel_info import channel_key
     from tvhplayer.core.models import Channel
 

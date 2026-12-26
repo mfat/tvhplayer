@@ -15,10 +15,15 @@ import pytest
 
 from tvhplayer.core import builtin_server
 from tvhplayer.core.builtin_server import (
-    LineBuffer, StderrWatch, bundled_binary_candidates, apply_builtin_endpoint, command_args, ensure_builtin_server,
-    ensure_superuser, find_builtin_server, initial_ports, pick_port_pair, quit_confirmation, recording_titles,
-    upcoming_recordings, when_text, serverinfo_ok, startup_result, builtin_requests_ready,
+    platform_supports_builtin,
+    LineBuffer, StderrWatch, bundled_binary_candidates, command_args, ensure_superuser, initial_ports, pick_port_pair,
+    serverinfo_ok, startup_result,
 )
+from tvhplayer.core.quitting import when_text
+from tvhplayer.core.saved_servers import (
+    apply_builtin_endpoint, ensure_builtin_server, find_builtin_server, builtin_requests_ready,
+)
+from tvhplayer.core.quitting import quit_confirmation, recording_titles, upcoming_recordings
 from tvhplayer.core.saved_servers import without_builtin_secrets
 from tvhplayer.core.models import DvrEntry, ServerConfig
 
@@ -98,7 +103,7 @@ def test_builtin_entry_is_permanent_and_separate_from_a_local_instance(monkeypat
     monkeypatch.setattr('tvhplayer.core.builtin_server.sys.platform', 'linux')
     servers = ensure_builtin_server([
         {'name': 'Living room', 'url': 'http://127.0.0.1:9981', 'builtin': False},
-    ])
+    ], available=platform_supports_builtin())
     assert servers[0]['url'] == 'http://127.0.0.1:9981'
     assert servers[0]['builtin'] is False
     assert servers[1]['builtin'] is True
@@ -115,7 +120,7 @@ def test_windows_and_macos_do_not_list_a_builtin_server(monkeypatch, tmp_path):
         servers = ensure_builtin_server([
             {'name': 'Built-in Server', 'url': 'http://127.0.0.1:24111', 'builtin': True},
             {'name': 'NAS', 'url': 'http://nas:9981'},
-        ])
+        ], available=platform_supports_builtin())
         assert servers == [{'name': 'NAS', 'url': 'http://nas:9981'}]
 
 

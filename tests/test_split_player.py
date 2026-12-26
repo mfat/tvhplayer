@@ -875,6 +875,7 @@ def test_a_source_that_was_removed_is_not_asked_again(world):
     assert not pane.retry.isActive() and _words(world)[0] == 'Channel 1 does not play right now.'
 
 
+@pytest.mark.servers
 def test_the_address_comes_from_the_channels_own_source(world, monkeypatch):
     window, ui = world.window, world.ui
     threads, closed = [], []

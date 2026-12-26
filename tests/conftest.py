@@ -107,9 +107,19 @@ def pytest_configure(config):
     config.addinivalue_line(
         'markers', 'slow: starts a real Tvheadend server; runs only with --run-slow, best on its own',
     )
+    config.addinivalue_line(
+        'markers', 'servers: needs the Tvheadend part of the app, which a build can leave out',
+    )
 
 
 def pytest_collection_modifyitems(config, items):
+    from tvhplayer.core import tvheadend
+
+    if not tvheadend.PRESENT:
+        without = pytest.mark.skip(reason='this build has no Tvheadend part')
+        for item in items:
+            if 'servers' in item.keywords:
+                item.add_marker(without)
     if config.getoption('--run-slow'):
         return
     skip = pytest.mark.skip(reason='slow: run with --run-slow')

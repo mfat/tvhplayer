@@ -26,30 +26,28 @@ try:
     from .a11y import describe, explain
     from .source_form import SourceForm
     from .core.playlist import AccountError, load_playlist, load_xtream, read_account, xtream_guide_url
-    from .core.stream_commands import plan_channels, playlist_commands
-    from .core.playlist_sync import (
-        NETWORK_GONE, SyncResult, check_message, chosen_plans, error_message, ffmpeg_for_server, health_counts,
-        plan_group, remove_playlist, rename_playlist, result_message, show_all_channels, sync_playlist, update_provider,
-        wait_for_checks,
+    from .core.tvheadend import (
+        check_message, error_message, ffmpeg_for_server, health_counts, NETWORK_GONE, plan_channels, playlist_commands,
+        remove_playlist, rename_playlist, result_message, show_all_channels, sync_playlist, SyncResult, TvhAdmin,
+        update_provider, wait_for_checks,
     )
+    from .core.playlist_source import chosen_plans, plan_group
     from .core.playlist_source import PlaylistSource
     from .core.errors import PlaylistError, TvhError
-    from .core.tvh_admin import TvhAdmin
     from .core.stalker import load_portal
     from .core.xmltv import is_local_server, load_guide
 except ImportError:
     from a11y import describe, explain
     from source_form import SourceForm
     from core.playlist import AccountError, load_playlist, load_xtream, read_account, xtream_guide_url
-    from core.stream_commands import plan_channels, playlist_commands
-    from core.playlist_sync import (
-        NETWORK_GONE, SyncResult, check_message, chosen_plans, error_message, ffmpeg_for_server, health_counts,
-        plan_group, remove_playlist, rename_playlist, result_message, show_all_channels, sync_playlist, update_provider,
-        wait_for_checks,
+    from core.tvheadend import (
+        check_message, error_message, ffmpeg_for_server, health_counts, NETWORK_GONE, plan_channels, playlist_commands,
+        remove_playlist, rename_playlist, result_message, show_all_channels, sync_playlist, SyncResult, TvhAdmin,
+        update_provider, wait_for_checks,
     )
+    from core.playlist_source import chosen_plans, plan_group
     from core.playlist_source import PlaylistSource
     from core.errors import PlaylistError, TvhError
-    from core.tvh_admin import TvhAdmin
     from core.stalker import load_portal
     from core.xmltv import is_local_server, load_guide
 

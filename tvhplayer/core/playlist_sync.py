@@ -22,14 +22,15 @@ import sys
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from .dns_errors import dns_problem
 from .errors import PlaylistError, TvhAuthError, TvhConnectionError, TvhError
 from .ffmpeg_starter import install_starter
 from .playlist import NO_CHANNELS, SkippedEntry, xtream_account
-from .playlist_source import MAX_STREAMS, PlaylistSource, _count
-from .stream_commands import ChannelPlan, _header_args, _quote, ffmpeg_input, tvh_split
+from .playlist_source import MAX_STREAMS, ChannelPlan, PlaylistSource, _count
+from .stalker_helper import read_path
+from .stream_commands import _header_args, _quote, ffmpeg_input, tvh_split
 from .tvh_admin import SAVE_BATCH
 
 # Distro packages and the common Docker images install ffmpeg here. A bare
@@ -91,34 +92,6 @@ class SyncResult:
     check_stopped: bool = False
     # Whether channels that failed were hidden, or only marked in the list.
     hidden: bool = True
-
-
-def plan_group(plan: ChannelPlan) -> str:
-    """The group a channel is chosen by: its first, or '' when it has none."""
-    return plan.groups[0] if plan.groups else ''
-
-
-def chosen_plans(source: PlaylistSource, plans: List[ChannelPlan]) -> List[ChannelPlan]:
-    """The channels of ``plans`` the user chose to add."""
-    groups = None if source.chosen_groups is None else set(source.chosen_groups)
-    left_out = set(source.left_out)
-    return [
-        plan for plan in plans
-        if plan.key not in left_out and (groups is None or plan_group(plan) in groups)
-    ]
-
-
-def choose_channels(source: PlaylistSource, plans: List[ChannelPlan], keys) -> None:
-    """Save that of ``plans`` only those with one of ``keys`` are added.
-
-    With every group kept, groups the playlist gains later are added too;
-    otherwise they are left out. New channels in a kept group are added.
-    """
-    keys = set(keys)
-    every = {plan_group(plan) for plan in plans}
-    kept = {plan_group(plan) for plan in plans if plan.key in keys}
-    source.chosen_groups = None if kept == every else sorted(kept)
-    source.left_out = sorted(plan.key for plan in plans if plan.key not in keys and plan_group(plan) in kept)
 
 
 def ffmpeg_for_server(server, which=shutil.which, starter=install_starter) -> str:
@@ -1044,3 +1017,26 @@ def _normal(value) -> str:
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     return str(value)
+
+
+def moved_channels(rows, port: int) -> List[dict]:
+    """Mux changes that point portal channels at the helper's current port."""
+    changes = []
+    for row in rows:
+        url = row.get('iptv_url') or ''
+        # Reading every command of a large playlist takes seconds; most have no such address.
+        if '/portal/' not in url or not url.startswith('pipe://') or not row.get('uuid'):
+            continue
+        wrapped = ffmpeg_input(url[7:])
+        if wrapped is None:
+            continue
+        try:
+            parts = urlsplit(wrapped[0])
+            ours = parts.hostname == '127.0.0.1' and read_path(parts.path) is not None and parts.port != port
+        except ValueError:
+            continue
+        if ours:
+            args = tvh_split(url[7:])
+            args[args.index('-i') + 1] = f'http://127.0.0.1:{port}{parts.path}'
+            changes.append({'uuid': row['uuid'], 'iptv_url': 'pipe://' + ' '.join(_quote(arg) for arg in args)})
+    return changes

@@ -653,9 +653,9 @@ class SettingsDialog(QDialog):
         if not self.dns_check.isChecked():
             return
         try:
-            from .core.windows_dns import DnsAddressError
+            from .local_server import DnsAddressError
         except ImportError:
-            from core.windows_dns import DnsAddressError
+            from local_server import DnsAddressError
         try:
             self._host.set_extra_dns(True, self.dns_edit.text())
         except DnsAddressError as exc:

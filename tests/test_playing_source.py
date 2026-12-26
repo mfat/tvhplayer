@@ -50,7 +50,7 @@ class Window(accounts.Window):
         monkeypatch.setattr(accounts.Backend, 'get_channels',
                             lambda self: [Channel(uuid='same', name=f'{self.login} only', number=1)])
         super().__init__(monkeypatch, tmp_path, ('First', 'Second'))
-        monkeypatch.setattr('tvhplayer.core.backend.create_backend', self.server.open)
+        monkeypatch.setattr('tvhplayer.core.tvheadend.create_backend', self.server.open)
         window, manager = self.window, self.window.cast_manager
         window.config['find_guides'] = False
         window._confirm_quit = lambda: True

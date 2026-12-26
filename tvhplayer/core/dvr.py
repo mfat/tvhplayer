@@ -6,7 +6,6 @@ Public operations live on ``TvhBackend``. Protocol mapping is documented in
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import List, Optional
 from urllib.parse import quote
 
@@ -15,6 +14,7 @@ import requests
 from .dns_errors import dns_problem
 from .errors import TvhConnectionError, TvhError
 from .models import (
+    GRID_LIMIT,
     AutorecEntry,
     AutorecSpec,
     DvrConfig,
@@ -24,8 +24,6 @@ from .models import (
     TimerecEntry,
     TimerecSpec,
 )
-
-GRID_LIMIT = 10000
 
 
 def grid_rows(fetch, params=None) -> list:
@@ -59,16 +57,6 @@ def _grid_entries(data) -> list:
     if not isinstance(data, dict):
         return []
     return data.get('entries') or []
-
-
-def instant_recording_title(channel_name: str, when: datetime) -> str:
-    """Title Tvheadend uses as ``$t`` when naming an instant recording.
-
-    The DVR create API has no separate filename. A channel plus the local
-    start time keeps each file distinct under a pathname of ``$t``.
-    """
-    name = (channel_name or '').strip() or 'Unknown Channel'
-    return f"{name} {when.strftime('%Y-%m-%d %H:%M:%S')}"
 
 
 RERECORD_ACTIONS = ('allow', 'deny', 'toggle')

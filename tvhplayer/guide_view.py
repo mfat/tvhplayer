@@ -36,10 +36,9 @@ from PyQt6.QtWidgets import (
 try:
     from . import ui_theme
     from .a11y import announce, announce_label, buddy_label, describe, prefers_high_contrast
-    from .core.backend import create_backend
+    from .core.tvheadend import create_backend, literal
     from .core.channel_edit import number_text
     from .core.channel_info import channel_icon_reference, channel_key, channels_in_tag, progress as event_progress, tag_channel_counts
-    from .core.dvr import GRID_LIMIT
     from .core.guide_grid import (
         ANY_TIME,
         GUIDE_DAYS,
@@ -65,18 +64,16 @@ try:
         when_text,
     )
     from .core.filled_guide import entry_of, is_filled, record_programme
-    from .core.guide import literal
-    from .core.models import EpgQuery
+    from .core.models import GRID_LIMIT, EpgQuery
     from .core.saved_servers import login_key
     from .two_line_list import STATUS_ROLE, TwoLineDelegate
     from .player_bar import RECORD_RED
 except ImportError:
     import ui_theme
     from a11y import announce, announce_label, buddy_label, describe, prefers_high_contrast
-    from core.backend import create_backend
+    from core.tvheadend import create_backend, literal
     from core.channel_edit import number_text
     from core.channel_info import channel_icon_reference, channel_key, channels_in_tag, progress as event_progress, tag_channel_counts
-    from core.dvr import GRID_LIMIT
     from core.guide_grid import (
         ANY_TIME,
         GUIDE_DAYS,
@@ -102,8 +99,7 @@ except ImportError:
         when_text,
     )
     from core.filled_guide import entry_of, is_filled, record_programme
-    from core.guide import literal
-    from core.models import EpgQuery
+    from core.models import GRID_LIMIT, EpgQuery
     from core.saved_servers import login_key
     from two_line_list import STATUS_ROLE, TwoLineDelegate
     from player_bar import RECORD_RED

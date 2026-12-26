@@ -4,12 +4,8 @@ from datetime import datetime
 import pytest
 
 from tvhplayer.core.backend import TvhBackend
-from tvhplayer.core.dvr import (
-    clock_to_minutes,
-    instant_recording_title,
-    minutes_to_clock,
-    weekdays_from_mask,
-)
+from tvhplayer.core.dvr import clock_to_minutes, minutes_to_clock, weekdays_from_mask
+from tvhplayer.core.channel_info import instant_recording_title
 from tvhplayer.core.errors import TvhError
 from tvhplayer.core.htsp_backend import HtspBackend
 from tvhplayer.core.http_backend import HttpBackend

@@ -92,3 +92,96 @@ def with_set_aside(servers, aside):
         if account_key(server) not in names:
             servers.insert(min(place, len(servers)), dict(server))
     return servers
+
+
+BUILTIN_NAME = 'Built-in Server'
+STANDARD_HTTP_PORT = 9981
+STANDARD_HTSP_PORT = 9982
+
+
+def builtin_requests_ready(server, running: bool) -> bool:
+    """A built-in entry can be used once its child is listening."""
+    if not is_builtin_server(server):
+        return True
+    return bool(running) and bool((server.get('url') or '').strip())
+
+
+def _usable_port(port, blocked) -> bool:
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        return False
+    if port < 1 or port > 65535:
+        return False
+    if port in (STANDARD_HTTP_PORT, STANDARD_HTSP_PORT):
+        return False
+    return port not in blocked
+
+
+def ensure_builtin_server(servers, http_port=0, htsp_port=0, username='', password='', available=True):
+    """Return a server list that contains one permanent built-in entry.
+
+    ``available`` False drops the entry, as when no Tvheadend is packaged.
+    """
+    servers = list(servers or [])
+    if not available:
+        return [server for server in servers if not is_builtin_server(server)]
+    url = ''
+    htsp = STANDARD_HTSP_PORT
+    if _usable_port(http_port, ()) and _usable_port(htsp_port, (int(http_port),)):
+        url = f'http://127.0.0.1:{int(http_port)}'
+        htsp = int(htsp_port)
+    found = False
+    kept = []
+    for server in servers:
+        if not is_builtin_server(server):
+            kept.append(server)
+            continue
+        if found:
+            continue
+        found = True
+        entry = dict(server)
+        entry['name'] = BUILTIN_NAME
+        entry['builtin'] = True
+        entry['protocol'] = 'htsp'
+        entry['username'] = username
+        entry['password'] = password
+        if url:
+            entry['url'] = url
+            entry['htsp_port'] = htsp
+        kept.append(entry)
+    if not found:
+        kept.append({
+            'name': BUILTIN_NAME,
+            'url': url,
+            'username': username,
+            'password': password,
+            'protocol': 'htsp',
+            'htsp_port': htsp,
+            'builtin': True,
+        })
+    return kept
+
+
+def apply_builtin_endpoint(servers, http_port: int, htsp_port: int, username='', password=''):
+    updated = []
+    for server in servers or []:
+        if not is_builtin_server(server):
+            updated.append(server)
+            continue
+        entry = dict(server)
+        entry['url'] = f'http://127.0.0.1:{int(http_port)}'
+        entry['htsp_port'] = int(htsp_port)
+        entry['username'] = username
+        entry['password'] = password
+        entry['builtin'] = True
+        entry['name'] = BUILTIN_NAME
+        updated.append(entry)
+    return updated
+
+
+def find_builtin_server(servers):
+    for server in servers or []:
+        if is_builtin_server(server):
+            return server
+    return None

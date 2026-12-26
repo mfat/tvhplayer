@@ -36,15 +36,13 @@ try:
     from .add_source import ChoiceCard, DeviceRow, PlacePicker, ScanView, _Section, card, clear_layout, heading, page_area, run_unwatched, search_button, small, Calls
     from .core.channel_edit import check_number
     from .core.playlist import xtream_account
-    from .core.playlist_sync import health_counts
-    from .core.playlist_source import account_state
-    from .core.source_streams import add_stream, make_channel, read_streams, remove_stream, save_stream
-    from .core.stalker import portal_account
-    from .core.tuner_setup import discover_satip, scan_regions
-    from .core.tuner_sources import (
-        KIND_OF_CLASS, SATELLITE, Prepared, change_source, copy_tuners, devices, place_of, places, scan_results, set_devices, source_settings,
-        tuner_networks,
+    from .core.tvheadend import (
+        add_stream, change_source, copy_tuners, devices, discover_satip, health_counts, KIND_OF_CLASS, make_channel,
+        place_of, places, Prepared, read_streams, remove_stream, SATELLITE, save_stream, scan_regions, scan_results,
+        set_devices, source_settings, tuner_networks,
     )
+    from .core.playlist_source import account_state
+    from .core.stalker import portal_account
     from .core.tuners import read_tuners
     from .playlist_dialogs import ChannelChooser, SourceEditor, channel_count, found_text, group_count, health_details, health_text
     from .settings_widgets import SettingRow, SettingsGroup, ToggleSwitch
@@ -55,15 +53,13 @@ except ImportError:
     from add_source import ChoiceCard, DeviceRow, PlacePicker, ScanView, _Section, card, clear_layout, heading, page_area, run_unwatched, search_button, small, Calls
     from core.channel_edit import check_number
     from core.playlist import xtream_account
-    from core.playlist_sync import health_counts
-    from core.playlist_source import account_state
-    from core.source_streams import add_stream, make_channel, read_streams, remove_stream, save_stream
-    from core.stalker import portal_account
-    from core.tuner_setup import discover_satip, scan_regions
-    from core.tuner_sources import (
-        KIND_OF_CLASS, SATELLITE, Prepared, change_source, copy_tuners, devices, place_of, places, scan_results, set_devices, source_settings,
-        tuner_networks,
+    from core.tvheadend import (
+        add_stream, change_source, copy_tuners, devices, discover_satip, health_counts, KIND_OF_CLASS, make_channel,
+        place_of, places, Prepared, read_streams, remove_stream, SATELLITE, save_stream, scan_regions, scan_results,
+        set_devices, source_settings, tuner_networks,
     )
+    from core.playlist_source import account_state
+    from core.stalker import portal_account
     from core.tuners import read_tuners
     from playlist_dialogs import ChannelChooser, SourceEditor, channel_count, found_text, group_count, health_details, health_text
     from settings_widgets import SettingRow, SettingsGroup, ToggleSwitch

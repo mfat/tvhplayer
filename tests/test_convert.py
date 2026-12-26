@@ -8,7 +8,7 @@ from fractions import Fraction
 import pytest
 
 from tvhplayer.core import convert
-from tvhplayer.core.builtin_server import quit_confirmation
+from tvhplayer.core.quitting import quit_confirmation
 
 
 def test_frame_rate_options_give_a_keyframe_every_second():

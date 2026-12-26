@@ -52,46 +52,18 @@ try:
         read_windows_builtin_tuners,
     )
     from .core.playlist import XTREAM_AUTH_FAILED, AccountError, SkippedEntry
-    from .core.playlist_sync import choose_channels
+    from .core.tvheadend import (
+        PRESENT as HAS_SERVERS, AERIAL, CABLE, device_address, device_name, devices, discover_satip,
+        follow_new_channels, FREQ_CHANNELS, FREQ_EMPTY, FREQ_NO_DATA, FREQ_SCANNING, FREQ_SKIPPED, FREQ_WAITING,
+        map_services, NETWORK_DEVICES, places, plan_tuner_channels as plan_channels, prepare_networks, Prepared,
+        remove_networks, SATELLITE, scan_progress, scan_regions, scan_summary, ScanProgress, SIGNAL_OF, SIGNAL_WORDS,
+        SIGNALS, TunerPlan as ChannelPlan, TvhAdmin, without_numbers,
+    )
+    from .core.playlist_source import choose_channels
     from .core.saved_servers import find_server
     from .core.signal import SignalReadings
     from .core.stalker import PortalRefused
-    from .core.tuner_setup import (
-        FREQ_CHANNELS,
-        FREQ_EMPTY,
-        FREQ_NO_DATA,
-        FREQ_SCANNING,
-        FREQ_SKIPPED,
-        FREQ_WAITING,
-        ChannelPlan,
-        ScanProgress,
-        discover_satip,
-        follow_new_channels,
-        map_services,
-        plan_channels,
-        scan_progress,
-        scan_regions,
-        scan_summary,
-    )
-    from .core.tuner_sources import (
-        AERIAL,
-        CABLE,
-        NETWORK_DEVICES,
-        SATELLITE,
-        SIGNAL_OF,
-        SIGNAL_WORDS,
-        SIGNALS,
-        Prepared,
-        device_address,
-        device_name,
-        devices,
-        places,
-        prepare_networks,
-        remove_networks,
-        without_numbers,
-    )
     from .core.tuners import read_tuners
-    from .core.tvh_admin import TvhAdmin
     from .player_bar import IconToolButton, file_icon
     from .playlist_dialogs import (
         ChannelChooser,
@@ -105,7 +77,7 @@ try:
     from .signal_meter import SignalMeter
     from .source_form import PLAYLIST, PORTAL, XTREAM, SourceForm
     from .ui_theme import color as theme_color, is_active as theme_is_active, is_organic
-    from .windows_setup_checks import setup_step
+    from .local_server import setup_step
 except ImportError:
     from a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast, set_item_access
     from core.errors import PlaylistError, TvhAuthError, TvhConnectionError
@@ -116,46 +88,18 @@ except ImportError:
         read_windows_builtin_tuners,
     )
     from core.playlist import XTREAM_AUTH_FAILED, AccountError, SkippedEntry
-    from core.playlist_sync import choose_channels
+    from core.tvheadend import (
+        PRESENT as HAS_SERVERS, AERIAL, CABLE, device_address, device_name, devices, discover_satip,
+        follow_new_channels, FREQ_CHANNELS, FREQ_EMPTY, FREQ_NO_DATA, FREQ_SCANNING, FREQ_SKIPPED, FREQ_WAITING,
+        map_services, NETWORK_DEVICES, places, plan_tuner_channels as plan_channels, prepare_networks, Prepared,
+        remove_networks, SATELLITE, scan_progress, scan_regions, scan_summary, ScanProgress, SIGNAL_OF, SIGNAL_WORDS,
+        SIGNALS, TunerPlan as ChannelPlan, TvhAdmin, without_numbers,
+    )
+    from core.playlist_source import choose_channels
     from core.saved_servers import find_server
     from core.signal import SignalReadings
     from core.stalker import PortalRefused
-    from core.tuner_setup import (
-        FREQ_CHANNELS,
-        FREQ_EMPTY,
-        FREQ_NO_DATA,
-        FREQ_SCANNING,
-        FREQ_SKIPPED,
-        FREQ_WAITING,
-        ChannelPlan,
-        ScanProgress,
-        discover_satip,
-        follow_new_channels,
-        map_services,
-        plan_channels,
-        scan_progress,
-        scan_regions,
-        scan_summary,
-    )
-    from core.tuner_sources import (
-        AERIAL,
-        CABLE,
-        NETWORK_DEVICES,
-        SATELLITE,
-        SIGNAL_OF,
-        SIGNAL_WORDS,
-        SIGNALS,
-        Prepared,
-        device_address,
-        device_name,
-        devices,
-        places,
-        prepare_networks,
-        remove_networks,
-        without_numbers,
-    )
     from core.tuners import read_tuners
-    from core.tvh_admin import TvhAdmin
     from player_bar import IconToolButton, file_icon
     from playlist_dialogs import (
         ChannelChooser,
@@ -169,7 +113,7 @@ except ImportError:
     from signal_meter import SignalMeter
     from source_form import PLAYLIST, PORTAL, XTREAM, SourceForm
     from ui_theme import color as theme_color, is_active as theme_is_active, is_organic
-    from windows_setup_checks import setup_step
+    from local_server import setup_step
 
 POLL_MS = 2000
 # A scan that finds nothing new for this long has stalled.
@@ -1199,7 +1143,8 @@ class SourcePage(_Page):
         self.tuner_card = ChoiceCard(self.tuner_radio, tuner_words, SourceIcon(folder, SATELLITE, 'Antenna, cable or satellite'))
         self.iptv_card = ChoiceCard(self.iptv_radio, '', SourceIcon(folder, 'iptv', 'IPTV'))
         self.server_card = ChoiceCard(self.server_radio, server_words, SourceIcon(folder, 'server', 'TVHeadend server'))
-        self.server_card.setVisible(not window.fixed)
+        self.server_card.setVisible(HAS_SERVERS and not window.fixed)
+        self.tuner_card.setVisible(HAS_SERVERS)
         self.builtin_card = ChoiceCard(self.builtin_radio, builtin_words, SourceIcon(folder, 'server', 'Server on this computer'))
         self.builtin_card.setVisible(offer is not None)
         self._no_server = ('A tuner needs a TVHeadend server. Choose Server on this computer, or add one first.' if offer is not None
@@ -1312,7 +1257,7 @@ class SourcePage(_Page):
         found = {}
         for tuner in tuners:
             found.setdefault(tuner.device or tuner.uuid, []).append(tuner)
-        names = without_numbers([device_name(same[0]) for same in found.values()])
+        names = without_numbers([device_name(same[0]) for same in found.values()]) if found else []
         for name, same in zip(names, found.values()):
             self._found.addWidget(TunerBox(self._folder, name, same))
         self.found.setVisible(bool(tuners))

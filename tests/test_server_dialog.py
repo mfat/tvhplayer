@@ -447,6 +447,7 @@ def test_apply_persists_and_only_reloads_changed_active_connection(ui, monkeypat
     class Window(QWidget):
         current_server = ui.TVHeadendClient.current_server
         _apply_servers = ui.TVHeadendClient._apply_servers
+        _usable_servers = staticmethod(ui.TVHeadendClient._usable_servers)
         _direct_source = ui.TVHeadendClient._direct_source
         _fill_source_picker = ui.TVHeadendClient._fill_source_picker
         _direct_sources = _servers_aside = ()

@@ -8,6 +8,7 @@ these show is a user setting stored under ``channel_list`` in the config.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Dict, Iterable, List, Optional
 
 from .models import Channel, ChannelTag, DvrEntry, EpgEvent, _optional_int
@@ -344,3 +345,20 @@ def tag_channel_counts(channels: Iterable[Channel], tags: Iterable[ChannelTag]) 
         for index in found:
             counts[index] += 1
     return counts
+
+
+def channel_sort_key(channel: Channel):
+    """Number, then sub-channel (2 before 2.1 before 2.2 before 2.10), then name,
+    as Tvheadend orders channels. Channels without a number go last."""
+    number = channel.number if channel.number else float('inf')
+    return (number, channel.number_minor or 0, (channel.name or '').lower())
+
+
+def instant_recording_title(channel_name: str, when: datetime) -> str:
+    """Title Tvheadend uses as ``$t`` when naming an instant recording.
+
+    The DVR create API has no separate filename. A channel plus the local
+    start time keeps each file distinct under a pathname of ``$t``.
+    """
+    name = (channel_name or '').strip() or 'Unknown Channel'
+    return f"{name} {when.strftime('%Y-%m-%d %H:%M:%S')}"

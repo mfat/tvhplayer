@@ -11,11 +11,11 @@ from __future__ import annotations
 import posixpath
 import re
 import shlex
-from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from .ffmpeg_starter import is_hls, probe_options
 from .playlist import Playlist, PlaylistEntry, SkippedEntry, _channel_number, _header_name, _icon
+from .playlist_source import ChannelPlan
 from .recorder import track_options
 
 # Tvheadend's spawn_parse_args keeps at most 63 arguments.
@@ -28,19 +28,6 @@ _QUOTE_ESCAPES = {'\\': '\\\\', '"': '\\"', '\b': '\\b', '\f': '\\f', '\n': '\\n
 # A big playlist quotes a few hundred thousand arguments; these do it in C.
 _NEEDS_QUOTE = re.compile('[ "\'\\\\\b\f\n\r\t]')
 _QUOTE_TABLE = str.maketrans(_QUOTE_ESCAPES)
-
-
-@dataclass
-class ChannelPlan:
-    """One mux to write. ``key`` matches the same entry on the next refresh."""
-
-    key: str
-    name: str
-    url: str
-    number: str = ''
-    icon: str = ''
-    epg_id: str = ''
-    groups: List[str] = field(default_factory=list)
 
 
 def playlist_commands(playlist: Playlist) -> List[PlaylistEntry]:

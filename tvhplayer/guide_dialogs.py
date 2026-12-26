@@ -36,9 +36,7 @@ try:
     from .core.guide_feeds import UPDATE_HOURS, GuideError, build_index, guide_name, is_web_address
     from .core.guide_match import Choice, assign, channel_country, clean_name, id_country
     from .core.guide_update import server_channels
-    from .core.guide_process import run_guide_update
-    from .core.playlist_sync import error_message
-    from .core.tvh_admin import TvhAdmin
+    from .core.tvheadend import error_message, run_guide_update, TvhAdmin
     from .playlist_dialogs import _Task
     from .two_line_list import STATUS_ROLE, TwoLineDelegate
 except ImportError:
@@ -47,9 +45,7 @@ except ImportError:
     from core.guide_feeds import UPDATE_HOURS, GuideError, build_index, guide_name, is_web_address
     from core.guide_match import Choice, assign, channel_country, clean_name, id_country
     from core.guide_update import server_channels
-    from core.guide_process import run_guide_update
-    from core.playlist_sync import error_message
-    from core.tvh_admin import TvhAdmin
+    from core.tvheadend import error_message, run_guide_update, TvhAdmin
     from playlist_dialogs import _Task
     from two_line_list import STATUS_ROLE, TwoLineDelegate
 

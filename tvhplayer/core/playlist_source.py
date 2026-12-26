@@ -343,3 +343,44 @@ def unique_name(sources: List[PlaylistSource], name: str, key: str) -> str:
     while f'{name} {number}' in taken:
         number += 1
     return f'{name} {number}'
+
+
+@dataclass
+class ChannelPlan:
+    """One mux to write. ``key`` matches the same entry on the next refresh."""
+
+    key: str
+    name: str
+    url: str
+    number: str = ''
+    icon: str = ''
+    epg_id: str = ''
+    groups: List[str] = field(default_factory=list)
+
+
+def plan_group(plan: ChannelPlan) -> str:
+    """The group a channel is chosen by: its first, or '' when it has none."""
+    return plan.groups[0] if plan.groups else ''
+
+
+def chosen_plans(source: PlaylistSource, plans: List[ChannelPlan]) -> List[ChannelPlan]:
+    """The channels of ``plans`` the user chose to add."""
+    groups = None if source.chosen_groups is None else set(source.chosen_groups)
+    left_out = set(source.left_out)
+    return [
+        plan for plan in plans
+        if plan.key not in left_out and (groups is None or plan_group(plan) in groups)
+    ]
+
+
+def choose_channels(source: PlaylistSource, plans: List[ChannelPlan], keys) -> None:
+    """Save that of ``plans`` only those with one of ``keys`` are added.
+
+    With every group kept, groups the playlist gains later are added too;
+    otherwise they are left out. New channels in a kept group are added.
+    """
+    keys = set(keys)
+    every = {plan_group(plan) for plan in plans}
+    kept = {plan_group(plan) for plan in plans if plan.key in keys}
+    source.chosen_groups = None if kept == every else sorted(kept)
+    source.left_out = sorted(plan.key for plan in plans if plan.key not in keys and plan_group(plan) in kept)

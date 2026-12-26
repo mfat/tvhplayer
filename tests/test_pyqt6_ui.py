@@ -422,13 +422,15 @@ def _make_player(monkeypatch, tmp_path, prepare=None, start_hidden=False, cards=
     sys.modules.pop('tvhplayer.tvhplayer', None)
     import tvhplayer.tvhplayer as ui
 
+    from tvhplayer import local_server
     from tvhplayer.core.config import ConfigStore
 
     # These stand-in player tests must not start a real backend just because
     # the developer checkout contains an offline Windows bundle.
     monkeypatch.setattr(ui, 'find_bundled_binary', lambda: None)
     monkeypatch.setattr(ui, 'windows_backend_enabled', lambda: False)
-    monkeypatch.setattr('tvhplayer.core.builtin_runtime.windows_backend_enabled', lambda: False)
+    if local_server.PRESENT:
+        monkeypatch.setattr('tvhplayer.core.builtin_runtime.windows_backend_enabled', lambda: False)
     store = ConfigStore(tmp_path / 'tvhplayer.conf')
     # General UI tests exercise normal close/cleanup; background tests opt in below.
     store.data['keep_builtin_running'] = False
@@ -2951,7 +2953,11 @@ class _GuidePointerBackend:
     """HTSP channels whose event pointers can be days old, as Tvheadend sends them
     when no newer programme arrived, and a live grid of what is really on now."""
 
-    from tvhplayer.core.backend import TvhBackend as _Base
+    try:
+        from tvhplayer.core.backend import TvhBackend as _Base
+    except ModuleNotFoundError:
+        # A build without it, whose tests use only the helpers of this file.
+        _Base = types.SimpleNamespace(get_now_next=None, get_now_next_live=None)
 
     get_now_next = _Base.get_now_next
     get_now_next_live = _Base.get_now_next_live
@@ -6404,7 +6410,7 @@ def _buttons(window):
 
 def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
     from tvhplayer import guide_dialogs, playlist_dialogs, source_pages, sources_panel
-    from tvhplayer.core.stream_commands import ChannelPlan
+    from tvhplayer.core.playlist_source import ChannelPlan
     from tvhplayer.core.saved_servers import server_key
     from tvhplayer.core.playlist_source import PlaylistSource
     from tvhplayer.core.source_streams import SourceStream

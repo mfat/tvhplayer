@@ -12,6 +12,9 @@ PROTOCOL_HTSP = 'htsp'
 def new_server_id():
     return uuid.uuid4().hex
 
+# Rows asked for at a time from a server's lists, or from a guide.
+GRID_LIMIT = 10000
+
 
 def with_server_ids(servers):
     """Copies of saved servers, each with an ID of its own.

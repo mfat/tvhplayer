@@ -360,7 +360,7 @@ def test_idle_from_an_old_media_session_does_not_stop_current_stream(casting):
 
 
 def test_automatic_profile_falls_back_and_remembers_working_receiver_choice(casting, monkeypatch):
-    from tvhplayer.core import backend
+    from tvhplayer.core import tvheadend
     from tvhplayer.core.models import Channel, StreamProfile
 
     manager, clients = casting
@@ -373,7 +373,7 @@ def test_automatic_profile_falls_back_and_remembers_working_receiver_choice(cast
         stream_url=lambda _channel, profile=None: requested.append(profile) or f'http://localhost/{profile}',
         close=lambda: None,
     )
-    monkeypatch.setattr(backend, 'create_backend', lambda _server: source)
+    monkeypatch.setattr(tvheadend, 'create_backend', lambda _server: source)
     original_play = clients[-1].media_controller.play_media
 
     def receiver_play(url, kind, **options):
@@ -404,7 +404,7 @@ def test_automatic_profile_falls_back_and_remembers_working_receiver_choice(cast
 
 
 def test_manual_cast_profile_is_respected_without_automatic_fallback(casting, monkeypatch):
-    from tvhplayer.core import backend
+    from tvhplayer.core import tvheadend
     from tvhplayer.core.models import Channel, StreamProfile
 
     manager, clients = casting
@@ -414,7 +414,7 @@ def test_manual_cast_profile_is_respected_without_automatic_fallback(casting, mo
         stream_url=lambda _channel, profile=None: requested.append(profile) or 'http://localhost/live',
         close=lambda: None,
     )
-    monkeypatch.setattr(backend, 'create_backend', lambda _server: source)
+    monkeypatch.setattr(tvheadend, 'create_backend', lambda _server: source)
     errors = []
     manager.failed.connect(errors.append)
     clients[-1].media_controller.play_media = lambda _url, _kind, **options: options['callback_function'](False, None)
@@ -735,7 +735,7 @@ def test_only_our_own_player_is_closed_on_the_tv():
 
 def test_a_broadcast_is_converted_here_before_the_servers_profiles(casting, monkeypatch):
     # A TV refused every transport stream, and the server's profiles shrink the picture.
-    from tvhplayer.core import backend
+    from tvhplayer.core import tvheadend
     from tvhplayer.core.models import Channel, StreamProfile
 
     monkeypatch.setattr('tvhplayer.core.chromecast.can_convert', lambda: True)
@@ -743,7 +743,7 @@ def test_a_broadcast_is_converted_here_before_the_servers_profiles(casting, monk
     requested = []
     profiles = [StreamProfile('webm', 'webtv-vp8-vorbis-webm'), StreamProfile('ts', 'webtv-h264-aac-mpegts'),
                 StreamProfile('pass', 'pass')]
-    monkeypatch.setattr(backend, 'create_backend', lambda _server: SimpleNamespace(
+    monkeypatch.setattr(tvheadend, 'create_backend', lambda _server: SimpleNamespace(
         list_profiles=lambda: profiles, close=lambda: None,
         stream_url=lambda _channel, profile=None: requested.append(profile) or f'http://localhost/{profile}'))
     manager._working_profiles = {f'{manager.connected_uuid}|http://localhost:9981': 'webm'}

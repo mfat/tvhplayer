@@ -106,7 +106,7 @@ def test_http_channel_number_with_a_subchannel():
 
 
 def test_channels_sort_by_major_then_minor_then_name():
-    from tvhplayer.core.backend import channel_sort_key
+    from tvhplayer.core.channel_info import channel_sort_key
 
     channels = [
         Channel(uuid='a', name='Zeta', number=2, number_minor=2),
