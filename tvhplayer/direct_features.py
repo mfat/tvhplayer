@@ -28,6 +28,7 @@ try:
     from .core.direct_session import DirectSession, direct_info as source_info
     from .core.errors import PlaylistError
     from .core.media_catalog import MOVIES, SERIES
+    from .core.media_rules import affected_by_group
     from .core.source_session import Capability
     from .core.stalker_helper import PortalHelper
     from .direct_dialogs import (
@@ -49,6 +50,7 @@ except ImportError:
     from core.direct_session import DirectSession, direct_info as source_info
     from core.errors import PlaylistError
     from core.media_catalog import MOVIES, SERIES
+    from core.media_rules import affected_by_group
     from core.source_session import Capability
     from core.stalker_helper import PortalHelper
     from direct_dialogs import (
@@ -785,6 +787,71 @@ class DirectFeatures(QObject):
                 return {'channels': shown, 'skipped': db.skipped(), 'all': info[1] if info else 0, 'expires': float(db.details().get('expires') or 0)}
 
         self.workers.apart(read, lambda found, error: done(found if error is None else {'channels': 0}))
+
+    def content(self, source, done):
+        """``done(dict or None)``: what the saved list has beside channels, its groups and its corrections."""
+        directory, state = self.directory, self.media_state
+
+        def read():
+            with DirectPlaylist(directory, source, False).open() as db:
+                info = db.info()
+                if not info:
+                    return None
+                wanted = tuple(section for section, on in ((MOVIES, source.movies), (SERIES, source.series)) if on)
+                media = db.media.summary(wanted)
+                names = {name for _key, name, _size in db.groups(info[0])}
+                for section in (MOVIES, SERIES):
+                    shown = media.section(section)
+                    if shown.shown:
+                        names |= {name for _key, name, _size in db.media.groups(section, shown.revision)}
+            rules = state.committed(source.state_id)
+            return {'media': media, 'groups': sorted(names, key=str.casefold), 'rules': dict(rules.groups),
+                    'revision': info[0]}
+
+        self.workers.apart(read, lambda found, error: done(found if error is None else None))
+
+    def group_preview(self, source, name, done):
+        """``done(Affected or None, problem)``: what is in a group of the saved list, and the user's choices among it."""
+        directory, library, source_id = self.directory, self.library, source.state_id
+
+        def read():
+            favorites = [channel.key for channel in library.channels(source_id) if channel.favorite]
+            now = time.time()
+            planned = [recording.channel_uuid.partition('-')[2] for recording in library.recordings()
+                       if recording.source == source_id and recording.ends > now]
+            with DirectPlaylist(directory, source, False).open() as db:
+                info = db.info()
+                return affected_by_group(db, info[0], name, favorites, planned) if info else None
+
+        self.workers.apart(read, lambda found, error: done(found if error is None else None,
+                                                           str(error) if error is not None else ''))
+
+    def correct_group(self, source, name, kind, done):
+        """Treat the group ``name`` as ``kind`` ('live', 'movie', 'episode', or None for what the playlist says)
+        and read the playlist again with that. ``done`` gets what went wrong, or ''."""
+        directory, state = self.directory, self.media_state
+
+        def stage():
+            rules = state.committed(source.state_id)
+            groups = dict(rules.groups)
+            if kind is None:
+                groups.pop(name, None)
+            else:
+                groups[name] = kind
+            with DirectPlaylist(directory, source, False).open() as db:
+                info = db.info()
+            # A part that the correction empties is what the user asked for.
+            return state.stage(source.state_id, list(rules.entries), list(groups.items())), info[0] if info else ''
+
+        def staged(result, error):
+            if error is not None:
+                done(str(error))
+                return
+            rules, revision = result
+            self.agree(source, accept=revision, staged=rules)
+            self.update_source(source, done)
+
+        self.workers.in_turn(stage, staged)
 
     def list_channels(self, source, done):
         """``done(channels, problem)`` with all in the saved list, also those left out."""

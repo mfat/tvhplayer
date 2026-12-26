@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from . import media_catalog
 from .errors import PlaylistError
 from .models import Channel
-from .playlist import LIVE, STOPPED, _channel_number, _icon, xtream_identity, xtream_live_prefix
+from .playlist import EPISODE, LIVE, MOVIE, STOPPED, _channel_number, _icon, xtream_identity, xtream_live_prefix
 from .playlist_source import normalize_request_headers, valid_state_id
 from .stalker import PORTAL_LINK, made_up_guide_id, portal_identity
 
@@ -475,7 +475,10 @@ class Catalog:
                 # Where movies and series are not read here, only the channels can be lost.
                 after = (size, writer.movies, writer.episodes) if writer is not None else (size, *before[1][1:]) \
                     if before else (size, 0, 0)
-                if before and before[0] != media.accept and any(was and not now for was, now in zip(before[1], after)):
+                # A part the user turned off is left out on purpose, and is not lost.
+                asked = (True, writer is None or media.wants(MOVIE), writer is None or media.wants(EPISODE))
+                if before and before[0] != media.accept and any(
+                        was and not now and wanted for was, now, wanted in zip(before[1], after, asked)):
                     raise SectionLost(before[1], after, before[0])
             if writer is not None:
                 writer.publish(revision, live=revision, rules=media.rules_id)

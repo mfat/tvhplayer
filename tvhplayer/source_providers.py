@@ -77,7 +77,10 @@ class PlaylistProvider(SourceProvider):
 
     def store(self):
         """Put the sources as they are now in the settings, and tell who uses their accounts."""
-        self._config()['direct_playlists'] = [{key: getattr(item, key) for key in self.SAVED} for item in self.sources]
+        # Movies and Series are written only where the user turned one off, so that settings without them stay as they were.
+        self._config()['direct_playlists'] = [
+            dict({key: getattr(item, key) for key in self.SAVED},
+                 **{key: False for key in ('movies', 'series') if not getattr(item, key)}) for item in self.sources]
         self._features.accounts_changed(self.sources)
 
     def remove(self, entry):

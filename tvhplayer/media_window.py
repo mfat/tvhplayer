@@ -18,6 +18,7 @@ try:
     from .core.iptv_catalog import SectionLost
     from .core.media_catalog import NEVER, READY, STALE
     from .core.source_session import Capability
+    from .a11y import explain
     from .media_view import episode_place, joined, length_text
     from .sidebar import MEDIA_VIEWS, VIEW_CHANNELS
 except ImportError:
@@ -27,6 +28,7 @@ except ImportError:
     from core.iptv_catalog import SectionLost
     from core.media_catalog import NEVER, READY, STALE
     from core.source_session import Capability
+    from a11y import explain
     from media_view import episode_place, joined, length_text
     from sidebar import MEDIA_VIEWS, VIEW_CHANNELS
 
@@ -65,6 +67,8 @@ class NextEpisodeCard(QFrame):
         self.play_btn.setProperty('primary', True)
         self.dismiss_btn = QPushButton('Dismiss')
         self.dismiss_btn.clicked.connect(self.hide)
+        explain(self.play_btn, 'Start the next episode now')
+        explain(self.dismiss_btn, 'Close this and play nothing')
         buttons.addWidget(self.play_btn)
         buttons.addWidget(self.dismiss_btn)
         buttons.addStretch(1)
@@ -148,6 +152,8 @@ class LossDialog(QDialog):
         self.keep_btn = buttons.addButton('Keep Saved List', QDialogButtonBox.ButtonRole.RejectRole)
         self.keep_btn.setDefault(True)
         self.keep_btn.setProperty('primary', True)
+        explain(self.replace_btn, 'Save the new list, without what is missing')
+        explain(self.keep_btn, 'Leave the saved list as it is')
         self.replace_btn.clicked.connect(self.accept)
         self.keep_btn.clicked.connect(self.reject)
         layout.addWidget(buttons)

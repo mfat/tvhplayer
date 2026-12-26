@@ -151,8 +151,9 @@ class MediaImport:
     @classmethod
     def of(cls, source, rules=None, accept=''):
         wanted = tuple(section for section, on in ((MOVIES, source.movies), (SERIES, source.series)) if on)
-        if not rules:
+        if rules is None:
             return cls(wanted, accept=accept)
+        # A set without corrections has an id too: read with it, the list says that the corrections were taken back.
         return cls(wanted, dict(rules.entries), dict(rules.groups), rules.id, accept)
 
     def wants(self, kind):

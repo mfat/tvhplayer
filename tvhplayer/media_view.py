@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
 
 try:
     from . import ui_theme
-    from .a11y import describe
+    from .a11y import describe, explain
     from .channel_view import CARD_GAP
     from .core.iptv_catalog import SectionLost
     from .core.media_catalog import EMPTY, MOVIES, NEVER, READY, SERIES, SHOW, STALE
@@ -29,7 +29,7 @@ try:
     from .workers import Workers
 except ImportError:
     import ui_theme
-    from a11y import describe
+    from a11y import describe, explain
     from channel_view import CARD_GAP
     from core.iptv_catalog import SectionLost
     from core.media_catalog import EMPTY, MOVIES, NEVER, READY, SERIES, SHOW, STALE
@@ -414,15 +414,17 @@ class Details(QFrame):
         self.resume_btn.setDefault(True)
         self.resume_btn.setProperty('primary', True)
         self.resume_btn.clicked.connect(lambda: self.play.emit(self._position))
+        explain(self.resume_btn, 'Go on from where you left it', 'Resume')
         self.over_btn = QPushButton('Start over')
         self.over_btn.clicked.connect(lambda: self.play.emit(0.0))
+        explain(self.over_btn, 'Play it from the beginning')
         self.play_btn = QPushButton('Play')
         self.play_btn.setProperty('primary', True)
         self.play_btn.clicked.connect(lambda: self.play.emit(0.0))
+        explain(self.play_btn, 'Watch it in the player')
         self.more_btn = QToolButton()
         self.more_btn.setText('⋯')
-        describe(self.more_btn, 'More', 'More to do with what is selected.')
-        self.more_btn.setToolTip('More')
+        explain(self.more_btn, 'Open it in another player, or mark it as watched', 'More')
         self.more_btn.clicked.connect(lambda: self.more.emit(self.more_btn))
         for button in (self.resume_btn, self.over_btn, self.play_btn):
             buttons.addWidget(button)
@@ -601,7 +603,7 @@ class MediaPane(QWidget):
         head = QHBoxLayout()
         head.setSpacing(10)
         self.back_btn = QPushButton('‹ Series')
-        describe(self.back_btn, 'Back to Series')
+        explain(self.back_btn, 'Back to the list of series', 'Back to Series')
         self.back_btn.clicked.connect(self.close_show)
         head.addWidget(self.back_btn)
         names = QVBoxLayout()
@@ -633,6 +635,7 @@ class MediaPane(QWidget):
         self.show_words.hide()
         self.retry_btn = QPushButton('Try Again')
         self.retry_btn.clicked.connect(lambda: self._open_show(self._show))
+        explain(self.retry_btn, 'Ask for the episodes once more')
         self.retry_btn.hide()
         side.addWidget(self.show_words)
         side.addWidget(self.retry_btn, 0, Qt.AlignmentFlag.AlignLeft)
@@ -729,6 +732,8 @@ class MediaPane(QWidget):
         self.state_bar.setVisible(busy)
         self.state_btn.setVisible(bool(button))
         self.state_btn.setText(button)
+        explain(self.state_btn, 'Read the source again, which finds its movies and series' if button == 'Refresh'
+                else 'Ask the provider once more', button or None)
         self._action = action
         self.stack.setCurrentWidget(self.state_page)
 

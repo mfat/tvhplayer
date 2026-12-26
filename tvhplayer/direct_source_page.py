@@ -11,7 +11,10 @@ from PyQt6.QtWidgets import QComboBox, QLabel, QSpinBox, QVBoxLayout, QWidget
 try:
     from .a11y import announce_label, describe, explain
     from .source_widgets import clear_layout, page_area
+    from .core.direct_session import direct_info as source_info
     from .core.playlist import SkippedEntry
+    from .core.source_session import Capability
+    from .source_content import ContentRows
     from .core.playlist_source import account_state, unique_name
     from .direct_dialogs import PlaylistEditor
     from .guide_dialogs import guide_line
@@ -28,7 +31,10 @@ try:
 except ImportError:
     from a11y import announce_label, describe, explain
     from source_widgets import clear_layout, page_area
+    from core.direct_session import direct_info as source_info
     from core.playlist import SkippedEntry
+    from core.source_session import Capability
+    from source_content import ContentRows
     from core.playlist_source import account_state, unique_name
     from direct_dialogs import PlaylistEditor
     from guide_dialogs import guide_line
@@ -308,6 +314,16 @@ class DirectSourcePage(QWidget):
         self.skipped_btn = button_for('&Details…', 'See which channels were left out, and why', self._show_skipped)
         self.skipped_row = group.add_row(SettingRow('Not played', ' ', self.skipped_btn))
         self._group = group
+        self.content = None
+        if source_info(source).supports(Capability.ON_DEMAND):
+            # Whether its movies and its series are shown, and a correction for a group in the wrong part.
+            self.content = ContentRows(self._features, source, self)
+            for row in self.content.rows():
+                group.add_row(row)
+            group.set_row_visible(self.content.correct_row, source.source_type == 'm3u')
+            self.content.switched.connect(self._switch_content)
+            self.content.corrected.connect(lambda problem, source=source: self._updated(source, problem))
+            self.content.read()
         self.guide_btn = button_for('Program &Guide Settings…', 'See which channels have no program guide, and choose one for them',
                                     self._guide_settings, 'Program guide settings')
         self.guide_row = group.add_row(SettingRow('Program guide', 'Reading…', self.guide_btn))
@@ -361,9 +377,16 @@ class DirectSourcePage(QWidget):
         try:
             if self._opened is source:
                 self._say(problem)
+                if self.content is not None:
+                    self.content.read()
             self._follow()
         except RuntimeError:
             pass
+
+    def _switch_content(self, name, on):
+        """Movies or Series was turned on or off: the source is read again, which lists or leaves them out."""
+        self._keep(name, on)
+        self._refresh()
 
     def _keep(self, key, value):
         """One of the settings of the page, taken at once."""
