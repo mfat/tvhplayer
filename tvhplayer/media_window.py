@@ -183,6 +183,7 @@ class MediaWindow(QObject):
         has = catalog is not None and saved is not None and saved.info.supports(Capability.ON_DEMAND)
         summary = catalog.media if has else None
         available = self._apply(saved, summary)
+        host.start.read_continued()
         if not reload:
             wanted = (host.config.get('media_views') or {}).get(fetch.key)
             if wanted in available:
@@ -197,6 +198,7 @@ class MediaWindow(QObject):
 
     def source_cleared(self):
         self._apply(None, None)
+        self.host.start.read_continued()
 
     def _apply(self, saved, summary):
         host, available = self.host, []
@@ -294,7 +296,7 @@ class MediaWindow(QObject):
         def shown(_result=None, _error=None):
             for pane in host.media_panes.values():
                 pane.progress_changed()
-            host.start.refresh()
+            host.start.read_continued()
 
         host.direct.workers.in_turn(lambda: None, shown)
 

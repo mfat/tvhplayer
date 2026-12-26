@@ -2,6 +2,7 @@
 
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 
 import requests
 from PyQt6.QtCore import QObject, QSize, Qt
@@ -12,6 +13,9 @@ try:
     from .core.channel_edit import favourites_tag
     from .core.channel_info import channel_key, channels_in_tag
     from .core.config import default_cache_dir
+    from .core.media_continue import continue_watching
+    from .core.playlist import MOVIE
+    from .core.source_session import Capability
     from .core.proxy import configure_session
     from .core.suggestions import (
         FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, Show, clean_dismissed, clean_hidden, is_on, left_words, show_name,
@@ -21,11 +25,15 @@ try:
     from .show_lookup import ShowLookup
     from .start_screen import Card, StartState, Words
     from .team_matches import TeamMatches, match_line
+    from .media_view import episode_place, joined, length_text
 except ImportError:
     from core import recording_rows
     from core.channel_edit import favourites_tag
     from core.channel_info import channel_key, channels_in_tag
     from core.config import default_cache_dir
+    from core.media_continue import continue_watching
+    from core.playlist import MOVIE
+    from core.source_session import Capability
     from core.proxy import configure_session
     from core.suggestions import (
         FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, Show, clean_dismissed, clean_hidden, is_on, left_words, show_name,
@@ -35,8 +43,22 @@ except ImportError:
     from show_lookup import ShowLookup
     from start_screen import Card, StartState, Words
     from team_matches import TeamMatches, match_line
+    from media_view import episode_place, joined, length_text
 
 PLAYLIST_SECONDS = 60
+# Movies and episodes to go on with, on the start screen.
+MOST_CONTINUED = 3
+
+
+@dataclass(frozen=True)
+class Continued(Show):
+    """A movie or an episode to go on with, among the rows of the start screen. It is on no channel."""
+
+    # The source it is from, the item, and where it was left.
+    source: str = ''
+    item: object = None
+    position: float = 0.0
+    duration: float = 0.0
 MOST_MATCHES = 3
 PICTURE_SIZE = QSize(288, 162)
 MOST_PICTURE_BYTES = 6 * 1024 * 1024
@@ -75,6 +97,10 @@ class StartOffers(QObject):
     def __init__(self, window):
         super().__init__(window)
         self.window = window
+        # ``(source key, rows)`` of what can be gone on with, and how often it was looked for.
+        self._continued, self._continued_asked = (None, []), 0
+        # Those the user took off the start screen, until the app is started again.
+        self._continued_dropped = set()
         self.broken = None
         self.teams = TeamMatches(window, self.refresh)
         self.shows = ShowLookup(window.direct.workers, default_cache_dir() / 'shows', self.refresh)
@@ -104,7 +130,56 @@ class StartOffers(QObject):
         self.refresh()
 
     def watch_suggested(self, show):
+        if isinstance(show, Continued):
+            self.window.play_media(show.source, show.item, show.position)
+            return
         self.window.play_channel_by_data(show.channel)
+
+    # Movies and episodes to go on with
+
+    def read_continued(self):
+        """Find what can be gone on with in the selected source, off this thread, then show it."""
+        window = self.window
+        key = window._channels_server
+        saved = window.sources.find(key) if key is not None else None
+        if saved is None or not saved.info.supports(Capability.ON_DEMAND) or window._closing:
+            if self._continued[1]:
+                self._continued = (None, [])
+                self.refresh()
+            return
+        source, state, source_id = saved.apart(), window.direct.media_state, saved.entry.state_id
+        self._continued_asked += 1
+        asked = self._continued_asked
+
+        def read():
+            session = source.open()
+            try:
+                rows = []
+                for entry in continue_watching(session, state, source_id, limit=MOST_CONTINUED * 2):
+                    item = entry.item
+                    if entry.unopened or not item.plays:
+                        # Its episodes are listed once the show is opened; nothing is asked of a provider for this.
+                        continue
+                    if item.kind == MOVIE:
+                        line = joined('Movie', item.year or '')
+                    else:
+                        show = session.media_item(item.section, item.show) if item.show else None
+                        line = joined(show.name if show is not None else '', episode_place(item))
+                    title = item.title if item.title else item.name
+                    rows.append(Continued(title, line, None, 0, 0, None, key, item, entry.position,
+                                          entry.duration or float(item.runtime or 0)))
+                return rows[:MOST_CONTINUED]
+            finally:
+                session.close()
+
+        def done(rows, error):
+            # Another source is shown by now, or a newer look is on its way.
+            if asked != self._continued_asked or window._channels_server != key:
+                return
+            self._continued = (key, rows if error is None else [])
+            self.refresh()
+
+        window.direct.workers.apart(read, done)
 
     # Shows the user does not want to see here
 
@@ -126,6 +201,10 @@ class StartOffers(QObject):
 
     def dismiss(self, show):
         """Not this time; the show's next airing may be suggested."""
+        if isinstance(show, Continued):
+            self._continued_dropped.add(show.item.key)
+            self.refresh()
+            return
         self._put_away([show])
 
     def dismiss_all(self):
@@ -140,6 +219,9 @@ class StartOffers(QObject):
 
     def hide_show(self, show):
         """Never again, on any channel, until Settings brings it back."""
+        if isinstance(show, Continued):
+            self.dismiss(show)
+            return
         config = self.window.config
         config['hidden_shows'] = clean_hidden([*config['hidden_shows'], show.title])
         self.window.save_config()
@@ -179,8 +261,15 @@ class StartOffers(QObject):
             games = [Show(match.title, match_line(match), match.channels[0], match.start, match.stop, match.event)
                      for match in [match for match in self.teams.shown(now) if not unwanted(match)][:MOST_MATCHES]]
             sections = [part for part in (("Your teams", games), ("On now", found.on_now), ("Starting soon", found.soon)) if part[1]]
+        continued = [show for show in self._continued[1] if show.item.key not in self._continued_dropped] \
+            if self._continued[0] == window._channels_server else []
+        if continued:
+            sections.insert(0, ("Continue watching", list(continued)))
 
         def when(show, remind):
+            if isinstance(show, Continued):
+                left = length_text(show.duration - show.position) if show.duration > show.position else ''
+                return (f'{left} left' if left else ''), False
             if remind:
                 return starts_words(show.start, time.time())
             return left_words(show, int(time.time())), False
@@ -206,6 +295,8 @@ class StartOffers(QObject):
                 text += " Shows on your favorite and recent channels will appear here."
             state.words = Words("Choose a channel to start watching", text)
             state.settings = settings and bool(sections)
+            if continued and not known:
+                state.words = Words("Choose a movie or an episode to start watching", "Or go on with one below.")
         return state
 
     def _about(self, event):

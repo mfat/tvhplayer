@@ -461,3 +461,38 @@ def test_a_list_saved_before_there_were_movies_asks_to_be_read_again(monkeypatch
         assert pane.stack.currentWidget() is pane.list_page
     finally:
         tv.close()
+
+
+def test_the_start_screen_offers_what_can_be_gone_on_with(tv):
+    window = tv.window
+    pane = tv.go(VIEW_MOVIES)
+    film = pane.rows.row(0).item
+    series = tv.go(VIEW_SERIES)
+    tv.select(series.list, series.rows, 'North Bay')
+    series._activate(series.list.currentIndex())
+    tv.until(lambda: series.episode_rows.rowCount() == 2 and series.episode_rows.row(1) is not None, 'the episodes')
+    episode = series.episode_rows.row(1).item
+    tv.state.save(film, 1452, 6480, 1, 1, now=10)
+    tv.state.save(episode, 1440, 2820, 1, 1, now=20)
+    window.media_window.progress_changed()
+    tv.until(lambda: len(window.start._continued[1]) == 2, 'what can be gone on with')
+    state = window.start.start_state()
+    title, rows = state.sections[0]
+    assert title == 'Continue watching'
+    assert [(row.title, row.line) for row in rows] == [('Low Tide', 'North Bay · Season 1, episode 2'),
+                                                       ('Harbour Lights (2019)', 'Movie · 2019')]
+    assert [state.when(row, False) for row in rows] == [('23 min left', False), ('1 h 24 min left', False)]
+    assert not state.is_ahead(rows[0])
+    # Chosen there, it goes on where it was.
+    window.start.watch_suggested(rows[1])
+    tv.until(lambda: tv.played, 'the movie')
+    assert tv.played == [(HOST + '/movie/user/pass/7.mkv', 1452.0)]
+    window.stop_playback()
+    # Taken off the start screen, it stays in the list of movies.
+    window.start.dismiss(rows[0])
+    assert [row.title for row in window.start.start_state().sections[0][1]] == ['Harbour Lights (2019)']
+    assert window.config['dismissed_shows'] == [] and window.config['hidden_shows'] == []
+    # Another source has none of it.
+    window._clear_channels()
+    tv.until(lambda: window.start._continued == (None, []), 'nothing of the source that was left')
+    assert not window.start.start_state().sections or window.start.start_state().sections[0][0] != 'Continue watching'
