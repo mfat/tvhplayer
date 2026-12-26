@@ -464,7 +464,7 @@ class SplitPlayer(QObject):
         host = self.host
         more = {name: value for name, value in (('headers', headers), ('start', start)) if value}
         try:
-            pane.player.set_languages(*host._languages_for(host._watched_languages()))
+            pane.player.set_languages(*host.languages_from(pane.state['_playback_server']))
             pane.player.play(address, **more)
         except Exception as problem:
             print(f'Debug: Could not start a pane: {problem}')
@@ -549,15 +549,23 @@ class SplitPlayer(QObject):
     def _start_again(self, pane):
         if not self._still_waits(pane):
             return
-        channel, start = self.state(pane, '_playback_channel'), pane.retry_of
+        host, channel, start = self.host, self.state(pane, '_playback_channel'), pane.retry_of
+        # The channel's own, whichever source is shown by now.
+        source = self.state(pane, '_playback_server')
+
+        def removed():
+            pane.tries = len(RETRY_SECONDS)
+            self._lost(pane)
 
         def answered(stream, error):
             if not self._still_waits(pane) or pane.retry_of != start:
                 return
+            if host.source_of(source) == (None, None):
+                removed()
+                return
             if error is None:
-                host = self.host
                 try:
-                    pane.player.set_languages(*host._languages_for(host._watched_languages()))
+                    pane.player.set_languages(*host.languages_from(source))
                     pane.player.play(stream.url, **({'headers': stream.headers} if stream.headers else {}))
                     self._put(pane, _stream=host.new_stream(channel, stream.url))
                     pane.watch.start()
@@ -567,10 +575,8 @@ class SplitPlayer(QObject):
             print(f'Debug: Could not start a channel again: {error}')
             self._lost(pane)
 
-        if not self.host.ask_address(self.state(pane, '_playback_server'), channel, answered):
-            # Its source was removed.
-            pane.tries = len(RETRY_SECONDS)
-            self._lost(pane)
+        if not host.ask_address(source, channel, answered):
+            removed()
 
     def _lost(self, pane):
         if pane is self.selected:

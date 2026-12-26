@@ -7651,15 +7651,21 @@ class TVHeadendClient(QMainWindow):
         self._protect_video_surface(False)
         self.statusbar.showMessage(f"Reconnecting: {self._playback_channel.name}")
 
+    def source_of(self, key):
+        """``(server, playlist)`` saved as source ``key``, whichever source is shown. One is None, or both once it is removed."""
+        server = next((server for server in list(self.servers) if account_key(server) == key), None)
+        source = next((source for source in list(self._direct_sources) if self._source_info(source).key == key), None)
+        return server, source
+
     def ask_address(self, key, channel, answered):
         """Ask the source ``key`` for a channel's address now, whichever source is shown. False when it is gone.
 
         It uses a connection of its own, off the UI thread, for ``answered(stream, error)``.
         """
-        server = next((dict(server) for server in self.servers if account_key(server) == key), None)
-        source = next((copy.deepcopy(source) for source in self._direct_sources if self._source_info(source).key == key), None)
+        server, source = self.source_of(key)
         if server is None and source is None:
             return False
+        server, source = dict(server) if server is not None else None, copy.deepcopy(source)
         profile = self.config.get('stream_profiles', {}).get(key) if server is not None else None
 
         def ask(_backend):
@@ -8603,6 +8609,13 @@ class TVHeadendClient(QMainWindow):
             own if own is not None else self.config[key]
             for key, own in ((key, (server or {}).get(key)) for key in ('audio_language', 'subtitle_language'))
         )
+
+    def languages_from(self, key):
+        """``(audio, subtitles)`` to play a channel of source ``key`` with. A recording has none, and takes those of the source shown."""
+        if key is None:
+            return self._languages_for(self._watched_languages())
+        server, source = self.source_of(key)
+        return self._languages_for(self.playlist_languages(source) if source is not None else server)
 
     def _add_track_choices(self, menu, tracks, current, choose, mnemonics=False):
         group = QActionGroup(menu)
@@ -11751,7 +11764,7 @@ class TVHeadendClient(QMainWindow):
         self._stream = self.new_stream(channel, stream_url)
         self._show_playback_wait()
         self._mark_playing_channel(scroll=scroll)
-        self.player.set_languages(*self._languages_for(self._watched_languages()))
+        self.player.set_languages(*self.languages_from(self._playback_server))
         if headers:
             self.player.play(stream_url, headers=headers)
         else:

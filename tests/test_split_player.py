@@ -706,6 +706,7 @@ def again(world, monkeypatch):
     asked = []
     monkeypatch.setattr(world.window, 'ask_address',
                         lambda source, channel, answered: asked.append((source, channel.name, answered)) or True)
+    monkeypatch.setattr(world.window, 'source_of', lambda key: ({'name': key}, None))
 
     def ends(pane):
         pane.player._playing = False
