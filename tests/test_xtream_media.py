@@ -368,7 +368,8 @@ def test_a_playlist_has_nothing_to_ask_for_apart(tmp_path, monkeypatch):
     assert session.refresh_media(MOVIES) == before and before.movies.items == 1
 
 
-def test_switched_off_an_account_is_asked_for_nothing_more(tmp_path, server):
+def test_switched_off_an_account_is_asked_for_nothing_more(tmp_path, server, monkeypatch):
+    monkeypatch.setattr(features, 'MOVIES_AND_SERIES', False)
     source = PlaylistSource('Account', server.location, '', source_type='xc')
     session = DirectSession(tmp_path / 'iptv', source, True, media=MediaContext(MediaState(tmp_path / FILE)))
     session.load()

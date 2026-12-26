@@ -42,6 +42,7 @@ def world(tmp_path, switched_on):
 
 
 def test_only_a_source_that_has_them_says_so(monkeypatch):
+    monkeypatch.setattr(features, 'MOVIES_AND_SERIES', False)
     playlist, account, portal = (PlaylistSource('A', 'x', '', source_type=kind) for kind in ('m3u', 'xc', 'stalker'))
     assert not direct_info(playlist).supports(Capability.ON_DEMAND)
     monkeypatch.setattr(features, 'MOVIES_AND_SERIES', True)
@@ -157,7 +158,8 @@ def test_a_closed_session_answers_nothing(world):
             ask()
 
 
-def test_switched_off_a_session_has_no_movies(tmp_path):
+def test_switched_off_a_session_has_no_movies(tmp_path, monkeypatch):
+    monkeypatch.setattr(features, 'MOVIES_AND_SERIES', False)
     path = tmp_path / 'list.m3u'
     path.write_text(TEXT, encoding='utf-8')
     session = DirectSession(tmp_path / 'iptv', PlaylistSource('Mixed', str(path), ''), True,

@@ -24,11 +24,11 @@ TVHplayer plays live IPTV on Linux, Windows and macOS. Connect to [Tvheadend](ht
 
 
 ## Do I need a Tvheadend server to use this?
-You can watch an M3U playlist, Xtream Codes live channels or a Stalker portal without Tvheadend. On Windows this also works without WSL.
+You can watch an M3U playlist, an Xtream Codes account or a Stalker portal without Tvheadend. Playlists and Xtream Codes accounts also show their movies and series. On Windows this also works without WSL.
 
 1. Choose **Menu → Add TV Source…**, then **IPTV**.
 2. Enter a playlist address, choose an M3U file, or enter your Xtream Codes or Stalker portal details.
-3. Choose **Next**, pick your channels and choose **Add Channels**. They are added to TVHplayer itself, unless you choose a server under **Add channels to**. Use the **Source** menu above the channel list to switch between saved playlists and servers.
+3. Choose **Next**, pick your channels and choose **Add Channels**, or **Add Source** when it also has movies or series. They are added to TVHplayer itself, unless you choose a server under **Add channels to**. Use the **Source** menu above the channel list to switch between saved playlists and servers.
 
 The channel list shows only the playlist or server you select. Without a server, TVHplayer plays HTTP and HTTPS streams. Use **F5** to refresh a playlist, particularly if the provider rotates stream links. **Remove Source** on its page in **Menu → TV Sources…** removes it and clears its cached channels. The original playlist file stays in place.
 
@@ -42,6 +42,7 @@ Without a server, playlists, accounts and portals also have:
 - **A TV guide**, from the playlist or your provider, and from free guides online for channels without one. **Program guide** on the playlist's page in **Menu → TV Sources…** takes another address. **Choose Guide…** on a channel gives it another channel of that guide, or moves its times.
 - **Recordings** on this computer, now, from the guide, or at a time you set under **Recordings**. Programmes from the guide start a little early and end late, as set under **Settings → Recordings**. TVHplayer has to be open for a planned recording.
 - **Automatic updates**, on the same page. **Menu → TV Sources…** lists all your playlists and servers, to refresh, edit or remove them.
+- **Movies and series**, for a playlist or an Xtream Codes account that has them. **Movies** and **Series** appear beside **Channels**. A movie or an episode goes on where you left it, **Continue watching** lists what you have not finished, and the next episode is offered when one ends. The **⋯** button on a title opens it in another player, or marks it as watched. **Movies** and **Series** on the source's page in **Menu → TV Sources…** turn either off, and **Correct a group** there moves a group of a playlist that was sorted into the wrong part. A Tvheadend server imports live channels only.
 
 If your provider removes a channel you saved or gives its place to another, TVHplayer tells you and does not guess.
 
@@ -63,6 +64,7 @@ Their channels can be cast to a Chromecast as well. Existing server imports stay
 - Fetch missing program guides from online sources, also for Tvheadend servers on other computers
 
 **Record**
+- Movies and series of playlists and Xtream Codes accounts, with resume and Continue watching
 - Instant and scheduled recordings
 - Record directly on local computer
 - Convert recordings into edit-friendly MP4 files

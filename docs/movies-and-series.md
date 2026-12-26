@@ -1,6 +1,8 @@
 # Movies and series
 
-How TVHplayer reads, saves and tells apart the movies and series of a source it plays by itself. The feature is built in steps and stays switched off (`core/features.py`) until all of it works: nothing is read, saved or shown before that.
+How TVHplayer reads, saves, shows and plays the movies and series of a source it plays by itself: a playlist or an Xtream Codes account. A Tvheadend server imports live channels only, and a Stalker portal has channels only.
+
+One switch, `MOVIES_AND_SERIES` in `core/features.py`, turns all of it off: then nothing is read, saved or shown, and the app is as it was before.
 
 See also [what an Xtream Codes account says](xtream-movies-and-series.md) and [sources](sources.md).
 
@@ -59,6 +61,17 @@ An account lists its movies and series when asked, apart from its channels (`cor
 - With both parts turned off for a source, the playlist is read as for channels only, which passes over the rest at once and counts it.
 - Removing a source removes its saved titles, what was watched and its corrections. A position that arrives in the ten minutes after is refused.
 
+## In the window
+
+- **Movies** and **Series** are in the rail for a source that has them, between Channels and Program Guide (`media_view.py`, `media_window.py`). Looking at a list starts and stops nothing. The view looked at last is remembered for each source; a source without channels opens on its movies.
+- A list is read a page of 100 at a time, with 12 pages kept. Every question goes to a session on a worker, and an answer for a list, a search or a source that was left meanwhile is dropped.
+- A movie or an episode plays in a pane as what it is, not as a channel or a recording (`media_playing.py`), with the controls a recording has. Its place is written at the start, every 15 seconds, at a pause and a jump, and however it ends. It counts among the streams of its provider. Next and previous channel and Record are not for a movie.
+- A title is finished when it ran to its end or was left in its last twentieth, never less than a minute. A stream that broke keeps its place, and so does a title whose length is not known. An episode that ran to its end offers the next one, which is never started by itself.
+- A title whose length the player does not know plays and keeps its place, but shows no timeline.
+- **Open in Another Player** gives the address to VLC, mpv or another program (`core/external_player.py`): the one found first, or the one chosen when none was found, which is kept as `external_player` in the settings. It is refused while the provider has no stream left.
+- Posters are fetched four at a time without anything of the source, decoded to at most 512 pixels, and kept on disk within 200 MB for all sources together (`core/artwork.py`).
+- Favorites are for channels. A movie or a series is not a favorite; Continue watching and the watched mark are what is kept of them.
+
 ## Measured
 
 Linux, Python 3.14, SQLite with the trigram index, processor time of one import in one process. The large list is the 200,000-entry list of the plan: 60,000 channels, 40,000 movies and 100,000 episodes of 1,000 shows, 29 MB.
@@ -86,4 +99,17 @@ Reading, on the same large list, with the plan's targets of 10 ms for a page and
 
 A real account, read with this code over the internet: 9,806 channels in 7 s, then 5,923 movies in 4 s and 683 series in 3 s, each by itself. A show's episodes took 0.8 s the first time it was opened and 3 ms after. Everything saved was 6 MB.
 
-The two-letter search is over its target on a busy computer. The window, playback, artwork and other operating systems are not measured yet.
+The two-letter search is over its target on a busy computer.
+
+The window, with 40,000 movies and 20,000 episodes of 500 shows in one playlist (`tests/test_responsiveness.py`), longest time it did not answer:
+
+| | Longest pause |
+| --- | --- |
+| Opening the source | 31 to 77 ms |
+| Showing the movies and jumping to the last | 23 to 30 ms |
+| Typing a search, a key every 120 ms | 17 to 25 ms |
+| Showing the shows and opening one | 31 to 39 ms |
+
+Before the list was told that its rows are equally tall and was laid out a part at a time, showing the movies kept the window waiting 5.4 s: every row was measured, and measuring a row read its page.
+
+Not measured or tried: Windows and macOS, a real movie in the real window, and posters from a real provider.

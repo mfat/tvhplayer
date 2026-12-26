@@ -1113,7 +1113,10 @@ def test_left_out_movies_are_pointed_to_once_they_can_be_watched(monkeypatch):
     assert result_message('ir', SyncResult(films=2), False) == 'The channels from ir are up to date.'
 
 
-def test_result_messages_read_naturally():
+def test_result_messages_read_naturally(monkeypatch):
+    from tvhplayer.core import features
+
+    monkeypatch.setattr(features, 'MOVIES_AND_SERIES', False)
     assert result_message('ir', SyncResult(added=1, working=1), True) == 'Added 1 channel from ir.'
     assert result_message('ir', SyncResult(added=1, films=244693), True) == (
         'Added 1 channel from ir. 244,693 movies and series episodes were left out '

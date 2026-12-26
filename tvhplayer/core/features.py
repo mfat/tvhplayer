@@ -2,4 +2,4 @@
 
 # Movies and series of a playlist or account. Until every part works from adding a source
 # to resuming an episode, nothing of it is read, saved or shown.
-MOVIES_AND_SERIES = False
+MOVIES_AND_SERIES = True

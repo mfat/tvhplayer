@@ -71,7 +71,11 @@ def test_parse_skips_xtream_films_and_series():
     assert playlist.films == 2
 
 
-def test_playlist_of_only_films_says_so():
+def test_playlist_of_only_films_says_so(monkeypatch):
+    from tvhplayer.core import features
+
+    # Where movies and series are not read at all. Where they are, the words are in test_typed_playlist.
+    monkeypatch.setattr(features, 'MOVIES_AND_SERIES', False)
     with pytest.raises(PlaylistError) as info:
         parse_playlist('#EXTM3U\n#EXTINF:-1,A Film\nhttp://xtream.example/movie/u/p/1.mkv\n')
     assert str(info.value) == ONLY_FILMS

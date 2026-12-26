@@ -408,7 +408,8 @@ def _playlist(tmp_path, text, name='list.m3u'):
     return PlaylistSource('Mixed', str(path), '')
 
 
-def test_nothing_is_read_or_shown_while_movies_and_series_are_switched_off(tmp_path):
+def test_nothing_is_read_or_shown_while_movies_and_series_are_switched_off(tmp_path, monkeypatch):
+    monkeypatch.setattr(features, 'MOVIES_AND_SERIES', False)
     source = _playlist(tmp_path, MIXED)
     direct = DirectPlaylist(tmp_path / 'iptv', source, True, media=MediaContext(MediaState(tmp_path / FILE)))
     assert [channel.name for channel in direct.get_channels()] == ['News', 'Movie Channel']
@@ -536,6 +537,7 @@ def test_settings_keep_which_parts_are_turned_off():
 
 
 def test_a_list_saved_before_movies_were_read_opens_as_it_is_without_its_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(features, 'MOVIES_AND_SERIES', False)
     state = MediaState(tmp_path / FILE)
     source = _playlist(tmp_path, MIXED)
     old = DirectPlaylist(tmp_path / 'iptv', source, True, media=MediaContext(state))

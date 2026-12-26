@@ -435,6 +435,7 @@ def test_a_source_of_only_movies_and_series_opens_on_its_movies(monkeypatch, tmp
 
 
 def test_switched_off_the_rail_has_three_views(monkeypatch, tmp_path):
+    monkeypatch.setattr(features, 'MOVIES_AND_SERIES', False)
     tv = Views(monkeypatch, tmp_path)
     try:
         assert not tv.rail(VIEW_MOVIES).isVisibleTo(tv.window) and not tv.rail(VIEW_SERIES).isVisibleTo(tv.window)
@@ -444,6 +445,7 @@ def test_switched_off_the_rail_has_three_views(monkeypatch, tmp_path):
 
 
 def test_a_list_saved_before_there_were_movies_asks_to_be_read_again(monkeypatch, tmp_path):
+    monkeypatch.setattr(features, 'MOVIES_AND_SERIES', False)
     tv = Views(monkeypatch, tmp_path)
     try:
         # Saved while movies and series were not read. Now they are, and the saved list is opened as it is.
@@ -579,3 +581,40 @@ def test_an_account_is_asked_for_its_movies_and_series_while_it_is_added(tv):
         tv.features.drop_prepared(prepared)
         tv.features.drop_prepared(prepared_again)
         tv.settle()
+
+
+def test_an_accounts_movies_are_read_when_the_account_is_opened_and_a_failure_can_be_tried_again(monkeypatch, tmp_path, switched_on):
+    from tests.fake_xtream import FakeXtream
+    from tvhplayer.core.playlist_source import PlaylistSource
+
+    with FakeXtream() as server:
+        server.status['get_vod_streams'] = 500
+        tv = Window(monkeypatch, tmp_path)
+        try:
+            window = tv.window
+            tv.source = PlaylistSource('Account', server.location, 'direct', source_type='xc')
+            tv.add(guide=False)
+            movies, series = window.media_panes[VIEW_MOVIES], window.media_panes[VIEW_SERIES]
+            # Its channels are there at once; its series were read in the background, its movies could not be.
+            assert len(tv.names()) == 2 and window._view == VIEW_CHANNELS
+            tv.until(lambda: series.rows.rowCount() == 2, 'the series')
+            tv.until(lambda: movies.state_title.text() == 'Could not read the movies', 'the failure')
+            assert window.view_rail.buttons[VIEW_MOVIES].isVisibleTo(window)
+            assert movies.stack.currentWidget() is movies.state_page and movies.state_btn.text() == 'Try Again'
+            del server.status['get_vod_streams']
+            QTest.mouseClick(window.view_rail.buttons[VIEW_MOVIES], Qt.MouseButton.LeftButton)
+            QTest.mouseClick(movies.state_btn, Qt.MouseButton.LeftButton)
+            tv.until(lambda: movies.rows.rowCount() == 2, 'the movies')
+            assert movies.stack.currentWidget() is movies.list_page
+            # A show's episodes are asked for when it is opened.
+            assert server.count('get_series_info') == 0
+            QTest.mouseClick(window.view_rail.buttons[VIEW_SERIES], Qt.MouseButton.LeftButton)
+            tv.until(lambda: series.rows.row(0) is not None, 'the shows')
+            series.list.setCurrentIndex(series.rows.index(0))
+            series._activate(series.list.currentIndex())
+            tv.until(lambda: series.seasons.count() == 2, 'the seasons')
+            assert server.count('get_series_info') == 1 and series.show_line.text() == '2019 · 2 seasons'
+            tv.until(lambda: series.episode_rows.rowCount() == 2 and series.episode_rows.row(0) is not None, 'the episodes')
+            assert [series.episode_rows.row(number).title for number in range(2)] == ['Arrival', 'Low Tide']
+        finally:
+            tv.close()

@@ -218,7 +218,7 @@ def test_capabilities_are_known_before_opening(playlist):
     assert [item for item in Capability if not server.supports(item)] == [Capability.ON_DEMAND]
     direct = direct_info(playlist)
     assert direct.key == 'direct:' + playlist.state_id
-    assert direct.capabilities == {Capability.GUIDE, Capability.LOCAL_RECORDING, Capability.CAST}
+    assert direct.capabilities == {Capability.GUIDE, Capability.LOCAL_RECORDING, Capability.CAST, Capability.ON_DEMAND}
 
 
 def test_third_backend_is_read_by_the_page_and_drops_a_late_address(no_server):

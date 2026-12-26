@@ -105,6 +105,7 @@ def test_a_playlist_of_only_movies_and_episodes_is_read():
 
 
 def test_a_server_is_told_why_such_a_playlist_has_nothing_for_it(monkeypatch):
+    monkeypatch.setattr(features, 'MOVIES_AND_SERIES', False)
     with pytest.raises(PlaylistError) as info:
         parse_playlist(ONLY_MEDIA_TEXT)
     assert str(info.value) == ONLY_FILMS and 'movies and series' in ONLY_FILMS

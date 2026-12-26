@@ -679,6 +679,9 @@ def test_a_server_and_a_playlist_have_the_same_kind_of_page(tv, manager):
     tv.add(guide=False)
     remote(tv, 'Remote', 'Second')
     dialog = manager(server=tv.window.servers[1])
+    # Tall enough for all rows of either page: one that scrolls gives its width to the scroll bar.
+    dialog.resize(dialog.width(), 1400)
+    tv.app.processEvents()
     page = dialog.direct_page
     assert type(dialog.header) is type(page.header) and dialog.header.isVisible()
     assert (dialog.header.title.text(), dialog.header.type_label.text(), dialog.header.state_label.text()) == (
