@@ -48,7 +48,7 @@ try:
     from .playlist_dialogs import ChannelChooser, SourceEditor, channel_count, found_text, group_count, health_details, health_text
     from .settings_widgets import SettingRow, SettingsGroup, ToggleSwitch
     from .source_form import PORTAL, XTREAM, fill_updates
-    from .two_line_list import smaller_font, status_dot
+    from .two_line_list import smaller_font, StatusDot
 except ImportError:
     from a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast
     from add_source import ChoiceCard, DeviceRow, PlacePicker, ScanView, _Section, card, clear_layout, heading, page_area, run_unwatched, search_button, small, Calls
@@ -66,7 +66,7 @@ except ImportError:
     from playlist_dialogs import ChannelChooser, SourceEditor, channel_count, found_text, group_count, health_details, health_text
     from settings_widgets import SettingRow, SettingsGroup, ToggleSwitch
     from source_form import PORTAL, XTREAM, fill_updates
-    from two_line_list import smaller_font, status_dot
+    from two_line_list import smaller_font, StatusDot
 
 OK_COLOR, BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, BAD_COLOR = '#2e8b57', '#2563eb', '#9ca3af', '#c77700', '#dc2626'
 # Looking for network tuners takes the server a few seconds.
@@ -122,8 +122,7 @@ class SubscriptionBadge(QFrame):
         row = QHBoxLayout(self)
         row.setContentsMargins(10, 3, 10, 3)
         row.setSpacing(7)
-        self._dot, self._title, self.words = QLabel(), QLabel('Subscription active'), QLabel('')
-        self._dot.setPixmap(status_dot(OK_COLOR))
+        self._dot, self._title, self.words = StatusDot(OK_COLOR), QLabel('Subscription active'), QLabel('')
         font = smaller_font(self.font())
         self.words.setFont(font)
         font.setWeight(QFont.Weight.DemiBold)
@@ -1331,8 +1330,7 @@ class _StreamLine(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 4, 0, 4)
         row.setSpacing(10)
-        dot = QLabel()
-        dot.setPixmap(status_dot(BAD_COLOR if stream.works is False else OK_COLOR if stream.channel else IDLE_COLOR))
+        dot = StatusDot(BAD_COLOR if stream.works is False else OK_COLOR if stream.channel else IDLE_COLOR)
         row.addWidget(dot)
         words = QVBoxLayout()
         words.setSpacing(0)

@@ -144,7 +144,7 @@ try:
     from .about_dialog import AboutDialog
     from .media_info import MediaInfoDialog
     from .settings_dialog import SettingsDialog
-    from .two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, on_enter, smaller_font, status_dot
+    from .two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, on_enter, smaller_font, StatusDot, dot_icon
     from .sleep_inhibit import SleepInhibitor
     from .core.sleep_guard import SCHEDULED_REASON, awake_reason, server_on_this_computer
     from .core.storage import free_bytes, low_space_message
@@ -292,7 +292,7 @@ except ImportError:
     from about_dialog import AboutDialog
     from media_info import MediaInfoDialog
     from settings_dialog import SettingsDialog
-    from two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, on_enter, smaller_font, status_dot
+    from two_line_list import STATUS_ROLE as SERVER_STATUS_ROLE, on_enter, smaller_font, StatusDot, dot_icon
     from sleep_inhibit import SleepInhibitor
     from core.sleep_guard import SCHEDULED_REASON, awake_reason, server_on_this_computer
     from core.storage import free_bytes, low_space_message
@@ -765,8 +765,7 @@ class RecordingDurationDialog(QDialog):
         summary_layout = QHBoxLayout(summary)
         summary_layout.setContentsMargins(12, 10, 12, 10)
         summary_layout.setSpacing(8)
-        dot = QLabel()
-        dot.setPixmap(status_dot(STATUS_UNREACHABLE, 10))
+        dot = StatusDot(STATUS_UNREACHABLE)
         summary_layout.addWidget(dot)
         self.summary_label = QLabel()
         self.summary_label.setTextFormat(Qt.TextFormat.RichText)
@@ -784,8 +783,7 @@ class RecordingDurationDialog(QDialog):
         buttons = QDialogButtonBox()
         cancel = buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
         self.record_btn = buttons.addButton(" &Record", QDialogButtonBox.ButtonRole.AcceptRole)
-        self.record_btn.setIcon(QIcon(status_dot(
-            '#ffffff' if not contrast else STATUS_UNREACHABLE, 10)))
+        self.record_btn.setIcon(dot_icon('#ffffff' if not contrast else STATUS_UNREACHABLE))
         self.record_btn.setDefault(True)
         if not contrast:
             self.record_btn.setStyleSheet(

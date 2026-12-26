@@ -10,8 +10,8 @@ from __future__ import annotations
 import os
 
 
-from PyQt6.QtCore import QEvent, QRectF, Qt, QTimer
-from PyQt6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
+from PyQt6.QtCore import QEvent, Qt, QTimer
+from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -40,6 +40,7 @@ try:
     from .core.playlist_sync import UPDATE_LABELS
     from .core.suggestions import FAVORITES, GROUP, RECENTS
     from .core.teams import MOST_FAVORITES, find_known
+    from .two_line_list import dot_icon
     from .ui_theme import accent_choices, accent_swatch, style_names, window_color_choices, window_swatch
     from .settings_widgets import Chip, ChipRow, FindField, SettingRow, SettingsGroup, SettingsNav, SettingsPage, ToggleSwitch
 except ImportError:
@@ -54,6 +55,7 @@ except ImportError:
     from core.playlist_sync import UPDATE_LABELS
     from core.suggestions import FAVORITES, GROUP, RECENTS
     from core.teams import MOST_FAVORITES, find_known
+    from two_line_list import dot_icon
     from ui_theme import accent_choices, accent_swatch, style_names, window_color_choices, window_swatch
     from settings_widgets import Chip, ChipRow, FindField, SettingRow, SettingsGroup, SettingsNav, SettingsPage, ToggleSwitch
 
@@ -142,18 +144,6 @@ DNS_HELP = (
     'app to apply.'
 )
 DNS_ADDRESS_HELP = 'An IPv4 or IPv6 address, for example 1.1.1.1. Preferred inside this container; Windows DNS follows.'
-
-
-def _swatch_icon(fill, edge, size=14):
-    pixmap = QPixmap(size, size)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(edge)
-    painter.setBrush(QColor(fill))
-    painter.drawEllipse(QRectF(0.5, 0.5, size - 1, size - 1))
-    painter.end()
-    return QIcon(pixmap)
 
 
 class SettingsDialog(QDialog):
@@ -874,7 +864,7 @@ class SettingsDialog(QDialog):
         edge.setAlpha(90)
         for combo, swatch in ((self.accent_combo, accent_swatch), (self.window_color_combo, window_swatch)):
             for i in range(combo.count()):
-                combo.setItemIcon(i, _swatch_icon(swatch(combo.itemData(i)), edge))
+                combo.setItemIcon(i, dot_icon(swatch(combo.itemData(i)), edge, 14))
 
     def changeEvent(self, event):
         super().changeEvent(event)

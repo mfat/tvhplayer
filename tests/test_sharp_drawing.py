@@ -77,3 +77,83 @@ def test_what_moves_is_drawn_between_pixels(qapp):
     ui_theme._box(painter, QRectF(4.5, 0, 20, 10), 0, QColor('black'))
     painter.end()
     assert 0 < image.pixelColor(6, 7).red() < 255
+
+
+def _softness(image, width):
+    """How many pixels along the middle are neither the dot nor what is behind it."""
+    row = [image.pixelColor(x, image.height() // 2) for x in range(width)]
+    return sum(1 for c in row if c.red() not in range(0, 6) and c.red() not in range(250, 256))
+
+
+@pytest.mark.parametrize('scale', SCALES)
+def test_dots_are_as_sharp_as_the_screen(qapp, scale):
+    from PyQt6.QtWidgets import QWidget
+    from tvhplayer.two_line_list import StatusDot, dot_icon
+
+    dot = StatusDot('#000000')
+    dot.resize(10, 14)
+    image = _screen(10, 14, scale)
+    dot.render(image, flags=QWidget.RenderFlag.DrawChildren)
+    # At most one blended pixel on each side.
+    assert _softness(image, image.width()) <= 2
+    assert image.pixelColor(image.width() // 2, image.height() // 2).red() == 0
+
+    image = _screen(12, 12, scale)
+    painter = QPainter(image)
+    dot_icon('#000000', size=12).paint(painter, QRect(0, 0, 12, 12))
+    painter.end()
+    assert _softness(image, image.width()) <= 2
+
+
+def test_a_dot_changes_color_and_keeps_its_size(qapp):
+    from tvhplayer.two_line_list import StatusDot
+
+    dot = StatusDot()
+    assert (dot.sizeHint().width(), dot.sizeHint().height()) == (10, 10)
+    dot.resize(10, 10)
+    dot.grab()  # Before it has a color there is nothing to draw.
+    for color in ('#ff0000', '#ff0000', '#0000ff'):
+        dot.set_color(color)
+        assert dot.grab().toImage().pixelColor(5, 5) == QColor(color)
+
+
+def test_the_window_frame_is_drawn_again_for_a_screen_of_another_density(qapp):
+    from PyQt6.QtCore import QMargins, QObject
+    from PyQt6.QtWidgets import QWidget
+    from tvhplayer import window_frame
+
+    class Window(QWidget):
+        density = 1.0
+        frame = None
+
+        def devicePixelRatioF(self):
+            return self.density
+
+        def paintEvent(self, _event):
+            self.frame._paint()
+
+    base = next(c for c in vars(window_frame).values() if isinstance(c, type) and '_render' in vars(c))
+
+    class Frame(base):
+        renders = 0
+
+        def __init__(self, window):
+            QObject.__init__(self)
+            self.window, self.margins = window, QMargins(20, 20, 20, 20)
+            self._shadow_key = self._shadow = None
+
+        def _bare(self):
+            return False
+
+        def _render(self, *args):
+            self.renders += 1
+            return super()._render(*args)
+
+    window = Window()
+    window.resize(200, 120)
+    window.frame = frame = Frame(window)
+    for density, renders in ((1.0, 1), (1.0, 1), (2.0, 2), (2.0, 2), (1.5, 3)):
+        window.density = density
+        window.grab()
+        assert frame._shadow.devicePixelRatio() == density
+        assert frame.renders == renders

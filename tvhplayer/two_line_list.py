@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QEvent, QObject, QRect, QRectF, QSize, Qt
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPixmap
-from PyQt6.QtWidgets import QApplication, QStyle, QStyledItemDelegate, QStyleOptionViewItem
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPixmap
+from PyQt6.QtWidgets import QApplication, QLabel, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 try:
     from .a11y import prefers_high_contrast
@@ -15,16 +15,53 @@ except ImportError:
 STATUS_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
-def status_dot(color, size=10):
-    pixmap = QPixmap(size, size)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
+def _paint_dot(painter, rect, fill, edge=None):
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor(color))
-    painter.drawEllipse(QRectF(1, 1, size - 2, size - 2))
-    painter.end()
-    return pixmap
+    painter.setPen(QColor(edge) if edge is not None else Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(fill))
+    inset = 0.5 if edge is not None else 1
+    painter.drawEllipse(QRectF(rect).adjusted(inset, inset, -inset, -inset))
+
+
+def dot_icon(fill, edge=None, size=10):
+    """A dot for a button or a list, drawn for each density of screen."""
+    icon = QIcon()
+    for density in (1, 1.25, 1.5, 1.75, 2, 3):
+        side = round(size * density)
+        pixmap = QPixmap(side, side)
+        pixmap.setDevicePixelRatio(side / size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        _paint_dot(painter, QRectF(0, 0, size, size), fill, edge)
+        painter.end()
+        icon.addPixmap(pixmap)
+    return icon
+
+
+class StatusDot(QLabel):
+    """A dot that says how something is by its color, drawn as sharp as the screen it is on."""
+
+    SIZE = 10
+
+    def __init__(self, color=None, parent=None):
+        super().__init__(parent)
+        self._fill = color
+
+    def set_color(self, color):
+        if color != self._fill:
+            self._fill = color
+            self.update()
+
+    def sizeHint(self):
+        return QSize(self.SIZE, self.SIZE)
+
+    minimumSizeHint = sizeHint
+
+    def paintEvent(self, _event):
+        if self._fill is None:
+            return
+        painter = QPainter(self)
+        _paint_dot(painter, QRectF(0, (self.height() - self.SIZE) // 2, self.SIZE, self.SIZE), self._fill)
 
 
 class _EnterKey(QObject):

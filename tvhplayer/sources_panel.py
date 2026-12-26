@@ -56,7 +56,7 @@ try:
         BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, OtherSettings, PlaylistParts,
         ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, danger_button,
     )
-    from .two_line_list import STATUS_ROLE, on_enter, smaller_font, status_dot
+    from .two_line_list import STATUS_ROLE, on_enter, smaller_font, StatusDot
 except ImportError:
     from a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast, set_item_access
     from add_source import (
@@ -81,7 +81,7 @@ except ImportError:
         BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, OtherSettings, PlaylistParts,
         ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, danger_button,
     )
-    from two_line_list import STATUS_ROLE, on_enter, smaller_font, status_dot
+    from two_line_list import STATUS_ROLE, on_enter, smaller_font, StatusDot
 
 DOT_ROLE = STATUS_ROLE + 1
 KIND_ROLE = STATUS_ROLE + 2
@@ -307,7 +307,7 @@ class SourceHeader(QWidget):
         words.addLayout(line)
         line = QHBoxLayout()
         line.setSpacing(8)
-        self.dot_label, self.state_label = QLabel(), QLabel('')
+        self.dot_label, self.state_label = StatusDot(), QLabel('')
         self.state_label.setTextFormat(Qt.TextFormat.PlainText)
         self.state_label.setMinimumWidth(1)
         line.addWidget(self.dot_label)
@@ -333,7 +333,7 @@ class SourceHeader(QWidget):
     def show_state(self, name, kind, color, words, can_rename=False):
         self.show_name(name, can_rename)
         self.type_label.setText(kind)
-        self.dot_label.setPixmap(status_dot(color))
+        self.dot_label.set_color(color)
         if self.state_label.text() != words:
             announce_label(self.state_label, words)
 
@@ -1061,7 +1061,7 @@ class SourcesPanel(QWidget):
         """How the source that is open is, and how far its job has got."""
         source = self._opened
         color, words = self._state(source)
-        self.dot_label.setPixmap(status_dot(color))
+        self.dot_label.set_color(color)
         if self.state_label.text() != words:
             self.state_label.setText(words)
         job = None if isinstance(source, (TunerSource, OtherSource)) else self._current_job(source)
