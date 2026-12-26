@@ -67,6 +67,32 @@ def _play(world, number, starts=True):
     return window._playback_channel
 
 
+def _add(split):
+    """One more pane, selected, laid out by itself."""
+    split._forget_grid()
+    pane = split._open()
+    if pane is not None:
+        split.select(pane)
+
+
+def _grown(world):
+    for _ in range(12):
+        world.app.processEvents()
+
+
+def _choose(world, rows, columns):
+    """With the pointer, as a user does."""
+    toolbar = world.window.player_toolbar
+    picker = toolbar.grid_picker
+    picker.closed_at = 0
+    toolbar.split_btn.click()
+    step = picker.cells.CELL + picker.cells.SPACE
+    spot = QPointF((columns - 1) * step + 5, (rows - 1) * step + 5).toPoint()
+    QTest.mouseMove(picker.cells, spot)
+    QTest.mouseClick(picker.cells, Qt.MouseButton.LeftButton, pos=spot)
+    _grown(world)
+
+
 def _words(world):
     return [pane.words.text() if pane.words.isVisibleTo(pane) else '' for pane in world.split.panes]
 
@@ -80,8 +106,7 @@ def test_one_pane_is_the_player_as_it_was(world):
 def test_a_second_channel_beside_the_first(world):
     window, split = world.window, world.split
     _play(world, 1)
-    window.player_toolbar.split_btn.click()
-    _settle(world.app)
+    _choose(world, 1, 2)
     second = world.made[0]
     assert window.player is second and split.selected is split.panes[1] and window._playback_channel is None
     assert _words(world) == ['', 'Double-click a channel or drag it here'] and not window.idle_splash.isVisible()
@@ -102,8 +127,8 @@ def test_a_second_channel_beside_the_first(world):
 
 
 def test_a_pane_before_anything_played(world):
-    world.split.add()
-    world.split.add()
+    _add(world.split)
+    _add(world.split)
     assert _words(world) == ['Drag a channel here', 'Drag a channel here', 'Double-click a channel or drag it here']
     _play(world, 3)
     assert world.made[1].urls == ['http://tv/c3'] and world.split.heard is world.made[1]
@@ -112,7 +137,7 @@ def test_a_pane_before_anything_played(world):
 def test_volume_and_mute_are_for_the_one_that_is_heard(world):
     window = world.window
     _play(world, 1)
-    world.split.add()
+    _add(world.split)
     window.volume_slider.setValue(33)
     window.toggle_mute()
     assert world.first._volume == 33 and world.first.is_muted()
@@ -126,9 +151,9 @@ def test_volume_and_mute_are_for_the_one_that_is_heard(world):
 def test_closing_panes(world):
     window, split = world.window, world.split
     _play(world, 1)
-    split.add()
+    _add(split)
     _play(world, 2)
-    split.add()
+    _add(split)
     _play(world, 3)
     second, third = world.made
     # One in the background.
@@ -144,7 +169,7 @@ def test_closing_panes(world):
     split.close(split.panes[0])
     assert len(split.panes) == 1
     # The first one can go as well.
-    split.add()
+    _add(split)
     _play(world, 4)
     split.close(split.panes[0])
     split.finish()
@@ -154,7 +179,7 @@ def test_closing_panes(world):
 def test_what_happens_in_a_pane_that_is_not_selected(world):
     window, split = world.window, world.split
     _play(world, 1, starts=False)
-    split.add()
+    _add(split)
     _play(world, 2)
     behind = split.panes[0]
     assert _words(world) == ['Starting: Channel 1', ''] and behind.watch.isActive()
@@ -179,7 +204,7 @@ def test_what_happens_in_a_pane_that_is_not_selected(world):
 def test_a_failure_in_the_selected_pane_stays_in_it(world):
     window, split = world.window, world.split
     _play(world, 1)
-    split.add()
+    _add(split)
     _play(world, 2, starts=False)
     window.player._events.handlers['error'](None)
     assert _words(world) == ['', 'Channel 2 does not play right now.']
@@ -207,7 +232,7 @@ def test_an_address_that_comes_after_another_pane_was_selected(world):
     world.ui.ServerCall, real = Call, world.ui.ServerCall
     try:
         window.play_channel_by_data(window._channels[0])
-        split.add()
+        _add(split)
         window.play_channel_by_data(window._channels[1])
         stream = lambda name: SimpleNamespace(url=f'http://tv/{name}', headers={})
         jobs[0](stream('one'), None)
@@ -223,7 +248,7 @@ def test_an_address_that_comes_after_another_pane_was_selected(world):
         jobs[2](stream('gone'), None)
         assert world.made[0].urls == ['http://tv/two'] and world.first.urls == ['http://tv/one']
         # An error of one that is not selected.
-        split.add()
+        _add(split)
         window.play_channel_by_data(window._channels[3])
         split.select(split.panes[0])
         jobs[3](None, OSError('no'))
@@ -242,20 +267,29 @@ def test_a_provider_that_allows_few_streams(world):
     count = [0]
     window.direct.recordings.recording_count = lambda _id: count[0]
     _play(world, 1)
-    split.add()
-    window.sync_split_button()
-    button = window.player_toolbar.split_btn
-    assert not button.isEnabled() and button.toolTip() == 'Your provider allows 2 streams at a time'
-    split.add()
-    assert len(split.panes) == 2
-    # A recording that begins takes the pane that is not listened to.
+    # The limit is for what plays: there can be more panes than streams.
+    _choose(world, 2, 2)
+    assert len(split.panes) == 4 and split.view.grid == (2, 2)
     _play(world, 2)
+    said = []
+    window.statusbar.showMessage = said.append
+    split.select(split.panes[2])
+    window.play_channel_by_data(window._channels[2])
+    refused = 'Your provider allows 2 streams at a time. Another pane is using it.'
+    assert said[-1] == refused and _words(world)[2] == refused and window._playback_channel is None
+    assert not split.panes[2].player.urls and split.panes[2].again_btn.isHidden()
+    assert world.first.is_playing() and split.panes[1].player.is_playing()
+    # Once a stream is free the same pane plays.
+    split.select(split.panes[1])
+    window.stop_playback()
+    split.select(split.panes[2])
+    _play(world, 3)
+    assert split.panes[2].player.urls == ['http://tv/c3'] and _words(world)[2] == ''
+    # A recording that begins takes the pane that is not listened to.
     assert window.direct_playback('s') == 2
     window.stop_for_recording(SimpleNamespace(source='s', title='Film'), 2)
     assert not world.first.is_playing() and window._playback_active and 'Film is being recorded' in _words(world)[0]
     count[0] = 1
-    said = []
-    window.statusbar.showMessage = said.append
     split.select(split.panes[0])
     window.play_channel_by_data(window._channels[4])
     assert said[-1] == 'Your provider allows 2 streams at a time. A recording is using it.' and window._playback_channel is None
@@ -263,16 +297,21 @@ def test_a_provider_that_allows_few_streams(world):
 
 
 def test_nine_at_most_and_none_while_casting(world):
-    split = world.split
-    for _ in range(12):
-        split.add()
-    assert len(split.panes) == MOST and split.room()[0] is False
+    split, button = world.split, world.window.player_toolbar.split_btn
+    split.set_grid(4, 3)
+    _grown(world)
+    assert len(split.panes) == 1
+    _choose(world, 3, 3)
+    assert len(split.panes) == MOST
     split.close_others()
     split.finish()
-    assert len(split.panes) == 1 and all(player.closed for player in world.made[:-1])
+    assert len(split.panes) == 1 and all(player.closed for player in world.made if player is not world.window.player)
     world.window.cast_manager = SimpleNamespace(is_connected=True)
-    assert split.room() == (False, 'Not while a TV plays the channel')
+    world.window.sync_split_button()
+    assert not button.isEnabled() and button.toolTip() == 'Not while a TV plays the channel'
     world.window.cast_manager = SimpleNamespace(is_connected=False, is_playing=False, close=lambda: None)
+    world.window.sync_split_button()
+    assert button.isEnabled() and button.toolTip() == 'Split player'
 
 
 @pytest.mark.parametrize('size, count, columns', [
@@ -288,7 +327,7 @@ def test_pictures_are_as_large_as_they_can_be(world, size, count, columns):
 def test_a_channel_is_dragged_to_a_pane(world):
     window, split = world.window, world.split
     _play(world, 1)
-    split.add()
+    _add(split)
     _settle(world.app)
     model = window.channel_model
     data = model.mimeData([model.index(4, 1)])
@@ -321,7 +360,7 @@ def test_a_recording_in_a_pane_keeps_its_place(world):
     window.play_recording(row)
     world.first.recorded = Position(False, 600.0, 2700.0)
     world.first._events.handlers['playing'](None)
-    split.add()
+    _add(split)
     world.first.recorded = Position(False, 900.0, 2700.0)
     split.close(split.panes[0])
     assert window.config['recording_positions'] == {'file|/tmp/film.ts': [900, 2700]}
@@ -330,7 +369,7 @@ def test_a_recording_in_a_pane_keeps_its_place(world):
 def test_all_panes_go_along_and_one_shows_in_the_corner_of_the_guide(world):
     window, split = world.window, world.split
     _play(world, 1)
-    split.add()
+    _add(split)
     _play(world, 2)
     window._guide_pane()
     window.show_view(world.ui.VIEW_GUIDE)
@@ -347,8 +386,8 @@ def test_all_panes_go_along_and_one_shows_in_the_corner_of_the_guide(world):
 
 
 def test_quitting_closes_every_player(world):
-    world.split.add()
-    world.split.add()
+    _add(world.split)
+    _add(world.split)
     world.window.close()
     deadline = time.monotonic() + 5
     while not all(player.closed for player in world.made[:1]) and time.monotonic() < deadline:
@@ -361,7 +400,7 @@ def test_quitting_closes_every_player(world):
 def test_a_pane_that_failed_can_be_tried_again(world):
     window, split = world.window, world.split
     _play(world, 1)
-    split.add()
+    _add(split)
     _play(world, 2)
     behind, front = split.panes
     assert behind.again_btn.isHidden() and front.again_btn.isHidden()
@@ -382,7 +421,7 @@ def test_a_pane_that_failed_can_be_tried_again(world):
     window.player._events.handlers['playing'](None)
     assert window._playback_channel.name == 'Channel 1' and behind.again_btn.isHidden() and len(world.first.urls) == 3
     # An empty pane, and one alone, have nothing to try.
-    split.add()
+    _add(split)
     assert split.panes[2].again_btn.isHidden()
     split.close_others()
     assert split.panes[0].again_btn.isHidden()
@@ -391,7 +430,7 @@ def test_a_pane_that_failed_can_be_tried_again(world):
 def test_what_failed_from_another_source_is_tried_from_there(world):
     window, split = world.window, world.split
     _play(world, 1)
-    split.add()
+    _add(split)
     world.first._events.handlers['error'](None)
     window._channels_server = 'other'
     asked = []
@@ -406,7 +445,7 @@ def test_a_recording_that_failed_goes_on_where_it_was_and_one_that_ended_is_over
     window.config['recording_positions'] = {'file|/tmp/film.ts': [900, 2700]}
     started = []
     window.play_recording(row)
-    split.add()
+    _add(split)
     behind = split.panes[0]
     world.first._events.handlers['error'](None)
     assert behind.again_btn.accessibleName() == 'Try Film again'
@@ -423,11 +462,6 @@ def test_a_recording_that_failed_goes_on_where_it_was_and_one_that_ended_is_over
 
 
 # A chosen number of panes
-
-def _grown(world):
-    for _ in range(12):
-        world.app.processEvents()
-
 
 def test_a_grid_is_filled_with_panes_one_at_a_time(world):
     window, split = world.window, world.split
@@ -450,7 +484,7 @@ def test_a_grid_is_filled_with_panes_one_at_a_time(world):
     assert split.view.grid is None and len(split.panes) == 3
     # One more, or one less, is no longer that grid.
     split.set_grid(1, 3)
-    split.add()
+    _add(split)
     assert split.view.grid is None and len(split.panes) == 4
     # Down to one, it is the one that is heard, though an empty one was selected.
     assert window._playback_channel is None and split.heard is split.panes[1].player
@@ -458,6 +492,18 @@ def test_a_grid_is_filled_with_panes_one_at_a_time(world):
     _grown(world)
     assert len(split.panes) == 1 and split.view.grid is None
     assert window._playback_active and window._playback_channel.name == 'Channel 2' and not window.player.is_muted()
+
+
+def test_panes_are_seen_before_anything_plays(world):
+    window, split = world.window, world.split
+    assert window.idle_splash.isVisible()
+    _choose(world, 2, 2)
+    assert not window.idle_splash.isVisible() and all(pane.isVisible() for pane in split.panes)
+    assert split.selected is split.panes[0] and _words(world) == [
+        'Double-click a channel or drag it here', *['Drag a channel here'] * 3]
+    # One picture again: the start screen is back.
+    _choose(world, 1, 1)
+    assert len(split.panes) == 1 and window.idle_splash.isVisible()
 
 
 def test_choosing_again_or_casting_ends_the_filling_of_a_grid(world):
@@ -475,8 +521,6 @@ def test_choosing_again_or_casting_ends_the_filling_of_a_grid(world):
     split.set_grid(2, 2)
     _grown(world)
     assert len(split.panes) == 1
-    world.window.sync_split_button()
-    assert not world.window.player_toolbar.grid_btn.isEnabled()
     world.window.cast_manager = SimpleNamespace(is_connected=False, is_playing=False, close=lambda: None)
 
 
@@ -484,18 +528,21 @@ def test_the_number_of_panes_is_chosen_from_the_button(world):
     window, split = world.window, world.split
     toolbar = window.player_toolbar
     picker = toolbar.grid_picker
-    toolbar.grid_btn.click()
-    assert picker.isVisible() and picker.words.text() == 'One picture' and picker.fit_btn.isHidden()
+    toolbar.split_btn.click()
+    assert toolbar.split_btn.isChecked() and picker.isVisible() and picker.words.text() == 'One picture' and picker.fit_btn.isHidden()
     step = picker.cells.CELL + picker.cells.SPACE
     spot = QPointF(step + 5, step + 5).toPoint()
     QTest.mouseMove(picker.cells, spot)
     assert picker.words.text() == '2 across, 2 down'
     QTest.mouseClick(picker.cells, Qt.MouseButton.LeftButton, pos=spot)
     _grown(world)
-    assert not picker.isVisible() and len(split.panes) == 4
+    assert not toolbar.split_btn.isChecked() and not picker.isVisible() and len(split.panes) == 4
+    # The press that closes it is also a click on the button, and does not open it again.
+    toolbar.split_btn.click()
+    assert not toolbar.split_btn.isChecked() and not picker.isVisible()
     # With the keys.
     picker.closed_at = 0
-    toolbar.grid_btn.click()
+    toolbar.split_btn.click()
     assert picker.cells.at == (2, 2) and picker.fit_btn.isVisible()
     QTest.keyClick(picker.cells, Qt.Key.Key_Right)
     QTest.keyClick(picker.cells, Qt.Key.Key_Up)
@@ -503,19 +550,6 @@ def test_the_number_of_panes_is_chosen_from_the_button(world):
     QTest.keyClick(picker.cells, Qt.Key.Key_Return)
     _grown(world)
     assert len(split.panes) == 3
-    # A provider that allows few streams.
-    window._direct_source = lambda: SimpleNamespace(max_streams=2, state_id='s', name='Mine')
-    window.direct.recordings.recording_count = lambda _id: 0
-    split.set_grid(1, 1)
-    picker.closed_at = 0
-    toolbar.grid_btn.click()
-    QTest.keyClick(picker.cells, Qt.Key.Key_Right)
-    QTest.keyClick(picker.cells, Qt.Key.Key_Right)
-    assert picker.cells.at == (1, 2)
-    split.set_grid(2, 2)
-    _grown(world)
-    assert len(split.panes) == 1
-    picker.hide()
 
 
 def _delete_now(app):
@@ -526,7 +560,7 @@ def _delete_now(app):
 @pytest.mark.parametrize('error', [RuntimeError, SystemError])
 def test_graphics_go_in_the_ui_thread_when_a_player_cannot_stop(world, error):
     split = world.split
-    split.add()
+    _add(split)
     pane, player, order = split.selected, world.made[0], []
     split.select(split.panes[0])
 
@@ -545,7 +579,7 @@ def test_graphics_go_in_the_ui_thread_when_a_player_cannot_stop(world, error):
 
 def test_mpv_does_not_end_while_its_graphics_are_left(world):
     split = world.split
-    split.add()
+    _add(split)
     player = world.made[0]
 
     def detach():
@@ -562,7 +596,7 @@ def test_mpv_does_not_end_while_its_graphics_are_left(world):
 @pytest.mark.parametrize('recording', [False, True])
 def test_a_report_that_comes_after_its_pane_was_closed(world, deleted, report, recording):
     split = world.split
-    split.add()
+    _add(split)
     _play(world, 2, starts=False)
     pane, player = split.selected, world.made[0]
     reports = {'playing': player._on_playing, 'stopped': player._on_stopped, 'error': player._on_error}
@@ -584,7 +618,7 @@ def test_players_that_do_not_end_are_waited_for_once(world, capsys):
     let_go = threading.Event()
     try:
         for _ in range(4):
-            split.add()
+            _add(split)
         for player in world.made:
             player.close = let_go.wait
         split.close_others()
@@ -615,7 +649,7 @@ def test_a_pane_that_cannot_be_opened_leaves_the_others(world, monkeypatch, stag
         monkeypatch.setattr(window, '_new_video_surface', fail)
     else:
         monkeypatch.setattr(Player, 'attach', fail)
-    window.player_toolbar.split_btn.click()
+    _choose(world, 1, 2)
     split.finish()
     assert window.status_label.text() == 'Another pane could not be opened'
     assert len(split.panes) == 1 and window._playback_active and world.first.is_playing() and not world.first.is_muted()
@@ -631,7 +665,7 @@ def test_a_pane_that_cannot_be_opened_leaves_the_others(world, monkeypatch, stag
 def test_a_pane_in_the_background_that_cannot_start(world):
     split = world.split
     _play(world, 1)
-    split.add()
+    _add(split)
     _play(world, 2, starts=False)
     pane = split.selected
     split.select(split.panes[0])
@@ -647,22 +681,20 @@ def test_a_pane_in_the_background_that_cannot_start(world):
 
 def test_streams_of_another_source_do_not_count_for_a_provider(world):
     window, split = world.window, world.split
-    _play(world, 1)
-    split.add()
-    _play(world, 2)
+    _choose(world, 2, 3)
+    for number in (1, 2):
+        split.select(split.panes[number - 1])
+        _play(world, number)
     window._direct_source = lambda: SimpleNamespace(max_streams=2, state_id='s', name='Mine')
+    window._session = object()
     window._channels_server = 'direct:s'
-    count = [0]
-    window.direct.recordings.recording_count = lambda _id: count[0]
-    assert split.most() == 4 and split.room() == (True, '')
-    count[0] = 1
-    assert split.most() == 3 and split.room()[0]
-    count[0] = 2
-    assert not split.room()[0]
-    count[0] = 0
-    split.add()
-    split.add()
-    assert len(split.panes) == 4 and split.room() == (False, 'Your provider allows 2 streams at a time')
+    window.direct.recordings.recording_count = lambda _id: 0
+    for number in (3, 4, 5):
+        split.select(split.panes[number - 1])
+        window.play_channel_by_data(window._channels[number - 1])
+    assert [bool(pane.player.urls) for pane in split.panes] == [True] * 4 + [False] * 2
+    assert _words(world)[4] == 'Your provider allows 2 streams at a time. Another pane is using it.'
+    window._session = None
 
 
 # A live channel that ends by itself
@@ -695,7 +727,7 @@ def _behind(world, behind):
     _play(world, 1)
     pane = world.split.selected
     if behind:
-        world.split.add()
+        _add(world.split)
     return pane
 
 
@@ -775,7 +807,7 @@ def test_one_that_played_well_has_all_its_times_again(world, again):
 def test_whatever_else_is_done_ends_it(world, again, monkeypatch, when, what):
     window, split = world.window, world.split
     pane = _behind(world, False)
-    split.add()
+    _add(split)
     split.select(pane)
     again.ends(pane)
     if when == 'asked':

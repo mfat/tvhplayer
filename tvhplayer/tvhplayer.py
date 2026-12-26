@@ -4278,7 +4278,6 @@ class TVHeadendClient(QMainWindow):
         self.player_toolbar = PlayerToolbar(self.icons_dir)
         self.player_toolbar.sidebar_btn.toggled.connect(self._show_sidebar)
         self.player_toolbar.put_back_btn.clicked.connect(self.attach_player)
-        self.player_toolbar.split_btn.clicked.connect(lambda: self.split.add())
         self.right_layout.addWidget(self.player_toolbar)
         # How well the stream comes in. One stream is judged at a time, and an
         # answer about an earlier one is dropped.
@@ -4299,7 +4298,7 @@ class TVHeadendClient(QMainWindow):
         self._set_up_surface(self.video_frame)
         # Its first pane has that picture. More come with Split Player.
         self.split = SplitPlayer(self, self.video_frame, self._make_pane_player)
-        self.player_toolbar.grid_btn.clicked.connect(self._choose_grid)
+        self.player_toolbar.split_btn.clicked.connect(self._choose_grid)
         self.player_toolbar.grid_picker.chosen.connect(self.split.set_grid)
         self.player_toolbar.grid_picker.fit.connect(self.split.fit)
 
@@ -4590,11 +4589,10 @@ class TVHeadendClient(QMainWindow):
         self.sync_split_button()
 
     def sync_split_button(self):
-        self.player_toolbar.show_split_room(*self.split.room(), grid=not self.cast_manager.is_connected)
+        self.player_toolbar.show_split_room(*self.split.room())
 
     def _choose_grid(self):
-        split = self.split
-        self.player_toolbar.open_grid(split.most(), len(split.panes), split.view.grid)
+        self.player_toolbar.open_grid(len(self.split.panes), self.split.view.grid)
 
     def _show_sidebar(self, on):
         self.view_rail.setVisible(on or self._view == VIEW_GUIDE)
@@ -11611,7 +11609,11 @@ class TVHeadendClient(QMainWindow):
                 watched = self.split.playing_from(self._channels_server, but=self.split.selected)
                 if recorded + watched >= source.max_streams:
                     using = 'A recording' if recorded else 'Another pane'
-                    self.statusbar.showMessage(f'{busy_message(source.max_streams)} {using} is using it.')
+                    words = f'{busy_message(source.max_streams)} {using} is using it.'
+                    self.statusbar.showMessage(words)
+                    if self.split.split and not self.split.is_busy(self.split.selected):
+                        # It stays in the empty pane, where the channel was meant to play.
+                        self.split.show_problem(words)
                     return
             self._play_generation += 1
             self.start.broken = None

@@ -17,13 +17,11 @@ try:
     from .a11y import describe
     from .channel_view import CHANNEL_MIME
     from .core.channel_info import channel_key
-    from .direct_recordings import busy_message
     from .player_bar import svg_icon
 except ImportError:
     from a11y import describe
     from channel_view import CHANNEL_MIME
     from core.channel_info import channel_key
-    from direct_recordings import busy_message
     from player_bar import svg_icon
 
 MOST = 9
@@ -230,28 +228,14 @@ class SplitPlayer(QObject):
         surface = self.selected.surface
         return QRect(surface.mapTo(self.view, surface.rect().topLeft()), surface.size())
 
-    def _limit(self):
-        """How many streams the source that is shown allows at a time."""
-        source = self.host._direct_source()
-        return source.max_streams if source is not None and source.max_streams else MOST
-
-    def most(self):
-        """How many panes there can be now. An empty one is for the source that is shown."""
-        source = self.host._direct_source()
-        if source is None or not source.max_streams:
-            return MOST
-        left = source.max_streams - self.host.direct.recordings.recording_count(source.state_id)
-        elsewhere = sum(map(self.is_busy, self.panes)) - self.playing_from('direct:' + source.state_id)
-        return max(1, min(MOST, elsewhere + max(0, left)))
-
     def room(self):
-        """``(whether another pane fits, why not)``."""
+        """``(whether there can be several panes, why not)``.
+
+        How many streams a provider allows is looked at when a channel starts: an
+        empty pane takes none, and another source may play in it.
+        """
         if self.host.cast_manager.is_connected:
             return False, "Not while a TV plays the channel"
-        if len(self.panes) >= MOST:
-            return False, f"{MOST} panes at most"
-        if len(self.panes) >= self.most():
-            return False, busy_message(self._limit()).rstrip('.')
         return True, ''
 
     # Panes that come and go
@@ -301,14 +285,6 @@ class SplitPlayer(QObject):
             on_error=tell(host._on_playback_failed, self._failed),
         )
 
-    def add(self):
-        if not self.room()[0]:
-            return
-        self._forget_grid()
-        pane = self._open()
-        if pane is not None:
-            self.select(pane)
-
     def _open(self):
         """A new pane, or None when it could not be made. The others play on."""
         pane = None
@@ -339,7 +315,7 @@ class SplitPlayer(QObject):
     def set_grid(self, rows, columns):
         """Have ``rows`` by ``columns`` panes. Those without a channel go first when there are too many."""
         count = rows * columns
-        if self.host.cast_manager.is_connected or count > max(self.most(), len(self.panes)):
+        if not self.room()[0] or count > MOST:
             return
         spare = sorted(reversed(self.panes), key=lambda pane: (self.is_busy(pane), pane is self.sounding, pane is self.selected))
         for pane in spare[:max(0, len(self.panes) - count)]:
@@ -367,6 +343,9 @@ class SplitPlayer(QObject):
         if self.is_busy(self.selected):
             # The next channel goes to the first empty one.
             self.select(next(pane for pane in self.panes if not self.is_busy(pane)))
+        else:
+            # The start screen lies over the panes until it is told that there are several.
+            self.host.pane_selected()
         self.show()
         self.host.sync_split_button()
         self._growing.start()

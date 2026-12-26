@@ -211,17 +211,14 @@ class GridCells(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.most, self.at = self.SIDES ** 2, (1, 1)
+        self.at = 1, 1
         self.setFixedSize(*[self.SIDES * self.CELL + (self.SIDES - 1) * self.SPACE] * 2)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
-    def allowed(self, rows, columns):
-        return rows * columns <= self.most
-
     def point(self, rows, columns):
         rows, columns = (max(1, min(self.SIDES, side)) for side in (rows, columns))
-        if self.allowed(rows, columns) and (rows, columns) != self.at:
+        if (rows, columns) != self.at:
             self.at = rows, columns
             self.update()
             self.pointed.emit()
@@ -235,7 +232,7 @@ class GridCells(QWidget):
 
     def mouseReleaseEvent(self, event):
         cell = self._cell(event.position())
-        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()) and self.allowed(*cell):
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
             self.point(*cell)
             self.picked.emit(*self.at)
 
@@ -259,7 +256,7 @@ class GridCells(QWidget):
                 on = row < self.at[0] and column < self.at[1]
                 edge = QColor(chosen if on else ink)
                 if not on:
-                    edge.setAlpha(110 if self.allowed(row + 1, column + 1) else 35)
+                    edge.setAlpha(110)
                 fill = QColor(chosen)
                 fill.setAlpha(90 if on else 0)
                 painter.setPen(QPen(edge, 1.5))
@@ -273,6 +270,7 @@ class GridPicker(RoundPopup):
 
     chosen = pyqtSignal(int, int)
     fit = pyqtSignal()
+    closed = pyqtSignal()
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -294,12 +292,11 @@ class GridPicker(RoundPopup):
         layout.addWidget(self.fit_btn)
         self.closed_at = 0.0
 
-    def offer(self, most, count, grid):
-        """``most`` panes can be had, and there are ``count`` now, in a chosen ``grid`` or by themselves."""
-        self.cells.most = max(most, count)
+    def offer(self, count, grid):
+        """There are ``count`` panes now, in a chosen ``grid`` or by themselves."""
         # The first that has as many panes, side by side rather than one over the other.
         shapes = [(rows, columns) for rows in range(1, 4) for columns in range(1, 4)]
-        self.cells.at = grid or next((shape for shape in shapes if shape[0] * shape[1] >= count and self.cells.allowed(*shape)), (1, 1))
+        self.cells.at = grid or next((shape for shape in shapes if shape[0] * shape[1] >= count), (1, 1))
         self.fit_btn.setVisible(grid is not None)
         self._say()
         self.adjustSize()
@@ -317,6 +314,7 @@ class GridPicker(RoundPopup):
     def hideEvent(self, event):
         super().hideEvent(event)
         self.closed_at = time.monotonic()
+        self.closed.emit()
 
 
 def menu_button(menu, icons_dir):
@@ -381,18 +379,13 @@ class PlayerToolbar(QWidget):
         self.meter = QualityMeter()
         layout.addWidget(self.meter)
         self.split_btn = IconToolButton(icons_dir / 'split.svg', 18)
-        describe(self.split_btn, "Split player", "Plays another channel beside this one.")
-        self.grid_btn = IconToolButton(icons_dir / 'chevron_down.svg', 12)
-        self.grid_btn.setFixedWidth(24)
-        describe(self.grid_btn, "Number of panes", "Chooses how many channels play at once and how they lie.")
-        self.grid_btn.setToolTip("Choose how many panes")
+        self.split_btn.setCheckable(True)
+        self.split_btn.fill_when_on()
+        describe(self.split_btn, "Split player", "Chooses how many channels play at once and how they lie.")
         self.grid_picker = GridPicker(self)
+        self.grid_picker.closed.connect(lambda: self.split_btn.setChecked(False))
         self.show_split_room(True, '')
-        both = QHBoxLayout()
-        both.setSpacing(2)
-        both.addWidget(self.split_btn)
-        both.addWidget(self.grid_btn)
-        layout.addLayout(both)
+        layout.addWidget(self.split_btn)
         self._message_timer = QTimer(self)
         self._message_timer.setSingleShot(True)
         self._message_timer.setInterval(MESSAGE_MS)
@@ -407,21 +400,21 @@ class PlayerToolbar(QWidget):
         describe(self.sidebar_btn, name, f"Shows or hides the {listed}.")
         self.sidebar_btn.setToolTip("Show or hide the list of recordings" if recordings else "Show or hide the channel sidebar")
 
-    def open_grid(self, most, count, grid):
-        picker = self.grid_picker
+    def open_grid(self, count, grid):
+        picker, button = self.grid_picker, self.split_btn
         # The press that closed it is also a click on the button.
         if time.monotonic() - picker.closed_at < 0.2:
+            button.setChecked(False)
             return
-        picker.offer(most, count, grid)
-        picker.move(self.grid_btn.mapToGlobal(QPoint(self.grid_btn.width() - picker.width(), self.grid_btn.height() + 6)))
+        button.setChecked(True)
+        picker.offer(count, grid)
+        picker.move(button.mapToGlobal(QPoint(button.width() - picker.width(), button.height() + 6)))
         picker.show()
         picker.cells.setFocus(Qt.FocusReason.PopupFocusReason)
 
-    def show_split_room(self, room, why, grid=True):
-        self.grid_btn.setEnabled(grid)
-        if self.split_btn.isEnabled() != room or self.split_btn.toolTip() != (why or "Add a player pane"):
-            self.split_btn.setEnabled(room)
-            self.split_btn.setToolTip(why or "Add a player pane")
+    def show_split_room(self, room, why):
+        self.split_btn.setEnabled(room)
+        self.split_btn.setToolTip(why or "Split player")
 
     def lie_beside_the_list(self, on):
         """Over the lists while the player is in a window of its own: there is no sidebar to hide then."""
