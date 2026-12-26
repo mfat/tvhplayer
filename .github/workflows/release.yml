@@ -29,17 +29,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  prepare:
+    permissions:
+      contents: read
     runs-on: ubuntu-24.04
     outputs:
+      candidate: ${{ steps.commit.outputs.sha }}
       tag: ${{ steps.check.outputs.tag }}
     steps:
       # A tag pushed with GITHUB_TOKEN does not start other workflows, so the
-      # packages would not build. Push with a personal access token instead.
+      # final push needs a personal access token.
       - name: Check the release token
         env:
           TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Run Release from main."
+            exit 1
+          fi
           if [ -z "$TOKEN" ]; then
             echo "::error::Set the RELEASE_TOKEN secret: a token that can push to this repository."
             exit 1
@@ -47,8 +54,7 @@ jobs:
 
       - uses: actions/checkout@v7
         with:
-          token: ${{ secrets.RELEASE_TOKEN }}
-          ref: main
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Check the version
@@ -97,22 +103,72 @@ jobs:
           appstreamcli validate --no-net io.github.mfat.tvhplayer.metainfo.xml
           git diff --stat
 
-      - name: Commit, tag and push
+      # Keep the candidate off main until every platform has tested it.
+      - name: Commit and bundle the version bump
+        id: commit
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
         run: |
-          set -eu
-          VERSION='${{ steps.check.outputs.version }}'
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
           git commit -am "TVHplayer $VERSION"
-          git tag -a "v$VERSION" -m "TVHplayer $VERSION" -m "$(cat "$RUNNER_TEMP/notes.txt")"
-          git push origin main
-          git push origin "v$VERSION"
+          git bundle create "$RUNNER_TEMP/source.bundle" HEAD ^HEAD^
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: candidate-${{ steps.commit.outputs.sha }}
+          path: |
+            ${{ runner.temp }}/source.bundle
+            ${{ runner.temp }}/notes.txt
+          if-no-files-found: error
+          overwrite: true
+
+  tests:
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+    with:
+      candidate: ${{ needs.prepare.outputs.candidate }}
+
+  release:
+    needs: [prepare, tests]
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          token: ${{ secrets.RELEASE_TOKEN }}
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: candidate-${{ needs.prepare.outputs.candidate }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Tag and push only the tested commit
+        env:
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -eu
+          git fetch --no-tags "$RUNNER_TEMP/candidate/source.bundle" HEAD
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse "$CANDIDATE^")" = "$GITHUB_SHA"
+          cp "$RUNNER_TEMP/candidate/notes.txt" "$RUNNER_TEMP/notes.txt"
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git tag -a "$TAG" "$CANDIDATE" -m "TVHplayer ${TAG#v}" -m "$(cat "$RUNNER_TEMP/notes.txt")"
+          # A concurrent push to main must also prevent creating the tag.
+          git push --atomic origin "$CANDIDATE:refs/heads/main" "refs/tags/$TAG"
 
       # The package workflows may create the release first when they upload.
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-          TAG: ${{ steps.check.outputs.tag }}
+          TAG: ${{ needs.prepare.outputs.tag }}
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -eu

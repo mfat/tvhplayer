@@ -39,3 +39,10 @@ Read [the testing guide](docs/engineering/testing.md) before changing tests or a
 - Reuse the session `qapp` and temporary profiles. For user input bugs, exercise the actual Qt interaction and check the result on the intended source, channel or pane.
 - Control worker completion and wait for the corresponding Qt callback. Check that stale replies leave current state intact and that every owned player or recorder shuts down.
 - For shared source or backend changes, run both reduced builds with `packaging/test_smaller_build.py`. Review its explicit test lists when adding files. Report skips, native playback coverage and any unverified platforms separately.
+
+## CI and releases
+
+- Run affected tests locally before pushing. Review all failed jobs and configurations, fix related failures together and rerun those tests. Report anything you could not verify.
+- Code pushes and pull requests run full Linux and Windows tests. Documentation-only edits skip the test matrix. [The platform selection script](.github/test_matrix.py) adds focused Mac tests for native paths and changes to Mac-specific Python lines. Update the paths and selection when adding native behavior.
+- For changes that could also affect macOS, open **Actions → Tests → Run workflow** on the working ref. Choose `macos` and enter space-separated files such as `tests/test_main_menu.py tests/test_pyqt6_ui.py`. Blank runs all three Mac configurations. The file selection only narrows macOS.
+- The full Mac suite runs nightly. Use **Release** from `main` for releases and prereleases. It tests the version bump on all platforms before pushing the commit and tag together. If main advances, start a new release run from the updated revision. Do not push a release tag by hand.
