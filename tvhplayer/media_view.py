@@ -185,6 +185,14 @@ class MediaRows(QAbstractListModel):
         place = number % PAGE
         return page[place] if place < len(page) else None
 
+    def peek(self, number):
+        """The row if its page is there, without asking for it: for whoever only measures."""
+        if self.tail is not None and number == self._total:
+            return self.tail
+        page = self._pages.get(number // PAGE)
+        place = number % PAGE
+        return page[place] if page is not None and place < len(page) else None
+
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid():
             return None
@@ -258,7 +266,8 @@ class MediaDelegate(QStyledItemDelegate):
         return max(lines, self.POSTER.height() + 12) if self.posters else lines
 
     def sizeHint(self, option, index):
-        row = index.data(ROW_ROLE)
+        # Measuring a row must not read its page: a list is measured from its first row to its last.
+        row = index.model().peek(index.row())
         extra = option.fontMetrics.lineSpacing() * 2 + 6 if row is not None and row.hit is not None else 0
         return QSize(0, self._tall(option) + extra + CARD_GAP)
 
@@ -641,6 +650,7 @@ class MediaPane(QWidget):
         side.addWidget(self.retry_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.episode_rows = MediaRows(self)
         self.episodes = self._list_view(self.episode_rows, MediaDelegate(self, posters=False, numbered=True), 'Episodes')
+        self.episodes.setUniformItemSizes(True)
         self.episodes.selectionModel().currentChanged.connect(lambda index, _old: self._selected(index, True))
         self.episodes.doubleClicked.connect(self._activate)
         on_enter(self.episodes, lambda: self._activate(self.episodes.currentIndex()))
@@ -667,6 +677,9 @@ class MediaPane(QWidget):
         view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        # Tens of thousands of rows are laid out a part at a time: all at once kept the window waiting 0.3 s.
+        view.setLayoutMode(QListView.LayoutMode.Batched)
+        view.setBatchSize(500)
         view.setFrameShape(QFrame.Shape.NoFrame)
         view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         view.customContextMenuRequested.connect(
@@ -839,6 +852,9 @@ class MediaPane(QWidget):
         self.details.show_row(None)
         self.none_label.hide()
         text = self.search_box.text().strip() if not self.search_box.isHidden() else ''
+        # All rows are as tall as the first, except where a search names an episode under its show.
+        # Told so, the view measures one row and not a hundred thousand.
+        self.list.setUniformItemSizes(not (text and self.section == SERIES))
         section = self._summary
         if self._category == CONTINUE:
             self.rows.show(0, self._ask_continue, ranked=False)

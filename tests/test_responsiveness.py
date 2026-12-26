@@ -1172,3 +1172,90 @@ def test_the_recordings_view_on_a_slow_server_keeps_the_window_answering(monkeyp
         assert pane.model.rowCount() == 111 and meter.worst() < SERVER_BUDGET
     finally:
         _close(app, window)
+
+
+BIG_MOVIES, BIG_SHOWS = 40_000, 500
+
+
+def test_a_long_list_of_movies_and_series_keeps_the_window_answering(monkeypatch, tmp_path):
+    """Opening Movies of a big source, jumping to its end, typing a search, and opening a show."""
+    from PyQt6.QtCore import QTimer
+
+    from tvhplayer.core import features
+    from tvhplayer.core.playlist_source import PlaylistSource
+    from tvhplayer.sidebar import VIEW_MOVIES, VIEW_SERIES
+
+    monkeypatch.setattr(features, 'MOVIES_AND_SERIES', True)
+    path = tmp_path / 'big.m3u'
+    with path.open('w', encoding='utf-8') as out:
+        out.write('#EXTM3U\n')
+        for number in range(1000):
+            out.write(f'#EXTINF:-1 group-title="Live {number % 20}",Channel {number}\nhttp://tv.invalid/user/pass/{number}\n')
+        for number in range(BIG_MOVIES):
+            out.write(f'#EXTINF:-1 tvg-logo="http://127.0.0.1:9/m{number}.jpg" group-title="Films {number % 50}",'
+                      f'Movie number {number} ({1980 + number % 45})\nhttp://tv.invalid/movie/user/pass/{number}.mkv\n')
+        for show in range(BIG_SHOWS):
+            for episode in range(1, 41):
+                out.write(f'#EXTINF:-1 group-title="Series {show % 10}",Show title {show} S{1 + episode // 21:02d} E{episode:02d}\n'
+                          f'http://tv.invalid/series/user/pass/{show * 100 + episode}.mkv\n')
+    from test_direct_window import Window
+
+    tv = Window(monkeypatch, tmp_path)
+    app, window = tv.app, tv.window
+    try:
+        window.resize(1180, 680)
+        window.show()
+        window.open_direct_playlist(PlaylistSource('Big', str(path), 'direct'))
+        meter = StallMeter()
+        movies, series = window.media_panes[VIEW_MOVIES], window.media_panes[VIEW_SERIES]
+        meter.run(60, lambda: window._channel_fetch is None and movies.rows.rowCount() == BIG_MOVIES)
+        meter.report(f'Opening a source with {BIG_MOVIES:,} movies and {BIG_SHOWS * 40:,} episodes')
+        assert movies.rows.rowCount() == BIG_MOVIES and window._catalog.size == 1000, (
+            window.statusbar.currentMessage(), len(window._channels), window._catalog and window._catalog.media)
+        assert meter.worst() < LIST_BURST_BUDGET
+
+        # The Movies view, then straight to the end of the list.
+        meter = StallMeter()
+        _later(lambda: window.show_view(VIEW_MOVIES))
+        # Once the rows are laid out, which the view does a part at a time.
+        QTimer.singleShot(1000, movies.list.scrollToBottom)
+        meter.run(10, lambda: movies.rows.row(BIG_MOVIES - 1) is not None and movies.rows.row(BIG_MOVIES - 3) is not None)
+        meter.run(0.3)
+        meter.report(f'Showing {BIG_MOVIES:,} movies and jumping to the last')
+        assert movies.rows.row(BIG_MOVIES - 1).title == f'Movie number {BIG_MOVIES - 1} ({1980 + (BIG_MOVIES - 1) % 45})'
+        # Only the pages that were looked at were read.
+        assert len(movies.rows._pages) <= 3
+        assert meter.worst() < LIST_BUDGET
+
+        # Typing a search, a key every 120 ms.
+        word, typed = 'number 39917', [0]
+        movies.show_search(True)
+
+        def type_one():
+            typed[0] += 1
+            movies.search_box.setText(word[:typed[0]])
+            if typed[0] == len(word):
+                keys.stop()
+
+        keys = QTimer()
+        keys.setInterval(120)
+        keys.timeout.connect(type_one)
+        keys.start()
+        meter = StallMeter()
+        meter.run(len(word) * 0.12 + 5, lambda: typed[0] == len(word) and movies.rows.rowCount() == 1
+                  and movies.rows.row(0) is not None)
+        meter.report(f'Typing a search, {BIG_MOVIES:,} movies')
+        assert movies.rows.rowCount() == 1 and movies.rows.row(0).title.startswith('Movie number 39917')
+        assert meter.worst() < LIST_BUDGET
+
+        # Series, and a show with two seasons.
+        meter = StallMeter()
+        _later(lambda: window.show_view(VIEW_SERIES))
+        meter.run(10, lambda: series.rows.rowCount() == BIG_SHOWS and series.rows.row(0) is not None)
+        _later(lambda: (series.list.setCurrentIndex(series.rows.index(0)), series._activate(series.rows.index(0))))
+        meter.run(10, lambda: series.seasons.count() == 2 and series.episode_rows.rowCount() == 20)
+        meter.report(f'Showing {BIG_SHOWS:,} shows and opening one')
+        assert series.seasons.count() == 2 and series.episode_rows.rowCount() == 20
+        assert meter.worst() < LIST_BUDGET
+    finally:
+        tv.close()
