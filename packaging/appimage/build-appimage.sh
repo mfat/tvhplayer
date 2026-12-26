@@ -4,6 +4,8 @@
 #   build-appimage.sh VERSION OUTDIR
 #
 # Writes OUTDIR/tvhplayer-VERSION-x86_64.AppImage.
+# LEAVE_OUT=server builds it without the built-in Tvheadend, and
+# LEAVE_OUT=tvheadend without anything of Tvheadend (packaging/leave_out.py).
 # It carries Python, PyQt6, libmpv with FFmpeg, the ffmpeg command, and the
 # built-in Tvheadend. Playback is libmpv.
 # Needs the packages that install-deps.sh installs, and network access for the
@@ -25,6 +27,8 @@ version=$1
 outdir=$(mkdir -p "$2" && cd "$2" && pwd)
 [ "$(uname -m)" = x86_64 ] || die "builds on x86_64 only"
 
+leave_out=${LEAVE_OUT:-}
+case $leave_out in ''|server|tvheadend) ;; *) die "LEAVE_OUT is server or tvheadend" ;; esac
 work=${WORK:-$ROOT/build/appimage}
 APPDIR=$work/AppDir
 export APPDIR
@@ -56,11 +60,13 @@ fetch "https://raw.githubusercontent.com/AppImageCommunity/pkg2appimage/$EXCLUDE
 excludelist=$work/excludelist
 grep -v '^libjack\.so\.0' "$downloads/excludelist" > "$excludelist"
 
-echo "==> Built-in Tvheadend"
-"$ROOT/packaging/tvheadend/build-tvheadend.sh" fetch "$downloads/tvheadend"
-"$ROOT/packaging/tvheadend/build-tvheadend.sh" build "$downloads/tvheadend" "$work/tvheadend" \
-    --bundle-dvbcsa --relocatable
-install -m755 "$work/tvheadend/tvheadend/build.linux/tvheadend" "$APPDIR/usr/bin/tvheadend"
+if [ -z "$leave_out" ]; then
+    echo "==> Built-in Tvheadend"
+    "$ROOT/packaging/tvheadend/build-tvheadend.sh" fetch "$downloads/tvheadend"
+    "$ROOT/packaging/tvheadend/build-tvheadend.sh" build "$downloads/tvheadend" "$work/tvheadend" \
+        --bundle-dvbcsa --relocatable
+    install -m755 "$work/tvheadend/tvheadend/build.linux/tvheadend" "$APPDIR/usr/bin/tvheadend"
+fi
 
 echo "==> Python $pyver"
 # Python finds its library from its own place: bin/../lib/python3.12.
@@ -137,10 +143,11 @@ install -m755 /usr/bin/ffprobe "$APPDIR/usr/bin/ffprobe"
 
 echo "==> TVHplayer"
 # The C decoder for HTSP messages, for the Python the AppImage ships.
-"$python" "$ROOT/packaging/build-native.py"
+[ "$leave_out" = tvheadend ] || "$python" "$ROOT/packaging/build-native.py"
 app=$APPDIR/usr/share/tvhplayer
 mkdir -p "$app"
 cp -a "$ROOT/tvhplayer/." "$app/"
+[ -z "$leave_out" ] || "$python" "$ROOT/packaging/leave_out.py" "$leave_out" "$app"
 cp -a "$ROOT/icons" "$app/icons"
 find "$app" -name __pycache__ -type d -prune -exec rm -rf {} +
 install -Dm644 "$ROOT/io.github.mfat.tvhplayer.desktop" "$APPDIR/usr/share/applications/io.github.mfat.tvhplayer.desktop"

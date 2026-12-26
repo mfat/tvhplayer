@@ -1,5 +1,7 @@
 # TVHplayer backend migration handoff
 
+**Kinds of source, session ownership, smaller builds and the settings version are described in [sources.md](../sources.md) (#113).** Where the text below says otherwise, that page is right.
+
 **Steps 1 to 5 are finished on `main`. What remains is step 6**, the checks on real desktops, and the open points listed under each step. Read [AGENTS.md](../../AGENTS.md) and the [design, code map and measurements](native-iptv-catalog.md) first. Check `git status --short` and recent commits before editing. Other sessions may have moved the work forward. Keep this checklist current by recording the commit, tests, open issues and next step for each completed item.
 
 ## Product decisions
@@ -25,11 +27,11 @@ The 60,000-stream password experiment previously lost 45,000 keys. All 60,000 su
 
 - **`SourceInfo`** is the selected source before anything opens: settings key, name and `Capability` set. `_supports` in the window reads it for the guide, server and local recording, casting and administration. It gates buttons, menus, shortcuts and the callbacks behind them.
 - **`SourceSession`** has `load`, `resolve` and `close`. `ServerSession` returns a `ServerSnapshot` and carries the whole `TvhBackend`. `DirectSession` returns a `CatalogSnapshot`: a revision, a first page of at most 100 channels, group counts and a page reader.
-- **Ownership.** `ChannelFetch` owns a session until its list is shown. The window then keeps a direct session in `_session`, or detaches the server connection into `_backend`. `close_backend` ends both. A superseded fetch closes its own session.
+- **Ownership.** `ChannelFetch` owns a session until its list is shown. The window's `OpenSource` then owns it, a server's connection inside it. A superseded fetch closes its own session.
 - **Playback.** `_resolve_stream` serves every source except the built-in server's ready-made address. Replies are checked against the play generation and channel. Changing source stops a channel still waiting for its address. Reloading the same source asks the new revision again.
 - `create_backend` refuses a `direct:` key. Live updates, reconnects and administration stay on `TvhBackend`.
 
-To add a backend, supply its `SourceInfo` and `SourceSession` through `_source_info` and `_open_source_session`. The picker still lists only servers and direct playlists, so a real third backend also needs its own settings and picker entry.
+To add a backend, register a `SourceProvider`, see [sources.md](../sources.md).
 
 Tests: `tests/test_source_session.py` (contract) and `tests/test_source_window.py` (a fake million-channel backend in the ordinary window: A → B → A while loading, a switch while an address is on its way, late replies and failures, timeouts, reload, removal, shutdown). A switch in the middle of a search relies on the existing page-token test and has no test of its own.
 
@@ -42,7 +44,7 @@ Tests: `tests/test_source_session.py` (contract) and `tests/test_source_window.p
 | `saved_servers.py` | How settings name saved servers |
 | `stream_commands.py`, `playlist_sync.py`, `server_session.py` | Tvheadend only |
 
-`core/__init__.py` imports nothing. Open: loading settings with a Windows DNS address still uses `windows_dns.py`, the window and `direct_features.py` still import Tvheadend's modules, and `guide_feeds.py`, `guide_update.py` and `models.py` still mix shared and server code.
+`core/__init__.py` imports nothing.
 
 Direct playback now shows the starting state and stops the previous channel before the address arrives, as server playback did already.
 

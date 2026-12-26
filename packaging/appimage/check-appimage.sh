@@ -14,7 +14,8 @@ cd "$work"
 "$image" --appimage-extract >/dev/null
 root=$work/squashfs-root
 
-"$root/usr/bin/tvheadend" --version
+# An image may be built without it, see LEAVE_OUT in build-appimage.sh.
+if [ -x "$root/usr/bin/tvheadend" ]; then "$root/usr/bin/tvheadend" --version; fi
 "$root/usr/bin/ffmpeg" -hide_banner -version | head -n 1
 cd "$root/usr/share/tvhplayer"
 QT_QPA_PLATFORM=offscreen PATH="$root/usr/bin:$PATH" "$root/usr/bin/tvhplayer-python3" -s -c '
@@ -27,12 +28,14 @@ print("Python", sys.version.split()[0], "| Qt", app.platformName(), "|", player.
 player.terminate()
 import pychromecast, psutil, requests, xdg  # noqa: F401
 from pathlib import Path
-from core.builtin_server import find_bundled_binary
+import local_server
 from core.chromecast import CastManager
 from core.engine import mpv_missing
-assert find_bundled_binary().name == "tvheadend", find_bundled_binary()
+found = local_server.find_bundled_binary()
+assert local_server.PRESENT == Path(sys.argv[1]).exists() == (found is not None), found
+import tvhplayer  # noqa: F401
 assert mpv_missing() == "", f"mpv missing: {mpv_missing()}"
 assert Path("icons/cast.svg").is_file(), "cast.svg missing from the AppImage"
 assert CastManager(None).available, CastManager(None).unavailable_reason
 print("AppImage check passed")
-'
+' "$root/usr/bin/tvheadend"
