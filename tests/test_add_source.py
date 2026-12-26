@@ -2191,3 +2191,24 @@ def test_which_place_a_name_stands_for():
     assert place_of('DVB-S Astra 28.2°E') == 'DVB-S Astra 28.2°E'
     # A name of the user's that only starts like one.
     assert place_of('DVB-T on the roof', old) == old
+
+
+def test_an_answer_after_the_window_is_deleted_is_dropped():
+    """Deleted without being closed, as with its parent: the answer went to a list that was gone."""
+    from PyQt6 import sip
+    from PyQt6.QtWidgets import QWidget
+
+    owner, go_on, asked, answers = QWidget(), threading.Event(), threading.Event(), []
+    calls = add_source.Calls(owner)
+
+    def ask(*_server):
+        asked.set()
+        assert go_on.wait(5)
+        return 'late'
+
+    calls.start(SERVER, ask, lambda result, error: answers.append((result, error)))
+    assert asked.wait(5)
+    sip.delete(owner)
+    go_on.set()
+    _until(lambda: not calls._running)
+    assert answers == []

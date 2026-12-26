@@ -15,6 +15,7 @@ import threading
 import time
 from pathlib import Path
 
+from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QLocale, QObject, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
@@ -748,7 +749,9 @@ class Calls:
         def done(result, error):
             if call in self._running:
                 self._running.remove(call)
-            if generation == self._generation:
+            # A window deleted with its parent was not closed first, and dropped nothing.
+            gone = isinstance(self._owner, QObject) and sip.isdeleted(self._owner)
+            if generation == self._generation and not gone:
                 slot(result, error)
 
         call.done.connect(done)
