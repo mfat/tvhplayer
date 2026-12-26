@@ -213,7 +213,9 @@ def test_a_direct_playlist_never_reaches_the_server_factory(playlist):
 @pytest.mark.servers
 def test_capabilities_are_known_before_opening(playlist):
     server = server_info({'name': 'Home', 'url': 'http://tv.invalid/'})
-    assert server.key == 'http://tv.invalid' and all(server.supports(item) for item in Capability)
+    # Everything but movies and series, which a server leaves out of a playlist it imports.
+    assert server.key == 'http://tv.invalid'
+    assert [item for item in Capability if not server.supports(item)] == [Capability.ON_DEMAND]
     direct = direct_info(playlist)
     assert direct.key == 'direct:' + playlist.state_id
     assert direct.capabilities == {Capability.GUIDE, Capability.LOCAL_RECORDING, Capability.CAST}

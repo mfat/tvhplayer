@@ -19,6 +19,7 @@ from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 
 from .iptv_catalog import PAGE_SIZE
+from .media_catalog import MediaSummary
 from .models import Channel, ChannelTag, EpgEvent
 
 
@@ -30,6 +31,8 @@ class Capability(Enum):
     LOCAL_RECORDING = 'local recording'
     CAST = 'cast'
     ADMINISTRATION = 'administration'
+    # Movies and series, beside or in place of channels: the session answers the ``media_…`` questions.
+    ON_DEMAND = 'movies and series'
 
 
 class SourceClosed(Exception):
@@ -99,6 +102,8 @@ class CatalogSnapshot:
     details: Dict[str, str] = field(default_factory=dict, repr=False)
     # Whether the user left channels out, so that rows are not the playlist's own.
     filtered: bool = False
+    # Its movies and series as last saved. ``size``, ``first`` and ``owns`` are about channels only.
+    media: MediaSummary = field(default_factory=MediaSummary)
 
     paged = True
     # What a server says of its channels beside the list.
@@ -149,6 +154,44 @@ class SourceSession(ABC):
     def resolve_apart(self, channel: Channel, profile: Optional[str] = None) -> Stream:
         """``resolve`` in a session whose list was not loaded, for a channel of an earlier one. Blocks."""
         return self.resolve(channel, profile)
+
+    # Movies and series. Only asked of a source that declares ``Capability.ON_DEMAND``. All block,
+    # none asks the provider except where it says so, and a list is read a page at a time.
+
+    def media_sections(self) -> MediaSummary:
+        """What is saved of each section now: its state, revision and counts."""
+        raise NotImplementedError
+
+    def media_groups(self, section: str, revision: str) -> list:
+        """``(id, name, how many)`` of each category."""
+        raise NotImplementedError
+
+    def media_page(self, section: str, revision: str, after: int = 0, group=None, text: str = '') -> list:
+        """At most a page of ``(cursor, MediaItem)`` after ``after``: pass the last cursor to go on."""
+        raise NotImplementedError
+
+    def media_seasons(self, revision: str, show: str) -> list:
+        """``(season, episodes)`` of a show by its key. May ask the provider the first time a show is opened."""
+        raise NotImplementedError
+
+    def media_episodes(self, revision: str, show: str, season=None, after: int = 0) -> list:
+        """A page of the episodes of one season, or with ``show=''`` of those without a show."""
+        raise NotImplementedError
+
+    def media_item(self, section: str, key: str):
+        """The item with this key in the list of now, or None."""
+        raise NotImplementedError
+
+    def media_next(self, item):
+        """The episode that certainly follows ``item``, or None."""
+        raise NotImplementedError
+
+    def resolve_media(self, item) -> Stream:
+        """Where a movie or an episode plays, with the source's login of now.
+
+        An item of a list that was replaced meanwhile is looked up once by its key in the list of now.
+        """
+        raise NotImplementedError
 
     def events(self, channel: Channel, limit: int = 24) -> List[EpgEvent]:
         """What is on, from now. Only asked of a source that declares ``Capability.GUIDE``. Blocks."""
