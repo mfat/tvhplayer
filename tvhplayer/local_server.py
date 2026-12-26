@@ -25,7 +25,7 @@ if PRESENT:
         from .builtin_supervisor import BuiltinSupervisor
         from .windows_backend_setup import WindowsBackendSetup
         from .core.dns_address import DnsAddressError, canonical_dns_address
-        from .core.windows_prerequisites import failed_checks, pending_setup, restart_still_required
+        from .core.windows_prerequisites import failed_checks, pending_setup
         from .windows_setup_checks import WindowsSetupChecks, problem_summary, setup_step
         # Last: it takes names from here.
         from .builtin_window import BuiltinWindow
@@ -39,7 +39,7 @@ if PRESENT:
         from builtin_supervisor import BuiltinSupervisor
         from windows_backend_setup import WindowsBackendSetup
         from core.dns_address import DnsAddressError, canonical_dns_address
-        from core.windows_prerequisites import failed_checks, pending_setup, restart_still_required
+        from core.windows_prerequisites import failed_checks, pending_setup
         from windows_setup_checks import WindowsSetupChecks, problem_summary, setup_step
         # Last: it takes names from here.
         from builtin_window import BuiltinWindow

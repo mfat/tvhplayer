@@ -14,9 +14,6 @@ from tvhplayer.wslc_builtin_supervisor import WslcBuiltinSupervisor
 
 def _resume(host):
     from tvhplayer.tvhplayer import MainWindow
-    host.save_config = lambda: None
-    host._offer_windows_backend_setup = lambda restarted=0: (
-        MainWindow._offer_windows_backend_setup(host, restarted))
     MainWindow._resume_windows_backend_setup(host)
 
 
@@ -69,7 +66,7 @@ def test_update_success_rechecks_server_instead_of_declaring_setup_complete(tmp_
     dialog.reject()
 
 
-def test_reopening_app_resumes_saved_setup_even_without_autostart(tmp_path, qapp):
+def test_reopening_the_app_goes_on_with_an_unfinished_setup_and_opens_no_window(tmp_path, qapp):
     from types import SimpleNamespace
     from tvhplayer.tvhplayer import MainWindow
     from tvhplayer.core.windows_prerequisites import save_setup
@@ -83,7 +80,7 @@ def test_reopening_app_resumes_saved_setup_even_without_autostart(tmp_path, qapp
     assert calls == []
     save_setup(supervisor.config_dir, 'restart_required', 'repair')
     _resume(host)
-    assert calls == ['show_setup', 'verify_and_start']
+    assert calls == ['verify_and_start']
 
 
 def test_disabled_backend_never_resumes_setup_on_launch(tmp_path, qapp):
@@ -159,7 +156,7 @@ def test_login_launch_defers_pending_backend_setup_until_window_is_open(tmp_path
     assert not calls
     background.hidden = False
     _resume(host)
-    assert calls == ['dialog', 'start']
+    assert calls == ['start']
 
 
 def test_unfinished_setup_does_not_nag_someone_who_uses_another_server(tmp_path, qapp):
@@ -179,7 +176,7 @@ def test_unfinished_setup_does_not_nag_someone_who_uses_another_server(tmp_path,
     # Asked to start with the app, the built-in server is in use.
     host.config = {'builtin_autostart': True}
     _resume(host)
-    assert calls == ['dialog', 'start']
+    assert calls == ['start']
 
 
 def _shown_text(widget):
@@ -244,10 +241,9 @@ def test_channel_list_shows_the_setup_step_in_place_of_a_problem(tmp_path, qapp)
         _show_channel_state=state.show_state, _builtin_setup_step=MainWindow._builtin_setup_step,
         _show_builtin_problem=lambda: MainWindow._show_builtin_problem(host),
         save_config=lambda: None, show_windows_backend_setup=lambda: opened.append(True))
-    host._offer_windows_backend_setup = lambda: MainWindow._offer_windows_backend_setup(host)
     MainWindow._on_builtin_failed(host, str(issue))
     assert status == ['Install WSL to use the built-in server']
-    assert opened == [True]
+    assert opened == []
     words = ' '.join(_shown_text(state))
     assert 'Install WSL to use the built-in server' in words
     assert 'attention' not in words and 'Technical details' not in words and 'not checked' not in words
@@ -272,56 +268,47 @@ def _windows_host(tmp_path, config):
         current_server=lambda: {'builtin': True}, statusbar=SimpleNamespace(showMessage=lambda _text: None),
         _builtin_setup_step=MainWindow._builtin_setup_step, _show_builtin_problem=lambda: None,
         save_config=lambda: saved.append(dict(config)), show_windows_backend_setup=lambda: opened.append(True))
-    host._offer_windows_backend_setup = lambda restarted=0: (
-        MainWindow._offer_windows_backend_setup(host, restarted))
     host.fail = lambda: MainWindow._on_builtin_failed(host, str(issue))
     return host, opened, saved
 
 
-def test_the_setup_window_opens_by_itself_only_once(tmp_path, qapp):
-    from tvhplayer.core.windows_prerequisites import save_setup
-    config = {}
-    host, opened, saved = _windows_host(tmp_path, config)
-    for _ in range(3):
-        host.fail()
-    assert opened == [True] and saved[-1]['setup_window_shown']
-    # Nor at the next start of the app, though setup is unfinished.
-    save_setup(host.builtin.config_dir, 'check_required', 'install')
-    host, opened, _saved = _windows_host(tmp_path, dict(saved[-1]))
-    _resume(host)
-    host.fail()
-    assert opened == []
-
-
-def test_the_setup_window_returns_once_after_the_restart_it_asked_for(tmp_path, qapp, monkeypatch):
+def test_the_app_never_opens_the_setup_window_when_it_starts(tmp_path, qapp, monkeypatch):
+    """Whatever was left of a setup, and also after the restart of Windows it needed."""
     from tvhplayer.core import windows_prerequisites as prerequisites
     boot = [1000.0]
     monkeypatch.setattr(prerequisites, 'windows_boot_time', lambda: boot[0])
-    config = {'setup_window_shown': 1}
-    host, opened, _saved = _windows_host(tmp_path, config)
-    prerequisites.save_setup(host.builtin.config_dir, 'restart_required', 'install')
-    # Only the app was restarted.
-    _resume(host)
-    assert opened == []
-    boot[0] = 5000.0
-    _resume(host)
+    for stage in ('check_required', 'restart_required'):
+        prerequisites.save_setup(tmp_path / 'config', stage, 'install')
+        for boot[0] in (1000.0, 5000.0):
+            # As settings of an earlier version have it, or not.
+            for config in ({}, {'setup_window_shown': 1}, {'builtin_autostart': True}):
+                host, opened, _saved = _windows_host(tmp_path, config)
+                _resume(host)
+                host.fail()
+                host.fail()
+                assert opened == [], (stage, boot, config)
+
+
+def test_the_next_step_follows_a_download_the_user_asked_for_once(tmp_path, qapp):
+    from types import SimpleNamespace
+    from tvhplayer.tvhplayer import MainWindow, QDialog
+    host, opened, _saved = _windows_host(tmp_path, {})
+    host._closing, host.fetch_channels = False, host.fail
+    dialog = SimpleNamespace(deleteLater=lambda: None)
+    for result in (QDialog.DialogCode.Rejected, QDialog.DialogCode.Accepted):
+        host._backend_download = dialog
+        MainWindow._backend_download_closed(host, result)
+        assert opened == ([True] if result == QDialog.DialogCode.Accepted else [])
+    # It was closed: it does not come back until it is asked for.
     host.fail()
-    _resume(host)
     assert opened == [True]
-    # Another install and restart is another reason.
-    prerequisites.save_setup(host.builtin.config_dir, 'restart_required', 'install')
-    boot[0] = 9000.0
-    _resume(host)
-    assert opened == [True, True]
 
 
-def test_a_server_that_worked_may_ask_for_setup_again(tmp_path, qapp):
+def test_a_server_that_works_needs_no_next_step(tmp_path, qapp):
     from types import SimpleNamespace
     from tvhplayer.tvhplayer import MainWindow
-    config = {'setup_window_shown': 1, 'portal_port': 0}
-    host, opened, _saved = _windows_host(tmp_path, config)
-    ready = SimpleNamespace(servers=[], config=config, builtin=None, _builtin_credentials=lambda: ('', ''),
+    config = {'portal_port': 0}
+    ready = SimpleNamespace(servers=[], config=config, builtin=None, _builtin_credentials=lambda: ('', ''), _builtin_asked_for=True,
                             current_server=lambda: {'name': 'Remote'}, _load_guides_after_start=lambda _server: None)
     MainWindow._on_builtin_ready(ready, 9981, 9982)
-    host.fail()
-    assert opened == [True]
+    assert not ready._builtin_asked_for

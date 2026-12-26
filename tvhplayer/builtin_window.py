@@ -80,7 +80,7 @@ class BuiltinWindow:
         self.config['builtin_http_port'] = http_port
         self.config['builtin_htsp_port'] = htsp_port
         # Setup is over; should the server need it again, that is news.
-        self.config['setup_window_shown'] = 0
+        self._builtin_asked_for = False
         self.config['portal_port'] = getattr(self.builtin, 'portal_port', 0) or self.config['portal_port']
         # Only the built-in server's connection is out of date. Another server's
         # holds its channel list: dropped, the next request opened a new one
@@ -116,8 +116,12 @@ class BuiltinWindow:
                 self._show_channel_state(message, retry=True)
         if (getattr(self.builtin, 'setup_issue', None) is not None
                 and self.builtin.setup_issue.action != 'download'
-                and not getattr(self.builtin, 'disabled', False) and is_builtin_server(self.current_server())):
-            self._offer_windows_backend_setup()
+                and not getattr(self.builtin, 'disabled', False) and is_builtin_server(self.current_server())
+                and getattr(self, '_builtin_asked_for', False)):
+            # The user just chose this server, so the next step follows. When the app starts nothing
+            # opens by itself: the channel list says what is missing, with a button for it.
+            self._builtin_asked_for = False
+            self.show_windows_backend_setup()
 
     def _create_builtin(self):
         self.builtin = create_supervisor(
@@ -170,6 +174,7 @@ class BuiltinWindow:
         dialog.deleteLater()
         if result != QDialog.DialogCode.Accepted or self._closing:
             return
+        self._builtin_asked_for = True
         if self.builtin is not None:
             self.builtin.backend_dir = windows_image_dir()
             if is_builtin_server(self.current_server()):
@@ -181,19 +186,6 @@ class BuiltinWindow:
         self._apply_servers(self.servers)
         # Shown, it is started, and says what Windows still needs for it.
         self.server_combo.setCurrentIndex(self.servers.index(find_builtin_server(self.servers)))
-
-    def _offer_windows_backend_setup(self, restarted=0):
-        """Open the setup window without being asked: once, and once more after the restart an install needs.
-
-        The channel list and Add Source show the same step with a button, so a
-        window that was closed does not come back until it is asked for.
-        """
-        shown = self.config.get('setup_window_shown') or 0
-        if shown and (not restarted or restarted == shown):
-            return
-        self.config['setup_window_shown'] = restarted or 1
-        self.save_config()
-        self.show_windows_backend_setup()
 
     @staticmethod
     def _builtin_setup_step(action):
@@ -261,18 +253,14 @@ class BuiltinWindow:
         if getattr(self.builtin, 'disabled', False):
             return
         try:
-            from .local_server import pending_setup, restart_still_required
+            from .local_server import pending_setup
         except ImportError:
-            from local_server import pending_setup, restart_still_required
-        # An unfinished setup is remembered. Someone who uses another server was
-        # asked to install WSL at every start, with no way to say no.
+            from local_server import pending_setup
+        # An unfinished setup goes on where it was, also after the restart it needed. It asks for
+        # nothing: the channel list shows the next step, and only for who has this server selected.
         if not is_builtin_server(self.current_server()) and not self.config.get('builtin_autostart'):
             return
-        pending = None if self.builtin.is_running() else pending_setup(self.builtin.config_dir)
-        if pending:
-            restarted = (pending.get('stage') == 'restart_required'
-                         and not restart_still_required(self.builtin.config_dir))
-            self._offer_windows_backend_setup((pending.get('boot_time') or 1) if restarted else 0)
+        if not self.builtin.is_running() and pending_setup(self.builtin.config_dir):
             self.builtin.start()
 
     def show_windows_backend_setup(self, parent=None):
