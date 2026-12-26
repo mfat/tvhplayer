@@ -1,6 +1,6 @@
 # HDHomeRun as a TV source
 
-**Status: proposed, nothing is built.** Watch and record from an HDHomeRun without a Tvheadend server.
+**Status: proposed, nothing is built. Work starts only when the maintainer approves it.** Watch and record from an HDHomeRun without a Tvheadend server.
 
 This is the plan for [#125](https://github.com/mfat/tvhplayer/issues/125), revised after comparing the two. Its acceptance tests apply here unless a step says otherwise. [Where this differs](#where-this-differs-from-125) lists every departure and why.
 
@@ -33,32 +33,45 @@ Sources: [HTTP API](https://info.hdhomerun.com/info/http_api), [XMLTV guide](htt
 
 ## Design
 
-### A type beside Xtream and Stalker, not a new provider
+### A source of its own
 
-Add `hdhomerun` to `SOURCE_TYPES` in `core/playlist_source.py`. `PlaylistProvider` and `DirectSession` then serve it.
+As in #125, an HDHomeRun is a third kind of source beside playlists and TVHeadend servers. It has its own `HDHomeRunProvider`, `HDHomeRunSession` and saved entries, registered as [sources.md](../sources.md) describes, outside what only a server needs. Nothing about it is saved among the playlists.
 
-[sources.md](../sources.md) describes a separate `SourceProvider` for a new kind. That fits a source which only plays. Recording, the guide, favorites and stream limits all work on `PlaylistSource` entries (`direct_recordings.py`, `direct_features.py`). A separate provider, as #125 has it, first needs each of them made general, which touches how every playlist user records and browses. Stalker portals are the precedent for the other way: not a playlist, but the same catalog and features.
+Much of what the IPTV source does is needed here too. In order of preference:
 
-What it costs: the device is saved among the playlists in the settings, and a few places that treat every such entry as something with a login or a file have to be told apart. Search for `source_type` and `IPTV_TYPES` to find them. If a second kind of tuner is added later, making those features general becomes worth its price.
+| Part | How it is used |
+|---|---|
+| `Library`: favorites, own names and numbers, saved channels, planned recordings | As it is. It knows a source only by its `state_id`. |
+| `core/epg.py`: the stored guide, now and next | As it is, for the same reason |
+| `CatalogSnapshot`, paging, search and the channel list | As they are |
+| `Catalog` (`core/iptv_catalog.py`) | Shared, with a branch for this kind's channel keys. It reads only a few fields of the entry, which the new entry has too. |
+| `DirectRecordings` | Shared. `open_stream` and `_begin` look only among playlists today, and are changed to ask the source registry. |
+| `DirectFeatures`: guide refresh, favorites, now and next | Shared, once it no longer takes every source for a playlist |
+| `DirectSession`, `DirectPlaylist.get_channels` | Pattern to copy: open the saved list, or fetch, import and open it. Movies, portals and logins are left behind. |
+| `PlaylistProvider` | Pattern to copy: `put`, `store`, `remove`, `forget` |
+
+Copy what is short and would otherwise need exceptions for playlists. Share what holds the user's data or runs recordings, so that a fix there reaches both.
+
+About 25 places in `tvhplayer.py`, and others in the start screen, team matches and `direct_features.py`, ask `_direct_source()` whether to show a feature. Each is looked at once: those about a saved list, favorites, the guide or recording ask for a source the app reads itself; those about a login, a file or movies stay as they are.
 
 ### Identity and address
 
-- `location` is `hdhomerun://<device id>`, the ID in upper-case hexadecimal. Discovery gives it as a number and `discover.json` as text, so both are brought to that form before devices are compared. It never changes, so neither does the source's identity or its catalog's fingerprint.
-- A new saved field, `device_address`, has the address last seen. It is in neither the identity nor the fingerprint.
-- The catalog stores `hdhomerun:v<number>` for a channel, as portals store `PORTAL_LINK`. `DirectPlaylist.stream` makes the address when it plays.
-- A channel's key is a hash of the device ID and its `GuideNumber` as text, so `7.1` and `7.10` differ and names and addresses do not matter. `Catalog.replace` otherwise makes it from the guide ID or address, so this type needs a branch as portals have.
+- An entry has a local `state_id` of 32 hexadecimal digits, the device ID, the address last seen, a name, the model and the number of tuners. Its key is `hdhomerun:<state_id>`, saved in `selected_source` like any other. Entries are saved in the settings under `hdhomerun_sources`.
+- The device ID is kept in upper-case hexadecimal. Discovery gives it as a number and `discover.json` as text, so both are brought to that form before devices are compared. The address is in neither the key nor the catalog's fingerprint, so the saved list outlasts a new address.
+- The catalog stores `hdhomerun:v<number>` for a channel, as portals store `PORTAL_LINK`. `HDHomeRunSession.resolve` makes the address when it plays.
+- A channel's key is a hash of the device ID and its `GuideNumber` as text, so `7.1` and `7.10` differ and names and addresses do not matter. `Catalog.replace` otherwise makes it from the guide ID or address, so this kind needs a branch as portals have.
 - A number that now has another name may be another station. A planned recording on it asks the user instead of recording the wrong one.
-- If the device does not answer at `device_address`, look for its ID once, save the new address and try again. A different device at the old address is not accepted. `probe_host_device` returns a made-up device when nothing answers, so it cannot be used to confirm one.
-- An earlier version of the app reads an unknown type as `m3u` and would save it so. The `hdhomerun://` prefix therefore decides the type when settings are read.
+- If the device does not answer at its saved address, look for its ID once, save the new address and try again. A different device at the old address is not accepted. `probe_host_device` returns a made-up device when nothing answers, so it cannot be used to confirm one.
+- An earlier version of the app keeps settings it does not know, so the device should be there again after going back and forth. A test checks this, also when it was the source shown.
 
 ### Tuners
 
-- `TunerCount` goes in `details['connections']`, which already becomes `max_streams`. Panes and recordings then share the limit with no new code.
+- `TunerCount` is the entry's `max_streams`. Panes and recordings count streams by source already, but only for playlists: `_streams_taken`, `direct_playback` and `stop_for_recording` are changed to use the source's key.
 - `TunerCount` is the most there can be. Another program or a Tvheadend server can use the tuners too, and the app never takes one from them.
 - Nothing opens a stream to try a channel. Reading the list and finding an address use no tuner.
-- Recording a channel while watching it live takes a second tuner. Only recording from behind live reuses the player's buffer, and that ends when the channel is changed. On a 2-tuner device this leaves none, which is why step 5 comes before the guide.
+- Recording a channel while watching it live takes a second tuner. Only recording from behind live reuses the player's buffer, and that ends when the channel is changed. On a 2-tuner device this leaves none, which is why step 6 comes before SiliconDust's guide.
 - When playing fails, a worker reads `status.json` once. If every tuner is busy the message says so. The error number itself is in a header that the player is not known to pass on, and a 503 alone has several meanings. Without `status.json` the usual message is shown. The answer is dropped if the user has moved on.
-- Where the app reads the stream itself, from step 5 on, the number is known: 803 the device is scanning, 804 and 805 no tuner, 806 and 807 no signal or picture, 811 protected. Only 803 to 807 are tried again, a few times.
+- Where the app reads the stream itself, from step 6 on, the number is known: 803 the device is scanning, 804 and 805 no tuner, 806 and 807 no signal or picture, 811 protected. Only 803 to 807 are tried again, a few times.
 
 ### Network
 
@@ -69,7 +82,7 @@ What it costs: the device is saved among the playlists in the settings, and a fe
 
 ## Steps
 
-Each step is one or more commits on `main`, with tests, and leaves the app usable. The type is not offered in Add TV Source until step 3.
+Each step is one or more commits on `main`, with tests, and leaves the app usable. The kind is not offered in Add TV Source until step 3. Changes to shared code are commits of their own, made without changing what playlists do, and the existing tests for playlists pass unchanged.
 
 ### 0. Settle the open questions on a device
 
@@ -87,17 +100,18 @@ Each step is one or more commits on `main`, with tests, and leaves the app usabl
 
 **Done when** a fake device in the tests is found and read, also when it is slow, sends broken or huge replies, or goes away.
 
-### 2. Channels and playback
+### 2. The source, its channels and playback
 
-- `fetch_source` and `read_source` get a branch for the type.
-- Channels are keyed by their number in the lineup. Groups are TV, Radio and Favorites.
+- `HDHomeRunProvider` in `source_providers.py`, and `HDHomeRunSession` in `core/hdhomerun_session.py`. Neither imports a server module.
+- The session returns a `CatalogSnapshot` from the start, so the list opens offline and nothing is moved later.
+- Groups are TV, Radio and Favorites.
 - Copy-protected channels and those with `Subscribed: 0` are left out, and the source's page says how many.
-- `DirectPlaylist.stream` makes the address and finds a device that moved.
+- `resolve` makes the address, and finds a device that moved. `resolve_apart` does the same in a session that loaded no list.
 - A list that is empty, broken or cut short does not replace a saved one.
 - Pause, rewind and going back to live work through libmpv, as for any stream.
-- `Capability.CAST` is left out for this type. To tell what a stream is, the relay opens it once and then again to play it.
+- Only what works is declared. At this step that is no `Capability` at all.
 
-**Done when** a source written in the settings loads, plays, pauses, survives a new address and opens its saved list offline. Browsing opens no stream, playing opens one, and stopping closes it.
+**Done when** a source written in the settings loads, plays, pauses, survives a new address and opens its saved list offline. Browsing opens no stream, playing opens one, and stopping closes it. It also works in the build without Tvheadend.
 
 ### 3. Add TV Source
 
@@ -108,33 +122,41 @@ Each step is one or more commits on `main`, with tests, and leaves the app usabl
 
 **Done when** the whole path works by keyboard, and the wording follows the rules for text users see.
 
-### 4. Tuner limits and recording
+### 4. Favorites, own names and the user's guide
 
+- The places that ask `_direct_source()` are sorted as described above, and `DirectFeatures` takes either kind of source.
+- Favorites, own names and numbers, hidden channels, and a source's guide address. The search for free guides works as for playlists; check it with real channel names.
+- `Capability.GUIDE` is declared.
+
+**Done when** all of them survive a refresh, a restart and a new address, and none of them reaches another source.
+
+### 5. Recording and tuner limits
+
+- `DirectRecordings` finds the source through the registry. Recording now and planned recordings work, also when another source is shown. `Capability.LOCAL_RECORDING` is declared.
 - The busy message, in panes and recordings.
 - A planned recording takes a tuner before what is being watched, as for other sources. A recording under way is never stopped for a pane.
 - Two starts at once for the last tuner: one gets it. The counting is on the GUI thread already, and needs a test.
 - Check that FFmpeg records MPEG-2 and H.264 video with AC-3, AAC and MP2 sound.
 - Signal strength and quality in the playback information, where `status.json` has them. It is read only while that is shown. With several streams of one device, a reading is shown only if its channel is on one tuner; otherwise it is left out, not guessed.
-- The user help and [sources.md](../sources.md) describe the new type.
+- The user help and [sources.md](../sources.md) describe the new kind.
 
 **Done when** two streams and a planned third behave as described on a 2-tuner device.
 
 **This is the first version to release.**
 
-### 5. One tuner for watching and recording a channel
+### 6. One tuner for watching and recording a channel
 
 - A relay in the app opens the device's stream once and gives it to libmpv and FFmpeg. It listens on this computer only, at an address that cannot be guessed.
 - It opens the stream with the first reader and closes it with the last. Closing the pane leaves the recording running.
 - Each reader has a limited queue. A slow one is dropped and does not hold up the other.
 - `max_streams` counts the device's streams, not the readers.
-- Chromecast is turned on here, once it is shown to use one tuner.
+- Chromecast (`Capability.CAST`) is turned on here, once it is shown to use one tuner. Until then the relay opens a stream once to tell what it is and again to play it.
 - Measure the window's pauses with several HD channels at once: the bytes go through Python, which can hold up the window. If they do, the relay goes in a process of its own.
 
 **Done when**, on 2 tuners, watching A, recording A and watching B opens exactly two streams.
 
-### 6. Guide
+### 7. SiliconDust's guide
 
-- An XMLTV address chosen by the user, and the search for free guides, already work for this kind of source. Check them with real channel names. These are part of the first release.
 - SiliconDust's guide is offered, off by default: "Get the guide from HDHomeRun". Turning it on sends the device's access code to SiliconDust, and the dialog says so.
 - `DeviceAuth` is read from the device before each download, and only the downloader sees it. The guide is stored under a name without it.
 - The next download is 20 to 28 hours later at random, as SiliconDust asks.
@@ -169,6 +191,7 @@ A local fake device serves the three JSON files and streams, and can be slow, bu
 |---|---|
 | Users expect a guide and see none | Say so when the source is added, and offer the XMLTV address there |
 | A built-in Tvheadend uses the same tuners | The busy message. Neither takes a tuner from the other. |
+| Playlists break when shared code changes | Such changes come alone, before what needs them, with the playlist tests unchanged |
 | Discovery is blocked by a firewall | The search that asks each address, then the address field |
 | Models differ: ATSC 3.0 and CableCARD were not tested | Ask for testers before calling them supported |
 
@@ -176,10 +199,9 @@ A local fake device serves the three JSON files and streams, and can be slow, bu
 
 | #125 | Here | Why |
 |---|---|---|
-| A third provider | A type of the playlist provider | Recording, the guide, favorites and limits come with it, without rewriting them for playlist users |
-| A whole list first, SQLite in phase 2 | The SQLite catalog from the start | It comes with the type, and there is nothing to move later |
-| Planned recordings in phase 3 | In the first release | They come with the type |
-| Sharing one stream in phase 4 | Step 5, right after the first release | Watching and recording one channel uses up a 2-tuner device |
+| A whole list first, SQLite in phase 2 | The SQLite catalog from the start | `Catalog` needs only a small branch, and nothing is moved later |
+| Planned recordings in phase 3 | In the first release, step 5 | Recording now and planned recordings share one path in the app |
+| Sharing one stream in phase 4 | Step 6, right after the first release | Watching and recording one channel uses up a 2-tuner device |
 | Error numbers from the player's response | `status.json` after a failure, until the relay reads them | It tells "all tuners busy" without them |
 | Status polled for each device in use | Read while signal is shown, and once after a failure | Fewer requests, and nothing to stop |
 | SiliconDust's guide in phase 2 | Last, and only with a tester | The reply was empty on the device tested |
@@ -190,6 +212,7 @@ The code links in #125 are to an older revision, so its line numbers no longer m
 ## Decisions needed
 
 1. **Radio channels:** shown in their own group (proposed), or left out?
-2. **First release:** steps 1 to 4 with the user's own XMLTV address (proposed), or without recording?
+2. **First release:** steps 1 to 5 (proposed), or already after step 3, with live TV only?
 3. **SiliconDust's guide:** wait for a tester in a covered area (proposed), or leave it out for good?
-4. **A type or a provider:** a type of the playlist provider (proposed), or #125's separate provider, which is cleaner but changes shared code first?
+
+Decided on 2026-12-27: a source of its own, not a type of the playlist source.
