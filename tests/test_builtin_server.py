@@ -15,25 +15,11 @@ import pytest
 
 from tvhplayer.core import builtin_server
 from tvhplayer.core.builtin_server import (
-    LineBuffer,
-    StderrWatch,
-    bundled_binary_candidates,
-    apply_builtin_endpoint,
-    command_args,
-    ensure_builtin_server,
-    ensure_superuser,
-    find_builtin_server,
-    initial_ports,
-    pick_port_pair,
-    quit_confirmation,
-    recording_titles,
-    upcoming_recordings,
-    when_text,
-    serverinfo_ok,
-    startup_result,
-    builtin_requests_ready,
-    without_builtin_secrets,
+    LineBuffer, StderrWatch, bundled_binary_candidates, apply_builtin_endpoint, command_args, ensure_builtin_server,
+    ensure_superuser, find_builtin_server, initial_ports, pick_port_pair, quit_confirmation, recording_titles,
+    upcoming_recordings, when_text, serverinfo_ok, startup_result, builtin_requests_ready,
 )
+from tvhplayer.core.saved_servers import without_builtin_secrets
 from tvhplayer.core.models import DvrEntry, ServerConfig
 
 

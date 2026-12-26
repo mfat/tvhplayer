@@ -5579,7 +5579,8 @@ def test_the_width_of_the_channel_list_is_remembered(monkeypatch, tmp_path):
 
 def test_playlists_update_themselves_one_at_a_time(monkeypatch, tmp_path):
     from PyQt6.QtCore import QObject, pyqtSignal
-    from tvhplayer.core.playlist_sync import SyncResult, server_key
+    from tvhplayer.core.playlist_sync import SyncResult
+    from tvhplayer.core.saved_servers import server_key
     from tvhplayer.core.playlist_source import PlaylistSource
 
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
@@ -5780,7 +5781,7 @@ def test_a_servers_languages_are_kept_without_loading_its_channels_again(monkeyp
 
 def test_playlist_edits_reach_the_server_when_it_can_be_asked(monkeypatch, tmp_path):
     from tests.test_playlist_dialogs import FakeAdmin
-    from tvhplayer.core.playlist_sync import server_key
+    from tvhplayer.core.saved_servers import server_key
     from tvhplayer.core.playlist_source import PlaylistSource, source_key
 
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
@@ -5995,7 +5996,7 @@ def test_server_management_leaves_every_field_its_whole_height(monkeypatch, tmp_
 def test_settings_choose_when_playlists_are_updated(monkeypatch, tmp_path):
     import time
 
-    from tvhplayer.core.playlist_sync import server_key
+    from tvhplayer.core.saved_servers import server_key
     from tvhplayer.core.playlist_source import PlaylistSource
 
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
@@ -6218,7 +6219,7 @@ def test_the_subscription_warning_opens_its_source(monkeypatch, tmp_path):
 
     from tvhplayer import sources_panel
 
-    from tvhplayer.core.playlist_sync import server_key
+    from tvhplayer.core.saved_servers import server_key
     from tvhplayer.core.playlist_source import PlaylistSource
 
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
@@ -6404,7 +6405,7 @@ def _buttons(window):
 def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
     from tvhplayer import guide_dialogs, playlist_dialogs, source_pages, sources_panel
     from tvhplayer.core.stream_commands import ChannelPlan
-    from tvhplayer.core.playlist_sync import server_key
+    from tvhplayer.core.saved_servers import server_key
     from tvhplayer.core.playlist_source import PlaylistSource
     from tvhplayer.core.source_streams import SourceStream
     from tvhplayer.core.tuner_sources import OtherSource, TunerSource

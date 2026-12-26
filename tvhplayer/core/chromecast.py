@@ -460,7 +460,7 @@ class CastManager(QObject):
 
     def _prepare_channel(self, connection, request, cast, device, server, channel, profile, candidates=None):
         from .backend import create_backend
-        from .playlist_sync import account_key
+        from .saved_servers import account_key
         backend = None
         try:
             if not self._current(connection, request):

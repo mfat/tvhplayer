@@ -67,7 +67,7 @@ try:
     from .core.filled_guide import entry_of, is_filled, record_programme
     from .core.guide import literal
     from .core.models import EpgQuery
-    from .core.playlist_sync import login_key
+    from .core.saved_servers import login_key
     from .two_line_list import STATUS_ROLE, TwoLineDelegate
     from .player_bar import RECORD_RED
 except ImportError:
@@ -104,7 +104,7 @@ except ImportError:
     from core.filled_guide import entry_of, is_filled, record_programme
     from core.guide import literal
     from core.models import EpgQuery
-    from core.playlist_sync import login_key
+    from core.saved_servers import login_key
     from two_line_list import STATUS_ROLE, TwoLineDelegate
     from player_bar import RECORD_RED
 

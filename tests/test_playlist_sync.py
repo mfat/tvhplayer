@@ -18,8 +18,9 @@ from tvhplayer.core.stream_commands import ffmpeg_command, ffmpeg_input, plan_ch
 from tvhplayer.core.playlist_sync import (
     failed_channels, retest_entry, NETWORK_CONF, NOT_WORKING, SyncResult, check_message, choose_channels, chosen_plans,
     error_message, ffmpeg_for_server, provider_changes, health_counts, mux_conf, remove_playlist, result_message,
-    server_key, show_all_channels, sync_playlist, update_provider, wait_for_checks, BUSY_SERVER_SECONDS,
+    show_all_channels, sync_playlist, update_provider, wait_for_checks, BUSY_SERVER_SECONDS,
 )
+from tvhplayer.core.saved_servers import server_key
 from tvhplayer.core.playlist_source import MAX_STREAMS, PlaylistSource, find_source, unique_name
 from tvhplayer.core.tvh_admin import TvhAdmin
 from tvhplayer.core.xmltv import load_guide

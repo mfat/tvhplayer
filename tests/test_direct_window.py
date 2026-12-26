@@ -812,7 +812,7 @@ def test_the_window_waits_for_a_job_on_a_server(tv, manager, monkeypatch):
 
 
 def test_networks_of_a_removed_server_stay_listed_until_they_are_gone(tv, manager, monkeypatch):
-    from tvhplayer.core.playlist_sync import server_key
+    from tvhplayer.core.saved_servers import server_key
     tv.add(guide=False)
     remote(tv, 'Remote', 'Gone')
     left = PlaylistSource('Old', 'http://x.invalid/old.m3u', server_key(tv.window.servers[1]))

@@ -29,8 +29,8 @@ from datetime import datetime
 from pathlib import Path
 
 from .ffmpeg_starter import install_starter, starter_path
-from .playlist_sync import retarget_commands
-from .playlist_sync import guest_ffmpeg_changes
+from .playlist_sync import guest_ffmpeg_changes, retarget_commands
+from .saved_servers import is_builtin_server
 from .stalker_helper import moved_channels
 from .tvh_admin import ADMIN_GRID_LIMIT, SAVE_BATCH
 
@@ -70,10 +70,6 @@ def platform_supports_builtin() -> bool:
     """Native Linux, or the explicitly enabled experimental Windows backend."""
     from .builtin_runtime import windows_backend_enabled
     return sys.platform.startswith('linux') or windows_backend_enabled()
-
-
-def is_builtin_server(server) -> bool:
-    return bool(server and server.get('builtin'))
 
 
 def builtin_requests_ready(server, running: bool) -> bool:
@@ -710,18 +706,6 @@ def apply_builtin_endpoint(servers, http_port: int, htsp_port: int, username='',
         entry['name'] = BUILTIN_NAME
         updated.append(entry)
     return updated
-
-
-def without_builtin_secrets(servers):
-    """Server dicts for the app config file. The built-in login stays in its superuser file."""
-    cleaned = []
-    for server in servers or []:
-        if is_builtin_server(server):
-            server = dict(server)
-            server['username'] = ''
-            server['password'] = ''
-        cleaned.append(server)
-    return cleaned
 
 
 def find_builtin_server(servers):

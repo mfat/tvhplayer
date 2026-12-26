@@ -12,7 +12,6 @@ import atexit
 from copy import deepcopy
 from pathlib import Path
 
-from .builtin_server import without_builtin_secrets
 from .channel_info import channel_list_options
 from .guide_feeds import GuideSource
 from .guide_match import Choice
@@ -22,7 +21,7 @@ from .player import (
     DEINTERLACE_AUTO, DEINTERLACE_MODES, HARDWARE_DECODING_DEFAULT, HARDWARE_DECODING_MODES,
     SUBTITLE_POSITIONS, SUBTITLE_SCALES,
 )
-from .playlist_sync import account_key, server_key
+from .saved_servers import account_key, server_key, without_builtin_secrets
 from .playlist_source import UPDATE_NEVER, PlaylistSource, clean_updates, valid_state_id
 from .recents import clean_recents
 from .guide_policy import clean_policy

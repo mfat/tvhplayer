@@ -63,17 +63,8 @@ try:
     from .sidebar import GroupEdge, GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
     from .core.filled_guide import is_filled, record_programme
     from .core.builtin_server import (
-        apply_builtin_endpoint,
-        builtin_config_dir,
-        ensure_builtin_server,
-        find_builtin_server,
-        find_bundled_binary,
-        builtin_requests_ready,
-        is_builtin_server,
-        platform_supports_builtin,
-        quit_confirmation,
-        recording_titles,
-        upcoming_recordings,
+        apply_builtin_endpoint, builtin_config_dir, ensure_builtin_server, find_builtin_server, find_bundled_binary,
+        builtin_requests_ready, platform_supports_builtin, quit_confirmation, recording_titles, upcoming_recordings,
     )
     from .core.config import DEFAULT_THEME, ConfigStore, default_cache_dir
     from .core.chromecast import CastManager
@@ -97,7 +88,8 @@ try:
     from .core.mpv_player import MpvPlayer
     from .core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from .core.playlist import read_account
-    from .core.playlist_sync import account_key, failed_channels, find_server, retest_entry, server_key
+    from .core.playlist_sync import failed_channels, retest_entry
+    from .core.saved_servers import account_key, find_server, is_builtin_server, server_key
     from .core.playlist_source import (
         PlaylistSource, same_source, saved_source_key, source_key, account_is_due, account_state, update_is_due,
         valid_state_id,
@@ -211,17 +203,8 @@ except ImportError:
     from sidebar import GroupEdge, GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
     from core.filled_guide import is_filled, record_programme
     from core.builtin_server import (
-        apply_builtin_endpoint,
-        builtin_config_dir,
-        ensure_builtin_server,
-        find_builtin_server,
-        find_bundled_binary,
-        builtin_requests_ready,
-        is_builtin_server,
-        platform_supports_builtin,
-        quit_confirmation,
-        recording_titles,
-        upcoming_recordings,
+        apply_builtin_endpoint, builtin_config_dir, ensure_builtin_server, find_builtin_server, find_bundled_binary,
+        builtin_requests_ready, platform_supports_builtin, quit_confirmation, recording_titles, upcoming_recordings,
     )
     from core.config import DEFAULT_THEME, ConfigStore, default_cache_dir
     from core.chromecast import CastManager
@@ -245,7 +228,8 @@ except ImportError:
     from core.mpv_player import MpvPlayer
     from core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from core.playlist import read_account
-    from core.playlist_sync import account_key, failed_channels, find_server, retest_entry, server_key
+    from core.playlist_sync import failed_channels, retest_entry
+    from core.saved_servers import account_key, find_server, is_builtin_server, server_key
     from core.playlist_source import (
         PlaylistSource, same_source, saved_source_key, source_key, account_is_due, account_state, update_is_due,
         valid_state_id,

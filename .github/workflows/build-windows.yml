@@ -12,6 +12,7 @@ on:
       - 'tvhplayer/core/playlist_sync.py'
       - 'tvhplayer/core/stream_commands.py'
       - 'tvhplayer/core/playlist_source.py'
+      - 'tvhplayer/core/saved_servers.py'
       - 'tvhplayer/core/hdhomerun.py'
       - 'tvhplayer/core/backend_bundle.py'
       - 'tvhplayer/core/backend_download.py'

@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Iterable, Optional
 from urllib.parse import urlparse
 
-from .builtin_server import is_builtin_server
+from .saved_servers import is_builtin_server
 
 LOOPBACK_HOSTS = frozenset({'localhost', '127.0.0.1', '::1'})
 

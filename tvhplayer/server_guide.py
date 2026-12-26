@@ -13,13 +13,13 @@ try:
     from .core.epg import GUIDE_SECONDS
     from .core.filled_guide import FilledBackend, channels_without_guide, server_channel_key
     from .core.models import EpgQuery
-    from .core.playlist_sync import account_key, server_key
+    from .core.saved_servers import account_key, server_key
     from .core.xmltv import is_local_server
 except ImportError:
     from core.epg import GUIDE_SECONDS
     from core.filled_guide import FilledBackend, channels_without_guide, server_channel_key
     from core.models import EpgQuery
-    from core.playlist_sync import account_key, server_key
+    from core.saved_servers import account_key, server_key
     from core.xmltv import is_local_server
 
 CHECK_MS = 10 * 60 * 1000

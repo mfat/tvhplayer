@@ -11,7 +11,8 @@ from tests.test_pyqt6_ui import _make_player, _wait_until
 from tvhplayer.core.config import ConfigStore, _normalize
 from tvhplayer.core.errors import TvhAuthError
 from tvhplayer.core.models import Channel, ServerConfig, with_server_ids
-from tvhplayer.core.playlist_sync import SyncResult, account_key, find_server, login_key, server_key
+from tvhplayer.core.playlist_sync import SyncResult
+from tvhplayer.core.saved_servers import account_key, find_server, login_key, server_key
 from tvhplayer.core.playlist_source import PlaylistSource
 
 URL = 'http://192.0.2.9:9981'

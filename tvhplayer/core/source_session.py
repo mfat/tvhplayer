@@ -22,7 +22,7 @@ from .channel_info import channel_key
 from .direct_playlist import DirectPlaylist
 from .iptv_catalog import PAGE_SIZE
 from .models import Channel, ChannelTag
-from .playlist_sync import account_key
+from .saved_servers import account_key
 
 DIRECT_PREFIX = 'direct:'
 

@@ -52,7 +52,8 @@ try:
         read_windows_builtin_tuners,
     )
     from .core.playlist import XTREAM_AUTH_FAILED, AccountError, SkippedEntry
-    from .core.playlist_sync import choose_channels, find_server
+    from .core.playlist_sync import choose_channels
+    from .core.saved_servers import find_server
     from .core.signal import SignalReadings
     from .core.stalker import PortalRefused
     from .core.tuner_setup import (
@@ -115,7 +116,8 @@ except ImportError:
         read_windows_builtin_tuners,
     )
     from core.playlist import XTREAM_AUTH_FAILED, AccountError, SkippedEntry
-    from core.playlist_sync import choose_channels, find_server
+    from core.playlist_sync import choose_channels
+    from core.saved_servers import find_server
     from core.signal import SignalReadings
     from core.stalker import PortalRefused
     from core.tuner_setup import (
