@@ -538,6 +538,8 @@ def test_the_number_of_panes_is_chosen_from_the_button(world):
     _grown(world)
     assert not toolbar.split_btn.isChecked() and not picker.isVisible() and len(split.panes) == 4
     # The press that closes it is also a click on the button, and does not open it again.
+    # The new panes can take longer to make than that click may be late.
+    picker.closed_at = time.monotonic()
     toolbar.split_btn.click()
     assert not toolbar.split_btn.isChecked() and not picker.isVisible()
     # With the keys.
@@ -707,6 +709,7 @@ def again(world, monkeypatch):
     monkeypatch.setattr(world.window, 'ask_address',
                         lambda source, channel, answered: asked.append((source, channel.name, answered)) or True)
     monkeypatch.setattr(world.window, 'source_of', lambda key: ({'name': key}, None))
+    monkeypatch.setattr(world.window.sources, 'find', lambda key: SimpleNamespace(key=key))
 
     def ends(pane):
         pane.player._playing = False
@@ -889,7 +892,7 @@ def test_the_address_comes_from_the_channels_own_source(world, monkeypatch):
         def close(self):
             closed.append(self.server['name'])
 
-    monkeypatch.setattr(ui, 'ServerSession', Session)
+    monkeypatch.setattr('tvhplayer.source_providers.ServerSession', Session)
     other = {'name': 'Other', 'url': 'http://192.0.2.7:9981'}
     window.servers = [{'name': 'Shown', 'url': 'http://192.0.2.1:9981'}, other]
     window.config['stream_profiles'] = {ui.server_key(other): 'pass'}
