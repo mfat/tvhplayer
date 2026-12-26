@@ -27,6 +27,8 @@ FILE = 'iptv-media-state.sqlite3'
 NEWER = 'What you watched was saved by a newer TVHplayer and cannot be read by this one.'
 SAVE_FAILED = 'What you watched could not be saved.'
 LIVE = 'live'
+# A title left in its first seconds is not worth going on with.
+MIN_RESUME = 10.0
 # How long after a source was removed what still arrives for it is refused. Its id may be used again later.
 GONE_SECONDS = 600
 KINDS = (LIVE, MOVIE, EPISODE)
@@ -65,7 +67,7 @@ class Progress:
 
     @property
     def resumes(self):
-        return not self.watched and self.position > 0
+        return not self.watched and self.position >= MIN_RESUME
 
 
 @dataclass(frozen=True)
@@ -219,10 +221,10 @@ class MediaState:
         """
         with self._open() as db:
             rows = db.execute('''SELECT * FROM progress p WHERE source=? AND (
-                    (kind='movie' AND watched=0 AND position>0)
-                    OR (kind='episode' AND (show=x'' AND watched=0 AND position>0 OR show<>x'' AND updated=(
+                    (kind='movie' AND watched=0 AND position>=?)
+                    OR (kind='episode' AND (show=x'' AND watched=0 AND position>=? OR show<>x'' AND updated=(
                         SELECT max(updated) FROM progress WHERE source=p.source AND kind='episode' AND show=p.show))))
-                ORDER BY updated DESC LIMIT ?''', (source, limit)).fetchall()
+                ORDER BY updated DESC LIMIT ?''', (source, MIN_RESUME, MIN_RESUME, limit)).fetchall()
         return [self._progress(row) for row in rows]
 
     def relink(self, saved: Progress, item):
