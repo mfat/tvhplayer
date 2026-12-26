@@ -43,7 +43,8 @@ def _worker(pipe, stop, task, args, failed):
         task(*args, stop.is_set, progress)
         pipe.send(('done', None))
     except Exception as error:
-        pipe.send(('failed', message(error, failed)))
+        # Most errors are told in words. One that says so is sent whole, with its numbers.
+        pipe.send(('raised', error) if getattr(error, 'carried', False) else ('failed', message(error, failed)))
     finally:
         pipe.close()
 
@@ -86,6 +87,8 @@ def run_process(task, args, cancelled, progress, failed):
                 raise PlaylistError(STOPPED)
             elif kind == 'failed':
                 raise PlaylistError(value)
+            elif kind == 'raised':
+                raise value
             else:
                 return
     finally:

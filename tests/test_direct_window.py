@@ -1824,3 +1824,22 @@ def test_the_menu_of_a_playlists_channel(tv, monkeypatch, detached):
     assert len(menus) == 2
     for menu in menus:
         assert menu[0] == 'Play' and 'Add to Favorites' in menu and menu.count('Choose Guide…') == 1
+
+
+def test_removing_a_playlist_removes_what_was_watched_of_it(tv):
+    from tvhplayer.core.media_catalog import MOVIES, MediaItem
+    from tvhplayer.core.playlist import MOVIE
+
+    tv.add(guide=False)
+    state, source = tv.features.media_state, tv.source.state_id
+    kept = MediaItem('f' * 32, MOVIES, 'r', MOVIE, '02' * 32, '', 'Of another source')
+    item = MediaItem(source, MOVIES, 'r', MOVIE, '01' * 32, '', 'One')
+    assert state.save(item, 10, 100, 1, 1) and state.save(kept, 10, 100, 1, 1)
+    staged = state.stage(source, [], [('Movies', MOVIE)])
+    state.settle(source, staged.id, staged.id)
+    tv.features.remove_source(tv.source)
+    tv.settle()
+    assert state.get(source, MOVIE, item.key) is None and not state.committed(source)
+    # A position that was still on its way when the playlist was removed.
+    assert not state.save(item, 20, 100, 2, 1) and state.get(source, MOVIE, item.key) is None
+    assert state.get('f' * 32, MOVIE, kept.key).position == 10

@@ -7,8 +7,10 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
+from . import features
 from .catalog_import import run_import
 from .iptv_catalog import Catalog, StaleCatalog
+from .media_catalog import MOVIES, SERIES, MediaImport, MediaSummary
 from .models import ChannelTag
 from .errors import PlaylistError
 from .playlist import fetch_source
@@ -18,8 +20,20 @@ from .stalker import PORTAL_FAILED, PORTAL_LINK
 STALE_SECONDS = 24 * 3600
 
 
+class MediaContext:
+    """What reading a source's movies and series needs beside the source.
+
+    ``state`` is the ``MediaState`` with the user's corrections. ``staged`` are corrections to
+    read with in place of those in use. ``accept`` is the revision the user agreed to replace
+    although a part of it becomes empty.
+    """
+
+    def __init__(self, state, staged=None, accept=''):
+        self.state, self.staged, self.accept = state, staged, accept
+
+
 class DirectPlaylist:
-    def __init__(self, directory, source, refresh, last_key=None, library=None, portals=None):
+    def __init__(self, directory, source, refresh, last_key=None, library=None, portals=None, media=None):
         self.directory = directory
         # As it is now: an edit while the list is read must not put the old list under the new address.
         self.source = copy.deepcopy(source)
@@ -28,6 +42,10 @@ class DirectPlaylist:
         self.library = library
         # The PortalHelper with the sessions of portal accounts.
         self.portals = portals
+        # A MediaContext, or None to read channels only.
+        self.media_context = media if features.MOVIES_AND_SERIES else None
+        # What it has beside channels, once loaded.
+        self.media = MediaSummary()
         self.last_channel = None
         self.cancelled = threading.Event()
 
@@ -59,10 +77,13 @@ class DirectPlaylist:
                 if progress:
                     progress('Downloading playlist…')
                 saved = fetch_source(self.source, self._part(), self.cancelled.is_set, self.portals)
+                media, rules = self._media_import()
                 try:
-                    run_import(self.directory, self.source, saved, self.last_key, self.cancelled.is_set, staged)
+                    run_import(self.directory, self.source, saved, self.last_key, self.cancelled.is_set, staged, media)
                 finally:
                     saved.close()
+                    if rules is not None:
+                        self.media_context.state.settle(self.source.state_id, db.media.rules(), rules.id)
                 if progress:
                     progress('Playlist saved. Opening channels…')
                 info = db.info()
@@ -70,6 +91,7 @@ class DirectPlaylist:
                     raise StaleCatalog('Playlist changed. Reload the channels.')
             self.revision, total, _ = info
             self.details = db.details()
+            self.media = self._summary(db)
             if self.library is not None:
                 self.library.reconcile(self.source.state_id, db, self.revision, self.cancelled.is_set)
             self.last_channel = None
@@ -86,6 +108,25 @@ class DirectPlaylist:
             self.group_ids = {name: key for key, name, _ in groups}
             self.counts = {key: count for key, _, count in groups}
             return [channel for _, channel in db.page(self.revision)]
+
+    def _reads_media(self):
+        """Only a playlist file names its movies and episodes among its channels."""
+        return self.media_context is not None and self.source.source_type == 'm3u'
+
+    def _media_import(self):
+        """``(how to tell movies and episodes, the corrections used)``, or ``(None, None)`` for channels only."""
+        # With both turned off the list is read as for channels only, which passes over the rest at once.
+        if not self._reads_media() or not (self.source.movies or self.source.series):
+            return None, None
+        context = self.media_context
+        rules = context.staged if context.staged is not None else context.state.committed(self.source.state_id)
+        return MediaImport.of(self.source, rules, context.accept), rules
+
+    def _summary(self, db):
+        if self.media_context is None:
+            return MediaSummary()
+        wanted = tuple(section for section, on in ((MOVIES, self.source.movies), (SERIES, self.source.series)) if on)
+        return db.media.summary(wanted, supported=self.source.source_type in ('m3u', 'xc'))
 
     def _part(self):
         """Where to save a download, once those a crash left behind are gone."""

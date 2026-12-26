@@ -14,9 +14,10 @@ from itertools import islice
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import media_catalog
 from .errors import PlaylistError
 from .models import Channel
-from .playlist import STOPPED, _channel_number, _icon, xtream_identity, xtream_live_prefix
+from .playlist import LIVE, STOPPED, _channel_number, _icon, xtream_identity, xtream_live_prefix
 from .playlist_source import normalize_request_headers, valid_state_id
 from .stalker import PORTAL_LINK, made_up_guide_id, portal_identity
 
@@ -53,6 +54,8 @@ _SHOWN = 'c.id NOT IN (SELECT channel FROM hidden)'
 # How many of the entries that cannot be played are kept by name.
 SKIPPED_NAMES = 200
 NOT_PLAYED = 'TVHplayer cannot play this kind of stream by itself. A TVHeadend server may be able to.'
+TURNED_OFF = ('This playlist has only movies and series, and they are turned off for this source. '
+              'Turn them on in the settings of the source to watch them.')
 
 
 def why_not_played(address):
@@ -78,6 +81,35 @@ def fingerprint(source, version=SCHEMA):
 
 class StaleCatalog(PlaylistError):
     """The selected revision has been replaced or the source has changed."""
+
+
+class SectionLost(PlaylistError):
+    """A refresh would leave a part of the source empty that had something. The saved list was kept.
+
+    ``before`` and ``after`` are ``(channels, movies, episodes)``. Passing ``revision`` back
+    as what the user accepts replaces the list, if it is still the one they were shown.
+    """
+
+    # Its numbers are kept when it is raised in another process.
+    carried = True
+
+    def __init__(self, before, after, revision):
+        super().__init__(lost_message(before, after))
+        self.before, self.after, self.revision = tuple(before), tuple(after), revision
+
+    def __reduce__(self):
+        return type(self), (self.before, self.after, self.revision)
+
+
+def _counted(number, one, many):
+    return f'1 {one}' if number == 1 else f'{number:,} {many}'
+
+
+def lost_message(before, after):
+    names = (('channel', 'channels'), ('movie', 'movies'), ('episode', 'episodes'))
+    gone = [_counted(was, *name) for was, now, name in zip(before, after, names) if was and not now]
+    what = ' and '.join([', '.join(gone[:-1]), gone[-1]] if len(gone) > 1 else gone)
+    return f'The playlist no longer lists its {what}. The list saved before was kept.'
 
 
 def _check(cancelled):
@@ -159,6 +191,8 @@ class Catalog:
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path = root / (source.state_id + '.sqlite3')
         self.db = sqlite3.connect(self.path, timeout=1, isolation_level=None)
+        # Its movies and series.
+        self.media = media_catalog.MediaReader(self)
         try:
             if self.db.execute('PRAGMA user_version').fetchone()[0] not in (0, SCHEMA, XC_SCHEMA):
                 raise PlaylistError('Unsupported playlist cache version.')
@@ -214,6 +248,7 @@ class Catalog:
             for table in ('legacy_selection', 'search', 'member', 'category', 'stream', 'channel', 'detail', 'original',
                           'hidden', 'hidden_for', 'meta'):
                 self.db.execute('DROP TABLE IF EXISTS ' + table)
+            media_catalog.drop(self.db)
             self.db.execute('PRAGMA user_version=0')
         self.db.execute('VACUUM')
         self.db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
@@ -227,6 +262,9 @@ class Catalog:
         db.execute('DROP INDEX IF EXISTS channel_identity')
         for table in ('search', 'hidden', 'hidden_for'):
             db.execute('DROP TABLE IF EXISTS ' + table)
+        if not self.xc:
+            # A playlist's movies and series are read with its channels. An account's are fetched apart.
+            media_catalog.drop(db)
         try:
             db.execute("""CREATE VIRTUAL TABLE search USING fts5(
                 folded, number, content='', tokenize='trigram case_sensitive 1')""")
@@ -333,15 +371,35 @@ class Catalog:
             self.db.execute('UPDATE meta SET revision=?,fingerprint=?', (uuid.uuid4().hex, self.fingerprint))
             self.db.execute(f'PRAGMA user_version={XC_SCHEMA}')
 
-    def replace(self, entries, cancelled=lambda: False, progress=None, last_key=None, details=dict):
-        """Publish all playable entries together. Progress counts staged channels."""
+    def _counts(self):
+        """``(revision, (channels, movies, episodes))`` of what is saved, or None when nothing is."""
+        info = self.info()
+        if not info:
+            return None
+        rows = self.media._rows()
+        return info[0], (info[1], rows.get(media_catalog.MOVIES, (0, 0, 0))[2],
+                         rows.get(media_catalog.SERIES, (0, 0, 0))[2])
+
+    def replace(self, entries, cancelled=lambda: False, progress=None, last_key=None, details=dict, media=None):
+        """Publish all playable entries together. Progress counts staged entries.
+
+        With ``media``, a ``MediaImport``, the movies and episodes among the entries are saved as
+        such, a list of only those is a list, and one that empties a part which had something
+        raises ``SectionLost`` unless ``media.accept`` names the saved revision.
+        """
         with self._transaction(cancelled, write=True):
+            before = self._counts() if media is not None else None
             if self.xc:
                 self._save_legacy_selection(last_key)
             indexed = self._reset()
+            writer = None
+            if media is not None and not self.xc and not self.portal:
+                writer = media_catalog.MediaWriter(self.db, media.sections, lambda: _check(cancelled))
             groups = {}
             size = 0
             skipped, reasons = 0, []
+            # Movies or episodes of a part the user turned off.
+            left_out = 0
             iterator = iter(entries)
             while True:
                 _check(cancelled)
@@ -350,6 +408,22 @@ class Catalog:
                     break
                 rows, streams, members = [], [], []
                 for entry in batch:
+                    if writer is not None:
+                        kind = media.kind(entry)
+                        if kind != LIVE:
+                            # What the reader took for an account's movie or episode has a path it has looked at.
+                            known = entry.kind != LIVE and entry.url.startswith(('http://', 'https://'))
+                            reason = '' if known else why_not_played(entry.url)
+                            if reason:
+                                skipped += 1
+                                if len(reasons) < SKIPPED_NAMES:
+                                    reasons.append((entry.name, reason))
+                            elif media.wants(kind):
+                                headers = normalize_request_headers(entry.headers) if entry.headers else None
+                                writer.add_entry(entry, kind, json.dumps(headers) if headers else '')
+                            else:
+                                left_out += 1
+                            continue
                     guide = entry.attrs.get('tvg-id', '').strip()
                     if self.xc:
                         identity = self._xc_identity(entry.url)
@@ -382,9 +456,10 @@ class Catalog:
                 self.db.executemany('INSERT INTO stream VALUES(?,?,?)', streams)
                 self.db.executemany('INSERT INTO member VALUES(?,?,?)', members)
                 if progress:
-                    progress(size)
-            if not size:
-                raise PlaylistError('TVHplayer cannot play any of these channels by itself. A TVHeadend server may be able to.'
+                    progress(size + (writer.playable if writer else 0))
+            if not size and not (writer and writer.playable):
+                raise PlaylistError(TURNED_OFF if left_out else
+                                    'TVHplayer cannot play any of these channels by itself. A TVHeadend server may be able to.'
                                     if skipped else 'This playlist has no channels.')
             self.db.executemany('INSERT INTO category VALUES(?,?,?)',
                                 ((key, name, count) for name, (key, count) in groups.items()))
@@ -393,7 +468,14 @@ class Catalog:
                 self.db.execute('INSERT INTO search(rowid,folded,number) SELECT id,folded,number FROM channel')
             revision = uuid.uuid4().hex
             self.db.execute('INSERT INTO meta VALUES(?,?,?,?)', (revision, self.fingerprint, size, indexed))
-            said = dict(details(), skipped=skipped, skipped_names=json.dumps(reasons) if reasons else '')
+            if writer is not None:
+                after = (size, writer.movies, writer.episodes)
+                if before and before[0] != media.accept and any(was and not now for was, now in zip(before[1], after)):
+                    raise SectionLost(before[1], after, before[0])
+                writer.publish(revision, live=revision, rules=media.rules_id)
+            # ``details`` may know of movies and episodes that were not read at all.
+            said = dict(dict(skipped=skipped, skipped_names=json.dumps(reasons) if reasons else '',
+                             left_out=left_out, undecided=media.undecided if media is not None else 0), **details())
             # That there is no guide is kept too: without the line nobody knows, as in a list saved before this was.
             self.db.executemany('INSERT INTO detail VALUES(?,?)',
                                 [(k, str(v or '')) for k, v in said.items() if v or k == 'guide'])

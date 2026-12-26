@@ -158,6 +158,9 @@ class PlaylistSource:
     # The ID of the saved server whose login last wrote the channels. Others at the
     # same address may not be allowed to. Empty for the built-in server, or not known.
     login: str = ''
+    # Whether a source the app plays by itself lists its movies and its series.
+    movies: bool = True
+    series: bool = True
 
     @classmethod
     def from_dict(cls, data):
@@ -189,10 +192,12 @@ class PlaylistSource:
             applied=_applied(data.get('applied')),
             state_id=valid_state_id(data.get('state_id')) or uuid_module.uuid4().hex,
             login=str(data.get('login') or ''),
+            movies=data.get('movies') is not False,
+            series=data.get('series') is not False,
         )
 
     def to_dict(self):
-        return {
+        data = {
             'name': self.name,
             'location': self.location,
             'server': self.server,
@@ -217,6 +222,11 @@ class PlaylistSource:
             'state_id': self.state_id,
             'login': self.login,
         }
+        # Written only where the user turned one off, so that settings without them stay as they were.
+        for name in ('movies', 'series'):
+            if not getattr(self, name):
+                data[name] = False
+        return data
 
     def server_settings(self) -> dict:
         """The settings the playlist's channels on the server carry."""

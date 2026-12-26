@@ -24,9 +24,9 @@ def direct_info(source) -> SourceInfo:
 class DirectSession(SourceSession):
     """An M3U playlist, Xtream or portal account, read from its own catalog file."""
 
-    def __init__(self, directory, source, refresh=False, last_key=None, library=None, portals=None):
+    def __init__(self, directory, source, refresh=False, last_key=None, library=None, portals=None, media=None):
         super().__init__()
-        self._playlist = DirectPlaylist(directory, source, refresh, last_key, library, portals)
+        self._playlist = DirectPlaylist(directory, source, refresh, last_key, library, portals, media)
 
     def close(self):
         super().close()

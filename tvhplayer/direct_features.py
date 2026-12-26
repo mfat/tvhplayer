@@ -16,7 +16,8 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QDialog, QMessageBox
 
 try:
-    from .core.direct_playlist import DirectPlaylist
+    from .core.direct_playlist import DirectPlaylist, MediaContext
+    from .core.media_state import FILE as MEDIA_STATE_FILE, MediaState
     from .core.guide_grid import RECORDING, SCHEDULED
     from .core.guide_policy import policy_of
     from .core.logs import log_dir
@@ -33,7 +34,8 @@ try:
     from .direct_recordings import DirectRecordings, busy_message
     from .workers import Workers
 except ImportError:
-    from core.direct_playlist import DirectPlaylist
+    from core.direct_playlist import DirectPlaylist, MediaContext
+    from core.media_state import FILE as MEDIA_STATE_FILE, MediaState
     from core.guide_grid import RECORDING, SCHEDULED
     from core.guide_policy import policy_of
     from core.logs import log_dir
@@ -211,6 +213,8 @@ class DirectFeatures(QObject):
         self.host = host
         self.directory = Path(host.config_dir) / 'iptv'
         self.library = Library(Path(host.config_dir) / 'iptv-library.sqlite3')
+        # How far movies and episodes were watched, and corrections to what a playlist's entries are.
+        self.media_state = MediaState(Path(host.config_dir) / MEDIA_STATE_FILE)
         # Every guide this app reads itself, for all playlists.
         self.epg = Epg(Path(host.config_dir) / 'epg.sqlite3')
         self.workers = Workers(self)
@@ -822,7 +826,7 @@ class DirectFeatures(QObject):
         """Read a playlist again, whichever is shown. ``done`` gets what went wrong, or ''."""
         if self.updating(source):
             return
-        session = DirectSession(self.directory, source, True, None, self.library, self.portals)
+        session = DirectSession(self.directory, source, True, None, self.library, self.portals, self.media_context())
         update = self._updates[source.state_id] = [session, '', done]
 
         def progress(message):
@@ -848,7 +852,7 @@ class DirectFeatures(QObject):
 
         Returns a ``Prepared``. ``add_prepared`` or ``drop_prepared`` follows.
         """
-        session = DirectSession(self.directory, source, True, None, self.library, self.portals)
+        session = DirectSession(self.directory, source, True, None, self.library, self.portals, self.media_context())
         prepared = self._prepared[source.state_id] = Prepared(source, session)
         directory = self.directory
 
@@ -950,6 +954,10 @@ class DirectFeatures(QObject):
 
     # The end
 
+    def media_context(self, staged=None, accept=''):
+        """What a session needs to read a source's movies and series."""
+        return MediaContext(self.media_state, staged, accept)
+
     def remove_source(self, source):
         """Forget a playlist, its choices and its guide. Recorded files stay."""
         update = self._updates.pop(source.state_id, None)
@@ -963,10 +971,12 @@ class DirectFeatures(QObject):
         (self.host.config.get('direct_guides') or {}).pop(source.state_id, None)
         if self.source is not None and self.source.state_id == source.state_id:
             self.source_closed()
-        directory = self.directory
+        directory, media_state = self.directory, self.media_state
 
         def forget():
             self.library.forget(source.state_id)
+            # First, so that a position still on its way is refused from here on.
+            media_state.forget(source.state_id)
             self.epg.source(source.state_id).erase()
             DirectPlaylist(directory, source, False).forget()
 

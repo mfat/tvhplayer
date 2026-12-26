@@ -677,14 +677,31 @@ def _entries(lines, playlist, cancelled=None, media=False):
         raise PlaylistError(ONLY_MEDIA if features.MOVIES_AND_SERIES else ONLY_FILMS)
 
 
+_SCHEME = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*')
+_PLAIN_ADDRESS = re.compile(r'[^\s\x00-\x1f\[\]\\]*')
+
+
 def _kind(url: str) -> str:
     """What the address alone says the entry is. Its query stays part of the address that plays."""
     if '/movie/' not in url and '/series/' not in url:
         return LIVE
-    try:
-        found = _VOD_PATH.match(urlsplit(url).path)
-    except ValueError:
-        return LIVE
+    # A long list has hundreds of thousands of these. A plain address is cut by hand, as
+    # urlsplit would cut it; any other is left to urlsplit.
+    scheme, colon, rest = url.partition('://')
+    if colon and _SCHEME.fullmatch(scheme) and _PLAIN_ADDRESS.fullmatch(rest):
+        netloc, slash, path = rest.partition('/')
+        if '?' in netloc or '#' in netloc:
+            return LIVE
+        for mark in '?#':
+            if mark in path:
+                path = path.split(mark, 1)[0]
+        path = slash + path
+    else:
+        try:
+            path = urlsplit(url).path
+        except ValueError:
+            return LIVE
+    found = _VOD_PATH.match(path)
     if not found:
         return LIVE
     return MOVIE if found.group(1) == 'movie' else EPISODE
@@ -744,8 +761,8 @@ def _xtream_json(session, url, params, cancelled):
 def _attributes(text: str) -> Dict[str, str]:
     attrs = {}
     for match in _ATTRIBUTE.finditer(text or ''):
-        value = next(group for group in match.groups()[1:] if group is not None)
-        attrs[match.group(1).lower()] = value
+        # The one of the three ways of writing a value that matched is the last group that did.
+        attrs[match.group(1).lower()] = match.group(match.lastindex)
     return attrs
 
 
