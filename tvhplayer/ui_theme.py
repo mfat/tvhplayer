@@ -574,20 +574,20 @@ class RoundPopup(QFrame):
         _box(painter, self.rect(), self.RADIUS, fill, edge)
 
 
-# Organic's check mark, dash and dot, in a 24 by 24 box, as in Jottr.
+# The check mark, dash and dot, in a 24 by 24 box, as in Jottr.
 CHECK = ((5.5, 12.5), (10, 17), (18.5, 7.5))
 DASH = ((7, 12), (17, 12))
 
 
 def _indicator(option, painter, radio):
-    """Organic's check boxes and radio buttons: a ring in the ink, filled with the accent once on."""
+    """Check boxes and radio buttons: a ring in the ink, filled with the accent once on."""
     state = option.state
     enabled = bool(state & State.State_Enabled)
     on = bool(state & (State.State_On | State.State_NoChange))
     side = min(option.rect.width(), option.rect.height())
     box = QRectF(0, 0, side, side)
     box.moveCenter(QRectF(option.rect).center())
-    radius = side / 2 if radio else side / 3.6
+    radius = side / 2 if radio else side / (3.6 if _organic else 4)
     if on:
         fill = color('primary_off' if not enabled else
                      'primary_hover' if state & State.State_MouseOver else 'accent')
@@ -595,7 +595,10 @@ def _indicator(option, painter, radio):
     else:
         amount = 0.2 if not enabled else 0.7 if state & State.State_MouseOver else 0.45
         edge = QColor(_blend(color('ink').name(), color('base').name(), amount))
-        _box(painter, box, radius, color('base'), edge, 1.25)
+        if radio or _organic:
+            _box(painter, box, radius, color('base'), edge, 1.25)
+        else:
+            _box(painter, box.toRect(), radius, color('base'), edge)
     if not on:
         return
     ink = color('on_accent' if enabled else 'muted')
@@ -936,12 +939,11 @@ class ThemeStyle(QProxyStyle):
 
     def pixelMetric(self, metric, option=None, widget=None):
         if _active:
-            if _organic:
-                if metric in (PM.PM_IndicatorWidth, PM.PM_IndicatorHeight,
-                              PM.PM_ExclusiveIndicatorWidth, PM.PM_ExclusiveIndicatorHeight):
-                    return 18
-                if metric in (PM.PM_CheckBoxLabelSpacing, PM.PM_RadioButtonLabelSpacing):
-                    return 8
+            if metric in (PM.PM_IndicatorWidth, PM.PM_IndicatorHeight,
+                          PM.PM_ExclusiveIndicatorWidth, PM.PM_ExclusiveIndicatorHeight):
+                return 18 if _organic else 16
+            if _organic and metric in (PM.PM_CheckBoxLabelSpacing, PM.PM_RadioButtonLabelSpacing):
+                return 8
             if metric == PM.PM_ScrollBarExtent:
                 return 12 if _organic else 10
             if metric == PM.PM_ScrollBarSliderMin:
@@ -1134,7 +1136,7 @@ class ThemeStyle(QProxyStyle):
             painter.fillRect(option.rect, color('window'))
             if not _organic:
                 _line(painter, option.rect.left(), option.rect.top(), option.rect.width(), 1, 'rule')
-        elif element in (PE.PE_IndicatorCheckBox, PE.PE_IndicatorRadioButton) and _organic:
+        elif element in (PE.PE_IndicatorCheckBox, PE.PE_IndicatorRadioButton):
             _indicator(option, painter, element == PE.PE_IndicatorRadioButton)
         elif element == PE.PE_FrameStatusBarItem:
             pass

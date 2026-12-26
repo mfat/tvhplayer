@@ -488,3 +488,72 @@ print("done")
     result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=60, env=environment,
                             cwd=Path(__file__).resolve().parent.parent)
     assert (result.returncode, result.stdout.strip()) == (0, 'done'), result.stderr[-600:]
+
+
+def test_check_boxes_and_radio_buttons_are_the_themes_own(qapp, monkeypatch):
+    """The TVHplayer theme left them to Fusion (#107)."""
+    from PyQt6.QtGui import QImage, QPainter
+    from PyQt6.QtWidgets import QCheckBox, QStyleOptionButton
+    from tvhplayer import ui_theme as theme
+
+    monkeypatch.setattr(theme, '_active', True)
+    monkeypatch.setattr(theme, '_organic', False)
+    style, box = theme.ThemeStyle('Fusion'), QCheckBox()
+    side = style.pixelMetric(theme.PM.PM_IndicatorWidth)
+    assert side == style.pixelMetric(theme.PM.PM_ExclusiveIndicatorHeight) == 16
+
+    def drawn(element, state):
+        option = QStyleOptionButton()
+        option.rect = QRect(0, 0, side, side)
+        option.state = state
+        image = QImage(side, side, QImage.Format.Format_ARGB32)
+        image.fill(0)
+        painter = QPainter(image)
+        style.drawPrimitive(element, option, painter, box)
+        painter.end()
+        return image
+
+    enabled, on = theme.State.State_Enabled, theme.State.State_On
+    for dark in (False, True):
+        monkeypatch.setattr(theme, 'colors', theme.compose(dark))
+        for element in (theme.PE.PE_IndicatorCheckBox, theme.PE.PE_IndicatorRadioButton):
+            checked = drawn(element, enabled | on)
+            assert checked.pixelColor(8, 1).name() == theme.colors['accent']
+            assert checked.pixelColor(0, 0).alpha() < 128
+            empty = drawn(element, enabled | theme.State.State_Off)
+            assert empty.pixelColor(8, 8).name() == theme.colors['base']
+            looks = [checked, empty, drawn(element, on), drawn(element, theme.State.State_Off),
+                     drawn(element, enabled | on | theme.State.State_MouseOver),
+                     drawn(element, enabled | theme.State.State_MouseOver)]
+            assert all(a != b for i, a in enumerate(looks) for b in looks[:i])
+        assert drawn(theme.PE.PE_IndicatorCheckBox, enabled | theme.State.State_NoChange) != \
+            drawn(theme.PE.PE_IndicatorCheckBox, enabled | on)
+
+
+def test_the_busy_bar_moves_by_less_than_a_pixel_and_rests_when_hidden(qapp, monkeypatch):
+    """It went on by whole pixels, some 30 times a second (#107)."""
+    from PyQt6.QtWidgets import QProgressBar
+    from tvhplayer import ui_theme as theme
+
+    monkeypatch.setattr(theme, '_active', True)
+    monkeypatch.setattr(theme, '_organic', False)
+    monkeypatch.setattr(theme, 'colors', theme.compose(False))
+    now = [100.0]
+    monkeypatch.setattr(theme.time, 'monotonic', lambda: now[0])
+    style, bar = theme.ThemeStyle('Fusion'), QProgressBar()
+    bar.setStyle(style)
+    bar.setTextVisible(False)
+    bar.setRange(0, 0)
+    bar.resize(200, 4)
+    bar.show()
+    pictures = []
+    # 160 pixels a second: a third of a pixel each time.
+    for step in range(4):
+        now[0] = 100.6 + step / 480
+        pictures.append(bar.grab().toImage())
+    assert all(a != b for a, b in zip(pictures, pictures[1:]))
+    assert style._busy_timer.isActive() and style._busy_timer.interval() <= 17
+    bar.hide()
+    style._step_busy()
+    assert not style._busy_timer.isActive() and not style._busy
+    bar.close()
