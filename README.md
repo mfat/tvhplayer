@@ -2,6 +2,8 @@
     <img width='240' alt='Get it on Flathub' src='https://flathub.org/api/badge?locale=en'/>
   </a>
 
+[![Builds Powered by GetMac](https://getmac.io/badge.svg)](https://getmac.io)
+
 
 
 # TVHplayer
