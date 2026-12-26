@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from PyQt6.QtCore import QMargins, QPoint, QSize, Qt
+from PyQt6.QtCore import QMargins, QPoint, QRect, QSize, Qt
 from PyQt6.QtWidgets import QMainWindow, QMenuBar, QWidget
 
 from tvhplayer.window_frame import (
@@ -227,6 +227,57 @@ def test_dialogs_get_the_apps_title_bar_too(qapp):
     finally:
         framer.deleteLater()
         parent.deleteLater()
+        qapp.processEvents()
+
+
+def test_title_bars_stay_inside_the_frame_when_the_style_or_font_changes(qapp):
+    # Choosing another application style in Settings pushed Close past the edge:
+    # QMenuBar makes itself as wide as its window then, shadow and all.
+    from PyQt6.QtWidgets import QDialog, QLabel, QMainWindow, QVBoxLayout
+
+    from tvhplayer.window_frame import TitleBar, WindowFrame
+
+    main = QMainWindow()
+    main.setCentralWidget(QLabel('TV'))
+    WindowFrame(main, None, ':minimize,maximize,close')
+    framer = _framer(qapp)
+    dialog = QDialog(main)
+    dialog.setWindowTitle('Settings')
+    QVBoxLayout(dialog).addWidget(QLabel('Hello'))
+    old_style, old_font = qapp.style().objectName(), qapp.font()
+
+    def check(step):
+        for _ in range(3):
+            qapp.processEvents()
+        for window in (main, dialog):
+            bar = window.findChild(TitleBar)
+            m = SHADOW_MARGINS
+            inside = window.rect().marginsRemoved(m)
+            assert bar.geometry() == QRect(m.left(), m.top(), inside.width(), TITLE_BAR_HEIGHT), (step, window)
+            close = bar.buttons['close']
+            assert close.geometry().right() == bar.width() - 9, (step, window)
+
+    try:
+        main.resize(700, 500)
+        main.show()
+        dialog.resize(400, 300)
+        dialog.show()
+        check('shown')
+        # More than once: each change moved it again.
+        for name in ('Windows', 'Fusion', 'Windows'):
+            qapp.setStyle(name)
+            check(name)
+        font = qapp.font()
+        font.setPointSize(font.pointSize() + 4)
+        qapp.setFont(font)
+        check('font')
+        dialog.resize(dialog.width() + 60, dialog.height() + 20)
+        check('resized')
+    finally:
+        qapp.setFont(old_font)
+        qapp.setStyle(old_style)
+        framer.deleteLater()
+        main.deleteLater()
         qapp.processEvents()
 
 

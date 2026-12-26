@@ -753,6 +753,7 @@ class DialogFrame(_Frame):
         )
         # Made while the window is being shown, which shows only the children it already had.
         self.title_bar.show()
+        self.title_bar.installEventFilter(self)
         self._start()
         if grow:
             # The content keeps the size it was given, a fixed one too.
@@ -773,9 +774,12 @@ class DialogFrame(_Frame):
             self._wizard_body.installEventFilter(self)
             self._place_wizard_body()
 
-    def _place_title_bar(self):
+    def _title_bar_rect(self):
         m = self.margins
-        self.title_bar.setGeometry(m.left(), m.top(), self.window.width() - m.left() - m.right(), self.title_room)
+        return QRect(m.left(), m.top(), self.window.width() - m.left() - m.right(), self.title_room)
+
+    def _place_title_bar(self):
+        self.title_bar.setGeometry(self._title_bar_rect())
         self.title_bar.raise_()
         self._place_wizard_body()
 
@@ -791,6 +795,12 @@ class DialogFrame(_Frame):
         if obj is getattr(self, '_wizard_body', None):
             if event.type() in (QEvent.Type.Resize, QEvent.Type.Move):
                 self._place_wizard_body()
+            return False
+        # A menu bar makes itself as wide as its window when the style
+        # changes: over the shadow, with Close past the edge. No layout holds it back.
+        if obj is getattr(self, 'title_bar', None):
+            if event.type() == QEvent.Type.Resize and obj.geometry() != self._title_bar_rect():
+                obj.setGeometry(self._title_bar_rect())
             return False
         return super().eventFilter(obj, event)
 
