@@ -2,7 +2,7 @@
 
 import time
 
-from PyQt6.QtCore import QPoint, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFontMetrics, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
     QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QStyle, QStyleOptionToolButton, QStylePainter, QToolButton,
@@ -174,9 +174,18 @@ class QualityMeter(QToolButton):
         self.popup.move(corner)
         self.popup.show()
 
+    def _cells(self, text):
+        """Each character and its width. Digits are all as wide as the widest, which not every font does by itself."""
+        metrics = self.fontMetrics()
+        digit = max(map(metrics.horizontalAdvance, '0123456789'))
+        return [(char, digit if char in '0123456789' else metrics.horizontalAdvance(char)) for char in text]
+
+    def _text_width(self, text):
+        return sum(width for _char, width in self._cells(text))
+
     def sizeHint(self):
-        text = self.quality.text if self.quality is not None else ''
-        return QSize(self.fontMetrics().horizontalAdvance(text) + 17 + 7 + 20, 31)
+        room = max(map(self._text_width, (self.quality.text, self.quality.widest))) if self.quality is not None else 0
+        return QSize(room + 17 + 7 + 20, 31)
 
     minimumSizeHint = sizeHint
 
@@ -198,8 +207,11 @@ class QualityMeter(QToolButton):
             height = 4 + 3 * bar
             painter.drawRoundedRect(QRectF(11 + 4 * bar, top + 15 - height, 3, height), 0.5, 0.5)
         painter.setPen(ink)
-        painter.drawText(self.rect().adjusted(34, 0, -10, 0),
-                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.quality.text)
+        # From the right, so that the unit stays where it is.
+        left = self.width() - 10 - self._text_width(self.quality.text)
+        for char, width in self._cells(self.quality.text):
+            painter.drawText(QRect(left, 0, width, self.height()), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextDontClip, char)
+            left += width
 
 
 class GridCells(QWidget):

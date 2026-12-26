@@ -3686,7 +3686,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
         if request is not None and request.done():
             self._stats_request = None
             try:
-                quality = self._stream_watch.judge(parse_stats(request.result()), now)
+                quality = self._stream_watch.judge(parse_stats(request.result()), self.split.selected.stalls.bars(now))
             except Exception as error:
                 print(f"Debug: Could not read the stream's quality: {error}")
                 quality = None

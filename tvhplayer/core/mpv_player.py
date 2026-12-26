@@ -581,7 +581,7 @@ class MpvPlayer(Player):
             return None
         return self._mpv.command_async('expand-text', '\n'.join((
             '${=cache-speed:}', '${=demuxer-cache-duration:}',
-            '${=frame-drop-count:}', '${=decoder-frame-drop-count:}', '${=paused-for-cache:}')))
+            '${=frame-drop-count:}', '${=decoder-frame-drop-count:}')))
 
     def begin_shutdown(self):
         if self._shutting_down:
