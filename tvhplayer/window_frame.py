@@ -640,7 +640,9 @@ class _Frame(QObject):
             return
         dark = _is_dark(palette)
         active = self.window.isActiveWindow()
-        key = (self.window.size(), dark, active, palette.color(QPalette.ColorRole.Window).rgba())
+        # The density too: it changes as the window goes to another screen, at the same size.
+        key = (self.window.size(), self.window.devicePixelRatioF(), dark, active,
+               palette.color(QPalette.ColorRole.Window).rgba())
         if key != self._shadow_key:
             self._shadow = self._render(self.window.size(), dark, active, palette.color(QPalette.ColorRole.Window))
             self._shadow_key = key
