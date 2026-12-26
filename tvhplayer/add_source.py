@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
     QPushButton, QRadioButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -38,7 +38,7 @@ try:
     from .core.stalker import PortalRefused
     from .core.tvheadend import read_tuners
     from .player_bar import IconToolButton
-    from .playlist_dialogs import ChannelChooser, found_text, show_skipped, skipped_words
+    from .playlist_dialogs import ChannelChooser, channel_count, found_text, media_words, show_skipped, skipped_words
     from .source_form import PLAYLIST, PORTAL, XTREAM, SourceForm
     from .local_server import setup_step
     from .server_ui import PlaylistJob, ScanPage, TunerBox, TunerPage, firewall_advice, ask_to_run_commands
@@ -64,7 +64,7 @@ except ImportError:
     from core.stalker import PortalRefused
     from core.tvheadend import read_tuners
     from player_bar import IconToolButton
-    from playlist_dialogs import ChannelChooser, found_text, show_skipped, skipped_words
+    from playlist_dialogs import ChannelChooser, channel_count, found_text, media_words, show_skipped, skipped_words
     from source_form import PLAYLIST, PORTAL, XTREAM, SourceForm
     from local_server import setup_step
     from server_ui import PlaylistJob, ScanPage, TunerBox, TunerPage, firewall_advice, ask_to_run_commands
@@ -81,6 +81,7 @@ SIGN_IN_FAILED = 'Could not sign in'
 # Where IPTV goes that no server is needed for.
 DIRECT = {'name': 'TVHplayer', 'url': 'direct', 'direct': True}
 # What to look at when a source could not be read, by its kind.
+NOTHING_TO_ADD = 'This source has no channels, movies or series.'
 CHECKS = {
     PLAYLIST: (
         'The address is complete, or the file is still where it was.',
@@ -551,9 +552,29 @@ class FailedPage(_Page):
 class ChannelsPage(_Page):
     def __init__(self, window):
         super().__init__(window, 'Select channels')
+        # What the source has in all, when it has more than channels.
+        self.summary = QLabel('')
+        bold = self.summary.font()
+        bold.setBold(True)
+        self.summary.setFont(bold)
+        self.summary.setWordWrap(True)
+        self.summary.hide()
+        self.layout_.addWidget(self.summary)
         self.intro = QLabel('')
         self.intro.setWordWrap(True)
         self.layout_.addWidget(self.intro)
+        # In place of the channels to choose from, for a source that has none.
+        self.only = QFrame()
+        self.only.setFrameShape(QFrame.Shape.StyledPanel)
+        self.only_rows = QFormLayout(self.only)
+        self.only_rows.setContentsMargins(16, 12, 16, 12)
+        self.only.hide()
+        self.layout_.addWidget(self.only)
+        self.where = QLabel('You will find them under Movies and Series.')
+        self.where.setEnabled(False)
+        self.where.hide()
+        self.layout_.addWidget(self.where)
+        self._media = None
         self._skipped = 0, ()
         self.skipped_row = QWidget()
         row = QHBoxLayout(self.skipped_row)
@@ -574,21 +595,56 @@ class ChannelsPage(_Page):
         count, named = self._skipped
         show_skipped(self, [SkippedEntry(*item) for item in named], count - len(named))
 
-    def load(self, plans, source, chosen=None, skipped=(0, ())):
-        """``skipped`` is how many entries were left out already, and the first of them with why."""
+    def load(self, plans, source, chosen=None, skipped=(0, ()), media=None):
+        """``skipped`` is how many entries were left out already, and the first of them with why.
+
+        ``media`` says what the source has beside channels. All of that is added; only channels are chosen.
+        """
         if self.chooser is not None:
             self.chooser.setParent(None)
             self.chooser.deleteLater()
-        self.intro.setText(f'{found_text(source.name, plans)} You can change this later.')
+            self.chooser = None
+        words = media_words(media)
+        self._media = media if words else None
+        only = bool(words) and not plans
+        self.summary.setVisible(bool(words))
+        self.only.setVisible(only)
+        self.where.setVisible(only)
+        self.heading.setText(f'Add {source.name}' if only else 'Select channels')
         self._skipped = skipped
         self.skipped_row.setVisible(bool(skipped[0]))
         self.skipped_label.setText(f'{skipped_words(skipped[0])}.')
+        if only:
+            self.summary.setText(words)
+            self.intro.setText(f'{source.name} has no TV channels.')
+            while self.only_rows.rowCount():
+                self.only_rows.removeRow(0)
+            if media.movies.shown:
+                self.only_rows.addRow('Movies', QLabel(f'{media.movies.items:,}'))
+            if media.series.shown:
+                self.only_rows.addRow('Series', QLabel(words.split(' · ')[-1].replace(' series', '').replace('(', '· ').rstrip(')')))
+            return
+        if words:
+            self.summary.setText(f'{channel_count(len(plans))} · {words}')
+            self.intro.setText(f'All movies and series of {source.name} are added. Select channels to use. '
+                               'You can change this later.')
+        else:
+            self.intro.setText(f'{found_text(source.name, plans)} You can change this later.')
         self.chooser = ChannelChooser(plans, source, self, chosen)
         self.chooser.changed.connect(self.changed)
         self.layout_.addWidget(self.chooser, 1)
 
     def ready(self):
-        return self.chooser is not None and self.chooser.any_chosen()
+        # A source with movies or series can be added without any of its channels.
+        return self._media is not None or self.chooser is not None and self.chooser.any_chosen()
+
+    @property
+    def adds_a_source(self):
+        """Whether more than channels is added, which the button says."""
+        return self._media is not None
+
+    def chosen_keys(self):
+        return self.chooser.chosen_keys() if self.chooser is not None else set()
 
 
 class AddSourceDialog(QDialog):
@@ -722,7 +778,8 @@ class AddSourceDialog(QDialog):
         self.next_btn.setVisible(not scan and not (wait and not self._reading()))
         self.next_btn.setText({
             self.iptv_page: '&Next',
-            self.tuner_page: '&Scan', self.failed_page: '&Try Again', self.channels_page: '&Add Channels',
+            self.tuner_page: '&Scan', self.failed_page: '&Try Again',
+            self.channels_page: '&Add Source' if self.channels_page.adds_a_source else '&Add Channels',
         }.get(page, '&Next'))
         self.next_btn.setEnabled(page.ready() if not scan else False)
         self.next_btn.setToolTip('This takes a few minutes, and you can keep watching meanwhile'
@@ -789,7 +846,7 @@ class AddSourceDialog(QDialog):
             self._start_job(request)
         elif page is self.channels_page:
             if self._prepared is not None:
-                self._add_prepared(page.chooser.chosen_keys())
+                self._add_prepared(page.chosen_keys())
                 return
             job, chooser = self._job, page.chooser
             choose_channels(job.source, chooser.plans, chooser.chosen_keys())
@@ -846,9 +903,17 @@ class AddSourceDialog(QDialog):
                 self.show_page(self.failed_page)
                 return
             self._listed = listed
-            self.channels_page.load(listed, source, {channel.key for channel in listed}, skipped)
+            if not listed and not media_words(prepared.media):
+                # An account without channels, movies or series: there is nothing to add.
+                self._drop_prepared()
+                self.failed_page.show_problem('Could not read the channels', NOTHING_TO_ADD, CHECKS[source.source_type],
+                                              True, False)
+                self.show_page(self.failed_page)
+                return
+            self.channels_page.load(listed, source, {channel.key for channel in listed}, skipped, prepared.media)
             self.show_page(self.channels_page)
-            self.channels_page.chooser.search_input.setFocus()
+            if self.channels_page.chooser is not None:
+                self.channels_page.chooser.search_input.setFocus()
 
         prepared = self._prepared = self.host.direct.prepare(source, ready)
         self._prepare_timer.start(PREPARE_MS)

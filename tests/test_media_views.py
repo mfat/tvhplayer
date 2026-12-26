@@ -496,3 +496,86 @@ def test_the_start_screen_offers_what_can_be_gone_on_with(tv):
     window._clear_channels()
     tv.until(lambda: window.start._continued == (None, []), 'nothing of the source that was left')
     assert not window.start.start_state().sections or window.start.start_state().sections[0][0] != 'Continue watching'
+
+
+def test_adding_a_playlist_says_what_it_has_and_adds_its_movies_whatever_is_chosen(tv):
+    from test_direct_window import adding
+
+    path = tv.folder / 'More.m3u'
+    path.write_text('#EXTM3U\n' + CHANNELS + MEDIA, encoding='utf-8')
+    wizard = adding(tv, path)
+    tv.until(lambda: wizard.page is wizard.channels_page, 'the channels')
+    page = wizard.channels_page
+    assert page.summary.isVisibleTo(page) and page.summary.text() == '2 channels · 3 movies · 2 series (5 episodes)'
+    assert page.intro.text().startswith('All movies and series of More are added. Select channels to use.')
+    assert page.heading.text() == 'Select channels' and wizard.next_btn.text() == '&Add Source'
+    assert page.chooser.model.checked_total == 2 and page.only.isHidden()
+    # Without a single channel it is still a source.
+    page.chooser.none_btn.click()
+    assert wizard.next_btn.isEnabled()
+    wizard.next()
+    tv.settle()
+    assert wizard.closed and tv.window._direct_source().name == 'More'
+    tv.until(lambda: tv.movies.rows.rowCount() == 3, 'its movies')
+    assert tv.window._view == VIEW_MOVIES and tv.names() == []
+
+
+def test_adding_a_playlist_of_only_movies_goes_straight_to_confirming_it(tv):
+    from test_direct_window import adding
+
+    path = tv.folder / 'Films.m3u'
+    path.write_text('#EXTM3U\n' + MEDIA, encoding='utf-8')
+    wizard = adding(tv, path)
+    tv.until(lambda: wizard.page is wizard.channels_page, 'the confirmation')
+    page = wizard.channels_page
+    assert page.heading.text() == 'Add Films' and page.summary.text() == '3 movies · 2 series (5 episodes)'
+    assert page.intro.text() == 'Films has no TV channels.' and page.chooser is None
+    assert page.only.isVisibleTo(page) and page.where.isVisibleTo(page)
+    assert [page.only_rows.itemAt(row, page.only_rows.ItemRole.FieldRole).widget().text() for row in range(2)] == [
+        '3', '2 · 5 episodes']
+    assert wizard.next_btn.text() == '&Add Source' and wizard.next_btn.isEnabled()
+    wizard.next()
+    tv.settle()
+    assert wizard.closed and tv.window._direct_source().name == 'Films'
+    tv.until(lambda: tv.movies.rows.rowCount() == 3, 'its movies')
+
+
+def test_adding_a_playlist_without_movies_is_as_it_was(tv):
+    from test_direct_window import adding
+
+    path = tv.folder / 'Plain.m3u'
+    path.write_text('#EXTM3U\n' + CHANNELS, encoding='utf-8')
+    wizard = adding(tv, path)
+    tv.until(lambda: wizard.page is wizard.channels_page, 'the channels')
+    page = wizard.channels_page
+    assert page.summary.isHidden() and page.intro.text() == 'Plain has 2 channels in 2 groups. You can change this later.'
+    assert wizard.next_btn.text() == '&Add Channels'
+    page.chooser.none_btn.click()
+    assert not wizard.next_btn.isEnabled()
+    wizard.reject()
+
+
+def test_an_account_is_asked_for_its_movies_and_series_while_it_is_added(tv):
+    from tests.fake_xtream import FakeXtream
+    from tvhplayer.core.playlist_source import PlaylistSource
+    from tvhplayer.playlist_dialogs import media_words
+
+    with FakeXtream() as server:
+        source = PlaylistSource('Account', server.location, 'direct', source_type='xc')
+        answers = []
+        prepared = tv.features.prepare(source, lambda listed, skipped, problem: answers.append((listed, problem)))
+        tv.until(lambda: answers, 'the account')
+        listed, problem = answers[0]
+        assert problem == '' and len(listed) == 2
+        # A show's episodes are not asked for, so only the shows are counted.
+        assert media_words(prepared.media) == '2 movies · 2 series' and server.count('get_series_info') == 0
+        # A part that fails does not keep the account from being added.
+        server.status['get_vod_streams'] = 500
+        again = PlaylistSource('Other', server.location, 'direct', source_type='xc')
+        answers.clear()
+        prepared_again = tv.features.prepare(again, lambda listed, skipped, problem: answers.append((listed, problem)))
+        tv.until(lambda: answers, 'the account again')
+        assert answers[0][1] == '' and media_words(prepared_again.media) == '2 series'
+        tv.features.drop_prepared(prepared)
+        tv.features.drop_prepared(prepared_again)
+        tv.settle()

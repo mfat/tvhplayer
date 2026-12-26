@@ -338,6 +338,24 @@ def found_text(name, plans):
     return f'{text} in {group_count(groups)}.' if groups > 1 else f'{text}.'
 
 
+def counted(number, one, many):
+    return f'1 {one}' if number == 1 else f'{number:,} {many}'
+
+
+def media_words(media):
+    """``340 movies · 19 series (271 episodes)``: what a source has beside channels, or ''."""
+    parts = []
+    if media is not None and media.movies.shown:
+        parts.append(counted(media.movies.items, 'movie', 'movies'))
+    if media is not None and media.series.shown:
+        series = media.series
+        # An account lists a show's episodes when it is opened; then only the shows are counted.
+        episodes = '' if series.lazy else f" ({counted(series.playable, 'episode', 'episodes')})"
+        parts.append((f'{series.items:,} series' if series.items else '') + episodes if series.items
+                     else counted(series.playable, 'episode', 'episodes'))
+    return ' · '.join(parts)
+
+
 def show_skipped(parent, skipped, more=0):
     """``more`` is how many there are beside those listed."""
     lines = '\n'.join(f'{entry.name or "(no name)"}: {entry.reason}' for entry in skipped)

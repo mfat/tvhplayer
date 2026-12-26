@@ -25,7 +25,10 @@ try:
     from .core.library import Library
     from .core.epg import MAX_CHANNELS, Epg, remove_old_files
     from .core.source_session import SourceClosed
-    from .core.direct_session import DirectSession
+    from .core.direct_session import DirectSession, direct_info as source_info
+    from .core.errors import PlaylistError
+    from .core.media_catalog import MOVIES, SERIES
+    from .core.source_session import Capability
     from .core.stalker_helper import PortalHelper
     from .direct_dialogs import (
         ChooseStationDialog, PlanRecordingDialog, SavedChannelsDialog,
@@ -43,7 +46,10 @@ except ImportError:
     from core.library import Library
     from core.epg import MAX_CHANNELS, Epg, remove_old_files
     from core.source_session import SourceClosed
-    from core.direct_session import DirectSession
+    from core.direct_session import DirectSession, direct_info as source_info
+    from core.errors import PlaylistError
+    from core.media_catalog import MOVIES, SERIES
+    from core.source_session import Capability
     from core.stalker_helper import PortalHelper
     from direct_dialogs import (
         ChooseStationDialog, PlanRecordingDialog, SavedChannelsDialog,
@@ -200,6 +206,8 @@ class Prepared:
         # What is being done, for who looks.
         self.words = ''
         self.reading, self.dropped = True, False
+        # What it has beside channels, once it was read.
+        self.media = None
 
 
 class DirectFeatures(QObject):
@@ -864,8 +872,17 @@ class DirectFeatures(QObject):
 
         def read():
             loaded = session.load(progress)
+            media = loaded.media
+            if source.source_type == 'xc' and source_info(source).supports(Capability.ON_DEMAND):
+                # An account is asked for each by itself. One that fails is read again when its view is opened.
+                for section, on in ((MOVIES, source.movies), (SERIES, source.series)):
+                    if on and not session.closed:
+                        try:
+                            media = session.refresh_media(section, progress)
+                        except PlaylistError as error:
+                            print(f'Debug: A part of the account was not read: {type(error).__name__}')
             with DirectPlaylist(directory, source, False).open() as db:
-                return loaded, db.listing(loaded.revision, lambda: session.closed), db.skipped()
+                return (loaded, media), db.listing(loaded.revision, lambda: session.closed), db.skipped()
 
         def ready(result, error):
             prepared.reading = False
@@ -875,7 +892,7 @@ class DirectFeatures(QObject):
             if error is not None:
                 done([], (0, []), str(error))
                 return
-            loaded, listed, skipped = result
+            (loaded, prepared.media), listed, skipped = result
             source.last_updated = time.time()
             self._take_account(source, loaded.details)
             done(listed, skipped, '')
