@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 import uuid
 from contextlib import contextmanager
@@ -46,6 +47,7 @@ _TABLES = (
     'CREATE TABLE gone(source TEXT PRIMARY KEY, at REAL NOT NULL)',
 )
 _WORD = re.compile(r'\w{3,}')
+_CREATING = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -134,14 +136,7 @@ class MediaState:
                 if version > SCHEMA:
                     raise PlaylistError(NEWER)
                 if version < SCHEMA:
-                    db.execute('PRAGMA journal_mode=WAL')
-                    db.execute('BEGIN IMMEDIATE')
-                    # Another thread may have been first.
-                    if not db.execute('PRAGMA user_version').fetchone()[0]:
-                        for statement in _TABLES:
-                            db.execute(statement)
-                        db.execute(f'PRAGMA user_version={SCHEMA}')
-                    db.commit()
+                    self._create(db)
                 db.execute('PRAGMA synchronous=NORMAL')
                 return db
             except BaseException as error:
@@ -158,6 +153,31 @@ class MediaState:
     def _gone(db, source):
         db.execute('DELETE FROM gone WHERE at<?', (time.time() - GONE_SECONDS,))
         return bool(db.execute('SELECT 1 FROM gone WHERE source=?', (source,)).fetchone())
+
+    @staticmethod
+    def _create(db):
+        """Make the tables of a new file. Several threads may open it for the first time at once.
+
+        Changing how the file is written needs it alone, and SQLite does not wait for that
+        as it waits for a lock: it is tried again here, one thread of this program at a time.
+        """
+        until = time.monotonic() + 10
+        with _CREATING:
+            while True:
+                try:
+                    db.execute('PRAGMA journal_mode=WAL')
+                    db.execute('BEGIN IMMEDIATE')
+                    break
+                except sqlite3.OperationalError as error:
+                    if 'locked' not in str(error) or time.monotonic() >= until:
+                        raise
+                    time.sleep(0.02)
+            # Another thread, or another program, may have been first.
+            if not db.execute('PRAGMA user_version').fetchone()[0]:
+                for statement in _TABLES:
+                    db.execute(statement)
+                db.execute(f'PRAGMA user_version={SCHEMA}')
+            db.commit()
 
     # ---- how far titles were watched
 

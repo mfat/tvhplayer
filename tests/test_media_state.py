@@ -229,3 +229,22 @@ def test_positions_from_several_threads_are_all_written(state):
         thread.join(60)
     assert not errors
     assert sorted(saved.position for saved in state.recent(SOURCE)) == [20.0] * 8
+
+
+def test_several_threads_may_open_a_new_file_at_once(tmp_path):
+    # One time in twenty this said the file was locked, before making it waited its turn.
+    for attempt in range(60):
+        state, errors = MediaState(tmp_path / f'{attempt}.sqlite3'), []
+
+        def write(number, state=state, errors=errors):
+            try:
+                state.save(film(f'{number:02x}', f'Film {number}'), 20, 100, 1, 1)
+            except Exception as error:
+                errors.append(error)
+
+        threads = [threading.Thread(target=write, args=(number,)) for number in range(1, 9)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(60)
+        assert not errors and len(state.recent(SOURCE)) == 8
