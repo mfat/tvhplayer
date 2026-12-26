@@ -38,7 +38,7 @@ Read [the testing guide](docs/engineering/testing.md) before changing tests or a
 
 - Reuse the session `qapp` and temporary profiles. For user input bugs, exercise the actual Qt interaction and check the result on the intended source, channel or pane.
 - Control worker completion and wait for the corresponding Qt callback. Check that stale replies leave current state intact and that every owned player or recorder shuts down.
-- For shared source or backend changes, run both reduced builds with `packaging/test_smaller_build.py`. They run the whole suite: mark a test that needs a server `servers` or `builtin`. Report skips, native playback coverage and any unverified platforms separately.
+- For shared source or backend changes, run `tests/test_import_boundary.py` and `tests/test_smaller_builds.py`, which show that the Tvheadend parts stay apart. Report skips, native playback coverage and any unverified platforms separately.
 
 ## CI and releases
 

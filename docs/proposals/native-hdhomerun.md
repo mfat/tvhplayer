@@ -182,7 +182,7 @@ A local fake device serves the three JSON files and streams, and can be slow, bu
 | Shared stream | First reader fails, slow reader, pane closed while recording, last reader gone, quitting |
 | Tuners | Two starts for the last one, busy at the start, busy with other devices, `status.json` missing, repeated channel changes |
 | Settings | Kept after a restart, opened by an earlier version and back |
-| Builds | Full suite, and both reduced builds with `packaging/test_smaller_build.py` |
+| Builds | Full suite, with `tests/test_import_boundary.py` and `tests/test_smaller_builds.py` in it |
 | Platforms | Linux and Windows in CI, the macOS run by hand for discovery |
 
 ## Risks

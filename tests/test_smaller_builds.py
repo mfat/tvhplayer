@@ -1,7 +1,7 @@
 """The app without its Tvheadend part, or without only the built-in server (#113).
 
 The files are really gone from a copy of the code, which runs in a process of
-its own. CI also runs the tests of playlists on such a copy.
+its own.
 """
 
 import json

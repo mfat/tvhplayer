@@ -165,7 +165,7 @@ Remaining unverified conditions:
 
 ## 6. Recommended test commands
 
-See [Testing TVHplayer](testing.md) for Qt fixtures, delayed replies, playback checks and the two reduced builds used in CI.
+See [Testing TVHplayer](testing.md) for Qt fixtures, delayed replies, playback checks and the tests that keep the Tvheadend parts apart.
 
 Run from the repository root in an environment with the test dependencies installed:
 

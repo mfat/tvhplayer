@@ -16,24 +16,15 @@ python -m pytest -q -ra tests/test_split_player.py tests/test_video_widget.py te
 python -m pytest -q -s -ra tests/test_responsiveness.py
 ```
 
-Select the relevant examples first. Then run the standard suite and both reduced builds as CI does. Run each command even if a previous one failed so the report identifies which configurations are affected.
+Select the relevant examples first. Then run the standard suite, as CI does.
 
 ```sh
 python -m pytest tests -q -p no:cacheprovider --timeout=300 -ra
-python packaging/test_smaller_build.py tvheadend --timeout=300 -ra
-python packaging/test_smaller_build.py server --timeout=300 -ra
 ```
 
-| Argument | What the temporary copy contains | What to verify |
-| --- | --- | --- |
-| `tvheadend` | Direct playlists without the Tvheadend client or built-in server | Import, reopen offline, play, use the guide and record without loading server code. |
-| `server` | Direct playlists and remote Tvheadend support without the built-in server | Remote requests still work without setup, download or local supervisor dependencies. |
+The Tvheadend parts stay apart from the rest of the app, though every released build has them. [The import boundary](../../tests/test_import_boundary.py) and [the app without those files](../../tests/test_smaller_builds.py) show it within the standard suite: run both when moving modules or changing shared source or backend code. The whole suite is no longer run on a copy without those files.
 
-[The reduced-build runner](../../packaging/test_smaller_build.py) copies the tracked and new files, leaves out those of the build and runs every test. Use the runner for these checks. Calling `leave_out.py` directly deletes files from its target.
-
-- A new test runs in every build. Mark one that needs a Tvheadend server `@pytest.mark.servers`, and one that needs the built-in server `@pytest.mark.builtin`.
-- Collection imports the test module before applying the skip. A whole file that needs a part calls `needs_servers()` or `needs_builtin()` from [builds.py](../../tests/builds.py) before its imports. A file with tests of both imports with `optional()`.
-- A test without a marker fails when the app uses a part that the build does not have, also when the app only reports it. Mark the test only if it really is about a server; otherwise the app needs a check. See [builds](../sources.md#builds) and check [the import boundary](../../tests/test_import_boundary.py) in a fresh process and [the reduced-build tests](../../tests/test_smaller_builds.py) when moving modules.
+- Mark a test that needs a Tvheadend server `@pytest.mark.servers`, and one that needs the built-in server `@pytest.mark.builtin`. A whole file that needs a part calls `needs_servers()` or `needs_builtin()` from [builds.py](../../tests/builds.py) before its imports. See [builds](../sources.md#builds).
 - Inspect skip reasons in each run. `--run-slow` enables slow cases where prerequisites exist. Run those separately with disposable resources. The [Flatpak portal checks](../../tests/integration/README.md) have their own setup.
 
 ## Choose evidence for the change
