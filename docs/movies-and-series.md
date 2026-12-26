@@ -70,6 +70,8 @@ An account lists its movies and series when asked, apart from its channels (`cor
 - A title whose length the player does not know plays and keeps its place, but shows no timeline.
 - **Open in Another Player** gives the address to VLC, mpv or another program (`core/external_player.py`): the one found first, or the one chosen when none was found, which is kept as `external_player` in the settings. It is refused while the provider has no stream left.
 - Posters are fetched four at a time without anything of the source, decoded to at most 512 pixels, and kept on disk within 200 MB for all sources together (`core/artwork.py`).
+- One entry of a playlist can be moved between its parts from its right-click menu (**Treat as**), after a question. A whole group is corrected on the source's page.
+- **Live channels only**, among **More Options** when a source is added, passes over its movies and series.
 - Favorites are for channels. A movie or a series is not a favorite; Continue watching and the watched mark are what is kept of them.
 
 ## Measured

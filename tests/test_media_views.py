@@ -646,3 +646,86 @@ def test_the_new_settings_are_kept_and_cleaned():
     cleaned = normalize_config({'external_player': 7, 'media_views': {'direct:a': 'movies', 'direct:b': 'elsewhere', 3: 'series'}})
     assert cleaned['external_player'] == '' and cleaned['media_views'] == {'direct:a': 'movies'}
     assert normalize_config({'external_player': '/usr/bin/vlc', 'media_views': []})['external_player'] == '/usr/bin/vlc'
+
+
+def _answer(tv, yes=True):
+    box = tv.window.media_window._correcting
+    tv.until(lambda: box.isVisible(), 'the question')
+    buttons = box.buttons()
+    (buttons[0] if yes else buttons[-1]).click()
+    return box
+
+
+def test_one_entry_in_the_wrong_part_is_moved_after_asking(tv):
+    window = tv.window
+    assert window.media_window.can_correct()
+    channel = tv.channel(1)
+    key = channel.uuid.partition('-')[2]
+    # A channel that is a movie in truth.
+    window.media_window.treat_as(channel.name, key, None, 'movie')
+    box = _answer(tv, yes=False)
+    assert box.text() == 'Treat TV B as a movie?'
+    tv.settle()
+    assert tv.names() == ['TV A', 'TV B']
+    window.media_window.treat_as(channel.name, key, None, 'movie')
+    _answer(tv)
+    tv.settle()
+    tv.until(lambda: tv.names() == ['TV A'], 'the channels without it')
+    pane = tv.go(VIEW_MOVIES)
+    tv.until(lambda: pane.rows.rowCount() == 4, 'the movies with it')
+    assert 'TV B' in tv.titles(pane)
+    # And back, from the movie's own menu.
+    row = next(pane.rows.row(number) for number in range(4) if pane.rows.row(number).title == 'TV B')
+    window.media_window.treat_as(row.title, row.item.key, row.item.section, 'live')
+    assert _answer(tv).text() == 'Treat TV B as a channel?'
+    tv.settle()
+    tv.until(lambda: tv.names() == ['TV A', 'TV B'], 'the channel again')
+    tv.until(lambda: pane.rows.rowCount() == 3, 'the movies without it')
+    # It stays so when the playlist is read again.
+    window.fetch_channels(keep_place=True)
+    tv.settle()
+    assert tv.names() == ['TV A', 'TV B'] and window.media_window._loss is None
+
+
+def test_the_menus_offer_to_move_an_entry_only_for_a_playlist(tv, monkeypatch):
+    window = tv.window
+    pane = tv.go(VIEW_MOVIES)
+    shown = []
+    monkeypatch.setattr('tvhplayer.media_view.QMenu.popup', lambda menu, at: shown.append(
+        [action.text() for action in menu.actions()] + [action.text() for sub in menu.findChildren(type(menu))
+                                                        for action in sub.actions()]))
+    pane._menu(pane.rows.row(0), pane.mapToGlobal(pane.rect().center()))
+    assert shown[-1] == ['Play', 'Open in Another Player', 'Treat as', '', 'Mark as Watched', 'Channel', 'Episode of a Series']
+    monkeypatch.setattr(type(tv.source), 'source_type', 'xc', raising=False)
+    tv.source.source_type = 'xc'
+    assert not window.media_window.can_correct()
+    pane._menu(pane.rows.row(0), pane.mapToGlobal(pane.rect().center()))
+    assert shown[-1] == ['Play', 'Open in Another Player', '', 'Mark as Watched']
+    tv.source.source_type = 'm3u'
+
+
+def test_live_channels_only_passes_over_the_movies_of_a_new_source(tv):
+    from test_direct_window import adding
+
+    path = tv.folder / 'Large.m3u'
+    path.write_text('#EXTM3U\n' + CHANNELS + MEDIA, encoding='utf-8')
+    tv.window.show_add_source()
+    wizard = tv.window._add_source
+    wizard.next()
+    form = wizard.form
+    form.location_input.setText(str(path))
+    assert not form.live_only_check.isVisibleTo(form)
+    form.more_btn.setChecked(True)
+    assert form.live_only_check.isVisibleTo(form)
+    form.live_only_check.setChecked(True)
+    wizard.next()
+    tv.until(lambda: wizard.page is wizard.channels_page, 'the channels')
+    page = wizard.channels_page
+    # As a source without movies: only channels to choose.
+    assert page.summary.isHidden() and wizard.next_btn.text() == '&Add Channels'
+    wizard.next()
+    tv.settle()
+    source = tv.window._direct_source()
+    assert (source.name, source.movies, source.series) == ('Large', False, False)
+    assert not tv.rail(VIEW_MOVIES).isVisibleTo(tv.window) and len(tv.names()) == 2
+    assert adding is not None

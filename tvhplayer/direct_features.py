@@ -28,7 +28,7 @@ try:
     from .core.direct_session import DirectSession, direct_info as source_info
     from .core.errors import PlaylistError
     from .core.media_catalog import MOVIES, SERIES
-    from .core.media_rules import affected_by_group
+    from .core.media_rules import affected_by_group, entry_rule_key
     from .core.source_session import Capability
     from .core.stalker_helper import PortalHelper
     from .direct_dialogs import (
@@ -50,7 +50,7 @@ except ImportError:
     from core.direct_session import DirectSession, direct_info as source_info
     from core.errors import PlaylistError
     from core.media_catalog import MOVIES, SERIES
-    from core.media_rules import affected_by_group
+    from core.media_rules import affected_by_group, entry_rule_key
     from core.source_session import Capability
     from core.stalker_helper import PortalHelper
     from direct_dialogs import (
@@ -842,6 +842,32 @@ class DirectFeatures(QObject):
                 info = db.info()
             # A part that the correction empties is what the user asked for.
             return state.stage(source.state_id, list(rules.entries), list(groups.items())), info[0] if info else ''
+
+        def staged(result, error):
+            if error is not None:
+                done(str(error))
+                return
+            rules, revision = result
+            self.agree(source, accept=revision, staged=rules)
+            self.update_source(source, done)
+
+        self.workers.in_turn(stage, staged)
+
+    def correct_entry(self, source, key, section, kind, done):
+        """Treat one entry as ``kind`` and read the playlist again with that. ``key`` is a channel's key, or with
+        ``section`` that of a movie or an episode. ``done`` gets what went wrong, or ''."""
+        directory, state = self.directory, self.media_state
+
+        def stage():
+            with DirectPlaylist(directory, source, False).open() as db:
+                info = db.info()
+                under = entry_rule_key(db, info[0], key, section) if info else ''
+            if not under:
+                raise PlaylistError('It is no longer in the list.')
+            rules = state.committed(source.state_id)
+            entries = dict(rules.entries)
+            entries[under] = kind
+            return state.stage(source.state_id, list(entries.items()), list(rules.groups)), info[0]
 
         def staged(result, error):
             if error is not None:

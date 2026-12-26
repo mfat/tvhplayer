@@ -973,6 +973,13 @@ class MediaPane(QWidget):
         else:
             menu.addAction('Play').triggered.connect(lambda: self._play(row, 0))
         menu.addAction('Open in Another Player').triggered.connect(lambda: self.external.emit(row.item))
+        if self.host.media_window.can_correct():
+            # An entry of a playlist that was sorted into the wrong part.
+            item, treat = row.item, menu.addMenu('Treat as')
+            other = ('Movie', 'movie') if item.kind == EPISODE else ('Episode of a Series', 'episode')
+            for words, kind in (('Channel', 'live'), other):
+                treat.addAction(words).triggered.connect(
+                    lambda _checked=False, kind=kind: self.host.media_window.treat_as(row.title, item.key, item.section, kind))
         menu.addSeparator()
         if row.watched:
             menu.addAction('Mark as Not Watched').triggered.connect(lambda: self._mark(row, False))

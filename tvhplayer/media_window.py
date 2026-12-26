@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import QEvent, QObject, Qt
 from PyQt6.QtWidgets import (
-    QDialog, QDialogButtonBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
+    QDialog, QDialogButtonBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout,
 )
 
 try:
@@ -166,6 +166,7 @@ class MediaWindow(QObject):
         self.host = host
         self._art = None
         self._loss = None
+        self._correcting = None
         self.card = None
         for pane in host.media_panes.values():
             pane.play.connect(self.play)
@@ -374,6 +375,41 @@ class MediaWindow(QObject):
             host.config['external_player'] = path
             host.save_config()
         return path
+
+    # ---- one entry in the wrong part
+
+    def can_correct(self):
+        """Whether the selected source is a playlist, whose entries the user can move between its parts."""
+        host = self.host
+        source = host._direct_source()
+        saved = host.sources.find(host._channels_server) if host._channels_server is not None else None
+        return (source is not None and source.source_type == 'm3u' and saved is not None
+                and saved.info.supports(Capability.ON_DEMAND))
+
+    def treat_as(self, name, key, section, kind):
+        """After asking: treat one entry of the playlist as a channel ('live'), a movie or an episode."""
+        host, source = self.host, self.host._direct_source()
+        if source is None:
+            return
+        words = {'live': 'a channel', 'movie': 'a movie', 'episode': 'an episode of a series'}[kind]
+        box = QMessageBox(host)
+        box.setWindowTitle('Correct an Entry')
+        box.setText(f'Treat {name} as {words}?')
+        box.setInformativeText('The playlist is read again, and it stays so when the playlist is updated.')
+        yes = box.addButton('Treat as ' + words.split(' ', 1)[1].split(' of ')[0].capitalize(), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+
+        def answered(button):
+            if button is not yes:
+                return
+            host.statusbar.showMessage(f'Reading {source.name} again…')
+            host.direct.correct_entry(source, key, section, kind,
+                                      lambda problem: problem and host.statusbar.showMessage(problem))
+
+        box.buttonClicked.connect(answered)
+        self._correcting = box
+        box.open()
 
     # ---- a refresh that would lose a part
 

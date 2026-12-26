@@ -10,6 +10,7 @@ from PyQt6.QtCore import QEvent, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QGridLayout,
@@ -26,6 +27,7 @@ from PyQt6.QtWidgets import (
 
 try:
     from .a11y import announce_label, buddy_label, describe, explain
+    from .core import features
     from .core.playlist import playlist_name, xtream_account, xtream_playlist_url
     from .core.saved_servers import server_key
     from .core.playlist_source import (
@@ -35,6 +37,7 @@ try:
     from .core.stalker import clean_mac, portal_account, portal_location, portal_name
 except ImportError:
     from a11y import announce_label, buddy_label, describe, explain
+    from core import features
     from core.playlist import playlist_name, xtream_account, xtream_playlist_url
     from core.saved_servers import server_key
     from core.playlist_source import (
@@ -262,6 +265,11 @@ class SourceForm(QWidget):
         self.user_agent_combo.currentIndexChanged.connect(self._agent_chosen)
         self.user_agent_input.hide()
         layout.addWidget(self.web_box)
+        # For a source this app plays by itself: a server leaves movies and series out anyway.
+        self.live_only_check = QCheckBox('Li&ve channels only')
+        explain(self.live_only_check, 'Leave out movies and series, which makes a very large source quicker to read',
+                'Live channels only')
+        layout.addWidget(self.live_only_check)
 
         self.serial_input, self.device_input, self.device2_input = QLineEdit(), QLineEdit(), QLineEdit()
         boxes = []
@@ -382,6 +390,9 @@ class SourceForm(QWidget):
         self.portal_note.setVisible(portal and self.source is None)
         self.more_btn.setArrowType(Qt.ArrowType.DownArrow if more else Qt.ArrowType.RightArrow)
         self.web_box.setVisible(more and not portal)
+        server = self.server()
+        self.live_only_check.setVisible(more and not portal and self.source is None and features.MOVIES_AND_SERIES
+                                        and bool(server and server.get('direct')))
         self.device_box.setVisible(more and portal)
         self.changed.emit()
 
@@ -541,6 +552,9 @@ class SourceForm(QWidget):
             update_every = source.update_every
         source.source_type = kind
         source.edit(name or source.name, location, headers, update_every)
+        if self.source is None and existing is None and self.live_only_check.isChecked():
+            # Its movies and series are passed over, which a very large source is read faster without.
+            source.movies = source.series = False
         # A new address or account is read from there; the channels stay and are updated.
         moved = self.source is not None and not same_source(existing, source)
         if moved:

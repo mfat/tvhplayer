@@ -10303,6 +10303,12 @@ class MainWindow(BuiltinWindow, QMainWindow):
                 if any(self.direct.own(channel_data)):
                     menu.addAction("Use the &Provider's Name and Number").triggered.connect(
                         lambda: self.direct.use_providers(channel_data))
+                if self.media_window.can_correct():
+                    # An entry of a playlist that is no channel but a movie or an episode.
+                    treat, key = menu.addMenu("Treat &as"), str(channel_data.uuid).partition('-')[2]
+                    for words, kind in (("Movie", 'movie'), ("Episode of a Series", 'episode')):
+                        treat.addAction(words).triggered.connect(
+                            lambda _checked=False, kind=kind: self.media_window.treat_as(channel_data.name, key, None, kind))
             if self._supports(Capability.GUIDE):
                 if not direct:
                     epg_action = menu.addAction("Show EPG")
