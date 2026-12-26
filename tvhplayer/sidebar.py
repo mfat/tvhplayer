@@ -27,6 +27,10 @@ _COUNT = re.compile(r' \([\d,]+\)$')
 class ViewButton(IconToolButton):
     """Only its icon, on the color of a selected row when its view is shown."""
 
+    def _ink_when_on(self):
+        # On that color, which can be as dark as the usual ink.
+        return ui_theme.color('selected_ink') if ui_theme.is_active() else super()._ink_when_on()
+
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -47,9 +51,10 @@ class ViewButton(IconToolButton):
 
 
 class ViewRail(QWidget):
-    """One button for each view, down the left edge. The checked one is the view shown."""
+    """One button for each view, down the left edge, and Settings at its foot. The checked one is the view shown."""
 
     chosen = pyqtSignal(str)
+    settings_clicked = pyqtSignal()
 
     def __init__(self, icons_dir, parent=None):
         super().__init__(parent)
@@ -64,19 +69,27 @@ class ViewRail(QWidget):
             (VIEW_GUIDE, "Program Guide", 'event_note.svg', "Ctrl+G"),
             (VIEW_RECORDINGS, "Recordings", 'view_recordings.svg', ''),
         ):
-            button = ViewButton(icons_dir / icon, 22)
+            button = self._button(icons_dir / icon, name, key)
             button.setCheckable(True)
             button.fill_when_on()
-            button.setFixedSize(38, 38)
-            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-            describe(button, name)
-            button.setToolTip(keys_text(f"{name} ({key})") if key else name)
             button.clicked.connect(lambda _checked, view=view: self.chosen.emit(view))
             self._group.addButton(button)
             self.buttons[view] = button
             layout.addWidget(button)
         layout.addStretch(1)
+        self.settings_btn = self._button(icons_dir / 'settings.svg', "Settings", "Ctrl+,")
+        self.settings_btn.clicked.connect(lambda _checked: self.settings_clicked.emit())
+        layout.addWidget(self.settings_btn)
         self.show_view(VIEW_CHANNELS)
+
+    @staticmethod
+    def _button(icon, name, key):
+        button = ViewButton(icon, 22)
+        button.setFixedSize(38, 38)
+        button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        describe(button, name)
+        button.setToolTip(keys_text(f"{name} ({key})") if key else name)
+        return button
 
     def show_view(self, view):
         self.buttons[view].setChecked(True)

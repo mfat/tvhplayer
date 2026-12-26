@@ -4121,6 +4121,7 @@ class TVHeadendClient(QMainWindow):
         self.list_header = server_layout
         self.view_rail = ViewRail(self.icons_dir)
         self.view_rail.chosen.connect(self._choose_view)
+        self.view_rail.settings_clicked.connect(self.show_settings)
         self.guide_btn = self.view_rail.buttons[VIEW_GUIDE]
         # The groups, and beside them the search box over the channels.
         self.lists = QWidget()
@@ -4506,6 +4507,7 @@ class TVHeadendClient(QMainWindow):
         """Follow the visual order: views, source, groups, channels, picture, then controls."""
         order = [
             *self.view_rail.buttons.values(),
+            self.view_rail.settings_btn,
             self.server_combo,
             self.manage_sources_btn,
             self.search_btn,

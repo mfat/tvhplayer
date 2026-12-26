@@ -120,16 +120,21 @@ class IconToolButton(QToolButton):
         size = self.iconSize().width()
         icon = file_icon(self._path, self.palette().color(QPalette.ColorRole.ButtonText).name(), size)
         if self.property('filledWhenOn'):
-            # On the color of a selection, which can be as dark as the usual ink.
-            ink = (ui_theme.color('selected_ink') if ui_theme.is_active()
-                   else self.palette().color(QPalette.ColorRole.HighlightedText))
+            ink = self._ink_when_on()
             on = file_icon(self._path, ink.name(), size).pixmap(QSize(size, size))
             for mode in (QIcon.Mode.Normal, QIcon.Mode.Active, QIcon.Mode.Selected):
                 icon.addPixmap(on, mode, QIcon.State.On)
         self.setIcon(icon)
 
+    def _ink_when_on(self):
+        """What can be read on the button's color while it is checked."""
+        if ui_theme.is_organic():
+            return ui_theme.color('ink')
+        return (ui_theme.color('selected_ink') if ui_theme.is_active()
+                else self.palette().color(QPalette.ColorRole.HighlightedText))
+
     def fill_when_on(self):
-        """Filled as a selected row for as long as it is checked."""
+        """Filled, much as a selected row for as long as it is checked."""
         self.setProperty('filledWhenOn', True)
         self._paint_icon()
 

@@ -1,6 +1,7 @@
 """The groups, views and search box at the left of the main window."""
 
 import json
+from collections import Counter
 
 from test_pyqt6_ui import _make_player, _settle
 
@@ -161,6 +162,57 @@ def test_a_selected_button_has_an_icon_that_shows_on_its_color(monkeypatch, tmp_
 
         assert abs(ink(QIcon.State.On) - ui_theme.color('selected').lightness()) > 80
         assert ink(QIcon.State.On) != ink(QIcon.State.Off)
+    finally:
+        ui_theme.apply(app, 'Fusion')
+        window.close()
+        app.processEvents()
+
+
+def test_settings_open_from_the_foot_of_the_rail(monkeypatch, tmp_path):
+    app, _ui, window, _names = _server_window(monkeypatch, tmp_path)
+    try:
+        rail, button = window.view_rail, window.view_rail.settings_btn
+        # Under every view, at the bottom, and no view itself.
+        assert button.geometry().bottom() == rail.rect().bottom()
+        assert button.y() > max(view.geometry().bottom() for view in rail.buttons.values())
+        assert not button.isCheckable() and not button.icon().isNull()
+        button.click()
+        dialog = window.show_settings()
+        assert dialog.isVisible() and rail.buttons['channels'].isChecked()
+        button.click()
+        assert window.show_settings() is dialog
+        dialog.close()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_organics_buttons_that_are_on_are_tinted_not_filled(monkeypatch, tmp_path):
+    from PyQt6.QtGui import QColor, QIcon, QImage
+
+    from tvhplayer import ui_theme
+
+    app, _ui, window, _names = _server_window(monkeypatch, tmp_path)
+    try:
+        for dark in (False, True):
+            ui_theme.apply(app, 'Organic')
+            monkeypatch.setattr(ui_theme, 'colors', ui_theme.compose(dark, organic=True))
+            window.search_btn.setChecked(True)
+            for button in (window.search_btn, window.player_toolbar.sidebar_btn):
+                button._paint_icon()
+                image = QImage(button.size(), QImage.Format.Format_RGB32)
+                image.fill(ui_theme.color('window'))
+                button.render(image, flags=button.RenderFlag.DrawChildren)
+                # Most of it is the fill; the rest is its edge, a ring for the focus, and the icon.
+                middle = image.copy(4, 4, button.width() - 8, button.height() - 8)
+                points = Counter(middle.pixel(x, y) for x in range(middle.width()) for y in range(middle.height()))
+                fill = QColor(points.most_common(1)[0][0])
+                # Another shade of the window, with an icon that can be read on it.
+                assert fill != ui_theme.color('window')
+                assert abs(fill.lightness() - ui_theme.color('window').lightness()) < 70
+                icon = button.icon().pixmap(button.iconSize(), QIcon.Mode.Normal, QIcon.State.On).toImage()
+                points = [icon.pixelColor(x, y) for x in range(icon.width()) for y in range(icon.height())]
+                assert abs(max(points, key=lambda color: color.alpha()).lightness() - fill.lightness()) > 100
     finally:
         ui_theme.apply(app, 'Fusion')
         window.close()

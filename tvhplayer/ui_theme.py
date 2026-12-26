@@ -1134,8 +1134,9 @@ class ThemeStyle(QProxyStyle):
             edge = color('accent' if focused or (enabled and state & State.State_MouseOver) else
                          'edge' if enabled else 'edge_soft')
         if enabled and state & State.State_On and widget is not None and widget.property('filledWhenOn'):
-            # It shows something for as long as it is on.
-            fill = color('selected')
+            # It shows something for as long as it is on. Organic's selection is its darkest
+            # color, too much for a button that only says so.
+            fill = color('pressed' if _organic else 'selected')
         radius = _radius(option.rect, 4, 22)
         if _organic and focused:
             _box(painter, option.rect, radius, fill)
