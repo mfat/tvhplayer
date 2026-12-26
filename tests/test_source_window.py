@@ -88,7 +88,7 @@ class Window:
                 monkeypatch.setattr(ui, 'windows_backend_enabled', lambda: True)
                 monkeypatch.setattr(ui, 'create_supervisor', ui.BuiltinSupervisor)
                 monkeypatch.setattr(ui.BuiltinSupervisor, 'start', lambda *a: self.server_calls.append('start'))
-            monkeypatch.setattr(ui.TVHeadendClient, 'ensure_server_ready',
+            monkeypatch.setattr(ui.MainWindow, 'ensure_server_ready',
                                 lambda *a: self.server_calls.append('setup'))
             monkeypatch.setattr(ui, 'create_backend', lambda *a: self.server_calls.append('connect'))
 
@@ -705,3 +705,105 @@ def test_an_address_that_comes_after_the_change_of_a_third_source_is_dropped(aer
     gone = provider.saved.pop(0)
     window._fill_source_picker(window.config['selected_source'])
     assert not window.ask_address(provider.info(gone).key, None, None)
+
+
+class SavedAerial(Aerial):
+    """The same, kept in the settings, and added, edited and removed by the user."""
+
+    add_name, add_words = 'Aerial', 'Channels from the roof.'
+
+    def __init__(self, window):
+        super().__init__()
+        self.window, self.answers = window, []
+        self.kept = window.config.setdefault('aerials', [])
+        self.saved = [PlaylistSource(item['name'], '', '', state_id=item['id']) for item in self.kept]
+
+    def _save(self):
+        self.window.config['aerials'] = [{'name': item.name, 'id': item.state_id} for item in self.saved]
+
+    def add(self, parent):
+        name = self.answers.pop(0)
+        if name is None:
+            return None
+        self.saved.append(PlaylistSource(name, '', ''))
+        self._save()
+        return self.info(self.saved[-1]).key
+
+    def edit(self, entry, parent):
+        name = self.answers.pop(0)
+        if name is None:
+            return False
+        entry.name = name
+        self._save()
+        return True
+
+    def remove(self, entry):
+        self.saved.remove(entry)
+        self._save()
+
+
+def test_a_third_kind_is_added_restarted_edited_and_removed_by_the_user(monkeypatch, tmp_path):
+    (tmp_path / 'tvhplayer.conf').write_text('{}', encoding='utf-8')
+
+    def prepare(ui):
+        monkeypatch.setattr(ui, 'platform_supports_builtin', lambda: False)
+
+    def start():
+        app, ui, window, player = _make_player(monkeypatch, tmp_path, prepare)
+        played = []
+        player.play = lambda url, headers=None: played.append(url)
+        provider = SavedAerial(window)
+        window.sources.register(provider)
+        window._fill_source_picker(window.config['selected_source'])
+        return app, ui, window, provider, played
+
+    app, ui, window, provider, _played = start()
+    try:
+        provider.answers = [None, 'Roof']
+        # Given up, and then added.
+        for expected in ([], ['Roof']):
+            window.show_add_source()
+            wizard = window._add_source
+            (offered, card), = wizard.source_page.plain_cards
+            assert offered is provider and card.isVisibleTo(wizard)
+            card.radio.click()
+            wizard.next()
+            _wait_until(app, lambda: window._add_source is None and len(provider.answers) == 1 - len(expected), 'the question')
+            assert [item.name for item in provider.saved] == expected
+        _wait_for_channels(app, window)
+        key = window.config['selected_source']
+        assert key == provider.info(provider.saved[0]).key
+    finally:
+        window.close()
+        window.config_store.flush(5)
+        app.processEvents()
+
+    app, ui, window, provider, played = start()
+    try:
+        assert window.config['selected_source'] == key and window.server_combo.currentText() == 'Roof'
+        window.fetch_channels()
+        _wait_for_channels(app, window)
+        window.play_channel_by_data(window.channel_from_row(1))
+        _wait_until(app, lambda: played, 'playback')
+        steps = []
+
+        class Dialog(ui.TvSourcesDialog):
+            def exec(self):
+                page = self.plain_page
+                steps.append((self.pages.currentWidget() is page, page.header.title.text()))
+                provider.answers = ['Chimney']
+                page.edit_btn.click()
+                steps.append((provider.info(provider.saved[0]).key == key, page.header.title.text()))
+                page.remove_btn.click()
+                assert not page.confirm.isHidden() and provider.saved
+                page.confirm.remove_btn.click()
+                steps.append((provider.saved == [], self.server_list.count()))
+
+        monkeypatch.setattr(ui, 'TvSourcesDialog', Dialog)
+        window.manage_sources()
+        assert steps == [(True, 'Roof'), (True, 'Chimney'), (True, 0)]
+        assert window.config['selected_source'] == '' and window.server_combo.count() == 0 and window.config['aerials'] == []
+        assert all(session.closed for session in provider.sessions)
+    finally:
+        window.close()
+        app.processEvents()

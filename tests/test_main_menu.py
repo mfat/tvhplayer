@@ -73,8 +73,8 @@ def test_every_key_still_works_without_a_menu_bar(monkeypatch, tmp_path):
 
 def test_macos_keeps_its_menus_at_the_top(monkeypatch, tmp_path):
     def mac(ui):
-        monkeypatch.setattr(ui.TVHeadendClient, 'uses_menu_bar', staticmethod(lambda: True))
-        monkeypatch.setattr(ui.TVHeadendClient, 'fetch_channels', lambda self, keep_place=False: None)
+        monkeypatch.setattr(ui.MainWindow, 'uses_menu_bar', staticmethod(lambda: True))
+        monkeypatch.setattr(ui.MainWindow, 'fetch_channels', lambda self, keep_place=False: None)
 
     app, _ui, window, _player = _make_player(monkeypatch, tmp_path, mac)
     try:

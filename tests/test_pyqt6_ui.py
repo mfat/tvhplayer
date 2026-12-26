@@ -440,9 +440,9 @@ def _make_player(monkeypatch, tmp_path, prepare=None, start_hidden=False, cards=
     monkeypatch.setattr(ui, 'ConfigStore', lambda *a, **k: store)
     # Not the picon pack on this computer: each window read its tens of thousands of logos.
     monkeypatch.setattr(ui, 'default_picon_dir', lambda: tmp_path / 'picons')
-    monkeypatch.setattr(ui.TVHeadendClient, '_new_player', lambda self: fake_player)
+    monkeypatch.setattr(ui.MainWindow, '_new_player', lambda self: fake_player)
     if prepare is None:
-        monkeypatch.setattr(ui.TVHeadendClient, 'fetch_channels', lambda self, keep_place=False: None)
+        monkeypatch.setattr(ui.MainWindow, 'fetch_channels', lambda self, keep_place=False: None)
     else:
         prepare(ui)
 
@@ -452,7 +452,7 @@ def _make_player(monkeypatch, tmp_path, prepare=None, start_hidden=False, cards=
 
     app = QApplication.instance() or QApplication([])
     app.setAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings, True)
-    window = ui.TVHeadendClient(start_hidden=start_hidden)
+    window = ui.MainWindow(start_hidden=start_hidden)
     # Not GitHub: once a newer release is out, its Update Available box waits for a click.
     # On the window, not the class: its check comes 10 s after it opens, often during a
     # later test, when a stub on the class would be undone.
@@ -1787,8 +1787,7 @@ def test_tasks_panel_reuses_the_window_htsp_connection_instead_of_a_second_sync(
         window._channel_fetch = None
         backend = SyncedBackend()
         backend.synced = [entry]
-        window._backend = backend
-        window._backend_key = window._backend_key_for(server)
+        window._open.adopt(ui.ServerSession(backend=backend), window._backend_key_for(server))
         panel.refresh()
         assert opened == []
         assert [task.title for task in panel.tasks] == ['Match']
@@ -1801,7 +1800,7 @@ def test_tasks_panel_reuses_the_window_htsp_connection_instead_of_a_second_sync(
         assert len(opened) == 1
     finally:
         window._channel_fetch = None
-        window._backend = None
+        window._open.close()
         window.close()
         app.processEvents()
 
@@ -3363,7 +3362,7 @@ def test_player_bar_casts_the_selected_channel_and_routes_audio(monkeypatch, tmp
 
     def prepare(ui):
         monkeypatch.setattr(ui, 'CastManager', FakeCastManager)
-        monkeypatch.setattr(ui.TVHeadendClient, 'fetch_channels', lambda self, keep_place=False: None)
+        monkeypatch.setattr(ui.MainWindow, 'fetch_channels', lambda self, keep_place=False: None)
         monkeypatch.setattr(ui, 'platform_supports_builtin', lambda: False)
         # Not the server's log: reading it from the made-up address waits
         # 30 seconds, keeping this window and its shortcuts alive into later tests.
@@ -3914,7 +3913,7 @@ def test_picons_are_read_once_the_window_is_up(monkeypatch, tmp_path):
     started = []
 
     def prepare(ui):
-        monkeypatch.setattr(ui.TVHeadendClient, 'fetch_channels', lambda self, keep_place=False: None)
+        monkeypatch.setattr(ui.MainWindow, 'fetch_channels', lambda self, keep_place=False: None)
         real_start = ui.PiconJob.start
         monkeypatch.setattr(ui.PiconJob, 'start', lambda self: (started.append(self), real_start(self)))
 
@@ -4612,8 +4611,7 @@ def test_disconnected_metadata_retries_are_throttled(monkeypatch, tmp_path):
         window.server_combo.addItem('HTSP')
         window.server_combo.setCurrentIndex(0)
         window.server_combo.blockSignals(False)
-        window._backend = types.SimpleNamespace(metadata_disconnected=True, close=lambda: None)
-        window._backend_key = window._backend_key_for(server)
+        window._open.adopt(ui.ServerSession(backend=types.SimpleNamespace(metadata_disconnected=True, close=lambda: None)), window._backend_key_for(server))
         calls = []
         monkeypatch.setattr(window, 'fetch_channels', lambda keep_place=False: calls.append(keep_place))
         monkeypatch.setattr(ui.time, 'monotonic', lambda: 100)
@@ -4741,8 +4739,7 @@ def test_builtin_server_starting_keeps_the_other_servers_connection(monkeypatch,
             self.closed = True
 
     held = Backend()
-    window._backend = held
-    window._backend_key = window._backend_key_for(local)
+    window._open.adopt(ui.ServerSession(backend=held), window._backend_key_for(local))
     fetched = []
     monkeypatch.setattr(window, 'fetch_channels', lambda *a, **k: fetched.append(True))
     monkeypatch.setattr(window, '_load_guides_after_start', lambda server: None)
@@ -5009,8 +5006,8 @@ def _make_background_player(monkeypatch, tmp_path):
     # These tests exercise window lifetime, without an OpenGL renderer. The
     # stand-in player does not install mpv's render context on the real surface.
     def prepare(ui):
-        monkeypatch.setattr(ui.TVHeadendClient, '_new_video_surface', lambda self: ui.QWidget())
-        monkeypatch.setattr(ui.TVHeadendClient, 'fetch_channels', lambda self, keep_place=False: None)
+        monkeypatch.setattr(ui.MainWindow, '_new_video_surface', lambda self: ui.QWidget())
+        monkeypatch.setattr(ui.MainWindow, 'fetch_channels', lambda self, keep_place=False: None)
     return _make_player(monkeypatch, tmp_path, prepare=prepare)
 
 
@@ -5417,8 +5414,8 @@ def test_hidden_login_loads_the_last_server_without_play_on_start(monkeypatch, t
     (tmp_path / 'tvhplayer.conf').write_text(json.dumps({'play_on_start': True, 'builtin_autostart': False}))
     calls = []
     def prepare(ui):
-        monkeypatch.setattr(ui.TVHeadendClient, '_new_video_surface', lambda self: ui.QWidget())
-        monkeypatch.setattr(ui.TVHeadendClient, 'fetch_channels', lambda self, **kwargs: calls.append('fetch'))
+        monkeypatch.setattr(ui.MainWindow, '_new_video_surface', lambda self: ui.QWidget())
+        monkeypatch.setattr(ui.MainWindow, 'fetch_channels', lambda self, **kwargs: calls.append('fetch'))
         monkeypatch.setattr(ui, 'find_bundled_binary', lambda: tmp_path / 'tvheadend')
         monkeypatch.setattr(ui.BuiltinSupervisor, 'start', lambda self: calls.append('server'))
     app, ui, window, player = _make_player(monkeypatch, tmp_path, prepare=prepare, start_hidden=True)
@@ -6564,7 +6561,7 @@ def test_first_run_direct_playlist_does_not_start_packaged_server(monkeypatch, t
         monkeypatch.setattr(ui, 'windows_backend_enabled', lambda: True)
         monkeypatch.setattr(ui, 'create_supervisor', ui.BuiltinSupervisor)
         monkeypatch.setattr(ui.BuiltinSupervisor, 'start', lambda *args: calls.append('start'))
-        monkeypatch.setattr(ui.TVHeadendClient, 'ensure_server_ready', lambda *args: calls.append('setup'))
+        monkeypatch.setattr(ui.MainWindow, 'ensure_server_ready', lambda *args: calls.append('setup'))
         monkeypatch.setattr(ui, 'create_backend', lambda *args: calls.append('backend'))
 
     playlist = tmp_path / 'news.m3u'

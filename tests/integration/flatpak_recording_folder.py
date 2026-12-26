@@ -16,7 +16,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from tvhplayer.core.config import ConfigStore
-from tvhplayer.tvhplayer import TVHeadendClient, in_flatpak, recording_dir_error
+from tvhplayer.tvhplayer import MainWindow, in_flatpak, recording_dir_error
 
 
 def main():
@@ -31,7 +31,7 @@ def main():
     store.data.update(check_for_updates=False, builtin_autostart=False, setup_dismissed=True)
     store.save()
     app = QApplication([])
-    window = TVHeadendClient()
+    window = MainWindow()
     previous = window.config.get('local_recording_dir', '')
     outcome = {'phase': args.phase, 'previous': previous}
     seen_messages = set()

@@ -80,7 +80,7 @@ def free_closed_windows():
 
     app = QApplication.instance()
     closed = [window for window in app.topLevelWidgets()
-              if type(window).__name__ == 'TVHeadendClient' and getattr(window, '_close_resources_done', False)]
+              if type(window).__name__ == 'MainWindow' and getattr(window, '_close_resources_done', False)]
     for window in closed:
         # Its workers report to the window, which must still be there then.
         workers = [thread for thread in (getattr(child, '_thread', None) for child in window.children())

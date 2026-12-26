@@ -15,6 +15,7 @@ except ImportError:
 
 class ServerProvider(SourceProvider):
     id = 'tvheadend'
+    plain_page = False
 
     def __init__(self, host):
         self._host = host
@@ -34,6 +35,7 @@ class ServerProvider(SourceProvider):
 
 class PlaylistProvider(SourceProvider):
     id = 'playlist'
+    plain_page = False
 
     def __init__(self, host):
         self._host = host

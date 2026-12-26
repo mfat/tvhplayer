@@ -9,14 +9,29 @@ from __future__ import annotations
 import threading
 
 from .backend import create_backend
-from .saved_servers import account_key
+from .saved_servers import account_key, is_builtin_server
 from .source_session import Capability, ServerSnapshot, SourceClosed, SourceInfo, SourceSession, Stream
+from .urls import append_profile, http_base_url, insert_basic_auth
 
 SERVER_CAPABILITIES = frozenset(Capability)
 
 
 def server_info(server) -> SourceInfo:
     return SourceInfo(account_key(server), server.get('name') or '', SERVER_CAPABILITIES)
+
+
+def ready_address(server, channel, profile=''):
+    """The address of a channel of the built-in server, known without asking, or None.
+
+    Its HTTP address and login are set once it runs, so the channel does not
+    wait for an HTSP ticket while the channel list is still arriving.
+    """
+    if not is_builtin_server(server) or channel.htsp_id is None:
+        return None
+    base = http_base_url(server['url']).rstrip('/')
+    return append_profile(insert_basic_auth(
+        f'{base}/stream/channelid/{int(channel.htsp_id)}', server.get('username') or '', server.get('password') or '',
+    ), profile or None)
 
 
 class ServerSession(SourceSession):

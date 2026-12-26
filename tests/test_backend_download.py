@@ -272,7 +272,7 @@ def world(monkeypatch, tmp_path, packaged, web):
         {'name': 'Attic', 'url': 'http://attic.invalid'}, {'name': 'Built-in Server', 'builtin': True, 'url': ''},
         {'name': 'NAS', 'url': 'http://nas.invalid'}]}))
     app, ui, window, _player = _make_player(monkeypatch, tmp_path, lambda ui: (
-        prepare(ui), monkeypatch.setattr(ui.TVHeadendClient, '_load_channels', lambda *_a, **_k: None, raising=False)))
+        prepare(ui), monkeypatch.setattr(ui.MainWindow, '_load_channels', lambda *_a, **_k: None, raising=False)))
     window.show()
     _settle(app)
     yield SimpleNamespace(app=app, ui=ui, window=window, web=web, started=started, dialogs=dialogs, root=root, packaged=packaged,

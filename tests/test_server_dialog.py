@@ -445,11 +445,11 @@ def test_apply_persists_and_only_reloads_changed_active_connection(ui, monkeypat
     from PyQt6.QtWidgets import QWidget, QComboBox
 
     class Window(QWidget):
-        current_server = ui.TVHeadendClient.current_server
-        _apply_servers = ui.TVHeadendClient._apply_servers
-        _usable_servers = staticmethod(ui.TVHeadendClient._usable_servers)
-        _direct_source = ui.TVHeadendClient._direct_source
-        _fill_source_picker = ui.TVHeadendClient._fill_source_picker
+        current_server = ui.MainWindow.current_server
+        _apply_servers = ui.MainWindow._apply_servers
+        _usable_servers = staticmethod(ui.MainWindow._usable_servers)
+        _direct_source = ui.MainWindow._direct_source
+        _fill_source_picker = ui.MainWindow._fill_source_picker
         _direct_sources = _servers_aside = ()
 
         def __init__(self):
@@ -505,7 +505,7 @@ def test_apply_persists_and_only_reloads_changed_active_connection(ui, monkeypat
 
     monkeypatch.setattr(ui, 'TvSourcesDialog', Dialog)
     window = Window()
-    ui.TVHeadendClient.manage_sources(window)
+    ui.MainWindow.manage_sources(window)
     assert len(window.saved) == 1
     assert window.closed == window.fetched == reloads
     assert window.server_combo.currentIndex() == selected
@@ -565,8 +565,8 @@ def test_log_viewer_is_modal_child_of_server_management(ui, monkeypatch, builtin
 
     class Window(QWidget):
         builtin = None
-        show_builtin_log = ui.TVHeadendClient.show_builtin_log
-        show_server_log = ui.TVHeadendClient.show_server_log
+        show_builtin_log = ui.MainWindow.show_builtin_log
+        show_server_log = ui.MainWindow.show_server_log
 
     class RemoteLog(ui.QDialog):
         def __init__(self, server, parent):

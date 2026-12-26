@@ -178,7 +178,7 @@ class Window:
         created.append('created')
     def show(self):
         raise AssertionError('Login launch unexpectedly showed the window')
-ui.TVHeadendClient = Window
+ui.MainWindow = Window
 sys.argv = ['tvhplayer', '--background']
 try:
     ui.main()
@@ -238,7 +238,7 @@ class Window:
     def show(self):
         created.append('visible')
         QTimer.singleShot(0, QApplication.instance().quit)
-ui.TVHeadendClient = Window
+ui.MainWindow = Window
 portal_module.BackgroundPortal = Portal
 sys.argv = ['tvhplayer', '--background']
 try:

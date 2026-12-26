@@ -78,12 +78,12 @@ def main():
     guide_view.create_backend = lambda server: backend
     # Tasks and the other parts that open their own connection to the server.
     ui.create_backend = lambda server: backend
-    ui.TVHeadendClient.get_backend = lambda self: backend
-    ui.TVHeadendClient._server_requests_ready = lambda self: True
+    ui.MainWindow.get_backend = lambda self: backend
+    ui.MainWindow._server_requests_ready = lambda self: True
     if args.recordings:
         demo.fake_files()
 
-    new_player = ui.TVHeadendClient._new_player
+    new_player = ui.MainWindow._new_player
 
     def looping_player(self):
         player = new_player(self)
@@ -91,7 +91,7 @@ def main():
         player._mpv['loop-file'] = 'inf'
         return player
 
-    ui.TVHeadendClient._new_player = looping_player
+    ui.MainWindow._new_player = looping_player
 
     def load_channels(self, keep_place=False):
         demo.load(self, ui, channels, events, now // 1800 * 1800 + 1200, SERVER)
@@ -114,7 +114,7 @@ def main():
 
         QTimer.singleShot(300, start)
 
-    ui.TVHeadendClient.fetch_channels = load_channels
+    ui.MainWindow.fetch_channels = load_channels
 
     guide_init = guide_view.GuideWindow.__init__
 
@@ -126,13 +126,13 @@ def main():
     # The app reads the logo folder once its window is up; the logos are drawn
     # with Qt, so here, when the window is being made.
     (home / 'picons').mkdir()
-    window_init = ui.TVHeadendClient.__init__
+    window_init = ui.MainWindow.__init__
 
     def with_logos(self, *a, **k):
         demo.make_logos(home / 'picons')
         window_init(self, *a, **k)
 
-    ui.TVHeadendClient.__init__ = with_logos
+    ui.MainWindow.__init__ = with_logos
     sys.argv = sys.argv[:1]
     ui.main()
 

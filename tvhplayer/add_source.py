@@ -1190,8 +1190,20 @@ class SourcePage(_Page):
         self.tuner_card.body.addWidget(self.server_row)
         self.tuner_card.body.addWidget(self.tuner_box)
 
+        # Every other kind of source that can be added.
+        self.plain_cards = []
+        if not window.fixed:
+            for provider in getattr(getattr(window.host, 'sources', None), 'addable', list)():
+                radio = QRadioButton(provider.add_name.replace('&', '&&'))
+                describe(radio, provider.add_name, provider.add_words)
+                self.group.addButton(radio)
+                part = ChoiceCard(radio, provider.add_words, SourceIcon(folder, 'iptv', provider.add_name))
+                radio.clicked.connect(self._pick)
+                part.picked.connect(self._pick)
+                self.plain_cards.append((provider, part))
         for part in (self.tuner_card, self.iptv_card) if window.fixed else (
-                self.iptv_card, self.server_card, self.builtin_card, self.tuner_card):
+                self.iptv_card, self.server_card, self.builtin_card, self.tuner_card,
+                *(part for _provider, part in self.plain_cards)):
             self.layout_.addWidget(part)
         self.layout_.addStretch(1)
         self.dismiss_automatic = QCheckBox('Don’t open setup automatically')
@@ -1267,6 +1279,10 @@ class SourcePage(_Page):
 
     def is_server(self):
         return self.server_radio.isChecked()
+
+    def plain(self):
+        """The provider of the other kind of source chosen, or None."""
+        return next((provider for provider, part in self.plain_cards if part.radio.isChecked()), None)
 
     def ready(self):
         return not self.is_tuner() or bool(self.window_.devices)
@@ -1775,6 +1791,8 @@ class AddSourceDialog(QDialog):
         self.wants_server = False
         # The built-in server is to be downloaded.
         self.wants_builtin = False
+        # The provider of another kind of source that was chosen: it asks for the rest itself.
+        self.wants_plain = None
         # Where channels can go, and those of them that are servers, from ``first_target`` on.
         self.first_target = 0 if fixed else 1
         self.servers = [dict(server)] if fixed else [dict(DIRECT), *(dict(target) for target in host.import_targets())]
@@ -1923,6 +1941,9 @@ class AddSourceDialog(QDialog):
                 self.accept()
             elif page.builtin_radio.isChecked():
                 self.wants_builtin = True
+                self.accept()
+            elif page.plain() is not None:
+                self.wants_plain = page.plain()
                 self.accept()
             else:
                 if not self.fixed:

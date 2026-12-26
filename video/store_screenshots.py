@@ -80,9 +80,9 @@ def main():
     ui.windows_backend_enabled = lambda: False
     ui.default_picon_dir = lambda: home / 'picons'
     ui.create_backend = guide_view.create_backend = lambda server: backend
-    ui.TVHeadendClient._new_player = lambda self: demo.FakePlayer()
-    ui.TVHeadendClient._new_video_surface = lambda self: Picture()
-    ui.TVHeadendClient.fetch_channels = lambda self, keep_place=False: None
+    ui.MainWindow._new_player = lambda self: demo.FakePlayer()
+    ui.MainWindow._new_video_surface = lambda self: Picture()
+    ui.MainWindow.fetch_channels = lambda self, keep_place=False: None
     window_frame.wants_own_title_bar = lambda *a, **k: True
     demo.fake_files()
 
@@ -95,7 +95,7 @@ def main():
 
     def main_window(mode):
         ui_theme.set_color_scheme(app, mode)
-        window = ui.TVHeadendClient()
+        window = ui.MainWindow()
         window.get_backend = lambda: backend
         window._server_requests_ready = lambda: True
         demo.load(window, ui, channels, events, now, SERVER)

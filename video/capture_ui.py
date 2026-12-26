@@ -52,8 +52,8 @@ def main():
     ui.ConfigStore = lambda *a, **k: store
     ui.windows_backend_enabled = lambda: False
     ui.default_picon_dir = lambda: home / 'picons'
-    ui.TVHeadendClient._new_player = lambda self: demo.FakePlayer()
-    ui.TVHeadendClient.fetch_channels = lambda self, keep_place=False: None
+    ui.MainWindow._new_player = lambda self: demo.FakePlayer()
+    ui.MainWindow.fetch_channels = lambda self, keep_place=False: None
     window_frame.wants_own_title_bar = lambda *a, **k: True
     guide_view.create_backend = lambda server: Backend()
 
@@ -72,7 +72,7 @@ def main():
     for mode in ('light', 'dark'):
         # A new window for each scheme, as when the app starts in it.
         ui_theme.set_color_scheme(app, mode)
-        window = ui.TVHeadendClient()
+        window = ui.MainWindow()
         window.get_backend = lambda: Backend()
         window._server_requests_ready = lambda: True
         window.resize(*WINDOW)

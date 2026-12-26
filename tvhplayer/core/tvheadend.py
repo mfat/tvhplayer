@@ -25,7 +25,7 @@ if PRESENT:
         show_all_channels, sync_playlist, update_provider, wait_for_checks,
     )
     from .server_log import ServerLogFeed
-    from .server_session import ServerSession, server_info
+    from .server_session import ServerSession, ready_address, server_info
     from .source_streams import add_stream, make_channel, read_streams, remove_stream, save_stream
     from .stream_commands import plan_channels, playlist_commands
     from .tuner_setup import (

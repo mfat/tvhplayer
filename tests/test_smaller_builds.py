@@ -47,8 +47,8 @@ from tvhplayer import local_server
 app, home = QApplication([]), Path(sys.argv[1])
 player, played = _FakePlayer(), []
 player.play = lambda url, headers=None: played.append(url)
-ui.TVHeadendClient._new_player = lambda self: player
-ui.TVHeadendClient._new_video_surface = lambda self: QWidget()
+ui.MainWindow._new_player = lambda self: player
+ui.MainWindow._new_video_surface = lambda self: QWidget()
 
 def until(ready, what):
     end = time.monotonic() + 20
@@ -58,7 +58,7 @@ def until(ready, what):
         time.sleep(0.01)
 
 def opened():
-    window = ui.TVHeadendClient()
+    window = ui.MainWindow()
     window._start_update_check = lambda quiet: None
     return window
 '''

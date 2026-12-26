@@ -9,11 +9,11 @@ from tvhplayer.wslc_builtin_supervisor import WslcBuiltinSupervisor
 
 
 def _resume(host):
-    from tvhplayer.tvhplayer import TVHeadendClient
+    from tvhplayer.tvhplayer import MainWindow
     host.save_config = lambda: None
     host._offer_windows_backend_setup = lambda restarted=0: (
-        TVHeadendClient._offer_windows_backend_setup(host, restarted))
-    TVHeadendClient._resume_windows_backend_setup(host)
+        MainWindow._offer_windows_backend_setup(host, restarted))
+    MainWindow._resume_windows_backend_setup(host)
 
 
 def test_success_without_reboot_prompt_still_requires_windows_restart(tmp_path, qapp):
@@ -67,7 +67,7 @@ def test_update_success_rechecks_server_instead_of_declaring_setup_complete(tmp_
 
 def test_reopening_app_resumes_saved_setup_even_without_autostart(tmp_path, qapp):
     from types import SimpleNamespace
-    from tvhplayer.tvhplayer import TVHeadendClient
+    from tvhplayer.tvhplayer import MainWindow
     from tvhplayer.core.windows_prerequisites import save_setup
     calls = []
     supervisor = SimpleNamespace(config_dir=tmp_path / 'config', is_running=lambda: False,
@@ -84,7 +84,7 @@ def test_reopening_app_resumes_saved_setup_even_without_autostart(tmp_path, qapp
 
 def test_disabled_backend_never_resumes_setup_on_launch(tmp_path, qapp):
     from types import SimpleNamespace
-    from tvhplayer.tvhplayer import TVHeadendClient
+    from tvhplayer.tvhplayer import MainWindow
     from tvhplayer.core.windows_prerequisites import save_setup
     calls = []
     supervisor = SimpleNamespace(config_dir=tmp_path / 'config', disabled=True,
@@ -107,7 +107,7 @@ def test_unexpected_failure_preserves_summary_and_technical_diagnostic(tmp_path,
 
 def test_channel_list_spinner_stays_on_loading_channels(qapp):
     from types import SimpleNamespace
-    from tvhplayer.tvhplayer import TVHeadendClient
+    from tvhplayer.tvhplayer import MainWindow
     shown = []
     status = []
     host = SimpleNamespace(
@@ -118,12 +118,12 @@ def test_channel_list_spinner_stays_on_loading_channels(qapp):
         builtin=SimpleNamespace(status='installing'),
         background=SimpleNamespace(hidden=False),
     )
-    TVHeadendClient._on_builtin_progress(host, 'Checking the server image…')
-    TVHeadendClient._on_builtin_phase(host, 'installing')
+    MainWindow._on_builtin_progress(host, 'Checking the server image…')
+    MainWindow._on_builtin_phase(host, 'installing')
     assert shown == [('Loading channels', True, False), ('Loading channels', True, False)]
     assert status == ['Checking the server image…']
     host._channels = [{'name': 'One'}]
-    TVHeadendClient._on_builtin_progress(host, 'Applying server settings…')
+    MainWindow._on_builtin_progress(host, 'Applying server settings…')
     assert shown == [('Loading channels', True, False), ('Loading channels', True, False)]
     assert status == ['Checking the server image…']
 
@@ -140,7 +140,7 @@ def test_setup_progress_shows_specific_stage_without_marking_server_ready(tmp_pa
 
 def test_login_launch_defers_pending_backend_setup_until_window_is_open(tmp_path, qapp):
     from types import SimpleNamespace
-    from tvhplayer.tvhplayer import TVHeadendClient
+    from tvhplayer.tvhplayer import MainWindow
     from tvhplayer.core.windows_prerequisites import save_setup
     calls = []
     supervisor = SimpleNamespace(config_dir=tmp_path / 'config', is_running=lambda: False,
@@ -161,7 +161,7 @@ def test_login_launch_defers_pending_backend_setup_until_window_is_open(tmp_path
 def test_unfinished_setup_does_not_nag_someone_who_uses_another_server(tmp_path, qapp):
     # The setup window opened at every start, whichever server was selected (#101).
     from types import SimpleNamespace
-    from tvhplayer.tvhplayer import TVHeadendClient
+    from tvhplayer.tvhplayer import MainWindow
     from tvhplayer.core.windows_prerequisites import save_setup
     calls = []
     supervisor = SimpleNamespace(config_dir=tmp_path / 'config', is_running=lambda: False,
@@ -229,7 +229,7 @@ def test_a_real_fault_after_a_setup_step_is_shown_as_one(tmp_path, qapp):
 
 def test_channel_list_shows_the_setup_step_in_place_of_a_problem(tmp_path, qapp):
     from types import SimpleNamespace
-    from tvhplayer.tvhplayer import ChannelListState, TVHeadendClient
+    from tvhplayer.tvhplayer import ChannelListState, MainWindow
     state, status, opened = ChannelListState(), [], []
     issue = WslcPrerequisiteError('WSL Containers is missing.', 'install')
     host = SimpleNamespace(
@@ -237,11 +237,11 @@ def test_channel_list_shows_the_setup_step_in_place_of_a_problem(tmp_path, qapp)
         builtin=SimpleNamespace(setup_issue=issue, last_error=str(issue),
                                 setup_checks=failed_checks(setup_checks({}, False), 'install')),
         current_server=lambda: {'builtin': True}, statusbar=SimpleNamespace(showMessage=status.append),
-        _show_channel_state=state.show_state, _builtin_setup_step=TVHeadendClient._builtin_setup_step,
-        _show_builtin_problem=lambda: TVHeadendClient._show_builtin_problem(host),
+        _show_channel_state=state.show_state, _builtin_setup_step=MainWindow._builtin_setup_step,
+        _show_builtin_problem=lambda: MainWindow._show_builtin_problem(host),
         save_config=lambda: None, show_windows_backend_setup=lambda: opened.append(True))
-    host._offer_windows_backend_setup = lambda: TVHeadendClient._offer_windows_backend_setup(host)
-    TVHeadendClient._on_builtin_failed(host, str(issue))
+    host._offer_windows_backend_setup = lambda: MainWindow._offer_windows_backend_setup(host)
+    MainWindow._on_builtin_failed(host, str(issue))
     assert status == ['Install WSL to use the built-in server']
     assert opened == [True]
     words = ' '.join(_shown_text(state))
@@ -250,7 +250,7 @@ def test_channel_list_shows_the_setup_step_in_place_of_a_problem(tmp_path, qapp)
     # A fault keeps its warning and its details.
     host.builtin.setup_issue = WslcPrerequisiteError('WSL could not start', 'diagnose')
     host.builtin.setup_checks = failed_checks(setup_checks({}, True, (3, 0, 3)), 'diagnose')
-    TVHeadendClient._on_builtin_failed(host, 'WSL could not start')
+    MainWindow._on_builtin_failed(host, 'WSL could not start')
     assert status[-1] == 'The built-in server needs attention.'
     assert 'Technical details' in _shown_text(state)
 
@@ -258,7 +258,7 @@ def test_channel_list_shows_the_setup_step_in_place_of_a_problem(tmp_path, qapp)
 def _windows_host(tmp_path, config):
     """A window whose built-in server is selected and lacks WSL."""
     from types import SimpleNamespace
-    from tvhplayer.tvhplayer import TVHeadendClient
+    from tvhplayer.tvhplayer import MainWindow
     opened, saved = [], []
     issue = WslcPrerequisiteError('WSL is missing', 'install')
     host = SimpleNamespace(
@@ -266,11 +266,11 @@ def _windows_host(tmp_path, config):
         builtin=SimpleNamespace(setup_issue=issue, setup_checks=[], config_dir=tmp_path / 'config',
                                 is_running=lambda: False, start=lambda: None),
         current_server=lambda: {'builtin': True}, statusbar=SimpleNamespace(showMessage=lambda _text: None),
-        _builtin_setup_step=TVHeadendClient._builtin_setup_step, _show_builtin_problem=lambda: None,
+        _builtin_setup_step=MainWindow._builtin_setup_step, _show_builtin_problem=lambda: None,
         save_config=lambda: saved.append(dict(config)), show_windows_backend_setup=lambda: opened.append(True))
     host._offer_windows_backend_setup = lambda restarted=0: (
-        TVHeadendClient._offer_windows_backend_setup(host, restarted))
-    host.fail = lambda: TVHeadendClient._on_builtin_failed(host, str(issue))
+        MainWindow._offer_windows_backend_setup(host, restarted))
+    host.fail = lambda: MainWindow._on_builtin_failed(host, str(issue))
     return host, opened, saved
 
 
@@ -313,11 +313,11 @@ def test_the_setup_window_returns_once_after_the_restart_it_asked_for(tmp_path, 
 
 def test_a_server_that_worked_may_ask_for_setup_again(tmp_path, qapp):
     from types import SimpleNamespace
-    from tvhplayer.tvhplayer import TVHeadendClient
+    from tvhplayer.tvhplayer import MainWindow
     config = {'setup_window_shown': 1, 'portal_port': 0}
     host, opened, _saved = _windows_host(tmp_path, config)
     ready = SimpleNamespace(servers=[], config=config, builtin=None, _builtin_credentials=lambda: ('', ''),
                             current_server=lambda: {'name': 'Remote'}, _load_guides_after_start=lambda _server: None)
-    TVHeadendClient._on_builtin_ready(ready, 9981, 9982)
+    MainWindow._on_builtin_ready(ready, 9981, 9982)
     host.fail()
     assert opened == [True]

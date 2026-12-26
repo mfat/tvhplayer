@@ -77,6 +77,10 @@ def run(code, *args):
 @pytest.mark.servers
 def test_the_modules_are_still_there():
     """A renamed module would pass every check below."""
+    from tvhplayer import local_server
+
+    if not local_server.PRESENT:
+        pytest.skip('this build has no built-in server')
     gone = [name for name in TVHEADEND if not list(CORE.glob(f'{name}.py')) + list(CORE.glob(f'{name}.c'))]
     assert not gone
 

@@ -38,6 +38,24 @@ class SourceProvider(ABC):
         channel to find first.
         """
 
+    # Its name in Add TV Source and one short sentence under it. Without a name it is not
+    # offered there: servers and playlists have pages of their own.
+    add_name = add_words = ''
+    # Whether TV Sources shows the general page, with Edit and Remove, for its entries.
+    plain_page = True
+
+    def add(self, parent) -> Optional[str]:
+        """Ask the user for a new entry and save it. Its key, or None when they gave up."""
+        return None
+
+    def edit(self, entry, parent) -> bool:
+        """Let the user change ``entry``, and save it. Whether anything changed. Its key stays."""
+        return False
+
+    def remove(self, entry) -> None:
+        """Forget ``entry`` and what was read from it. The user has agreed."""
+        raise NotImplementedError
+
     def label(self, entry):
         """``(icon, words)``: which picture it has in the list, and what kind it is."""
         return 'playlist', ''
@@ -83,6 +101,10 @@ class SourceRegistry:
 
     def provider(self, name: str) -> Optional[SourceProvider]:
         return next((provider for provider in self._providers if provider.id == name), None)
+
+    def addable(self) -> List[SourceProvider]:
+        """Those Add TV Source offers besides what it knows itself."""
+        return [provider for provider in self._providers if provider.add_name]
 
     def all(self) -> List[SavedSource]:
         return [SavedSource(provider, entry, provider.info(entry))

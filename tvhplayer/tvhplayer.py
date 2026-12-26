@@ -36,11 +36,16 @@ try:
 except ImportError:
     import resources_rc  # noqa: F401  # source-tree fallback; registers Qt icons
 try:
-    from .core.tvheadend import PRESENT as HAS_SERVERS, create_backend, failed_channels, retest_entry, ServerLogFeed, ServerSession, TvhAdmin
+    from .core.tvheadend import (
+        PRESENT as HAS_SERVERS, ServerLogFeed, ServerSession, TvhAdmin, create_backend, failed_channels, ready_address,
+        retest_entry,
+    )
     from .core.source_session import Capability, CatalogSnapshot, DirectSession, direct_info, stream_apart
     from .catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
-    from .core.sources import SourceRegistry
+    from .core.open_source import OpenSource, close_session
+    from .core.sources import SavedSource, SourceRegistry
     from .source_providers import PlaylistProvider, ServerProvider
+    from .plain_source_page import PlainSourcePage
     from .direct_features import DirectFeatures
     from .direct_recordings import busy_message
     from .server_guide import ServerGuide
@@ -82,7 +87,7 @@ try:
     from .core.dns_errors import dns_problem, report_server_line, server_dns_failure, server_problem
     from .core.errors import TvhAuthError, TvhConnectionError, TvhError
     from .core.models import PROTOCOL_HTTP, PROTOCOL_HTSP, Channel, DvrEntryUpdate, new_server_id, recordings_to_stop, with_server_ids
-    from .core.urls import http_base_url, append_profile, insert_basic_auth
+    from .core.urls import http_base_url
     from .core.recorder import DEFAULT_FORMAT, STALL_LIMIT, LocalRecorder, free_path, parse_ffmpeg_options
     from .core import convert
     from .core import frozen_libs
@@ -173,11 +178,16 @@ try:
     )
 except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from core.tvheadend import PRESENT as HAS_SERVERS, create_backend, failed_channels, retest_entry, ServerLogFeed, ServerSession, TvhAdmin
+    from core.tvheadend import (
+        PRESENT as HAS_SERVERS, ServerLogFeed, ServerSession, TvhAdmin, create_backend, failed_channels, ready_address,
+        retest_entry,
+    )
     from core.source_session import Capability, CatalogSnapshot, DirectSession, direct_info, stream_apart
     from catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
-    from core.sources import SourceRegistry
+    from core.open_source import OpenSource, close_session
+    from core.sources import SavedSource, SourceRegistry
     from source_providers import PlaylistProvider, ServerProvider
+    from plain_source_page import PlainSourcePage
     from direct_features import DirectFeatures
     from direct_recordings import busy_message
     from server_guide import ServerGuide
@@ -219,7 +229,7 @@ except ImportError:
     from core.dns_errors import dns_problem, report_server_line, server_dns_failure, server_problem
     from core.errors import TvhAuthError, TvhConnectionError, TvhError
     from core.models import PROTOCOL_HTTP, PROTOCOL_HTSP, Channel, DvrEntryUpdate, new_server_id, recordings_to_stop, with_server_ids
-    from core.urls import http_base_url, append_profile, insert_basic_auth
+    from core.urls import http_base_url
     from core.recorder import DEFAULT_FORMAT, STALL_LIMIT, LocalRecorder, free_path, parse_ffmpeg_options
     from core import convert
     from core import frozen_libs
@@ -1271,11 +1281,14 @@ class TvSourcesDialog(QDialog):
             self.direct_page = DirectSourcePage(self._host, self.reject)
             self.direct_page.states_changed.connect(self._sync_extras)
             self.direct_page.removed.connect(self._direct_removed)
+        self.plain_page = PlainSourcePage(getattr(self._host, 'icons_dir', ''))
+        self.plain_page.edited.connect(self._edit_plain)
+        self.plain_page.removed.connect(self._remove_plain)
         self.empty_page = QLabel("No TV sources yet. Add one to get channels.")
         self.empty_page.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_page.setWordWrap(True)
         self.pages = QStackedWidget()
-        for page in (self.server_page, self.direct_page, self.empty_page):
+        for page in (self.server_page, self.direct_page, self.plain_page, self.empty_page):
             if page is not None:
                 self.pages.addWidget(page)
         shown = QVBoxLayout()
@@ -1394,11 +1407,14 @@ class TvSourcesDialog(QDialog):
     # What is no server --------------------------------------------------------
 
     def _extras(self):
-        """The rows after the servers: the direct sources, and None for networks of removed servers."""
+        """The rows after the servers: the direct sources, the ``SavedSource`` of every other kind, and
+        None for networks of removed servers."""
         if self._host is None:
             return []
-        left = any(self._host.server_for_playlist(source) is None for source in self._host.playlist_sources())
-        return [*self._host.direct_sources(), *([None] if left else [])]
+        # A build without servers keeps their networks, and says nothing of them.
+        left = HAS_SERVERS and any(
+            self._host.server_for_playlist(source) is None for source in self._host.playlist_sources())
+        return [*self._host.direct_sources(), *self._host.plain_sources(), *([None] if left else [])]
 
     def _selected_extra(self):
         """The direct source selected, None for the removed servers, and False for a server or nothing."""
@@ -1414,6 +1430,9 @@ class TvSourcesDialog(QDialog):
             if source is None:
                 name, kind, icon = REMOVED_SERVERS, '', 'server'
                 color, words = STATUS_STOPPED, "Still have networks here"
+            elif isinstance(source, SavedSource):
+                (icon, kind), name = source.provider.label(source.entry), source.info.name
+                color, words = STATUS_STOPPED, source.provider.ready(source.entry)
             else:
                 name, kind = source.name, IPTV_TYPES.get(source.source_type, 'IPTV')
                 icon = 'playlist'
@@ -1433,9 +1452,14 @@ class TvSourcesDialog(QDialog):
         With ``stay`` the connection stays open when it is.
         """
         server, extra = self._selected_server(), self._selected_extra()
-        direct = extra or None
+        plain = extra if isinstance(extra, SavedSource) else None
+        direct = extra or None if plain is None else None
         if self.direct_page is not None:
             self.direct_page.show_source(direct)
+        self.plain_page.show_source(plain)
+        if plain is not None:
+            self.pages.setCurrentWidget(self.plain_page)
+            return
         if direct is not None:
             self.pages.setCurrentWidget(self.direct_page)
             return
@@ -1474,8 +1498,19 @@ class TvSourcesDialog(QDialog):
     def select_extra(self, source):
         """Go to a direct source, or with None to the networks of removed servers."""
         for row, extra in enumerate(self._extras(), len(self.servers)):
-            if extra is source:
+            if extra is source or isinstance(extra, SavedSource) and isinstance(source, SavedSource) and extra.key == source.key:
                 self.server_list.setCurrentRow(row)
+
+    def _edit_plain(self):
+        source = self._selected_extra()
+        if source.provider.edit(source.entry, self):
+            self._host.plain_source_changed(source.key)
+            self._list_servers(self.server_list.currentRow())
+
+    def _remove_plain(self):
+        source = self._selected_extra()
+        self._host.remove_plain_source(source)
+        self._direct_removed(source.info.name)
 
     def _direct_removed(self, _name):
         self._list_servers(self.server_list.currentRow())
@@ -1517,6 +1552,12 @@ class TvSourcesDialog(QDialog):
             # The new server is shown in the main window, where it starts.
             self.accept()
             QTimer.singleShot(0, self._host.show_backend_download)
+            return
+        if dialog.wants_plain is not None:
+            key = self._host.add_plain_source(dialog.wants_plain, self)
+            self._list_servers(self.server_list.currentRow())
+            if key:
+                self.select_extra(self._host.sources.find(key))
             return
         added = next((source for source in self._host.direct_sources() if source.state_id not in before), None)
         self._list_servers(self.server_list.currentRow())
@@ -1836,7 +1877,9 @@ class TvSourcesDialog(QDialog):
     def edit_server(self):
         server = self._selected_server()
         if server is None:
-            if self._selected_extra():
+            if isinstance(self._selected_extra(), SavedSource):
+                self.plain_page.edit_btn.setFocus()
+            elif self._selected_extra():
                 self.direct_page.take_focus()
             elif self._selected_extra() is None:
                 self.networks.take_focus()
@@ -2078,7 +2121,9 @@ class TvSourcesDialog(QDialog):
 
     def remove_server(self):
         server = self._selected_server()
-        if self._selected_extra():
+        if isinstance(self._selected_extra(), SavedSource):
+            self.plain_page.ask_remove()
+        elif self._selected_extra():
             self.direct_page.ask_remove()
         if server is None or server.get('builtin'):
             return
@@ -3636,7 +3681,7 @@ class ServerLogDialog(QDialog):
 LAUNCH_ENVIRON = {}
 
 
-class TVHeadendClient(QMainWindow):
+class MainWindow(QMainWindow):
     # DVR entries of the built-in server, read in the background while another server is selected.
     _builtin_entries_read = pyqtSignal(object)
     # A LocalJob whose file is complete; sent from the thread that waited for it.
@@ -3664,7 +3709,7 @@ class TVHeadendClient(QMainWindow):
             f"Debug: Config has {len(self.config.get('servers') or [])} servers and "
             f"{len(self.config.get('playlists') or [])} playlists"
         )
-        print("Debug: Initializing TVHeadendClient")
+        print("Debug: Initializing MainWindow")
         
         # Initialize fullscreen state        
         # Rest of initialization code...
@@ -3684,10 +3729,10 @@ class TVHeadendClient(QMainWindow):
         # Initialize servers from config. Without a packaged Tvheadend there is no built-in entry.
         self._direct_sources = [PlaylistSource.from_dict(raw) for raw in self.config.get('direct_playlists') or []
                                 if isinstance(raw, dict) and raw.get('location')]
-        # A paged channel list and the session that resolves its streams.
-        # None for a server, whose connection is _backend.
+        # The session of the source shown, a server's connection in it.
+        self._open = OpenSource()
+        # A paged channel list, or None for a server.
         self._catalog = None
-        self._session = None
         self._refresh_direct = False
         self.direct = DirectFeatures(self)
         self.direct.accounts_changed(self._direct_sources)
@@ -3706,8 +3751,6 @@ class TVHeadendClient(QMainWindow):
         if HAS_SERVERS:
             self.sources.register(ServerProvider(self))
         self.sources.register(PlaylistProvider(self))
-        self._backend = None
-        self._backend_key = None
         # Stops and cancels go over a connection of their own, off the UI thread.
         self.open_backend = create_backend
         self._dvr_changes = set()
@@ -5082,6 +5125,35 @@ class TVHeadendClient(QMainWindow):
         source = self._chosen_source()
         return source.info if source is not None else None
 
+    def plain_sources(self):
+        """The sources of every kind that has no page of its own in TV Sources."""
+        return [source for source in self.sources.all() if source.provider.plain_page]
+
+    def add_plain_source(self, provider, parent):
+        """Let ``provider`` ask for a new source, and show it. Its key, or None."""
+        key = provider.add(parent)
+        if key:
+            self._fill_source_picker(key)
+            self._source_changed()
+        return key
+
+    def plain_source_changed(self, key):
+        """The user edited it. Its list is read again when it is shown."""
+        self._fill_source_picker(self._shown_key())
+        self.save_config()
+        if self._shown_key() == key:
+            self.fetch_channels(keep_place=True)
+
+    def remove_plain_source(self, source):
+        """Forget it. The source shown stays unless it is this one."""
+        shown = self._shown_key()
+        source.provider.remove(source.entry)
+        self._fill_source_picker('' if shown == source.key else shown)
+        if shown == source.key:
+            self._source_changed()
+        else:
+            self.save_config()
+
     def _chosen_source(self):
         """The ``SavedSource`` of the row chosen in the picker, or None."""
         combo = getattr(self, 'server_combo', None)
@@ -5299,17 +5371,22 @@ class TVHeadendClient(QMainWindow):
         return self.servers[index]
 
     def close_backend(self):
-        backend = getattr(self, '_backend', None)
-        if backend is not None:
-            try:
-                backend.close()
-            except Exception:
-                pass
-        self._backend = None
-        self._backend_key = None
-        session, self._session = self._session, None
-        if session is not None:
-            session.close()
+        self._open.close()
+
+    @property
+    def _backend(self):
+        """The connection to the server shown, or None."""
+        return self._open.backend
+
+    @property
+    def _backend_key(self):
+        return self._open.name
+
+    @property
+    def _session(self):
+        """The open session of a source this app reads itself, or None."""
+        session = self._open.session
+        return None if session is None or isinstance(session, ServerSession) else session
 
     def _server_requests_ready(self):
         server = self.current_server()
@@ -5326,8 +5403,7 @@ class TVHeadendClient(QMainWindow):
         key = self._backend_key_for(server)
         if self._backend is None or self._backend_key != key:
             self.close_backend()
-            self._backend = create_backend(server)
-            self._backend_key = key
+            self._open.adopt(ServerSession(server, backend=create_backend(server)), key)
         return self._backend
 
     def run_dvr_change(self, change, on_done, server=None):
@@ -5413,34 +5489,21 @@ class TVHeadendClient(QMainWindow):
         It already holds the server's channels, tags, and recordings, so the
         window does not read them all again over a second connection.
         """
-        session = fetch.session
-        if not isinstance(session, ServerSession):
+        session, name = fetch.session, None
+        wanted = fetch is self._channel_fetch and not getattr(self, '_closing', False)
+        if isinstance(session, ServerSession):
+            if session.backend is None:
+                return
+            server = self.current_server()
+            name = self._backend_key_for(fetch.server)
+            wanted = wanted and bool(server) and self._backend_key_for(server) == name
+        else:
             source = self.selected_source()
-            if (fetch is self._channel_fetch and not self._closing
-                    and source is not None and source.key == fetch.key):
-                self.close_backend()
-                self._session = session
-            else:
-                session.close()
-            return
-        backend = session.detach()
-        if backend is None:
-            return
-        server = self.current_server()
-        if (
-            fetch is self._channel_fetch
-            and not getattr(self, '_closing', False)
-            and server
-            and self._backend_key_for(server) == self._backend_key_for(fetch.server)
-        ):
-            self.close_backend()
-            self._backend = backend
-            self._backend_key = self._backend_key_for(server)
-            return
-        try:
-            backend.close()
-        except Exception:
-            pass
+            wanted = wanted and source is not None and source.key == fetch.key
+        if wanted:
+            self._open.adopt(session, name)
+        else:
+            close_session(session)
 
     def channel_from_row(self, row):
         if row is None:
@@ -10188,6 +10251,9 @@ class TVHeadendClient(QMainWindow):
             QTimer.singleShot(0, lambda: self.manage_sources(add_server=True))
         elif dialog.wants_builtin:
             QTimer.singleShot(0, self.show_backend_download)
+        elif dialog.wants_plain is not None:
+            provider = dialog.wants_plain
+            QTimer.singleShot(0, lambda: self.add_plain_source(provider, self))
 
     def picon_count(self):
         return len(self.picons) if self.picons is not None else 0
@@ -11816,15 +11882,8 @@ class TVHeadendClient(QMainWindow):
                 return
             self._begin_channel(channel, self._channels_server)
             profile = self.config.get('stream_profiles', {}).get(account_key(server), '') if server else ''
-            if is_builtin_server(server) and channel.htsp_id is not None:
-                # The owned server's HTTP endpoint and Basic login are
-                # configured by readiness. Do not wait for an HTSP ticket
-                # while its metadata is still arriving.
-                base = http_base_url(server['url']).rstrip('/')
-                stream_url = append_profile(insert_basic_auth(
-                    f'{base}/stream/channelid/{int(channel.htsp_id)}',
-                    server.get('username') or '', server.get('password') or '',
-                ), profile or None)
+            stream_url = ready_address(server, channel, profile) if is_builtin_server(server) else None
+            if stream_url:
                 self._play_stream(channel, stream_url)
                 return
             # Any other source gives the stream address, for a server with a
@@ -12145,7 +12204,7 @@ def main():
         def start_player(hidden, portal=None):
             nonlocal player
             try:
-                player = TVHeadendClient(start_hidden=hidden and not activation_requested)
+                player = MainWindow(start_hidden=hidden and not activation_requested)
                 app.commitDataRequest.connect(player.background.end_session)
                 if portal is not None:
                     portal.setParent(player.background)

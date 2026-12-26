@@ -228,7 +228,7 @@ def test_an_address_that_comes_after_another_pane_was_selected(world):
         def deleteLater(self):
             pass
 
-    window._session = SimpleNamespace(closed=False)
+    window._open.adopt(SimpleNamespace(closed=False))
     world.ui.ServerCall, real = Call, world.ui.ServerCall
     try:
         window.play_channel_by_data(window._channels[0])
@@ -255,14 +255,14 @@ def test_an_address_that_comes_after_another_pane_was_selected(world):
         assert _words(world)[1] == 'Channel 4 does not play right now.' and window._playback_channel.name == 'Channel 1'
     finally:
         world.ui.ServerCall = real
-        window._session = None
+        window._open.close()
 
 
 def test_a_provider_that_allows_few_streams(world):
     window, split = world.window, world.split
     source = SimpleNamespace(max_streams=2, state_id='s', name='Mine')
     window._direct_source = lambda: source
-    window._session = object()
+    window._open.adopt(object())
     window._channels_server = 'direct:s'
     count = [0]
     window.direct.recordings.recording_count = lambda _id: count[0]
@@ -293,7 +293,7 @@ def test_a_provider_that_allows_few_streams(world):
     split.select(split.panes[0])
     window.play_channel_by_data(window._channels[4])
     assert said[-1] == 'Your provider allows 2 streams at a time. A recording is using it.' and window._playback_channel is None
-    window._session = None
+    window._open.close()
 
 
 def test_nine_at_most_and_none_while_casting(world):
@@ -688,7 +688,7 @@ def test_streams_of_another_source_do_not_count_for_a_provider(world):
         split.select(split.panes[number - 1])
         _play(world, number)
     window._direct_source = lambda: SimpleNamespace(max_streams=2, state_id='s', name='Mine')
-    window._session = object()
+    window._open.adopt(object())
     window._channels_server = 'direct:s'
     window.direct.recordings.recording_count = lambda _id: 0
     for number in (3, 4, 5):
@@ -696,7 +696,7 @@ def test_streams_of_another_source_do_not_count_for_a_provider(world):
         window.play_channel_by_data(window._channels[number - 1])
     assert [bool(pane.player.urls) for pane in split.panes] == [True] * 4 + [False] * 2
     assert _words(world)[4] == 'Your provider allows 2 streams at a time. Another pane is using it.'
-    window._session = None
+    window._open.close()
 
 
 # A live channel that ends by itself
