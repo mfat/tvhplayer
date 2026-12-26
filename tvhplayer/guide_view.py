@@ -34,6 +34,7 @@ from PyQt6.QtWidgets import (
 )
 
 try:
+    from . import ui_theme
     from .a11y import announce, announce_label, buddy_label, describe, prefers_high_contrast
     from .core.backend import create_backend
     from .core.channel_edit import number_text
@@ -70,6 +71,7 @@ try:
     from .two_line_list import STATUS_ROLE, TwoLineDelegate
     from .player_bar import RECORD_RED
 except ImportError:
+    import ui_theme
     from a11y import announce, announce_label, buddy_label, describe, prefers_high_contrast
     from core.backend import create_backend
     from core.channel_edit import number_text
@@ -736,8 +738,7 @@ class GuideGrid(QAbstractScrollArea):
         ]
         for row in self._visible_rows():
             y = self._y(row)
-            painter.setPen(QPen(line, 1))
-            painter.drawLine(QPointF(self.CHANNEL_WIDTH, y + self.row_height - 0.5), QPointF(width, y + self.row_height - 0.5))
+            ui_theme.hairline(painter, QRectF(self.CHANNEL_WIDTH, y + self.row_height - 1, width - self.CHANNEL_WIDTH, 1), line)
             cells = row_cells(self.data.events(channel_key(self.channels[row])), max(start - SPAN_SECONDS, self.origin), end)
             for cell in cells:
                 self._paint_cell(painter, cell, row, now, font, bold, small, high_contrast)
@@ -849,8 +850,7 @@ class GuideGrid(QAbstractScrollArea):
                 painter.fillRect(QRectF(0, y, self.CHANNEL_WIDTH, self.row_height), _blend(window, highlight, 0.14))
             if key == playing:
                 painter.fillRect(QRectF(0, y + 4, 4, self.row_height - 8), highlight)
-            painter.setPen(QPen(line, 1))
-            painter.drawLine(QPointF(0, y + self.row_height - 0.5), QPointF(self.CHANNEL_WIDTH, y + self.row_height - 0.5))
+            ui_theme.hairline(painter, QRectF(0, y + self.row_height - 1, self.CHANNEL_WIDTH, 1), line)
             x = 10
             number = number_text(channel)
             painter.setPen(text)
@@ -875,8 +875,7 @@ class GuideGrid(QAbstractScrollArea):
                 metrics.elidedText(name, Qt.TextElideMode.ElideRight, int(self.CHANNEL_WIDTH - x - 8)),
             )
         painter.setClipping(False)
-        painter.setPen(QPen(line, 1))
-        painter.drawLine(QPointF(self.CHANNEL_WIDTH - 0.5, 0), QPointF(self.CHANNEL_WIDTH - 0.5, height))
+        ui_theme.hairline(painter, QRectF(self.CHANNEL_WIDTH - 1, 0, 1, height), line)
 
     def _paint_ruler(self, painter, window, text, highlight, line, bold, small, start, end, now):
         width = self.viewport().width()
@@ -911,8 +910,7 @@ class GuideGrid(QAbstractScrollArea):
             marker.closeSubpath()
             painter.drawPath(marker)
         painter.setClipping(False)
-        painter.setPen(QPen(line, 1))
-        painter.drawLine(QPointF(0, self.ruler_height - 0.5), QPointF(width, self.ruler_height - 0.5))
+        ui_theme.hairline(painter, QRectF(0, self.ruler_height - 1, width, 1), line)
 
 
 class DetailsPanel(QFrame):

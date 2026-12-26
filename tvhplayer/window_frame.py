@@ -523,7 +523,7 @@ class TitleBar(QMenuBar):
         # The TVHplayer theme draws a line under its menu bar; carry it across the title bar.
         if ui_theme.is_active():
             painter = QPainter(self)
-            painter.fillRect(QRect(0, self.height() - 1, self.width(), 1), ui_theme.color('rule'))
+            ui_theme.hairline(painter, QRect(0, self.height() - 1, self.width(), 1), ui_theme.color('rule'))
 
 
 class _ResizeGrip(QWidget):

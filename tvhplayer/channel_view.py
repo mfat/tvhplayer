@@ -1215,7 +1215,7 @@ class ChannelDelegate(QStyledItemDelegate):
             line = QColor(opt.palette.color(QPalette.ColorRole.Text))
             line.setAlpha(26)
             row = option.rect
-            painter.fillRect(QRect(row.left(), row.bottom(), row.width(), 1), line)
+            ui_theme.hairline(painter, QRect(row.left(), row.bottom(), row.width(), 1), line)
 
     def _paint_card(self, painter, opt, index):
         """Name and logo with the times on their right, the programme on now with the next one, and its progress."""

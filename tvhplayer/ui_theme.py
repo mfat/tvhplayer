@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import functools
 import gc
+import math
 import os
 import sys
 import time
@@ -437,11 +438,51 @@ def _row_ends(view, index):
 
 # Drawing ---------------------------------------------------------------------
 
+def _on_pixels(painter, rect):
+    """``rect`` with its sides on whole screen pixels, and the screen pixels in one of its units.
+
+    At 125% or 150% a side can fall inside a pixel, which blurs it, or makes
+    lines of one width one pixel here and two there. At 100% and 200% whole
+    numbers are on pixels already, and ``rect`` stays as it is.
+    """
+    r = QRectF(rect)
+    to_screen = painter.deviceTransform()
+    scale = to_screen.m11()
+    if scale <= 0 or scale == int(scale) or scale != to_screen.m22() or to_screen.isRotating():
+        return r, 1
+    r = to_screen.mapRect(r)
+    # Halves go up, as where Qt cuts off what is outside a widget.
+    left, top, right, bottom = (math.floor(side + 0.5) for side in (r.left(), r.top(), r.right(), r.bottom()))
+    back, _ok = to_screen.inverted()
+    return back.mapRect(QRectF(left, top, right - left, bottom - top)), scale
+
+
+def hairline(painter, rect, ink):
+    """Fill ``rect``, a line one or a few units thin, as thick everywhere on any screen."""
+    r, scale = _on_pixels(painter, rect)
+    if scale != 1:
+        # Rounded down: there is always room for that many pixels.
+        thin = lambda size: max(1, math.floor(size * scale + 1e-6)) / scale
+        if rect.width() < rect.height():
+            r.setWidth(thin(rect.width()))
+        else:
+            r.setHeight(thin(rect.height()))
+    painter.fillRect(r, ink)
+
+
 def _box(painter, rect, radius, fill=None, edge=None, width=1):
-    """A rounded box; the edge is drawn inside ``rect``."""
+    """A rounded box; the edge is drawn inside ``rect``.
+
+    A QRect is a control's place, and gets sharp sides at every scale. A
+    QRectF is drawn just where it is: something that moves, or a circle.
+    """
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     r = QRectF(rect)
+    if isinstance(rect, QRect):
+        r, scale = _on_pixels(painter, rect)
+        if scale != 1:
+            width = max(1, math.floor(width * scale + 1e-6)) / scale
     if edge is not None:
         r = r.adjusted(width / 2, width / 2, -width / 2, -width / 2)
         radius = max(0.0, radius - width / 2)
@@ -473,7 +514,7 @@ def _field(painter, rect, fill, focused, wrong=False):
     elif focused and _organic:
         _box(painter, rect, radius, fill)
         _focus_ring(painter, rect, radius)
-        _box(painter, QRectF(rect).adjusted(2, 2, -2, -2), max(0, radius - 2), None, color('accent'))
+        _box(painter, rect.adjusted(2, 2, -2, -2), max(0, radius - 2), None, color('accent'))
     elif focused:
         _box(painter, rect, radius, fill, color('accent'), 2)
     else:
@@ -581,7 +622,7 @@ def _indicator(option, painter, radio):
 
 
 def _line(painter, x, y, width, height, name):
-    painter.fillRect(QRect(x, y, width, height), color(name))
+    hairline(painter, QRect(x, y, width, height), color(name))
 
 
 def _list_header_rule(painter, rect, view):
@@ -688,7 +729,7 @@ def _draw_frame(kind, painter, rect):
         painter.fillRect(rect.adjusted(0, 1, 0, 0), color('window'))
         _line(painter, rect.left(), rect.top(), rect.width(), 1, 'rule')
     elif kind == 'rowSeparator':
-        painter.fillRect(rect, color('hairline'))
+        hairline(painter, rect, color('hairline'))
 
 
 def _option_classes():
@@ -1141,7 +1182,7 @@ class ThemeStyle(QProxyStyle):
         if _organic and focused:
             _box(painter, option.rect, radius, fill)
             _focus_ring(painter, option.rect, radius)
-            _box(painter, QRectF(option.rect).adjusted(2, 2, -2, -2), radius - 2, None, edge)
+            _box(painter, option.rect.adjusted(2, 2, -2, -2), radius - 2, None, edge)
         else:
             _box(painter, option.rect, radius, fill, edge, 2 if focused else 1)
 
