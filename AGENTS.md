@@ -31,3 +31,11 @@
 15. Before declaring completion, run relevant targeted tests and the available full suite, inspect the diff, and state which platforms and integrations were actually verified. Never describe unexecuted tests as passing.
 
 Overall: Before implementing any feature or bug fix, identify how it behaves under slow execution, cancellation, repeated invocation, large datasets, different operating systems, and concurrent operations. Add tests for the relevant failure scenarios before declaring the work complete.
+
+## Testing TVHplayer
+
+Read [the testing guide](docs/engineering/testing.md) before changing tests or application behavior. It maps the rules above to the available fixtures, commands and CI configurations.
+
+- Reuse the session `qapp` and temporary profiles. For user input bugs, exercise the actual Qt interaction and check the result on the intended source, channel or pane.
+- Control worker completion and wait for the corresponding Qt callback. Check that stale replies leave current state intact and that every owned player or recorder shuts down.
+- For shared source or backend changes, run both reduced builds with `packaging/test_smaller_build.py`. Review its explicit test lists when adding files. Report skips, native playback coverage and any unverified platforms separately.
