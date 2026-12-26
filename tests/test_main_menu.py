@@ -12,7 +12,7 @@ def _sent_by_keys(window):
 
 
 def test_the_button_opens_one_menu(monkeypatch, tmp_path):
-    app, _ui, window, _player = _make_player(monkeypatch, tmp_path)
+    app, _ui, window, _player = _make_player(monkeypatch, tmp_path, menu_button=True)
     try:
         window.resize(1180, 680)
         window.show()
@@ -42,7 +42,7 @@ def test_the_button_opens_one_menu(monkeypatch, tmp_path):
 
 
 def test_the_menu_ends_where_its_button_does(monkeypatch, tmp_path):
-    app, _ui, window, _player = _make_player(monkeypatch, tmp_path)
+    app, _ui, window, _player = _make_player(monkeypatch, tmp_path, menu_button=True)
     try:
         # Narrow enough for the offscreen screen, which would move the menu.
         window.move(0, 0)

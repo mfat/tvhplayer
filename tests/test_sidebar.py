@@ -132,8 +132,14 @@ def test_long_group_names_get_room_up_to_a_limit(monkeypatch, tmp_path):
         groups = GroupList(combo)
         assert groups.width() == GroupList.WIDTH
         combo.clear()
-        combo.addItems(['TV', 'USA LOCAL WEST (1,204)'])
+        # As long as it takes with this computer's font.
+        name = 'USA'
+        combo.addItems(['TV', name])
         groups.follow()
+        while groups.width() < GroupList.WIDTH + 20:
+            name += ' W'
+            combo.setItemText(1, name)
+            groups.follow()
         middle = groups.width()
         assert GroupList.WIDTH < middle < GroupList.WIDEST
         combo.addItems(['A name longer than anybody would want to read beside the channels'])

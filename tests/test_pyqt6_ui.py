@@ -416,7 +416,7 @@ class _FakePlayer:
         return self._volume
 
 
-def _make_player(monkeypatch, tmp_path, prepare=None, start_hidden=False, cards=False):
+def _make_player(monkeypatch, tmp_path, prepare=None, start_hidden=False, cards=False, menu_button=False):
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
     fake_player = _FakePlayer()
     sys.modules.pop('tvhplayer.tvhplayer', None)
@@ -441,6 +441,9 @@ def _make_player(monkeypatch, tmp_path, prepare=None, start_hidden=False, cards=
     # Not the picon pack on this computer: each window read its tens of thousands of logos.
     monkeypatch.setattr(ui, 'default_picon_dir', lambda: tmp_path / 'picons')
     monkeypatch.setattr(ui.MainWindow, '_new_player', lambda self: fake_player)
+    if menu_button:
+        # The menu is behind a button everywhere but on macOS, which has it at the top of the screen.
+        monkeypatch.setattr(ui.MainWindow, 'uses_menu_bar', staticmethod(lambda: False))
     if prepare is None:
         monkeypatch.setattr(ui.MainWindow, 'fetch_channels', lambda self, keep_place=False: None)
     else:
@@ -537,7 +540,7 @@ def test_same_window_fullscreen_hides_chrome(monkeypatch, tmp_path):
     from PyQt6.QtCore import QEvent, Qt
     from PyQt6.QtGui import QKeyEvent
 
-    app, ui, window, fake_player = _make_player(monkeypatch, tmp_path)
+    app, ui, window, fake_player = _make_player(monkeypatch, tmp_path, menu_button=True)
     try:
         window.show()
         app.processEvents()
@@ -1356,7 +1359,7 @@ def test_accessibility_names_keyboard_and_contrast(monkeypatch, tmp_path):
     from PyQt6.QtTest import QTest
     from tvhplayer.core.models import Channel, EpgEvent
 
-    app, ui, window, fake_player = _make_player(monkeypatch, tmp_path)
+    app, ui, window, fake_player = _make_player(monkeypatch, tmp_path, menu_button=True)
     try:
         window.show()
         app.processEvents()
@@ -2393,7 +2396,7 @@ def test_channel_list_reloads_at_once_when_an_import_adds_channels(monkeypatch, 
 
 
 def test_reload_channel_list_reads_the_channels_again_in_place(monkeypatch, tmp_path):
-    app, ui, window, _fake_player = _make_player(monkeypatch, tmp_path)
+    app, ui, window, _fake_player = _make_player(monkeypatch, tmp_path, menu_button=True)
     try:
         reloads = []
         monkeypatch.setattr(window, 'fetch_channels', lambda keep_place=False: reloads.append(keep_place))
@@ -6201,7 +6204,7 @@ def test_a_mistyped_cast_address_can_be_corrected(monkeypatch, tmp_path):
 
 
 def test_the_menu_has_the_sources_settings_and_quit(monkeypatch, tmp_path):
-    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path, menu_button=True)
     try:
         names = [action.text() for action in window.main_menu.actions()]
         assert names[:3] == ['&Add TV Source…', '&TV Sources…', 'S&ettings…'] and names[-1] == '&Quit TVHplayer'

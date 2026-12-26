@@ -1,5 +1,6 @@
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -397,19 +398,22 @@ def test_the_current_login_is_used_and_changed_channels_refused(tmp_path):
         open_stream(tmp_path / 'c', library, source, item.channel)
 
 
-def test_the_login_stays_out_of_logs_and_messages(caplog, tmp_path):
+def test_the_login_stays_out_of_logs_and_messages(caplog, monkeypatch, tmp_path):
     url = 'http://127.0.0.1:1/live/user/hunter2/1.ts'
     command = build_ffmpeg_command(url, 'x.ts', headers={'Cookie': 'hunter2', 'User-Agent': 'TV'})
     assert command[command.index('-headers') + 1] == 'Cookie: hunter2\r\nUser-Agent: TV\r\n'
     assert command.index('-reconnect') < command.index('-i')
     assert '-reconnect' not in build_ffmpeg_command('http://server/stream', 'x.ts')
-    script = tmp_path / 'ffmpeg'
-    script.write_text('#!/bin/sh\nfor a in "$@"; do case "$a" in http*) echo "Error opening input $a" >&2;; esac; done\n')
-    script.chmod(0o755)
-    recorder = LocalRecorder(str(script))
+    # Python in place of ffmpeg: Windows starts no script by its name.
+    script = ("import sys\nfor a in sys.argv[1:]:\n"
+              "    if a.startswith('http'): print('Error opening input', a, file=sys.stderr)")
+    popen = subprocess.Popen
+    monkeypatch.setattr('tvhplayer.core.recorder.subprocess.Popen',
+                        lambda command, **options: popen([sys.executable, '-c', script, *command[1:]], **options))
+    recorder = LocalRecorder('ffmpeg')
     with caplog.at_level('INFO'):
         recorder.start(url, tmp_path / 'x.ts', headers={'Cookie': 'hunter2'})
-    recorder.process.wait(5)
+    recorder.process.wait(20)
     status = recorder.status()
     assert HIDDEN_ADDRESS in status.stderr
     assert 'hunter2' not in status.stderr + caplog.text
