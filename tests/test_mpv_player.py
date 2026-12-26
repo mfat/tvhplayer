@@ -22,14 +22,16 @@ class _EndFile:
 
 
 class _EventID:
+    START_FILE = 6
     END_FILE = 7
     PLAYBACK_RESTART = 21
 
 
-def _event(kind, reason=None):
+def _event(kind, reason=None, entry=None):
+    """``entry`` is mpv's number of the file it is about; without it, the one loaded last."""
     return types.SimpleNamespace(
         event_id=types.SimpleNamespace(value=kind),
-        data=types.SimpleNamespace(reason=reason),
+        data=types.SimpleNamespace(reason=reason, playlist_entry_id=entry),
     )
 
 
@@ -58,17 +60,23 @@ class _Mpv:
         self.callbacks.append(callback)
 
     def fire(self, event):
+        if event.data.playlist_entry_id is None:
+            event.data.playlist_entry_id = len(self.loaded)
         for callback in self.callbacks:
             callback(event)
 
     def __setitem__(self, name, value):
         self.props[name] = value
 
-    def loadfile(self, url):
+    def _loadfile(self, url):
         self.loaded.append((url, self.props.get('http-proxy')))
         self.idle_active = False
+        self.fire(_event(_EventID.START_FILE))
+        return {'playlist_entry_id': len(self.loaded)}
 
     def command(self, *args):
+        if args[0] == 'loadfile':
+            return self._loadfile(*args[1:])
         self.commands.append(args)
         if args == ('dump-cache', '0', '0', ''):
             self.dump_future.set_result(None)
@@ -161,9 +169,73 @@ def test_first_picture_of_each_stream_reports_playing_once(engine):
     mpv.fire(_event(_EventID.PLAYBACK_RESTART))
     assert seen == ['playing']
     player.play('http://nas.example:9981/stream/channel/2')
-    mpv.fire(_event(_EventID.END_FILE, _EndFile.ABORTED))
+    mpv.fire(_event(_EventID.END_FILE, _EndFile.ABORTED, entry=1))
     mpv.fire(_event(_EventID.PLAYBACK_RESTART))
-    assert seen == ['playing', 'stopped', 'playing']
+    assert seen == ['playing', 'playing']
+
+
+@pytest.mark.parametrize('reason', [_EndFile.ERROR, _EndFile.EOF, _EndFile.ABORTED])
+def test_the_end_of_the_previous_stream_is_not_the_new_ones(engine, reason):
+    """mpv may hand over an event of the old stream when the new one is already loaded."""
+    player, mpv, seen = engine
+    player.play('http://nas.example/1')
+    player.play('http://nas.example/2')
+    mpv.fire(_event(_EventID.END_FILE, reason, entry=1))
+    assert seen == []
+    # Nor does it take the first picture from the new one.
+    mpv.fire(_event(_EventID.PLAYBACK_RESTART))
+    assert seen == ['playing']
+
+
+def test_a_late_first_picture_of_the_previous_stream(engine):
+    player, mpv, seen = engine
+    player.play('http://nas.example/1')
+    player.play('http://nas.example/2')
+    player._started_entry = 1
+    mpv.fire(_event(_EventID.PLAYBACK_RESTART))
+    assert seen == []
+    mpv.fire(_event(_EventID.START_FILE, entry=2))
+    mpv.fire(_event(_EventID.PLAYBACK_RESTART))
+    assert seen == ['playing']
+
+
+@pytest.mark.parametrize('then', ['play', 'stop', 'begin_shutdown', 'close', 'set_handlers'])
+@pytest.mark.parametrize('kind, reason', [
+    (_EventID.PLAYBACK_RESTART, None), (_EventID.END_FILE, _EndFile.ERROR),
+    (_EventID.END_FILE, _EndFile.EOF), (_EventID.END_FILE, _EndFile.ABORTED),
+])
+def test_what_waits_in_the_windows_queue_is_dropped(engine, then, kind, reason):
+    player, mpv, seen = engine
+    waiting = []
+    player.set_handlers(*(lambda name=name: seen.append(name) for name in ('playing', 'stopped')),
+                        waiting.append, on_error=lambda: seen.append('error'))
+    player.play('http://nas.example/1')
+    mpv.fire(_event(kind, reason))
+    assert len(waiting) == 1
+    getattr(player, then)(*(['http://nas.example/2'] if then == 'play' else []))
+    waiting[0]()
+    assert seen == []
+
+
+def test_a_playlist_file_goes_on_as_its_entries(engine):
+    player, mpv, seen = engine
+    player.play('http://nas.example/list.m3u')
+    mpv.fire(_event(_EventID.END_FILE, _EndFile.REDIRECT))
+    mpv.fire(_event(_EventID.START_FILE, entry=2))
+    mpv.fire(_event(_EventID.PLAYBACK_RESTART))
+    mpv.fire(_event(_EventID.END_FILE, _EndFile.EOF, entry=2))
+    assert seen == ['playing', 'stopped']
+
+
+def test_mpv_ends_even_when_it_cannot_stop(engine, monkeypatch):
+    player, mpv, _seen = engine
+
+    def fail(*_args):
+        raise SystemError('Error running mpv command')
+
+    monkeypatch.setattr(mpv, 'command', fail)
+    player.close()
+    assert mpv.terminated
 
 
 def test_open_failure_reports_an_error(engine):
@@ -297,6 +369,38 @@ def test_close_frees_the_widget_render_context_before_mpv(engine):
     assert player._on_playing is None
     assert player._on_stopped is None
     assert player._on_error is None
+
+
+def test_real_libmpv_does_not_blame_a_failure_on_the_next_stream():
+    """A stream that fails just as another is chosen, with callbacks queued as Qt does."""
+    try:
+        import mpv  # noqa: F401
+    except (ImportError, OSError):
+        pytest.skip('libmpv is not installed')
+    import queue
+
+    from tvhplayer.core.mpv_player import MpvPlayer
+
+    player = MpvPlayer()
+    waiting, seen = queue.Queue(), []
+    player._mpv['ao'] = 'null'
+    player.set_handlers(lambda: seen.append('playing'), lambda: seen.append('stopped'), waiting.put,
+                        on_error=lambda: seen.append('error'))
+    try:
+        for number in range(60):
+            player.play('http://127.0.0.1:9/nothing.ts')
+            time.sleep(number % 12 / 1000)
+            player.play('av://lavfi:sine=frequency=440:duration=60')
+            seen.clear()
+            deadline = time.monotonic() + 10
+            while not seen and time.monotonic() < deadline:
+                try:
+                    waiting.get(timeout=0.1)()
+                except queue.Empty:
+                    pass
+            assert seen == ['playing'], number
+    finally:
+        player.close()
 
 
 def test_real_libmpv_reports_failure_and_playback(monkeypatch):

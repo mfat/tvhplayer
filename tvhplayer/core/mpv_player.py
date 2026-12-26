@@ -74,6 +74,11 @@ class MpvPlayer(Player):
         self._timeshift_store = (None, 0)
         self._disk_limit = 0
         self._stream_serial = 0
+        # mpv's number for what plays, None after a stop, and the last one it gave.
+        self._entry = None
+        self._newest_entry = 0
+        # The entry mpv opened last, known on its event thread only.
+        self._started_entry = 0
         self._languages = (LANGUAGE_AUTO, LANGUAGE_AUTO)
         self._buffer_recorder = None
         # Set by play(); the first picture of that stream reports playback started.
@@ -122,33 +127,44 @@ class MpvPlayer(Player):
         )
 
     def _on_event(self, event):
+        """On mpv's event thread. mpv names the playlist entry each file came from."""
         mpv = self._mpv_module
         kind = event.event_id.value
-        if kind == mpv.MpvEventID.PLAYBACK_RESTART:
+        if kind == mpv.MpvEventID.START_FILE:
+            self._started_entry = event.data.playlist_entry_id
+        elif kind == mpv.MpvEventID.PLAYBACK_RESTART:
+            # Also comes after each seek; only the first picture is news.
             if self._waiting_for_picture:
-                self._waiting_for_picture = False
-                self._emit_for_stream(self._on_playing)
+                self._report(self._started_entry, '_on_playing')
         elif kind == mpv.MpvEventID.END_FILE:
             reason = event.data.reason
             if reason == mpv.MpvEventEndFile.ERROR:
-                self._waiting_for_picture = False
-                self._emit_for_stream(self._on_error)
+                self._report(event.data.playlist_entry_id, '_on_error')
             elif reason in (mpv.MpvEventEndFile.EOF, mpv.MpvEventEndFile.ABORTED):
-                self._emit(self._on_stopped)
+                self._report(event.data.playlist_entry_id, '_on_stopped')
 
-    def _emit_for_stream(self, callback):
-        """Report a start or failure only if that stream is still the one playing when the window hears it.
+    def _report(self, entry, handler):
+        """Tell the window about playlist entry ``entry``, if that is still what plays when the window hears it.
 
-        Callbacks wait in the window's event queue; a channel chosen meanwhile must
-        not lose its spinner to the previous channel's first picture or error.
+        Events wait in mpv's queue and again in the window's. A channel chosen
+        meanwhile must not get the previous one's first picture, error or end,
+        and a window or pane that stopped listening must not be called at all.
         """
-        if callback is None:
+        if getattr(self, handler) is None:
             return
-        serial = self._stream_serial
 
         def report():
-            if serial == self._stream_serial:
-                callback()
+            callback = getattr(self, handler)
+            # Entries only count up. A playlist file is replaced by its own, later entries.
+            if callback is None or self._entry is None or entry < self._entry:
+                return
+            if handler == '_on_playing':
+                if not self._waiting_for_picture:
+                    return
+                self._waiting_for_picture = False
+            elif handler == '_on_error':
+                self._waiting_for_picture = False
+            callback()
 
         self._emit(report)
 
@@ -157,6 +173,7 @@ class MpvPlayer(Player):
             return
         self._stop_buffer_recording()
         self._stream_serial += 1
+        self._entry = None
         self._configure_timeshift_store()
         self._waiting_for_picture = True
         self._mpv['http-proxy'] = stream_proxy(url)
@@ -180,11 +197,15 @@ class MpvPlayer(Player):
         self._mpv['speed'] = 1.0
         # Only a recording that is gone on with begins elsewhere than at its start.
         self._mpv['start'] = f'{start:.3f}' if start else 'none'
-        self._mpv.loadfile(url)
+        # Whatever mpv reports before it has answered is newer than the last entry.
+        self._entry = self._newest_entry + 1
+        # python-mpv's loadfile() drops the answer, which has the entry's number.
+        self._entry = self._newest_entry = self._mpv.command('loadfile', url)['playlist_entry_id']
 
     def stop(self):
         self._stop_buffer_recording()
         self._stream_serial += 1
+        self._entry = None
         self._waiting_for_picture = False
         self._last_buffered = None
         self._live_clock = None
@@ -519,6 +540,7 @@ class MpvPlayer(Player):
         self._shutting_down = True
         super().begin_shutdown()
         self._stream_serial += 1
+        self._entry = None
         self._waiting_for_picture = False
         if self._mpv is not None:
             self._mpv.command_async('stop')
@@ -532,7 +554,8 @@ class MpvPlayer(Player):
         if player is not None:
             try:
                 player.command('stop')
-            except (OSError, RuntimeError):
+            except (OSError, RuntimeError, SystemError):
+                # python-mpv raises SystemError for a command that failed.
                 pass
         surface, self._surface = self._surface, None
         # Release the GL context (and its live ctypes callback) before the mpv handle.
