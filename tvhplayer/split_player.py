@@ -17,11 +17,13 @@ try:
     from .a11y import describe
     from .channel_view import CHANNEL_MIME
     from .core.channel_info import channel_key
+    from .core.stream_quality import Stalls
     from .player_bar import svg_icon
 except ImportError:
     from a11y import describe
     from channel_view import CHANNEL_MIME
     from core.channel_info import channel_key
+    from core.stream_quality import Stalls
     from player_bar import svg_icon
 
 MOST = 9
@@ -65,6 +67,8 @@ class Pane(QWidget):
         self.tries, self.retry_of, self.playing_since = 0, None, None
         # The start whose picture stands still.
         self.frozen_of = None
+        # When the picture of what plays had to wait for data.
+        self.stalls = Stalls()
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         surface.setParent(self)
         self.words = QLabel(self)
@@ -284,11 +288,14 @@ class SplitPlayer(QObject):
         def plays():
             if pane in self.panes:
                 pane.playing_since = time.monotonic()
+                # Filling the buffer before the first picture is no stall, nor is one of the channel before.
+                pane.stalls = Stalls()
                 pane.watch.stop()
                 started()
 
         def waits(on):
             if pane in self.panes:
+                pane.stalls.waits(on, time.monotonic())
                 self._waits_for_data(pane, on)
 
         pane.player.set_handlers(

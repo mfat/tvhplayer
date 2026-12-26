@@ -5,29 +5,81 @@ from concurrent.futures import Future
 from types import SimpleNamespace
 
 import pytest
+from PyQt6.QtWidgets import QApplication
 from test_pyqt6_ui import _make_player, _settle
 
 from tvhplayer.core.channel_info import NowNext, channel_key
 from tvhplayer.core.models import EpgEvent, InputStatus, SubscriptionStatus
-from tvhplayer.core.stream_quality import SLOW_SECONDS, StreamStats, StreamWatch, parse_stats, server_quality, tuner_quality
+from tvhplayer.core.stream_quality import (
+    REPEAT_SECONDS, STALL_SECONDS, Stalls, StreamStats, StreamWatch, parse_stats, server_quality, speed_text, tuner_quality,
+)
+from tvhplayer.player_toolbar import QualityMeter
 
 
 def test_the_players_answer_may_miss_anything():
-    assert parse_stats('525000\n3.1\n2\n1\nno') == StreamStats(525000, 3.1, 3, False)
-    assert parse_stats('\n\n\n\n') == parse_stats('') == parse_stats(None) == StreamStats()
-    assert parse_stats('10\nnan?\n\n4\nyes') == StreamStats(10, None, 4, True)
+    assert parse_stats('525000\n3.1\n2\n1') == StreamStats(525000, 3.1, 3)
+    assert parse_stats('\n\n\n') == parse_stats('') == parse_stats(None) == StreamStats()
+    assert parse_stats('10\nnan?\n\n4') == StreamStats(10, None, 4)
 
 
-def test_a_stream_is_slow_only_after_the_picture_had_to_wait():
+def test_a_stream_is_judged_by_its_stalls_not_its_speed():
     watch = StreamWatch()
-    assert watch.judge(StreamStats(), 0) is None
+    assert watch.judge(StreamStats(), 4) is None
     # Little data and a short buffer are normal for a radio channel.
-    quality = watch.judge(StreamStats(16000, 0.2, 0), 1)
+    quality = watch.judge(StreamStats(16000, 0.2, 0), 4)
     assert not quality.weak and quality.bars == 4 and quality.text == '0.1 Mb/s' and not quality.advice
-    quality = watch.judge(StreamStats(16000, 0.0, 0, True), 3)
+    quality = watch.judge(StreamStats(16000, 0.0, 0), 2)
+    assert quality.weak and quality.title == 'Short interruption' and quality.bars == 2 and quality.advice
+    quality = watch.judge(StreamStats(16000, 0.0, 0), 1)
     assert quality.weak and quality.title == 'Slow stream' and quality.bars == 1 and quality.advice
-    assert watch.judge(StreamStats(16000, 1.0, 0), 3 + SLOW_SECONDS - 1).weak
-    assert not watch.judge(StreamStats(16000, 1.0, 0), 3 + SLOW_SECONDS).weak
+
+
+def test_one_stall_is_told_from_several():
+    stalls = Stalls()
+    # mpv says once that nothing waits, before anything did.
+    stalls.waits(False, 0)
+    assert stalls.bars(0) == 4
+    stalls.waits(True, 10)
+    stalls.waits(True, 11)
+    # However long it lasts.
+    assert stalls.bars(10) == stalls.bars(500) == 1
+    stalls.waits(False, 500)
+    stalls.waits(False, 501)
+    assert stalls.bars(500) == stalls.bars(499 + STALL_SECONDS) == 2
+    assert stalls.bars(500 + STALL_SECONDS) == 4
+    stalls.waits(True, 530)
+    stalls.waits(False, 531)
+    assert stalls.bars(531) == stalls.bars(499 + REPEAT_SECONDS) == 1
+    # The first is long ago, and the second no longer fresh.
+    assert stalls.bars(500 + REPEAT_SECONDS) == 4
+    for second in range(600, 5600, 5):
+        stalls.waits(True, second)
+        stalls.waits(False, second + 1)
+    assert stalls.bars(5597) == 1 and len(stalls._ended) == 2
+
+
+def test_the_number_does_not_move_what_is_beside_it():
+    app = QApplication.instance() or QApplication([])
+    meter = QualityMeter()
+    widths = set()
+    for speed in (0, 9_000, 12_000, 140_000, 1_388_875, 8_875_000, 12_500_000, 124_000_000):
+        meter.show_quality(StreamWatch().judge(StreamStats(speed), 4))
+        widths.add(meter.sizeHint().width())
+        assert not meter.grab().isNull()
+    assert len(widths) == 1
+    assert meter._text_width('1.1 Mb/s') == meter._text_width('8.8 Mb/s')
+    assert speed_text(12_490_000) == '99.9 Mb/s' and speed_text(12_499_000) == '100 Mb/s'
+    for scale in (1, 2):
+        widths = set()
+        for signal in (0, 6000, 65535) if scale == 1 else (-100000, -40000, -9000):
+            meter.show_quality(tuner_quality(_tuner(signal=signal, signal_scale=scale, snr=1, snr_scale=scale, bps=9)))
+            widths.add(meter.sizeHint().width())
+        assert len(widths) == 1
+    # More than there is room kept for is still shown whole.
+    meter.show_quality(StreamWatch().judge(StreamStats(2_000_000_000), 4))
+    assert meter.sizeHint().width() >= meter._text_width('16000 Mb/s') + 44
+    meter.deleteLater()
+    app.processEvents()
 
 
 def _tuner(**values):
@@ -149,19 +201,19 @@ def test_the_meter_follows_one_stream_and_drops_late_answers(monkeypatch, tmp_pa
         window._read_quality()
         # An unanswered question is not asked again at every tick.
         assert len(requests) == 1 and len(calls) == 1
-        requests[0].set_result('525000\n3.1\n0\n0\nno')
+        requests[0].set_result('525000\n3.1\n0\n0')
         window._read_quality()
         assert meter.isVisible() and meter.quality.text == '4.2 Mb/s' and len(requests) == 2
         late_stats, late_tuner = requests[-1], calls[-1]
         _play(window, other)
         assert meter.isHidden()
-        late_stats.set_result('1\n1\n0\n0\nyes')
+        late_stats.set_result('1\n1\n0\n0')
         late_tuner(tuner_quality(_tuner(signal=1, signal_scale=1, snr=1, snr_scale=1)), None)
         window._read_quality()
         assert meter.isHidden() and window._tuner_quality is None
         # The tuner's own reading comes first once there is one.
         calls[-1](tuner_quality(_tuner(signal=53740, signal_scale=1, snr=24100, snr_scale=2, bps=9)), None)
-        requests[-1].set_result('525000\n3.1\n0\n0\nno')
+        requests[-1].set_result('525000\n3.1\n0\n0')
         window._read_quality()
         assert meter.quality.title == 'Good signal'
         meter.click()
@@ -169,6 +221,41 @@ def test_the_meter_follows_one_stream_and_drops_late_answers(monkeypatch, tmp_pa
         window._playback_active, window._playback_channel = False, None
         window._mark_playing_channel()
         assert meter.isHidden() and not meter.popup.isVisible() and not window._quality_timer.isActive()
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_a_stall_between_two_looks_is_shown(monkeypatch, tmp_path):
+    app, _ui, window, player, channel, other = _window(monkeypatch, tmp_path)
+    try:
+        requests = []
+        player.stream_stats = lambda: requests.append(Future()) or requests[-1]
+        pane, meter = window.split.selected, window.player_toolbar.meter
+
+        def look():
+            window._read_quality()
+            requests[-1].set_result('525000\n3.1\n0\n0')
+            window._read_quality()
+            return meter.quality.bars
+
+        # The buffer fills before the first picture.
+        player.on_waiting(True)
+        _play(window, channel)
+        player._events.handlers['playing'](None)
+        assert look() == 4
+        # It is over before the next look at the player.
+        player.on_waiting(True)
+        player.on_waiting(False)
+        assert look() == 2 and meter.quality.weak
+        player.on_waiting(True)
+        assert look() == 1
+        player.on_waiting(False)
+        assert look() == 1 and pane.frozen_of is not None
+        # Another channel starts afresh.
+        _play(window, other)
+        player._events.handlers['playing'](None)
+        assert look() == 4
     finally:
         window.close()
         app.processEvents()
