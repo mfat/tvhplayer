@@ -14,6 +14,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from .channel_info import channel_list_options
+from .dns_address import canonical_dns_address
 from .guide_feeds import GuideSource
 from .guide_match import Choice
 from .languages import LANGUAGE_AUTO, clean_language
@@ -401,7 +402,6 @@ def _normalize(data):
         address = address.strip()
     if address:
         try:
-            from .windows_dns import canonical_dns_address
             address = canonical_dns_address(address)
         except ValueError:
             address = ''

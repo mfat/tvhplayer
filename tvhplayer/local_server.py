@@ -24,7 +24,7 @@ if PRESENT:
         from .core.builtin_server import builtin_config_dir, find_bundled_binary, platform_supports_builtin
         from .builtin_supervisor import BuiltinSupervisor
         from .windows_backend_setup import WindowsBackendSetup
-        from .core.windows_dns import DnsAddressError, canonical_dns_address
+        from .core.dns_address import DnsAddressError, canonical_dns_address
         from .core.windows_prerequisites import failed_checks, pending_setup, restart_still_required
         from .windows_setup_checks import WindowsSetupChecks, problem_summary, setup_step
     else:
@@ -36,7 +36,7 @@ if PRESENT:
         from core.builtin_server import builtin_config_dir, find_bundled_binary, platform_supports_builtin
         from builtin_supervisor import BuiltinSupervisor
         from windows_backend_setup import WindowsBackendSetup
-        from core.windows_dns import DnsAddressError, canonical_dns_address
+        from core.dns_address import DnsAddressError, canonical_dns_address
         from core.windows_prerequisites import failed_checks, pending_setup, restart_still_required
         from windows_setup_checks import WindowsSetupChecks, problem_summary, setup_step
 else:

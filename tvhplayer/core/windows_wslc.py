@@ -369,7 +369,7 @@ class WslcRuntimeAdapter:
     def launch(self, image, name, owner, config, recordings, ports, udp_ports=(), dns_servers=()):
         if self.config_storage is None or not self.config_storage.volume:
             raise WslcError('Linux server settings have not been prepared.')
-        from .windows_dns import DnsAddressError, canonical_dns_address
+        from .dns_address import DnsAddressError, canonical_dns_address
         # --dns replaces inherited resolvers, so the caller passes the full list.
         # An empty list keeps WSLc's own DNS and adds no flags.
         dns = []
