@@ -13,13 +13,13 @@ try:
     from .core.epg import GUIDE_SECONDS
     from .core.filled_guide import FilledBackend, channels_without_guide, server_channel_key
     from .core.models import EpgQuery
-    from .core.playlist_sync import server_key
+    from .core.playlist_sync import account_key, server_key
     from .core.xmltv import is_local_server
 except ImportError:
     from core.epg import GUIDE_SECONDS
     from core.filled_guide import FilledBackend, channels_without_guide, server_channel_key
     from core.models import EpgQuery
-    from core.playlist_sync import server_key
+    from core.playlist_sync import account_key, server_key
     from core.xmltv import is_local_server
 
 CHECK_MS = 10 * 60 * 1000
@@ -93,7 +93,7 @@ class ServerGuide(QObject):
         if self._stop is not None or self.workers.closed or not self.is_on(server) or not host._channels:
             return
         key = server_key(server)
-        if self._retry.get(key, 0) > time.monotonic() or host._channels_server != key:
+        if self._retry.get(key, 0) > time.monotonic() or host._channels_server != account_key(server):
             return
         stop = self._stop = threading.Event()
         self._filling = key

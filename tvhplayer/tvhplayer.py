@@ -88,7 +88,7 @@ try:
     from .core.dns_errors import dns_problem, report_server_line, server_dns_failure, server_problem
     from .core.errors import TvhAuthError, TvhConnectionError, TvhError
     from .core.server_log import ServerLogFeed
-    from .core.models import PROTOCOL_HTTP, PROTOCOL_HTSP, Channel, DvrEntryUpdate, recordings_to_stop
+    from .core.models import PROTOCOL_HTTP, PROTOCOL_HTSP, Channel, DvrEntryUpdate, new_server_id, recordings_to_stop, with_server_ids
     from .core.urls import http_base_url, append_profile, insert_basic_auth
     from .core.recorder import DEFAULT_FORMAT, STALL_LIMIT, LocalRecorder, free_path, parse_ffmpeg_options
     from .core import convert
@@ -98,7 +98,7 @@ try:
     from .core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from .core.playlist import read_account
     from .core.playlist_sync import (
-        PlaylistSource, failed_channels, find_server, retest_entry, same_source, saved_source_key, server_key, source_key,
+        PlaylistSource, account_key, failed_channels, find_server, retest_entry, same_source, saved_source_key, server_key, source_key,
         account_is_due, account_state, update_is_due,
         valid_state_id,
     )
@@ -236,7 +236,7 @@ except ImportError:
     from core.dns_errors import dns_problem, report_server_line, server_dns_failure, server_problem
     from core.errors import TvhAuthError, TvhConnectionError, TvhError
     from core.server_log import ServerLogFeed
-    from core.models import PROTOCOL_HTTP, PROTOCOL_HTSP, Channel, DvrEntryUpdate, recordings_to_stop
+    from core.models import PROTOCOL_HTTP, PROTOCOL_HTSP, Channel, DvrEntryUpdate, new_server_id, recordings_to_stop, with_server_ids
     from core.urls import http_base_url, append_profile, insert_basic_auth
     from core.recorder import DEFAULT_FORMAT, STALL_LIMIT, LocalRecorder, free_path, parse_ffmpeg_options
     from core import convert
@@ -246,7 +246,7 @@ except ImportError:
     from core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from core.playlist import read_account
     from core.playlist_sync import (
-        PlaylistSource, failed_channels, find_server, retest_entry, same_source, saved_source_key, server_key, source_key,
+        PlaylistSource, account_key, failed_channels, find_server, retest_entry, same_source, saved_source_key, server_key, source_key,
         account_is_due, account_state, update_is_due,
         valid_state_id,
     )
@@ -2077,6 +2077,7 @@ class TvSourcesDialog(QDialog):
         if not self._leave_edit():
             return
         self._insert_server(len(self.servers), {
+            'id': new_server_id(),
             'name': 'New server',
             'url': '',
             'username': '',
@@ -2091,6 +2092,7 @@ class TvSourcesDialog(QDialog):
             return
         copy = dict(server)
         copy['name'] = f"{server.get('name') or UNTITLED_SERVER} (copy)"
+        copy['id'] = new_server_id()
         self._insert_server(self.server_list.currentRow() + 1, copy)
 
     def remove_server(self):
@@ -2960,7 +2962,7 @@ class ChannelFetch(QObject):
     def __init__(self, server, kinds=False, now_next=False, open_backend=create_backend, parent=None, session=None):
         super().__init__(parent)
         self.server = dict(server)
-        self.key = server_key(self.server)
+        self.key = account_key(self.server)
         self._now_next = now_next
         self.session = session or ServerSession(self.server, open_backend, services=kinds)
         self._thread = threading.Thread(target=self._run, name='channel-fetch', daemon=True)
@@ -3029,7 +3031,7 @@ class NowNextFetch(QObject):
     def __init__(self, server, channels, open_backend=create_backend, parent=None):
         super().__init__(parent)
         self.server = dict(server)
-        self.key = server_key(self.server)
+        self.key = account_key(self.server)
         self._channels = list(channels)
         self._open_backend = open_backend
         self._thread = threading.Thread(target=self._run, name='now-next', daemon=True)
@@ -3115,10 +3117,10 @@ class TunerUseFetch(QObject):
 
     done = pyqtSignal(str, object)
 
-    def __init__(self, server, parent=None):
+    def __init__(self, server, key, parent=None):
         super().__init__(parent)
         self._server = dict(server)
-        self.key = server_key(self._server)
+        self.key = key
         self._thread = threading.Thread(target=self._run, name='tuner-use', daemon=True)
 
     def start(self):
@@ -3736,7 +3738,7 @@ class TVHeadendClient(QMainWindow):
         self._setup_offer_this_session = False
         # Play the last channel once the first channel list arrives.
         self._play_on_start = self.plays_on_start() and not start_hidden
-        # server_key() of the server _channels came from, and the fetch still running.
+        # account_key() of the server _channels came from, and the fetch still running.
         self._channels_server = None
         self._channel_fetch = None
         self._live_channels = {}
@@ -3798,7 +3800,8 @@ class TVHeadendClient(QMainWindow):
         self._builtin_entries_fetching = False
         self._builtin_entries_read.connect(self._on_builtin_entries_read)
         self._local_job_finished.connect(self._on_local_job_finished)
-        # Per server_key(): (when read, TunerUse or None), the reads running, and the warnings given.
+        # Per _connection_name(): (when read, TunerUse or None), the reads running, and the warnings given.
+        self._connection_changes = {}
         self._tuner_use = {}
         self._tuner_use_fetches = {}
         self._conflicts_shown = set()
@@ -5497,7 +5500,7 @@ class TVHeadendClient(QMainWindow):
             self.show_channel_in_list(playing)
             return
         # It plays from another server: list that server's channels, then show it.
-        keys = [server_key(server) for server in self.servers]
+        keys = [account_key(server) for server in self.servers]
         keys.extend(self._source_info(item).key for item in self._direct_sources)
         for index, key in enumerate(keys):
             if key == self._playback_server:
@@ -5856,11 +5859,11 @@ class TVHeadendClient(QMainWindow):
         server = self.current_server()
         if not server or not self._server_requests_ready():
             return
-        key = server_key(server)
+        key = self._connection_name(server)
         cached = self._tuner_use.get(key)
         if cached is None or time.monotonic() - cached[0] > TUNER_USE_REFRESH_SECONDS:
             if key not in self._tuner_use_fetches:
-                fetch = TunerUseFetch(server, self)
+                fetch = TunerUseFetch(server, key, self)
                 fetch.done.connect(self._on_tuner_use)
                 self._tuner_use_fetches[key] = fetch
                 fetch.start()
@@ -6637,11 +6640,15 @@ class TVHeadendClient(QMainWindow):
         if source == self._channels_server and self._channel_fetch is None:
             self._watch_loaded()
             return
-        keys = [server_key(server) for server in self.servers]
+        keys = [account_key(server) for server in self.servers]
         keys.extend(self._source_info(item).key for item in self._direct_sources)
         if source not in keys:
             self._watch_on_load = None
-            self.statusbar.showMessage(f"The source of {name} is no longer among your TV sources.")
+            if any(server_key(server) == source for server in self.servers):
+                # Saved before two logins at one address were told apart.
+                self.statusbar.showMessage(f"More than one TV source could have {name}. Choose one first.")
+            else:
+                self.statusbar.showMessage(f"The source of {name} is no longer among your TV sources.")
         elif self.server_combo.currentIndex() != keys.index(source):
             self.server_combo.setCurrentIndex(keys.index(source))
         elif self._channel_fetch is None:
@@ -6759,7 +6766,7 @@ class TVHeadendClient(QMainWindow):
             return
         if reset:
             self._clear_channels()
-        self._channels_server = server_key(server)
+        self._channels_server = account_key(server)
         updates = {}
         # Whether any change can alter how many channels a group has. Most are
         # a channel's programme changing, which does not; counting every
@@ -7097,7 +7104,7 @@ class TVHeadendClient(QMainWindow):
         """What the place in a recording is kept under: its file, or its id on the server."""
         if row.key[0] != 'server':
             return f'file|{row.path}'
-        return f'{server_key(self.current_server() or {})}|{row.key[1]}'
+        return f'{account_key(self.current_server() or {})}|{row.key[1]}'
 
     def _keep_position(self):
         row, at = self._recording_on, self._held_position
@@ -7647,7 +7654,7 @@ class TVHeadendClient(QMainWindow):
 
         It uses a connection of its own, off the UI thread, for ``answered(stream, error)``.
         """
-        server = next((dict(server) for server in self.servers if server_key(server) == key), None)
+        server = next((dict(server) for server in self.servers if account_key(server) == key), None)
         source = next((copy.deepcopy(source) for source in self._direct_sources if self._source_info(source).key == key), None)
         if server is None and source is None:
             return False
@@ -7858,7 +7865,7 @@ class TVHeadendClient(QMainWindow):
         server = self.current_server()
         if server is None:
             return
-        key = server_key(server)
+        key = self._connection_name(server)
         if self._stream_profiles_loading == key:
             return
         if not force and key in self._stream_profiles_cache:
@@ -7884,9 +7891,9 @@ class TVHeadendClient(QMainWindow):
         server = self.current_server()
         if server is None:
             return
-        key = server_key(server)
+        key = self._connection_name(server)
         field = 'cast_profiles' if cast else 'stream_profiles'
-        selected = self.config.get(field, {}).get(key, AUTO_PROFILE if cast else '')
+        selected = self.config.get(field, {}).get(account_key(server), AUTO_PROFILE if cast else '')
         group = QActionGroup(menu)
         group.setExclusive(True)
         choices = [(AUTO_PROFILE, 'Automatic (recommended)')] if cast else []
@@ -7910,7 +7917,7 @@ class TVHeadendClient(QMainWindow):
         server = self.current_server()
         if server is None:
             return
-        self.config.setdefault(field, {})[server_key(server)] = value
+        self.config.setdefault(field, {})[account_key(server)] = value
         self.save_config()
         channel = self._playing_channel()
         applies_now = (field == 'cast_profiles') == bool(self.cast_manager.is_connected)
@@ -7924,7 +7931,7 @@ class TVHeadendClient(QMainWindow):
         # Do not clear a newer request for another server, however.
         if self._stream_profiles_loading == key:
             self._stream_profiles_loading = None
-        if self._closing or self.current_server() is None or server_key(self.current_server()) != key:
+        if self._closing or self.current_server() is None or self._connection_name(self.current_server()) != key:
             return
         if error:
             self.statusbar.showMessage(error)
@@ -8690,10 +8697,12 @@ class TVHeadendClient(QMainWindow):
     def _apply_servers(self, servers):
         """Take the edited list of servers. The channels are loaded again only for another connection."""
         previous = self.server_combo.currentIndex()
-        previous_key = server_connection_key(self.current_server())
+        shown = self.current_server()
+        previous_key, previous_account = server_connection_key(shown), account_key(shown) if shown else None
+        connections = {account_key(server): server_connection_key(server) for server in self.servers}
         direct = self._direct_source()
         self.servers = ensure_builtin_server(
-            servers,
+            with_server_ids(servers),
             self.config['builtin_http_port'],
             self.config['builtin_htsp_port'],
             *self._builtin_credentials(),
@@ -8703,15 +8712,31 @@ class TVHeadendClient(QMainWindow):
         if hasattr(self, 'server_guide'):
             self.server_guide.servers_changed(self.servers)
         selected = next((index for index, server in enumerate(self.servers)
-                         if server_connection_key(server) == previous_key),
+                         if account_key(server) == previous_account),
                         min(max(previous, 0), len(self.servers) - 1))
         if previous < 0:
             selected = next((i for i, server in enumerate(self.servers) if not is_builtin_server(server)), -1)
+        for server in self.servers:
+            key = account_key(server)
+            if key in connections and connections[key] != server_connection_key(server):
+                self._connection_changes[key] = self._connection_changes.get(key, 0) + 1
         self._fill_source_picker(selected, direct.state_id if direct else None)
         self.save_config()
         if server_connection_key(self.current_server()) != previous_key:
-            self.close_backend()
-            self.fetch_channels()
+            # Another login may see other channels, though the entry is the same one.
+            self._clear_channels()
+            self._source_changed()
+        elif shown and account_key(self.current_server()) != previous_account:
+            self._source_changed()
+
+    def _connection_name(self, server):
+        """``account_key`` for what is only remembered while the app runs. A changed login gets a new one.
+
+        So nothing read with the old login is used, not even an answer that comes later.
+        """
+        key = account_key(server)
+        changes = self._connection_changes.get(key)
+        return f'{key}#{changes}' if changes else key
 
     def show_source(self, raw):
         """Open TV Sources at a playlist, or at the server in use without one."""
@@ -11624,7 +11649,7 @@ class TVHeadendClient(QMainWindow):
             server = self.current_server()
             casting = self.cast_manager.is_connected
             profiles = self.config.get('cast_profiles' if casting else 'stream_profiles', {})
-            profile = profiles.get(server_key(server), AUTO_PROFILE if casting else '') if server else ''
+            profile = profiles.get(account_key(server), AUTO_PROFILE if casting else '') if server else ''
             if casting:
                 self._stream = None
                 self._show_playback_wait(watch=False)

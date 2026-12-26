@@ -67,7 +67,7 @@ try:
     from .core.filled_guide import entry_of, is_filled, record_programme
     from .core.guide import literal
     from .core.models import EpgQuery
-    from .core.playlist_sync import server_key
+    from .core.playlist_sync import login_key
     from .two_line_list import STATUS_ROLE, TwoLineDelegate
     from .player_bar import RECORD_RED
 except ImportError:
@@ -104,7 +104,7 @@ except ImportError:
     from core.filled_guide import entry_of, is_filled, record_programme
     from core.guide import literal
     from core.models import EpgQuery
-    from core.playlist_sync import server_key
+    from core.playlist_sync import login_key
     from two_line_list import STATUS_ROLE, TwoLineDelegate
     from player_bar import RECORD_RED
 
@@ -1224,7 +1224,7 @@ class GuidePane(QWidget):
     def channels_changed(self):
         """The main window has a new channel list, perhaps from another server."""
         server = self._current_server()
-        key = server_key(server) if server else None
+        key = login_key(server) if server else None
         if key != self._server:
             self._server = key
             self._restart(server)

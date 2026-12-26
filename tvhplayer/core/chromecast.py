@@ -460,7 +460,7 @@ class CastManager(QObject):
 
     def _prepare_channel(self, connection, request, cast, device, server, channel, profile, candidates=None):
         from .backend import create_backend
-        from .playlist_sync import server_key
+        from .playlist_sync import account_key
         backend = None
         try:
             if not self._current(connection, request):
@@ -471,7 +471,7 @@ class CastManager(QObject):
             hint = None
             if profile == AUTO_PROFILE:
                 # The 2: what worked before streams were converted here was a poorer choice.
-                key = f'2|{device.uuid}|{server_key(server)}'
+                key = f'2|{device.uuid}|{account_key(server)}'
                 if candidates is None:
                     try:
                         profiles = backend.list_profiles()

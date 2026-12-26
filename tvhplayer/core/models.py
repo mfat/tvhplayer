@@ -1,3 +1,4 @@
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -6,6 +7,28 @@ from .languages import clean_server_language
 
 PROTOCOL_HTTP = 'http'
 PROTOCOL_HTSP = 'htsp'
+
+
+def new_server_id():
+    return uuid.uuid4().hex
+
+
+def with_server_ids(servers):
+    """Copies of saved servers, each with an ID of its own.
+
+    The ID stays when the entry is renamed, edited or moved, and tells two
+    logins at one address apart. The built-in server is always the same one
+    and has none. A copied entry that kept the ID of the first gets another.
+    """
+    result, used = [], set()
+    for server in servers or []:
+        server = dict(server)
+        if not server.get('builtin'):
+            if not server.get('id') or server['id'] in used:
+                server['id'] = new_server_id()
+            used.add(server['id'])
+        result.append(server)
+    return result
 
 
 @dataclass
@@ -20,6 +43,8 @@ class ServerConfig:
     # This server's own languages; None follows Settings.
     audio_language: Optional[str] = None
     subtitle_language: Optional[str] = None
+    # Which saved entry this is, see with_server_ids(). It is not a secret.
+    id: str = ''
 
     @classmethod
     def from_dict(cls, data):
@@ -42,6 +67,7 @@ class ServerConfig:
             builtin=bool(data.get('builtin')),
             audio_language=clean_server_language(data.get('audio_language')),
             subtitle_language=clean_server_language(data.get('subtitle_language'), subtitles=True),
+            id=data['id'] if isinstance(data.get('id'), str) and data['id'].isalnum() else '',
         )
 
     def to_dict(self):
@@ -55,6 +81,7 @@ class ServerConfig:
             'builtin': self.builtin,
             'audio_language': self.audio_language,
             'subtitle_language': self.subtitle_language,
+            'id': self.id,
         }
 
 

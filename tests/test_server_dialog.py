@@ -453,7 +453,8 @@ def test_apply_persists_and_only_reloads_changed_active_connection(ui, monkeypat
 
         def __init__(self):
             super().__init__()
-            self.servers = [_remote('A'), _remote('B', 'http://other:9981')]
+            self.servers = [{**_remote('A'), 'id': 'a'}, {**_remote('B', 'http://other:9981'), 'id': 'b'}]
+            self._connection_changes = {}
             self.server_combo = ui.ServerPicker()
             self.server_combo.addItems(['A', 'B'])
             self.builtin = None
@@ -473,6 +474,14 @@ def test_apply_persists_and_only_reloads_changed_active_connection(ui, monkeypat
 
         def fetch_channels(self):
             self.fetched += 1
+
+        def _clear_channels(self):
+            self.cleared = True
+
+        def _source_changed(self):
+            assert self.cleared
+            self.close_backend()
+            self.fetch_channels()
 
     class Dialog(ui.TvSourcesDialog):
         def exec(self):

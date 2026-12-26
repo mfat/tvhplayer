@@ -1140,6 +1140,7 @@ def test_channel_list_marks_the_playing_channel(monkeypatch, tmp_path):
         window.get_backend = lambda: Backend()
         window._open_channel_backend = lambda server: Backend()
         window.servers = [{
+            'id': 'local',
             'name': 'local',
             'url': 'http://127.0.0.1:9981',
             'protocol': 'http',
@@ -1244,8 +1245,8 @@ def test_go_to_playing_channel_switches_to_its_server(monkeypatch, tmp_path):
         window.get_backend = lambda: Backend(window.current_server())
         window._open_channel_backend = Backend
         window.servers = [
-            {'name': 'Home', 'url': 'http://home.example:9981', 'protocol': 'http'},
-            {'name': 'Away', 'url': 'http://away.example:9981', 'protocol': 'http'},
+            {'id': 'home', 'name': 'Home', 'url': 'http://home.example:9981', 'protocol': 'http'},
+            {'id': 'away', 'name': 'Away', 'url': 'http://away.example:9981', 'protocol': 'http'},
         ]
         window.server_combo.blockSignals(True)
         window.server_combo.addItem('Home')

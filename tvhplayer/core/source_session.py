@@ -22,7 +22,7 @@ from .channel_info import channel_key
 from .direct_playlist import DirectPlaylist
 from .iptv_catalog import PAGE_SIZE
 from .models import Channel, ChannelTag
-from .playlist_sync import server_key
+from .playlist_sync import account_key
 
 DIRECT_PREFIX = 'direct:'
 
@@ -135,7 +135,7 @@ SERVER_CAPABILITIES = frozenset(Capability)
 
 
 def server_info(server) -> SourceInfo:
-    return SourceInfo(server_key(server), server.get('name') or '', SERVER_CAPABILITIES)
+    return SourceInfo(account_key(server), server.get('name') or '', SERVER_CAPABILITIES)
 
 
 class ServerSession(SourceSession):

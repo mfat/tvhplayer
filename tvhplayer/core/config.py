@@ -17,12 +17,12 @@ from .channel_info import channel_list_options
 from .guide_feeds import GuideSource
 from .guide_match import Choice
 from .languages import LANGUAGE_AUTO, clean_language
-from .models import ServerConfig
+from .models import ServerConfig, with_server_ids
 from .player import (
     DEINTERLACE_AUTO, DEINTERLACE_MODES, HARDWARE_DECODING_DEFAULT, HARDWARE_DECODING_MODES,
     SUBTITLE_POSITIONS, SUBTITLE_SCALES,
 )
-from .playlist_sync import UPDATE_NEVER, PlaylistSource, clean_updates, valid_state_id
+from .playlist_sync import UPDATE_NEVER, PlaylistSource, account_key, clean_updates, server_key, valid_state_id
 from .recents import clean_recents
 from .guide_policy import clean_policy
 from .reminders import clean_reminders
@@ -235,7 +235,8 @@ def _normalize(data):
         for server in servers:
             if not server['builtin']:
                 server['url'] = pin_http_port(server['url'])
-    cfg['servers'] = servers
+    unnamed = [not server['builtin'] and not server['id'] for server in servers]
+    servers = cfg['servers'] = with_server_ids(servers)
     cfg['http_ports_pinned'] = True
     cfg['playlists'] = [
         PlaylistSource.from_dict(raw).to_dict()
@@ -383,7 +384,42 @@ def _normalize(data):
     if not address:
         cfg['wslc_extra_dns'] = False
     cfg['wslc_extra_dns_address'] = address
+    _name_accounts(cfg, [server for server, new in zip(servers, unnamed) if new])
     return cfg
+
+
+def _name_accounts(cfg, servers):
+    """Move what was saved under the address of ``servers``, which just got their IDs, to those IDs.
+
+    Where several entries share an address nothing says whose it was. That is
+    kept as it is, under the address, and not given to any of them.
+    """
+    addresses = [server_key(server) for server in cfg['servers']]
+    names = {server_key(server): account_key(server) for server in servers
+             if server_key(server) and addresses.count(server_key(server)) == 1}
+    if not names:
+        return
+    for field in ('stream_profiles', 'cast_profiles', 'recent_channels'):
+        cfg[field] = {names.get(key, key): value for key, value in cfg[field].items()}
+    # device|address
+    cfg['cast_auto_profiles'] = {
+        _renamed_end(key, names): value for key, value in cfg['cast_auto_profiles'].items()}
+    positions = {}
+    for key, value in cfg['recording_positions'].items():
+        # address|recording
+        address, bar, recording = key.rpartition('|')
+        positions[names.get(address, address) + bar + recording] = value
+    cfg['recording_positions'] = positions
+    if cfg['last_channel'].get('server') in names:
+        cfg['last_channel'] = {**cfg['last_channel'], 'server': names[cfg['last_channel']['server']]}
+    cfg['reminders'] = [{**item, 'source': names.get(item['source'], item['source'])} for item in cfg['reminders']]
+
+
+def _renamed_end(key, names):
+    for address, name in names.items():
+        if key.endswith(f'|{address}'):
+            return key[:-len(address)] + name
+    return key
 
 
 def _guide_choices(data):

@@ -410,22 +410,45 @@ def server_key(server) -> str:
     return (server.get('url') or '').strip().rstrip('/')
 
 
+def account_key(server) -> str:
+    """How channels, playback and history name the saved server they belong to.
+
+    Two entries at one address have different logins and may see different
+    channels, so this is the entry's own ID. ``server_key`` is for what belongs
+    to the server itself, whoever logs in: its playlists, tuners and guides.
+    """
+    if not server.get('builtin') and server.get('id'):
+        return f"server:{server['id']}"
+    return server_key(server)
+
+
+def login_key(server):
+    """``account_key`` with the address and login used now, which an edit of the entry changes. Not for saving."""
+    if server.get('builtin'):
+        return BUILTIN_SERVER_KEY
+    return (account_key(server), *(server.get(name) or '' for name in ('url', 'username', 'password', 'protocol', 'htsp_port')))
+
+
 def find_server(servers, server):
     """The place of ``server`` in ``servers``, or None.
 
-    Two entries can share an address and differ in their login, so the entry
-    with the same login and name is taken first. ``server_key`` alone says
-    only which server a playlist belongs to.
+    Its ID says which it is. Without one, an entry with the same login is
+    taken, or the only entry at its address: never one login of several.
     """
     if server is None:
         return None
+    if server.get('id') and not server.get('builtin'):
+        for index, entry in enumerate(servers):
+            if entry.get('id') == server['id']:
+                return index
     login = ('username', 'password', 'protocol', 'htsp_port')
-    same = [index for index, entry in enumerate(servers) if server_key(entry) == server_key(server)]
-    for fields in (('name', *login), login, ()):
+    same = [index for index, entry in enumerate(servers) if server_key(entry) == server_key(server)
+            and not (entry.get('id') and server.get('id') and not server.get('builtin'))]
+    for fields in (('name', *login), login):
         for index in same:
             if all((servers[index].get(name) or '') == (server.get(name) or '') for name in fields):
                 return index
-    return None
+    return same[0] if len(same) == 1 else None
 
 
 def ffmpeg_for_server(server, which=shutil.which, starter=install_starter) -> str:
