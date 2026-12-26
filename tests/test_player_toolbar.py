@@ -11,7 +11,7 @@ from test_pyqt6_ui import _make_player, _settle
 from tvhplayer.core.channel_info import NowNext, channel_key
 from tvhplayer.core.models import EpgEvent, InputStatus, SubscriptionStatus
 from tvhplayer.core.stream_quality import (
-    REPEAT_SECONDS, STALL_SECONDS, Stalls, StreamStats, StreamWatch, parse_stats, server_quality, speed_text, tuner_quality,
+    LONG_STALL, REPEAT_SECONDS, STALL_SECONDS, Stalls, StreamStats, StreamWatch, parse_stats, server_quality, speed_text, tuner_quality,
 )
 from tvhplayer.player_toolbar import QualityMeter
 
@@ -42,7 +42,9 @@ def test_one_stall_is_told_from_several():
     stalls.waits(True, 10)
     stalls.waits(True, 11)
     # However long it lasts.
-    assert stalls.bars(10) == stalls.bars(500) == 1
+    assert stalls.bars(10) == stalls.bars(400) == 1
+    stalls = Stalls()
+    stalls.waits(True, 499)
     stalls.waits(False, 500)
     stalls.waits(False, 501)
     assert stalls.bars(500) == stalls.bars(499 + STALL_SECONDS) == 2
@@ -56,6 +58,20 @@ def test_one_stall_is_told_from_several():
         stalls.waits(True, second)
         stalls.waits(False, second + 1)
     assert stalls.bars(5597) == 1 and len(stalls._ended) == 2
+
+
+def test_a_long_stall_is_no_short_interruption_once_it_is_over():
+    stalls = Stalls()
+    stalls.waits(True, 10)
+    stalls.waits(False, 10 + LONG_STALL)
+    ended = 10 + LONG_STALL
+    assert stalls.bars(ended) == stalls.bars(ended + STALL_SECONDS - 1) == 1
+    assert stalls.bars(ended + STALL_SECONDS) == 4
+    # Just short of that it is one.
+    stalls = Stalls()
+    stalls.waits(True, 10)
+    stalls.waits(False, 9.9 + LONG_STALL)
+    assert stalls.bars(ended) == 2
 
 
 def test_the_number_does_not_move_what_is_beside_it():

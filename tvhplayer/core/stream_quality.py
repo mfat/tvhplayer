@@ -9,6 +9,8 @@ from .signal import signal_readings
 
 # A single stall is shown for this long after it is over.
 STALL_SECONDS = 15
+# From this many seconds on a stall is no short one, also once it is over.
+LONG_STALL = 5
 # Two stalls that ended within this time make a slow stream.
 REPEAT_SECONDS = 60
 # The most room the number takes, by its unit, so that it does not move what is beside it.
@@ -70,20 +72,26 @@ class Stalls:
     """
 
     def __init__(self):
-        self._waiting = False
+        # Since when it waits, or None.
+        self._since = None
+        # When the last ones ended, and whether each was long.
         self._ended = deque(maxlen=2)
 
     def waits(self, on: bool, now: float):
-        if self._waiting and not on:
-            self._ended.append(now)
-        self._waiting = bool(on)
+        if on:
+            self._since = now if self._since is None else self._since
+        elif self._since is not None:
+            self._ended.append((now, now - self._since >= LONG_STALL))
+            self._since = None
 
     def bars(self, now: float) -> int:
-        """Four without a recent stall, two after a single one, one while it lasts or when they repeat."""
-        recent = [ended for ended in self._ended if now - ended < REPEAT_SECONDS]
-        if self._waiting or len(recent) > 1:
+        """Four without a recent stall, two after a single short one, one while it lasts, after a long one or when they repeat."""
+        recent = [stall for stall in self._ended if now - stall[0] < REPEAT_SECONDS]
+        if self._since is not None or len(recent) > 1:
             return 1
-        return 2 if recent and now - recent[-1] < STALL_SECONDS else 4
+        if not recent or now - recent[-1][0] >= STALL_SECONDS:
+            return 4
+        return 1 if recent[-1][1] else 2
 
 
 # What is said for that many bars: the title and the advice.
