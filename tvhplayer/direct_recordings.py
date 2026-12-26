@@ -23,13 +23,13 @@ try:
     from .core.library import DONE, FAILED, MISSED, PENDING, RECORDING, SCHEDULED
     from .core.errors import PlaylistError
     from .core.recorder import free_path, parse_ffmpeg_options
-    from .core.source_session import DirectSession
+    from .core.direct_session import DirectSession
 except ImportError:
     from core.direct_playlist import DirectPlaylist
     from core.library import DONE, FAILED, MISSED, PENDING, RECORDING, SCHEDULED
     from core.errors import PlaylistError
     from core.recorder import free_path, parse_ffmpeg_options
-    from core.source_session import DirectSession
+    from core.direct_session import DirectSession
 
 TICK_MS = 2000
 # Seconds until a stream that ended or did not open is tried again; it doubles.

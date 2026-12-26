@@ -435,6 +435,7 @@ def test_htsp_connection_requires_working_http_endpoint(ui, monkeypatch, http_er
         assert dialog.problem_label.text().startswith('Live TV works')
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('change, reloads, selected', [
     ('rename_other', 0, 0), ('rename_active', 0, 0),
     ('remove_other', 0, 0), ('move_active', 0, 1),
@@ -449,6 +450,10 @@ def test_apply_persists_and_only_reloads_changed_active_connection(ui, monkeypat
         _apply_servers = ui.MainWindow._apply_servers
         _usable_servers = staticmethod(ui.MainWindow._usable_servers)
         _direct_source = ui.MainWindow._direct_source
+        _shown_key = ui.MainWindow._shown_key
+        selected_source = ui.MainWindow.selected_source
+        _chosen_of = ui.MainWindow._chosen_of
+        _chosen_source = ui.MainWindow._chosen_source
         _fill_source_picker = ui.MainWindow._fill_source_picker
         _direct_sources = _servers_aside = ()
 
@@ -460,7 +465,7 @@ def test_apply_persists_and_only_reloads_changed_active_connection(ui, monkeypat
             self.server_combo.addItems(['A', 'B'])
             self.builtin = None
             self.sources = ui.SourceRegistry()
-            self.sources.register(ui.ServerProvider(self))
+            self.sources.register(ui.ServerProvider(lambda: self.servers, None))
             self.config = {'builtin_http_port': 9981, 'builtin_htsp_port': 9982, 'builtin_autostart': True}
             self.config_store = SimpleNamespace(servers=self.servers)
             self.saved = []

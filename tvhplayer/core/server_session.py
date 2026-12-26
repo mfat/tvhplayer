@@ -13,11 +13,16 @@ from .saved_servers import account_key, is_builtin_server
 from .source_session import Capability, ServerSnapshot, SourceClosed, SourceInfo, SourceSession, Stream
 from .urls import append_profile, http_base_url, insert_basic_auth
 
-SERVER_CAPABILITIES = frozenset(Capability)
+# Named one by one: a capability added for another kind of source is not a server's by itself.
+SERVER_CAPABILITIES = frozenset((
+    Capability.GUIDE, Capability.SERVER_RECORDING, Capability.LOCAL_RECORDING, Capability.CAST, Capability.ADMINISTRATION,
+))
 
 
 def server_info(server) -> SourceInfo:
-    return SourceInfo(account_key(server), server.get('name') or '', SERVER_CAPABILITIES)
+    # The built-in server saves on this computer, so there is one way to record.
+    capabilities = SERVER_CAPABILITIES - {Capability.LOCAL_RECORDING} if is_builtin_server(server) else SERVER_CAPABILITIES
+    return SourceInfo(account_key(server), server.get('name') or '', capabilities)
 
 
 def ready_address(server, channel, profile=''):
@@ -40,6 +45,8 @@ class ServerSession(SourceSession):
     ``backend`` is the whole server interface, for the guide, recording, live
     updates and administration. Whoever takes it with ``detach`` closes it.
     """
+
+    connected = True
 
     def __init__(self, server=None, open_backend=create_backend, services=False, backend=None):
         super().__init__()

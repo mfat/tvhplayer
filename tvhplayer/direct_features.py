@@ -23,7 +23,8 @@ try:
     from .core.iptv_catalog import CatalogChannels
     from .core.library import Library
     from .core.epg import MAX_CHANNELS, Epg, remove_old_files
-    from .core.source_session import DirectSession, SourceClosed
+    from .core.source_session import SourceClosed
+    from .core.direct_session import DirectSession
     from .core.stalker_helper import PortalHelper
     from .direct_dialogs import (
         ChooseStationDialog, PlanRecordingDialog, SavedChannelsDialog,
@@ -39,7 +40,8 @@ except ImportError:
     from core.iptv_catalog import CatalogChannels
     from core.library import Library
     from core.epg import MAX_CHANNELS, Epg, remove_old_files
-    from core.source_session import DirectSession, SourceClosed
+    from core.source_session import SourceClosed
+    from core.direct_session import DirectSession
     from core.stalker_helper import PortalHelper
     from direct_dialogs import (
         ChooseStationDialog, PlanRecordingDialog, SavedChannelsDialog,

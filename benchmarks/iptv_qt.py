@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import QApplication
 from tvhplayer.channel_view import ChannelTableModel, ChannelTableView
 from tvhplayer.core.playlist import xtream_playlist_url
 from tvhplayer.core.playlist_source import PlaylistSource
-from tvhplayer.core.source_session import DirectSession
+from tvhplayer.core.direct_session import DirectSession
 
 
 def xc_rows(count):

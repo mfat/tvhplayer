@@ -18,11 +18,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 
-from .channel_info import channel_key
-from .saved_servers import DIRECT_PREFIX
-from .direct_playlist import DirectPlaylist
 from .iptv_catalog import PAGE_SIZE
-from .models import Channel, ChannelTag
+from .models import Channel, ChannelTag, EpgEvent
 
 
 class Capability(Enum):
@@ -69,6 +66,12 @@ class ServerSnapshot:
     channels: List[Channel] = field(repr=False)
     tags: List[ChannelTag] = field(repr=False)
     services: List[dict] = field(repr=False)
+    # Whether the list is read a page at a time.
+    paged = False
+
+    @property
+    def shown_first(self) -> List[Channel]:
+        return self.channels
 
 
 @dataclass(frozen=True)
@@ -95,6 +98,14 @@ class CatalogSnapshot:
     # Whether the user left channels out, so that rows are not the playlist's own.
     filtered: bool = False
 
+    paged = True
+    # What a server says of its channels beside the list.
+    services = ()
+
+    @property
+    def shown_first(self) -> List[Channel]:
+        return self.first
+
     def __post_init__(self):
         if len(self.first) > PAGE_SIZE:
             raise ValueError('The first page is too long')
@@ -105,6 +116,9 @@ class CatalogSnapshot:
 
 class SourceSession(ABC):
     """One opening of a source."""
+
+    # Whether it holds a connection that the window keeps using: a server's.
+    connected = False
 
     def __init__(self):
         self._closed = threading.Event()
@@ -128,63 +142,18 @@ class SourceSession(ABC):
     def resolve(self, channel: Channel, profile: Optional[str] = None) -> Stream:
         """Return the address of a channel from this source. Blocks."""
 
+    def resolve_apart(self, channel: Channel, profile: Optional[str] = None) -> Stream:
+        """``resolve`` in a session whose list was not loaded, for a channel of an earlier one. Blocks."""
+        return self.resolve(channel, profile)
 
-def direct_key(source) -> str:
-    """How settings name a direct playlist. It is not an address."""
-    return DIRECT_PREFIX + source.state_id
-
-
-# The guide and recording are this app's own, see epg and direct_recordings.
-DIRECT_CAPABILITIES = frozenset((Capability.GUIDE, Capability.LOCAL_RECORDING, Capability.CAST))
-
-
-def direct_info(source) -> SourceInfo:
-    return SourceInfo(direct_key(source), source.name, DIRECT_CAPABILITIES)
-
-
-class DirectSession(SourceSession):
-    """An M3U playlist, Xtream or portal account, read from its own catalog file."""
-
-    def __init__(self, directory, source, refresh=False, last_key=None, library=None, portals=None):
-        super().__init__()
-        self._playlist = DirectPlaylist(directory, source, refresh, last_key, library, portals)
-
-    def close(self):
-        super().close()
-        self._playlist.close()
-
-    def load(self, progress=None):
-        self._check()
-        playlist = self._playlist
-        try:
-            first = playlist.get_channels(progress)
-        except Exception:
-            self._check()
-            raise
-        self._check()
-        return CatalogSnapshot(
-            source_id=playlist.source.state_id, revision=playlist.revision, size=playlist.size,
-            first=first, open=playlist.open, tags=playlist.tags, counts=playlist.counts,
-            group_ids=playlist.group_ids, last_channel=playlist.last_channel,
-            details=playlist.details, filtered=playlist.filtered,
-        )
-
-    def resolve(self, channel, profile=None):
-        self._check()
-        url, headers = self._playlist.stream(channel)
-        self._check()
-        return Stream(url, headers)
+    def events(self, channel: Channel, limit: int = 24) -> List[EpgEvent]:
+        """What is on, from now. Only asked of a source that declares ``Capability.GUIDE``. Blocks."""
+        raise NotImplementedError
 
 
 def stream_apart(session, channel, profile=None):
     """The address of ``channel`` now, over a ``session`` of its own, which is closed. Blocks."""
     try:
-        if isinstance(session, DirectSession):
-            catalog = session.load()
-            with catalog.open() as reader:
-                channel = reader.channel(catalog.revision, channel_key(channel))
-            if channel is None:
-                raise LookupError('The channel is no longer in the playlist')
-        return session.resolve(channel, profile)
+        return session.resolve_apart(channel, profile)
     finally:
         session.close()

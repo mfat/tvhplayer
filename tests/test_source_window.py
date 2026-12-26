@@ -1,6 +1,7 @@
 """The window with sources that are neither TVHeadend nor a playlist."""
 
 import json
+import time
 import threading
 from contextlib import nullcontext
 
@@ -9,9 +10,9 @@ import pytest
 from tests.test_pyqt6_ui import _make_player, _wait_for_channels, _wait_until
 from tvhplayer import local_server
 from tvhplayer.core.iptv_catalog import PAGE_SIZE
-from tvhplayer.core.models import Channel
+from tvhplayer.core.models import Channel, EpgEvent
 from tvhplayer.core.playlist_source import PlaylistSource
-from tvhplayer.core.source_session import CatalogSnapshot, SourceInfo, SourceSession, Stream
+from tvhplayer.core.source_session import Capability, CatalogSnapshot, ServerSnapshot, SourceInfo, SourceSession, Stream
 from tvhplayer.core.sources import SourceProvider
 
 SIZE = 1_000_000
@@ -97,10 +98,10 @@ class Window:
         self.prepare_session = lambda session: None
         self.played = []
         self.player.play = lambda url, headers=None: self.played.append((url, headers))
-        self.window._source_info = lambda source: SourceInfo('fake:' + source.state_id, source.name)
-        self.window._open_source_session = self._open
+        self.window.playlists.info = lambda source: SourceInfo('fake:' + source.state_id, source.name)
+        self.window.playlists.open = self._open
 
-    def _open(self, source, _refresh, _last_key):
+    def _open(self, source, _refresh=False, _last_key=None):
         session = FakeSession(source)
         self.prepare_session(session)
         self.sessions.append(session)
@@ -807,3 +808,124 @@ def test_a_third_kind_is_added_restarted_edited_and_removed_by_the_user(monkeypa
     finally:
         window.close()
         app.processEvents()
+
+
+class Station:
+    """What a kind of source keeps of one of its own: no playlist, and no server."""
+
+    def __init__(self, name):
+        self.name = name
+
+
+class RadioSession(SourceSession):
+    def __init__(self, entry, asked):
+        super().__init__()
+        self.entry, self.asked = entry, asked
+
+    def load(self, progress=None):
+        first = [Channel(uuid=f'{self.entry.name}-{n}', name=f'{self.entry.name} {n}') for n in range(3)]
+        return ServerSnapshot(first, [], [])
+
+    def resolve(self, channel, profile=None):
+        self._check()
+        return Stream(f'https://radio.invalid/{channel.uuid}', {'X-Token': 'secret'})
+
+    def events(self, channel, limit=24):
+        self._check()
+        self.asked.append(channel.name)
+        now = int(time.time())
+        return [EpgEvent(title='The news', start=now, stop=now + 600)]
+
+
+class Radio(SourceProvider):
+    id = 'radio'
+
+    def __init__(self, *capabilities):
+        self.saved, self.sessions, self.asked = [Station('One'), Station('Two')], [], []
+        self.capabilities = frozenset(capabilities)
+
+    def entries(self):
+        return self.saved
+
+    def info(self, entry):
+        return SourceInfo('radio:' + entry.name, entry.name, self.capabilities)
+
+    def open(self, entry, refresh=False, last_key=None):
+        self.sessions.append(RadioSession(entry, self.asked))
+        return self.sessions[-1]
+
+
+@pytest.fixture
+def radio(monkeypatch, tmp_path):
+    (tmp_path / 'tvhplayer.conf').write_text('{"play_on_start": false}', encoding='utf-8')
+    opened = []
+
+    def make(*capabilities):
+        def prepare(ui):
+            monkeypatch.setattr(ui, 'platform_supports_builtin', lambda: False)
+            monkeypatch.setattr(ui, 'create_backend', lambda *_a: pytest.fail('connected to a server'))
+            monkeypatch.setattr(ui.RecordingDurationDialog, 'exec', lambda _dialog: ui.QDialog.DialogCode.Accepted)
+
+        app, ui, window, _player = _make_player(monkeypatch, tmp_path, prepare)
+        provider = Radio(*capabilities)
+        window.sources.register(provider)
+        # Listed before the servers and playlists: nothing goes by the place in the list.
+        window.sources._providers.insert(0, window.sources._providers.pop())
+        window.open_direct_playlist(PlaylistSource('Home', str(tmp_path / 'none.m3u'), 'direct'))
+        _wait_until(app, lambda: window._channel_fetch is None, 'the playlist')
+        assert window._direct_source().name == 'Home' and window.server_combo.currentIndex() == 2
+        window.server_combo.setCurrentIndex(0)
+        _wait_until(app, lambda: window._channels and window._channel_fetch is None, 'the channels')
+        assert window.current_server() is None and window._direct_source() is None
+        opened.append((app, window))
+        return app, ui, window, provider
+
+    yield make
+    for app, window in opened:
+        window.close()
+        app.processEvents()
+
+
+def test_a_whole_list_of_a_third_kind_is_shown_and_its_capabilities_work(radio, monkeypatch, tmp_path):
+    app, ui, window, provider = radio(Capability.GUIDE, Capability.LOCAL_RECORDING)
+    assert window._catalog is None and window.channel_model.rowCount() == 3 and window.guide_btn.isEnabled()
+    channel = window.channel_from_row(1)
+    for ask in (window.show_channel_epg, window.show_guide):
+        provider.asked.clear()
+        ask(channel)
+        _wait_until(app, lambda: window.findChildren(ui.EPGDialog), 'the guide')
+        dialog, = window.findChildren(ui.EPGDialog)
+        assert provider.asked == ['One 1'] and dialog.epg_list.count() == 1
+        # It has no recording by a server, so no button for it.
+        assert not [button for button in dialog.findChildren(ui.QPushButton) if button.isVisibleTo(dialog) and 'Record' in button.text()]
+        dialog.close()
+        dialog.setParent(None)
+    started = []
+
+    class Recorder:
+        is_running, file_path, error = False, '', ''
+
+        def start(self, url, path, username, password, options, headers=None):
+            started.append((url, username, headers))
+
+    window.new_local_recorder = Recorder
+    monkeypatch.setattr(window, '_begin_local_job', lambda *_a: None)
+    monkeypatch.setattr(window, 'local_recording_dir', lambda: str(tmp_path))
+    window.start_local_recording(channel)
+    # Another source is shown before the address comes.
+    window.server_combo.setCurrentIndex(1)
+    _wait_until(app, lambda: started, 'the recording')
+    assert started == [('https://radio.invalid/One-1', '', {'X-Token': 'secret'})]
+    assert all(session.closed for session in provider.sessions[:-1])
+
+
+def test_what_a_third_kind_does_not_declare_stays_off(radio):
+    app, _ui, window, provider = radio()
+    said = []
+    window.statusbar.showMessage = lambda text, *_args: said.append(text)
+    channel = window.channel_from_row(0)
+    for ask in (window.show_channel_epg, window.show_guide, window.start_local_recording, window.start_recording):
+        said.clear()
+        ask(channel)
+        assert said and 'not available' in said[-1], ask.__name__
+    assert provider.asked == [] and not window._server_calls

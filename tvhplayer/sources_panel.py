@@ -53,6 +53,7 @@ try:
     from .player_bar import file_icon
     from .playlist_dialogs import BUSY, CHECK_HINT, PlaylistJob, channel_count, save_edit, waits_for_server
     from .settings_widgets import SettingRow, SettingsGroup, SlidingStack
+    from .source_providers import IPTV_TYPES
     from .source_pages import (
         BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, OtherSettings, PlaylistParts,
         ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, danger_button,
@@ -77,6 +78,7 @@ except ImportError:
     from player_bar import file_icon
     from playlist_dialogs import BUSY, CHECK_HINT, PlaylistJob, channel_count, save_edit, waits_for_server
     from settings_widgets import SettingRow, SettingsGroup, SlidingStack
+    from source_providers import IPTV_TYPES
     from source_pages import (
         BUSY_COLOR, IDLE_COLOR, NEWS_COLOR, OK_COLOR, RECEIVER, ChooseStep, ConfirmBar, LastScanCard, OtherSettings, PlaylistParts,
         ScanStep, StreamsCard, TintedBar, TunersCard, WheelGuard, button_for, danger_button,
@@ -86,7 +88,6 @@ except ImportError:
 DOT_ROLE = STATUS_ROLE + 1
 KIND_ROLE = STATUS_ROLE + 2
 TYPE_ROLE = STATUS_ROLE + 3
-IPTV_TYPES = {'m3u': 'Playlist', 'xc': 'Xtream Codes', 'stalker': 'Stalker portal'}
 KIND_WORDS = {'aerial': 'Antenna', 'cable': 'Cable', 'satellite': 'Satellite', 'iptv': 'IPTV', 'playlist': 'IPTV'}
 ACCOUNT_COLORS = {'ended': '#dc2626', 'blocked': '#dc2626', 'soon': NEWS_COLOR}
 BUSY_POLL_MS = 1000

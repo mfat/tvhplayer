@@ -5,6 +5,10 @@ import types
 
 import pytest
 
+from builds import needs_servers
+
+needs_servers()
+
 from tests import test_server_accounts as accounts
 from tests.test_pyqt6_ui import _CastClient, _FakePlayer
 from tvhplayer.core.chromecast import CastDevice
@@ -84,7 +88,7 @@ class Window(accounts.Window):
         self.until(lambda: self.window._channel_fetch is None and not self.window.direct.workers.waiting, 'the channel list')
 
     def key(self, name):
-        return self.window._source_info(self.sources[name]).key if name in self.sources else account_key(self.entry(name))
+        return self.window.playlists.info(self.sources[name]).key if name in self.sources else account_key(self.entry(name))
 
     def browse(self, name):
         if name in self.sources:

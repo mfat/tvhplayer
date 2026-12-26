@@ -40,7 +40,7 @@ try:
         PRESENT as HAS_SERVERS, ServerLogFeed, ServerSession, TvhAdmin, create_backend, failed_channels, ready_address,
         retest_entry,
     )
-    from .core.source_session import Capability, CatalogSnapshot, DirectSession, direct_info, stream_apart
+    from .core.source_session import Capability, stream_apart
     from .catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
     from .core.open_source import OpenSource, close_session
     from .core.sources import SavedSource, SourceRegistry
@@ -182,7 +182,7 @@ except ImportError:
         PRESENT as HAS_SERVERS, ServerLogFeed, ServerSession, TvhAdmin, create_backend, failed_channels, ready_address,
         retest_entry,
     )
-    from core.source_session import Capability, CatalogSnapshot, DirectSession, direct_info, stream_apart
+    from core.source_session import Capability, stream_apart
     from catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
     from core.open_source import OpenSource, close_session
     from core.sources import SavedSource, SourceRegistry
@@ -2989,12 +2989,14 @@ class ChannelFetch(QObject):
     failed = pyqtSignal(str)
     progress = pyqtSignal(str)
 
-    def __init__(self, server, kinds=False, now_next=False, open_backend=create_backend, parent=None, session=None):
+    def __init__(self, source, refresh=False, last_key=None, now_next=False, parent=None):
+        """``source`` is a ``SavedSource`` of any kind."""
         super().__init__(parent)
-        self.server = dict(server)
-        self.key = account_key(self.server)
+        self.key, self.name = source.key, source.info.name
+        self.session = source.open(refresh, last_key)
+        # The entry of a server, which the window asks for more. Empty for other kinds.
+        self.server = dict(source.entry) if self.session.connected else {}
         self._now_next = now_next
-        self.session = session or ServerSession(self.server, open_backend, services=kinds)
         self._thread = threading.Thread(target=self._run, name='channel-fetch', daemon=True)
 
     @property
@@ -3021,16 +3023,15 @@ class ChannelFetch(QObject):
     def _run(self):
         try:
             loaded = self.session.load(self.progress.emit)
-            catalog = loaded if isinstance(loaded, CatalogSnapshot) else None
             result = {
-                'channels': catalog.first if catalog else loaded.channels,
+                'channels': loaded.shown_first,
                 'tags': loaded.tags,
-                'services': [] if catalog else loaded.services,
+                'services': loaded.services,
                 # Read after the list shows, from what is on now. The event
                 # each HTSP channel points at can be days old when no newer
                 # programme came in. None keeps what a reload showed before.
                 'now_next': {},
-                'catalog': catalog,
+                'catalog': loaded if loaded.paged else None,
             }
             if self._now_next and result['channels']:
                 result['now_next'] = None
@@ -3727,15 +3728,14 @@ class MainWindow(QMainWindow):
         saved_placement = self.config.get('window_placement')
 
         # Initialize servers from config. Without a packaged Tvheadend there is no built-in entry.
-        self._direct_sources = [PlaylistSource.from_dict(raw) for raw in self.config.get('direct_playlists') or []
-                                if isinstance(raw, dict) and raw.get('location')]
         # The session of the source shown, a server's connection in it.
         self._open = OpenSource()
         # A paged channel list, or None for a server.
         self._catalog = None
         self._refresh_direct = False
         self.direct = DirectFeatures(self)
-        self.direct.accounts_changed(self._direct_sources)
+        self.playlists = PlaylistProvider(self.direct, lambda: self.config)
+        self.direct.accounts_changed(self.playlists.sources)
         self.server_guide = ServerGuide(self, self.direct.epg, self.direct.workers)
         self._builtin_binary = find_bundled_binary() if platform_supports_builtin() and not windows_backend_enabled() else None
         self.servers = self._usable_servers(
@@ -3749,8 +3749,10 @@ class MainWindow(QMainWindow):
         # Every kind of source, in the order of the picker: its rows are those of sources.all().
         self.sources = SourceRegistry()
         if HAS_SERVERS:
-            self.sources.register(ServerProvider(self))
-        self.sources.register(PlaylistProvider(self))
+            self.sources.register(ServerProvider(
+                lambda: self.servers, lambda server: self._open_channel_backend(server),
+                lambda: self._visible_channel_column('type')))
+        self.sources.register(self.playlists)
         # Stops and cancels go over a connection of their own, off the UI thread.
         self.open_backend = create_backend
         self._dvr_changes = set()
@@ -5104,21 +5106,25 @@ class MainWindow(QMainWindow):
         rect = view.visualRect(view.model().index(row, 1))
         return rect.center()
 
+    @property
+    def _direct_sources(self):
+        """The playlists and accounts this app reads itself, which their provider keeps."""
+        return self.playlists.sources
+
+    @_direct_sources.setter
+    def _direct_sources(self, sources):
+        self.playlists.sources = list(sources)
+
     def direct_sources(self):
         return list(self._direct_sources)
 
     def _direct_source(self):
-        index = self.server_combo.currentIndex() - len(self.servers)
-        if 0 <= index < len(self._direct_sources):
-            return self._direct_sources[index]
-        return None
+        """The playlist chosen in the picker, or None."""
+        return self._chosen_of(PlaylistProvider.id)
 
-    def _source_info(self, source):
-        """What a source of ours, not a server, is called and can do."""
-        return direct_info(source)
-
-    def _open_source_session(self, source, refresh, last_key):
-        return DirectSession(self.direct.directory, source, refresh, last_key, self.direct.library, self.direct.portals)
+    def _chosen_of(self, kind):
+        source = self._chosen_source()
+        return source.entry if source is not None and source.provider.id == kind else None
 
     def selected_source(self):
         """The ``SourceInfo`` of the row chosen in the picker, or None."""
@@ -5162,8 +5168,8 @@ class MainWindow(QMainWindow):
 
     def _read_here(self):
         """Whether the source chosen is one this app reads itself, and no server."""
-        source = self._chosen_source()
-        return source is not None and source.provider.id != ServerProvider.id
+        source = self.selected_source()
+        return source is not None and not source.supports(Capability.ADMINISTRATION)
 
     def _supports(self, capability):
         """Whether the selected source can do this. With none selected, commands explain themselves."""
@@ -5179,7 +5185,7 @@ class MainWindow(QMainWindow):
         record.setEnabled(self._supports(Capability.SERVER_RECORDING))
         stop.setEnabled(self._supports(Capability.SERVER_RECORDING))
         # A recording on this computer outlives a change of source, and so does its Stop.
-        record_local.setEnabled(self._supports(Capability.LOCAL_RECORDING))
+        record_local.setEnabled(self._supports(Capability.LOCAL_RECORDING) or self._supports(Capability.SERVER_RECORDING))
 
     def _shown_key(self):
         """The key of the row chosen in the picker, or ''."""
@@ -5192,6 +5198,8 @@ class MainWindow(QMainWindow):
         blocked = combo.blockSignals(True)
         combo.clear()
         sources = self.sources.all()
+        # Replaced and never changed: work on other threads looks here whether a source is still there.
+        self._source_keys = frozenset(source.key for source in sources)
         combo.setPlaceholderText("Choose a source" if sources else "")
         for row, source in enumerate(sources):
             if source.key == key:
@@ -5202,8 +5210,7 @@ class MainWindow(QMainWindow):
 
     def open_direct_playlist(self, source, read=False):
         """Add a playlist and show it. ``read`` is whether its list was just read."""
-        self._direct_sources = [item for item in self._direct_sources if item.state_id != source.state_id]
-        self._direct_sources.append(source)
+        self.playlists.put(source)
         self._refresh_direct = not read
         self._save_direct_selection(source)
 
@@ -5212,17 +5219,14 @@ class MainWindow(QMainWindow):
         shown, key = self._direct_source(), self._shown_key()
         if source not in self._direct_sources:
             return
-        self._direct_sources.remove(source)
-        for kept in ('direct_groups', 'playlist_languages'):
-            (self.config.get(kept) or {}).pop(source.state_id, None)
+        self.playlists.remove(source)
         if source is shown:
             self._save_direct_selection(None)
         else:
-            self._store_direct_sources()
             self._fill_source_picker(key)
             self.save_config()
         self._show_playlist_warning()
-        self.direct.remove_source(source)
+        self.playlists.forget(source)
 
     def direct_source_updated(self, source):
         """Its saved list is new: show it, when it is the one shown."""
@@ -5238,12 +5242,7 @@ class MainWindow(QMainWindow):
             fetch.cancel()
 
     def _store_direct_sources(self):
-        fields = ('state_id', 'name', 'location', 'source_type', 'request_headers', 'server', 'update_every',
-                  'last_updated', 'max_streams', 'expires', 'account_status', 'account_checked')
-        self.config['direct_playlists'] = [
-            {key: getattr(item, key) for key in fields} for item in self._direct_sources
-        ]
-        self.direct.accounts_changed(self._direct_sources)
+        self.playlists.store()
 
     def direct_account_changed(self):
         """A subscription ends at another time than was known."""
@@ -5254,7 +5253,8 @@ class MainWindow(QMainWindow):
     def direct_source_edited(self, source, moved=False):
         """Its settings changed, and with ``moved`` where it is read from."""
         self._store_direct_sources()
-        self.server_combo.rename_source(len(self.servers) + self._direct_sources.index(source), source.name)
+        key = self.playlists.info(source).key
+        self.server_combo.rename_source([item.key for item in self.sources.all()].index(key), source.name)
         self.save_config()
         if moved and source is self._direct_source():
             self.fetch_channels(keep_place=True)
@@ -5358,17 +5358,12 @@ class MainWindow(QMainWindow):
 
     def _save_direct_selection(self, source):
         self._store_direct_sources()
-        self._fill_source_picker(self._source_info(source).key if source else '')
+        self._fill_source_picker(self.playlists.info(source).key if source else '')
         self._source_changed()
 
     def current_server(self):
-        combo = getattr(self, 'server_combo', None)
-        if not self.servers or combo is None:
-            return None
-        index = combo.currentIndex()
-        if index < 0 or index >= len(self.servers):
-            return None
-        return self.servers[index]
+        """The TVHeadend server chosen in the picker, or None, also while another kind of source is."""
+        return self._chosen_of(ServerProvider.id)
 
     def close_backend(self):
         self._open.close()
@@ -5386,7 +5381,7 @@ class MainWindow(QMainWindow):
     def _session(self):
         """The open session of a source this app reads itself, or None."""
         session = self._open.session
-        return None if session is None or isinstance(session, ServerSession) else session
+        return None if session is None or session.connected else session
 
     def _server_requests_ready(self):
         server = self.current_server()
@@ -5461,6 +5456,21 @@ class MainWindow(QMainWindow):
         job.start()
         return job
 
+    def _call_apart(self, work, on_done):
+        """Run ``work(None)`` off the UI thread, for a source that is asked over a session of its own."""
+        job = ServerCall(None, work, self)
+        self._server_calls.add(job)
+
+        def finished(result, error):
+            self._server_calls.discard(job)
+            job.deleteLater()
+            if not getattr(self, '_closing', False):
+                on_done(result, error)
+
+        job.done.connect(finished)
+        job.start()
+        return job
+
     def synced_recordings(self, server):
         """``(state, entries)`` for the list of tasks, from this window's HTSP connection.
 
@@ -5498,7 +5508,7 @@ class MainWindow(QMainWindow):
         """
         session, name = fetch.session, None
         wanted = fetch is self._channel_fetch and not getattr(self, '_closing', False)
-        if isinstance(session, ServerSession):
+        if session.connected:
             if session.backend is None:
                 return
             server = self.current_server()
@@ -6516,11 +6526,8 @@ class MainWindow(QMainWindow):
         self._sync_record_controls()
         server = self.current_server()
         source, chosen = self._direct_source(), self._chosen_source()
-        if server is None and chosen is not None:
-            # Not a server: the key stands where one has its address.
-            server = {'url': chosen.key, 'name': chosen.info.name}
         self._sync_source_actions()
-        if not server:
+        if chosen is None:
             self._clear_channels()
             self._show_channel_state("Add a TV source, or choose one above.")
             self.channel_state.add_btn.show()
@@ -6548,32 +6555,23 @@ class MainWindow(QMainWindow):
             self.statusbar.showMessage('Starting the built-in server…')
             supervisor.start()
             return
-        print(f"Debug: Fetching channels from server: {server['url']}")
+        print(f"Debug: Fetching channels from {chosen.key}")
         self._watch_stream_log()
         refresh = keep_place and refresh or self._refresh_direct
         self._refresh_direct = False
-        if self.current_server() is not None:
-            fetch = ChannelFetch(
-                server,
-                kinds=self._visible_channel_column('type'),
-                now_next=self._wants_now_next(),
-                open_backend=self._open_channel_backend,
-                parent=self,
-            )
-        else:
-            # Keep the saved selection available during offline Xtream cache upgrades.
-            need_key = self._play_on_start or source is not None and source.source_type == 'xc'
-            last_key = self.config['last_channel'].get('key') if need_key else None
-            fetch = ChannelFetch(
-                server, parent=self, session=chosen.open(refresh, last_key))
+        # Keep the saved selection available during offline Xtream cache upgrades.
+        need_key = self._play_on_start or source is not None and source.source_type == 'xc'
+        last_key = self.config['last_channel'].get('key') if need_key else None
+        fetch = ChannelFetch(
+            chosen, refresh, last_key, now_next=not self._read_here() and self._wants_now_next(), parent=self)
         fetch.keep_place = keep_place
         fetch.refreshed = refresh or source is not None and not source.last_updated
-        if self.current_server() is None:
-            def progress(message):
-                if fetch is self._channel_fetch and not self._closing:
-                    self.statusbar.showMessage(message)
 
-            fetch.progress.connect(progress)
+        def progress(message):
+            if fetch is self._channel_fetch and not self._closing:
+                self.statusbar.showMessage(message)
+
+        fetch.progress.connect(progress)
         fetch.loaded.connect(lambda result, fetch=fetch: self._on_channels_loaded(fetch, result))
         fetch.failed.connect(lambda message, fetch=fetch: self._on_channels_failed(fetch, message))
         self._channel_fetch = fetch
@@ -6584,9 +6582,10 @@ class MainWindow(QMainWindow):
             if is_builtin_server(server):
                 caption = 'Loading channels'
             else:
-                caption = f"Loading channels from {server.get('name') or 'the server'}…"
+                caption = f"Loading channels from {fetch.name or 'the server'}…"
             self._show_channel_state(caption, busy=True)
-        self.statusbar.showMessage("Opening playlist…" if source else f"Opening {chosen.info.name}…" if self.current_server() is None else "Connecting to server...")
+        self.statusbar.showMessage(
+            "Opening playlist…" if source else f"Opening {fetch.name}…" if server is None else "Connecting to server...")
         fetch.start()
 
     def _open_channel_backend(self, server):
@@ -6660,7 +6659,7 @@ class MainWindow(QMainWindow):
         # Any load counts: a reload for shown or hidden channels waits its turn after it.
         self._last_channel_reload = time.monotonic()
         reload = bool(self._channels) and self._channels_server == fetch.key
-        url = fetch.server.get('url')
+        url = fetch.server.get('url') or fetch.key
         if url != self._logo_server:
             self.logo_loader.forget()
             self._logo_pixmaps.clear()
@@ -6817,15 +6816,15 @@ class MainWindow(QMainWindow):
         self._channel_fetch = None
         self._show_playing_on_load = False
         self.channel_busy.hide()
-        name = fetch.server.get('name') or 'the server'
+        name = fetch.name or 'the server'
         if self._channels and self._channels_server == fetch.key:
             # Keep the list from the last load; it is still useful.
             self.statusbar.showMessage(f"Could not refresh channels from {name}: {message}")
             return
         self._clear_channels()
-        if self._direct_source():
+        if self._read_here():
             self._show_channel_state(f"Could not open {name}.\n{message}", retry=True)
-            self.statusbar.showMessage("Could not open playlist")
+            self.statusbar.showMessage("Could not open playlist" if self._direct_source() else f"Could not open {name}")
             self._channel_list_settled()
             return
         self._show_channel_state(f"Could not connect to {name}.\n{message}", retry=True)
@@ -7367,7 +7366,7 @@ class MainWindow(QMainWindow):
         server_side = self._supports(Capability.SERVER_RECORDING)
         here = self._supports(Capability.LOCAL_RECORDING)
         bar.record_btn.setEnabled(server_side or here)
-        bar.set_single_record(is_builtin_server(self.current_server()))
+        bar.set_single_record(server_side and not here)
         channel = self.active_channel()
         local = bool(self._local_jobs_for(channel))
         bar.set_recording(
@@ -7377,7 +7376,7 @@ class MainWindow(QMainWindow):
         )
         if not server_side:
             bar.record_server_action.setEnabled(False)
-        if not here:
+        if not here and not server_side:
             bar.record_local_action.setEnabled(False)
 
     def local_recording_running(self):
@@ -7772,9 +7771,9 @@ class MainWindow(QMainWindow):
 
     def source_of(self, key):
         """``(server, playlist)`` saved as source ``key``, whichever source is shown. One is None, or both once it is removed."""
-        server = next((server for server in list(self.servers) if account_key(server) == key), None)
-        source = next((source for source in list(self._direct_sources) if self._source_info(source).key == key), None)
-        return server, source
+        source = self.sources.find(key)
+        kind = source.provider.id if source is not None else None
+        return (source.entry if kind == ServerProvider.id else None, source.entry if kind == PlaylistProvider.id else None)
 
     def ask_address(self, key, channel, answered):
         """Ask the source ``key`` for a channel's address now, whichever source is shown. False when it is gone.
@@ -8151,7 +8150,7 @@ class MainWindow(QMainWindow):
 
             def address():
                 # On a worker. The list being browsed may close its session meanwhile, so this has its own.
-                if self.sources.find(key) is None:
+                if key not in self._source_keys:
                     # Opening it would save its list again.
                     raise LookupError('The source was removed')
                 return stream_apart(source.open(), channel)
@@ -8596,7 +8595,7 @@ class MainWindow(QMainWindow):
         record_action.setEnabled(channel is not None and self._supports(Capability.SERVER_RECORDING))
         record_action.triggered.connect(self.start_recording)
 
-        if not is_builtin_server(self.current_server()):
+        if self._supports(Capability.LOCAL_RECORDING) or not self._supports(Capability.SERVER_RECORDING):
             local_action = menu.addAction(
                 tinted('download.svg'),
                 with_keys("Record Locally", "Ctrl+Shift+R"),
@@ -8940,7 +8939,7 @@ class MainWindow(QMainWindow):
             if key in connections and connections[key] != server_connection_key(server):
                 self._connection_changes[key] = self._connection_changes.get(key, 0) + 1
         self._fill_source_picker(
-            self._source_info(direct).key if direct else account_key(self.servers[selected]) if 0 <= selected < len(self.servers) else '')
+            self.playlists.info(direct).key if direct else account_key(self.servers[selected]) if 0 <= selected < len(self.servers) else '')
         self.save_config()
         if server_connection_key(self.current_server()) != previous_key:
             # Another login may see other channels, though the entry is the same one.
@@ -9484,6 +9483,10 @@ class MainWindow(QMainWindow):
     def start_local_recording(self, channel):
         """Record a live channel, or the playing channel's buffered position."""
         if not self._supports(Capability.LOCAL_RECORDING):
+            if self._supports(Capability.SERVER_RECORDING):
+                # Its server saves on this computer too, so there is one Record window.
+                self.start_recording(None if isinstance(channel, str) else channel)
+                return
             self.statusbar.showMessage("Recording is not available for this source.")
             return
         try:
@@ -9497,10 +9500,6 @@ class MainWindow(QMainWindow):
                 self.statusbar.showMessage("Please select a channel to record")
                 return
 
-            if is_builtin_server(self.current_server()):
-                # The built-in server saves on this computer too: one Record window.
-                self.start_recording(channel)
-                return
             channel_name = channel.name
             if self._local_jobs_for(channel):
                 self.statusbar.showMessage(f"{channel_name} is already recording to this computer")
@@ -9519,8 +9518,9 @@ class MainWindow(QMainWindow):
                 return
             self._starting_local.add(key)
             server = dict(self.current_server() or {}) or None
+            source = self._chosen_source().apart() if self._read_here() and not self._direct_source() else None
             self._with_programme_on_now(
-                channel, lambda event: self._record_locally(channel, folder, point, event, server), server)
+                channel, lambda event: self._record_locally(channel, folder, point, event, server, source), server)
         except Exception as e:
             self._local_recording_failed(channel, e)
 
@@ -9551,7 +9551,7 @@ class MainWindow(QMainWindow):
             return
         self._begin_local_job(LocalJob(recorder, channel), duration, event, file_path)
 
-    def _record_locally(self, channel, folder, point, programme, server=None):
+    def _record_locally(self, channel, folder, point, programme, server=None, source=None):
         """Ask how long to record, then start recording to this computer."""
         try:
             channel_name = channel.name
@@ -9579,7 +9579,7 @@ class MainWindow(QMainWindow):
             if from_buffer:
                 self._record_from_buffer(channel, folder, point, duration, event)
                 return
-            if server is None and self._direct_source():
+            if server is None and source is None and self._direct_source():
                 self._starting_local.discard(channel_key(channel))
                 now = int(time.time())
                 self.direct.record(channel, event.title if event is not None else channel_name, now, now + duration)
@@ -9597,17 +9597,24 @@ class MainWindow(QMainWindow):
                     return
                 try:
                     job = LocalJob(self.new_local_recorder(), channel)
-                    job.recorder.start(
-                        stream_url,
-                        file_path,
-                        server.get('username') or '',
-                        server.get('password') or '',
-                        extra_options,
-                    )
+                    if source is not None:
+                        job.recorder.start(stream_url.url, file_path, '', '', extra_options, headers=stream_url.headers)
+                    else:
+                        job.recorder.start(
+                            stream_url,
+                            file_path,
+                            server.get('username') or '',
+                            server.get('password') or '',
+                            extra_options,
+                        )
                     self._begin_local_job(job, duration, event, file_path)
                 except Exception as e:
                     self._local_recording_failed(channel, e)
 
+            if source is not None:
+                self.statusbar.showMessage(f"Asking for the address of {channel_name}…")
+                self._call_apart(lambda _backend: stream_apart(source.open(), channel), address_ready)
+                return
             # The server gives the stream address in the background.
             self.statusbar.showMessage(f"Asking the server for {channel_name}…")
             self.call_server(lambda backend: backend.stream_url(channel), address_ready, server or None)
@@ -11563,7 +11570,7 @@ class MainWindow(QMainWindow):
             if self._supports(Capability.SERVER_RECORDING):
                 record_action = menu.addAction(with_keys("Record", "Ctrl+R"))
                 record_action.triggered.connect(lambda: self.start_recording())
-            if self._supports(Capability.LOCAL_RECORDING) and not is_builtin_server(self.current_server()):
+            if self._supports(Capability.LOCAL_RECORDING):
                 local_record_action = menu.addAction(with_keys("Record Locally", "Ctrl+Shift+R"))
                 local_record_action.triggered.connect(
                     lambda: self.start_local_recording(channel_data))
@@ -11734,6 +11741,9 @@ class MainWindow(QMainWindow):
         if self._direct_source():
             self.direct.show_guide(channel)
             return
+        if self._read_here():
+            self.show_channel_epg(channel)
+            return
         self._guide_pane()
         self.show_view(VIEW_GUIDE)
         self._guide.show_channel(channel)
@@ -11751,6 +11761,9 @@ class MainWindow(QMainWindow):
         if self._direct_source():
             self.direct.show_guide(channel)
             return
+        apart = self._chosen_source().apart() if self._read_here() else None
+        # Another source may be shown by the time the answer comes.
+        server = dict(self.current_server() or {}) or None
         try:
             if isinstance(channel, dict):
                 channel = Channel.from_raw(channel)
@@ -11773,13 +11786,22 @@ class MainWindow(QMainWindow):
                     return
                 try:
                     self.statusbar.clearMessage()
-                    dialog = EPGDialog(channel, events, None, self, server)
+                    dialog = EPGDialog(channel, events, None, self, server, can_record=apart is None)
                     dialog.show()
                 except Exception as e:
                     print(f"Debug: Error showing EPG: {e}")
                     self.statusbar.showMessage(f"Error fetching EPG: {e}")
 
-            server = dict(self.current_server() or {}) or None
+            if apart is not None:
+                def read(_backend):
+                    session = apart.open()
+                    try:
+                        return session.events(channel)
+                    finally:
+                        session.close()
+
+                self._call_apart(read, answered)
+                return
             self.call_server(
                 lambda backend: self.server_guide.fill(server, backend).get_epg(channel, limit=24), answered, server)
         except Exception as e:
@@ -12011,10 +12033,11 @@ class MainWindow(QMainWindow):
 
 
 class EPGDialog(QDialog):
-    def __init__(self, channel, epg_data, backend, parent=None, server=None):
+    def __init__(self, channel, epg_data, backend, parent=None, server=None, can_record=True):
         """``server`` is where the programmes are from, and where they are recorded whatever is shown by then."""
         super().__init__(parent)
         self.server = server
+        self._can_record = can_record
         self.channel = channel
         self.backend = backend
         self.channel_name = channel.name
@@ -12026,14 +12049,14 @@ class EPGDialog(QDialog):
     def setup_ui(self, epg_data):
         layout = QVBoxLayout(self)
         self.setAccessibleName(f"Program guide for {self.channel_name}")
-        self.setAccessibleDescription("Programs and a button to schedule each one.")
+        self.setAccessibleDescription("Programs and a button to schedule each one." if self._can_record else "Programs.")
         
         # Create list widget for EPG entries
         self.epg_list = QListWidget()
         describe(
             self.epg_list,
             f"Programs on {self.channel_name}",
-            "Each row is a program. Use the Record button to schedule it.",
+            "Each row is a program. Use the Record button to schedule it." if self._can_record else "Each row is a program.",
         )
         layout.addWidget(self.epg_list)
         
@@ -12067,6 +12090,7 @@ class EPGDialog(QDialog):
             describe(record_btn, f"Schedule recording for {title}", description)
             record_btn.clicked.connect(lambda checked, e=entry: self.schedule_recording(e))
             item_layout.addWidget(record_btn)
+            record_btn.setVisible(self._can_record)
             list_item = QListWidgetItem(self.epg_list)
             list_item.setSizeHint(item_widget.sizeHint())
             set_item_access(list_item, summary, description)

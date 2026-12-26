@@ -228,7 +228,7 @@ def test_an_address_that_comes_after_another_pane_was_selected(world):
         def deleteLater(self):
             pass
 
-    window._open.adopt(SimpleNamespace(closed=False))
+    window._open.adopt(SimpleNamespace(closed=False, connected=False, close=lambda: None))
     world.ui.ServerCall, real = Call, world.ui.ServerCall
     try:
         window.play_channel_by_data(window._channels[0])
@@ -262,7 +262,7 @@ def test_a_provider_that_allows_few_streams(world):
     window, split = world.window, world.split
     source = SimpleNamespace(max_streams=2, state_id='s', name='Mine')
     window._direct_source = lambda: source
-    window._open.adopt(object())
+    window._open.adopt(SimpleNamespace(closed=False, connected=False, close=lambda: None))
     window._channels_server = 'direct:s'
     count = [0]
     window.direct.recordings.recording_count = lambda _id: count[0]
@@ -366,6 +366,7 @@ def test_a_recording_in_a_pane_keeps_its_place(world):
     assert window.config['recording_positions'] == {'file|/tmp/film.ts': [900, 2700]}
 
 
+@pytest.mark.servers
 def test_all_panes_go_along_and_one_shows_in_the_corner_of_the_guide(world):
     window, split = world.window, world.split
     _play(world, 1)
@@ -688,7 +689,7 @@ def test_streams_of_another_source_do_not_count_for_a_provider(world):
         split.select(split.panes[number - 1])
         _play(world, number)
     window._direct_source = lambda: SimpleNamespace(max_streams=2, state_id='s', name='Mine')
-    window._open.adopt(object())
+    window._open.adopt(SimpleNamespace(closed=False, connected=False, close=lambda: None))
     window._channels_server = 'direct:s'
     window.direct.recordings.recording_count = lambda _id: 0
     for number in (3, 4, 5):
@@ -881,10 +882,10 @@ def test_the_address_comes_from_the_channels_own_source(world, monkeypatch):
     threads, closed = [], []
 
     class Session:
-        def __init__(self, server):
+        def __init__(self, server, *_args, **_more):
             self.server = server
 
-        def resolve(self, channel, profile):
+        def resolve_apart(self, channel, profile):
             threads.append(threading.current_thread() is threading.main_thread())
             if channel.name == 'Channel 2':
                 raise OSError('gone')
