@@ -36,7 +36,8 @@ try:
     from .add_source import ChoiceCard, DeviceRow, PlacePicker, ScanView, _Section, card, clear_layout, heading, page_area, run_unwatched, search_button, small, Calls
     from .core.channel_edit import check_number
     from .core.playlist import xtream_account
-    from .core.playlist_sync import account_state, health_counts
+    from .core.playlist_sync import health_counts
+    from .core.playlist_source import account_state
     from .core.source_streams import add_stream, make_channel, read_streams, remove_stream, save_stream
     from .core.stalker import portal_account
     from .core.tuner_setup import discover_satip, scan_regions
@@ -54,7 +55,8 @@ except ImportError:
     from add_source import ChoiceCard, DeviceRow, PlacePicker, ScanView, _Section, card, clear_layout, heading, page_area, run_unwatched, search_button, small, Calls
     from core.channel_edit import check_number
     from core.playlist import xtream_account
-    from core.playlist_sync import account_state, health_counts
+    from core.playlist_sync import health_counts
+    from core.playlist_source import account_state
     from core.source_streams import add_stream, make_channel, read_streams, remove_stream, save_stream
     from core.stalker import portal_account
     from core.tuner_setup import discover_satip, scan_regions

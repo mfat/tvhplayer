@@ -12,7 +12,7 @@ try:
     from .a11y import announce_label, describe, explain
     from .add_source import clear_layout, page_area
     from .core.playlist import SkippedEntry
-    from .core.playlist_sync import account_state, unique_name
+    from .core.playlist_source import account_state, unique_name
     from .direct_dialogs import PlaylistEditor
     from .guide_dialogs import guide_line
     from .playlist_dialogs import channel_count, show_skipped, skipped_words
@@ -30,7 +30,7 @@ except ImportError:
     from a11y import announce_label, describe, explain
     from add_source import clear_layout, page_area
     from core.playlist import SkippedEntry
-    from core.playlist_sync import account_state, unique_name
+    from core.playlist_source import account_state, unique_name
     from direct_dialogs import PlaylistEditor
     from guide_dialogs import guide_line
     from playlist_dialogs import channel_count, show_skipped, skipped_words

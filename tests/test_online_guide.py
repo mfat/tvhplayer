@@ -15,7 +15,7 @@ from tvhplayer.core.epg import GUIDE_SECONDS, Epg
 from tvhplayer.core.epg import full_key as online_key
 from tvhplayer.core.iptv_catalog import Catalog, CatalogChannels
 from tvhplayer.core.playlist import PlaylistEntry
-from tvhplayer.core.playlist_sync import PlaylistSource
+from tvhplayer.core.playlist_source import PlaylistSource
 
 NOW = int(time.time())
 SITE = guide_feeds.EPGSHARE_FOLDER

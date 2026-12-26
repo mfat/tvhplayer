@@ -7,7 +7,7 @@ import pytest
 
 from tests.test_pyqt6_ui import _make_player, _wait_until
 from tvhplayer.core.library import DONE, MISSING, RECORDING, SCHEDULED
-from tvhplayer.core.playlist_sync import PlaylistSource
+from tvhplayer.core.playlist_source import PlaylistSource
 
 
 class Window:

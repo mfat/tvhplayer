@@ -4340,7 +4340,7 @@ def test_channels_that_failed_the_stream_test_are_marked_later_and_can_be_retest
 
     from tvhplayer.channel_view import COL_STATUS
     from tvhplayer.core.models import Channel
-    from tvhplayer.core.playlist_sync import PlaylistSource
+    from tvhplayer.core.playlist_source import PlaylistSource
 
     app, ui, window, _fake_player = _make_player(monkeypatch, tmp_path)
     try:
@@ -5579,7 +5579,8 @@ def test_the_width_of_the_channel_list_is_remembered(monkeypatch, tmp_path):
 
 def test_playlists_update_themselves_one_at_a_time(monkeypatch, tmp_path):
     from PyQt6.QtCore import QObject, pyqtSignal
-    from tvhplayer.core.playlist_sync import PlaylistSource, SyncResult, server_key
+    from tvhplayer.core.playlist_sync import SyncResult, server_key
+    from tvhplayer.core.playlist_source import PlaylistSource
 
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     window._playlist_update_timer.stop()
@@ -5779,7 +5780,8 @@ def test_a_servers_languages_are_kept_without_loading_its_channels_again(monkeyp
 
 def test_playlist_edits_reach_the_server_when_it_can_be_asked(monkeypatch, tmp_path):
     from tests.test_playlist_dialogs import FakeAdmin
-    from tvhplayer.core.playlist_sync import PlaylistSource, server_key, source_key
+    from tvhplayer.core.playlist_sync import server_key
+    from tvhplayer.core.playlist_source import PlaylistSource, source_key
 
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     window._playlist_update_timer.stop()
@@ -5843,7 +5845,7 @@ def test_playlist_edits_reach_the_server_when_it_can_be_asked(monkeypatch, tmp_p
 
 
 def test_the_status_bar_says_how_far_a_channel_check_is(monkeypatch, tmp_path):
-    from tvhplayer.core.playlist_sync import PlaylistSource
+    from tvhplayer.core.playlist_source import PlaylistSource
 
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     server = {'name': 'tv', 'url': 'http://tv'}
@@ -5890,7 +5892,7 @@ def test_an_ended_subscription_is_found_and_shown(monkeypatch, tmp_path):
     import time
 
     from tvhplayer.core.playlist import AccountInfo
-    from tvhplayer.core.playlist_sync import PlaylistSource
+    from tvhplayer.core.playlist_source import PlaylistSource
 
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     window._playlist_update_timer.stop()
@@ -5993,7 +5995,8 @@ def test_server_management_leaves_every_field_its_whole_height(monkeypatch, tmp_
 def test_settings_choose_when_playlists_are_updated(monkeypatch, tmp_path):
     import time
 
-    from tvhplayer.core.playlist_sync import PlaylistSource, server_key
+    from tvhplayer.core.playlist_sync import server_key
+    from tvhplayer.core.playlist_source import PlaylistSource
 
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     window._playlist_update_timer.stop()
@@ -6215,7 +6218,8 @@ def test_the_subscription_warning_opens_its_source(monkeypatch, tmp_path):
 
     from tvhplayer import sources_panel
 
-    from tvhplayer.core.playlist_sync import PlaylistSource, server_key
+    from tvhplayer.core.playlist_sync import server_key
+    from tvhplayer.core.playlist_source import PlaylistSource
 
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     server = {'name': 'tv', 'url': 'http://tv:9981', 'protocol': 'http'}
@@ -6400,7 +6404,8 @@ def _buttons(window):
 def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
     from tvhplayer import guide_dialogs, playlist_dialogs, source_pages, sources_panel
     from tvhplayer.core.stream_commands import ChannelPlan
-    from tvhplayer.core.playlist_sync import PlaylistSource, server_key
+    from tvhplayer.core.playlist_sync import server_key
+    from tvhplayer.core.playlist_source import PlaylistSource
     from tvhplayer.core.source_streams import SourceStream
     from tvhplayer.core.tuner_sources import OtherSource, TunerSource
 
@@ -6590,7 +6595,7 @@ def test_first_run_direct_playlist_does_not_start_packaged_server(monkeypatch, t
 
 
 def test_native_page_cache_search_restart_and_removal(monkeypatch, tmp_path):
-    from tvhplayer.core.playlist_sync import PlaylistSource
+    from tvhplayer.core.playlist_source import PlaylistSource
 
     path = tmp_path / 'native.m3u'
     path.write_text('#EXTM3U\n' + ''.join(
@@ -6642,7 +6647,7 @@ def test_native_page_cache_search_restart_and_removal(monkeypatch, tmp_path):
 
 def test_direct_playback_stopped_before_address_arrives(monkeypatch, tmp_path):
     import threading
-    from tvhplayer.core.playlist_sync import PlaylistSource
+    from tvhplayer.core.playlist_source import PlaylistSource
     from tvhplayer.core.source_session import Stream
 
     path = tmp_path / 'tv.m3u'
@@ -6675,7 +6680,7 @@ def test_direct_playback_stopped_before_address_arrives(monkeypatch, tmp_path):
 
 def test_direct_sources_and_server_keep_separate_channel_lists(monkeypatch, tmp_path):
     from tvhplayer.core.models import Channel
-    from tvhplayer.core.playlist_sync import PlaylistSource
+    from tvhplayer.core.playlist_source import PlaylistSource
 
     class Server:
         def get_channels(self):

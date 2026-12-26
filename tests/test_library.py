@@ -6,7 +6,7 @@ from tvhplayer.core.errors import PlaylistError
 from tvhplayer.core.iptv_catalog import Catalog
 from tvhplayer.core.library import CHANGED, DONE, MISSING, OK, SCHEDULED, Library
 from tvhplayer.core.playlist import PlaylistEntry
-from tvhplayer.core.playlist_sync import PlaylistSource
+from tvhplayer.core.playlist_source import PlaylistSource
 from tvhplayer.core.playlist import xtream_playlist_url
 
 

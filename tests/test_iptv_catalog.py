@@ -7,7 +7,7 @@ import pytest
 from tvhplayer.core.errors import PlaylistError
 from tvhplayer.core.iptv_catalog import Catalog, StaleCatalog
 from tvhplayer.core.playlist import PlaylistEntry
-from tvhplayer.core.playlist_sync import PlaylistSource
+from tvhplayer.core.playlist_source import PlaylistSource
 
 
 def rows(n):

@@ -40,8 +40,9 @@ try:
     )
     from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from .core.stream_commands import ChannelPlan
-    from .core.playlist_sync import (
-        UPDATE_LABELS, PlaylistSource, account_state, choose_channels, find_source, same_source, server_key, unique_name,
+    from .core.playlist_sync import choose_channels, server_key
+    from .core.playlist_source import (
+        UPDATE_LABELS, PlaylistSource, account_state, find_source, same_source, unique_name,
     )
     from .core.tuner_setup import follow_new_channels, map_services
     from .core.tuner_sources import (
@@ -65,9 +66,8 @@ except ImportError:
     )
     from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from core.stream_commands import ChannelPlan
-    from core.playlist_sync import (
-        UPDATE_LABELS, PlaylistSource, account_state, choose_channels, find_source, same_source, server_key, unique_name,
-    )
+    from core.playlist_sync import choose_channels, server_key
+    from core.playlist_source import UPDATE_LABELS, PlaylistSource, account_state, find_source, same_source, unique_name
     from core.tuner_setup import follow_new_channels, map_services
     from core.tuner_sources import (
         OtherSource, ServerSources, TunerSource, change_source, drop_empty_channels, read_sources, remove_networks, unused_streams,

@@ -11,7 +11,7 @@ from tvhplayer import direct_recordings as module
 from tvhplayer.core.errors import PlaylistError
 from tvhplayer.core.library import DONE, FAILED, MISSED, RECORDING, SCHEDULED, Library
 from tvhplayer.core.models import Channel
-from tvhplayer.core.playlist_sync import PlaylistSource
+from tvhplayer.core.playlist_source import PlaylistSource
 from tvhplayer.core.recorder import HIDDEN_ADDRESS, LocalRecorder, build_ffmpeg_command
 from tvhplayer.core.source_session import Stream
 from tvhplayer.direct_recordings import DirectRecordings, NeedsChoice, open_stream

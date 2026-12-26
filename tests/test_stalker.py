@@ -13,7 +13,7 @@ from tvhplayer.core.ffmpeg_starter import HLS_PROBE, probe_options
 from tvhplayer.core.guide_feeds import GuideCache, GuideError, GuideSource
 from tvhplayer.core.playlist import STOPPED
 from tvhplayer.core.stream_commands import ffmpeg_command, plan_channels
-from tvhplayer.core.playlist_sync import PlaylistSource, same_source, saved_source_key, source_key
+from tvhplayer.core.playlist_source import PlaylistSource, same_source, saved_source_key, source_key
 from tvhplayer.core.stalker import (
     LOGIN_NEEDED, LOGIN_REFUSED, NO_LIST, PORTAL_FAILED, PORTAL_REFUSED, Portal, clean_mac, decode_reply, endpoints,
     guide_rows, load_portal, needs_new_link, portal_account, portal_identity, portal_location, portal_name,

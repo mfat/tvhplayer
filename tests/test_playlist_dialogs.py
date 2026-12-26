@@ -15,7 +15,7 @@ import tvhplayer.sources_panel as sources_panel  # noqa: E402
 from tvhplayer.source_form import USER_AGENTS  # noqa: E402
 from tvhplayer.two_line_list import STATUS_ROLE  # noqa: E402
 from tvhplayer.core.errors import TvhAuthError  # noqa: E402
-from tvhplayer.core.playlist_sync import PlaylistSource, same_source, source_key  # noqa: E402
+from tvhplayer.core.playlist_source import PlaylistSource, same_source, source_key  # noqa: E402
 
 BUILTIN = {'name': 'Built-in Server', 'url': 'http://127.0.0.1:20000', 'builtin': True}
 OTHER = {'name': 'Living room', 'url': 'http://tv.lan:9981'}

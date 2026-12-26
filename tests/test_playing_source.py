@@ -9,7 +9,8 @@ from tests import test_server_accounts as accounts
 from tests.test_pyqt6_ui import _CastClient, _FakePlayer
 from tvhplayer.core.chromecast import CastDevice
 from tvhplayer.core.models import Channel
-from tvhplayer.core.playlist_sync import PlaylistSource, account_key
+from tvhplayer.core.playlist_sync import account_key
+from tvhplayer.core.playlist_source import PlaylistSource
 
 
 class Player(_FakePlayer):

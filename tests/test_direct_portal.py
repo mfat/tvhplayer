@@ -11,7 +11,7 @@ from tests.test_pyqt6_ui import _make_player
 from tvhplayer.core.epg import Epg
 from tvhplayer.core.errors import PlaylistError
 from tvhplayer.core.library import CHANGED, Library
-from tvhplayer.core.playlist_sync import PlaylistSource
+from tvhplayer.core.playlist_source import PlaylistSource
 from tvhplayer.core.source_session import DirectSession, SourceClosed
 from tvhplayer.core.stalker import portal_location
 from tvhplayer.core.stalker_helper import PortalHelper

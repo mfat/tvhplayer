@@ -10,7 +10,7 @@ from tvhplayer.core.epg_update import LONGEST
 from tvhplayer.core.errors import PlaylistError
 from tvhplayer.core.iptv_catalog import Catalog
 from tvhplayer.core.playlist import PlaylistEntry
-from tvhplayer.core.playlist_sync import PlaylistSource
+from tvhplayer.core.playlist_source import PlaylistSource
 
 NOW = 1_800_000_000
 HOUR = 3600

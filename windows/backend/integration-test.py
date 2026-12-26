@@ -24,7 +24,8 @@ from tvhplayer.core.htsp_connection import HtspConnection
 from tvhplayer.core.models import ServerConfig
 from tvhplayer.core.playlist import parse_playlist
 from tvhplayer.core.stream_commands import plan_channels
-from tvhplayer.core.playlist_sync import PlaylistSource, sync_playlist, wait_for_checks, NETWORK_CONF
+from tvhplayer.core.playlist_sync import sync_playlist, wait_for_checks, NETWORK_CONF
+from tvhplayer.core.playlist_source import PlaylistSource
 from tvhplayer.core.tvh_admin import TvhAdmin
 from tvhplayer.core.logs import sanitize
 

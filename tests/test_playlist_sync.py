@@ -16,32 +16,11 @@ from tvhplayer.core.errors import PlaylistError, TvhAuthError, TvhConnectionErro
 from tvhplayer.core.playlist import SkippedEntry, parse_playlist
 from tvhplayer.core.stream_commands import ffmpeg_command, ffmpeg_input, plan_channels
 from tvhplayer.core.playlist_sync import (
-    failed_channels,
-    retest_entry,
-    MAX_STREAMS,
-    NETWORK_CONF,
-    NOT_WORKING,
-    PlaylistSource,
-    SyncResult,
-    check_message,
-    choose_channels,
-    chosen_plans,
-    error_message,
-    ffmpeg_for_server,
-    find_source,
-    provider_changes,
-    health_counts,
-    mux_conf,
-    remove_playlist,
-    result_message,
-    server_key,
-    show_all_channels,
-    sync_playlist,
-    unique_name,
-    update_provider,
-    wait_for_checks,
-    BUSY_SERVER_SECONDS,
+    failed_channels, retest_entry, NETWORK_CONF, NOT_WORKING, SyncResult, check_message, choose_channels, chosen_plans,
+    error_message, ffmpeg_for_server, provider_changes, health_counts, mux_conf, remove_playlist, result_message,
+    server_key, show_all_channels, sync_playlist, update_provider, wait_for_checks, BUSY_SERVER_SECONDS,
 )
+from tvhplayer.core.playlist_source import MAX_STREAMS, PlaylistSource, find_source, unique_name
 from tvhplayer.core.tvh_admin import TvhAdmin
 from tvhplayer.core.xmltv import load_guide
 
@@ -1395,7 +1374,7 @@ def test_a_check_gives_up_on_a_server_silent_for_too_long():
 
 
 def test_when_a_playlist_is_due_for_its_own_update():
-    from tvhplayer.core.playlist_sync import PlaylistSource, update_is_due
+    from tvhplayer.core.playlist_source import PlaylistSource, update_is_due
 
     day, started, now = 86400, 1_000_000, 1_000_600
 
@@ -1419,7 +1398,7 @@ def test_when_a_playlist_is_due_for_its_own_update():
 def test_the_state_of_a_subscription_in_words():
     import time
 
-    from tvhplayer.core.playlist_sync import PlaylistSource, account_is_due, account_state
+    from tvhplayer.core.playlist_source import PlaylistSource, account_is_due, account_state
 
     now, day = 1_800_000_000, 86400
 

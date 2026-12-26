@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from .errors import PlaylistError
 from .models import Channel
 from .playlist import STOPPED, _channel_number, _icon, xtream_identity, xtream_live_prefix
-from .playlist_sync import normalize_request_headers, valid_state_id
+from .playlist_source import normalize_request_headers, valid_state_id
 from .stalker import PORTAL_LINK, made_up_guide_id, portal_identity
 
 PAGE_SIZE = 100

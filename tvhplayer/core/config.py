@@ -22,7 +22,8 @@ from .player import (
     DEINTERLACE_AUTO, DEINTERLACE_MODES, HARDWARE_DECODING_DEFAULT, HARDWARE_DECODING_MODES,
     SUBTITLE_POSITIONS, SUBTITLE_SCALES,
 )
-from .playlist_sync import UPDATE_NEVER, PlaylistSource, account_key, clean_updates, server_key, valid_state_id
+from .playlist_sync import account_key, server_key
+from .playlist_source import UPDATE_NEVER, PlaylistSource, clean_updates, valid_state_id
 from .recents import clean_recents
 from .guide_policy import clean_policy
 from .reminders import clean_reminders

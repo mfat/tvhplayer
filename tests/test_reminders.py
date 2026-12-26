@@ -101,7 +101,7 @@ def test_a_channel_of_another_source(server):  # noqa: F811
 
 
 def test_a_channel_of_a_playlist_that_is_not_shown(tv, monkeypatch):  # noqa: F811
-    from tvhplayer.core.playlist_sync import PlaylistSource
+    from tvhplayer.core.playlist_source import PlaylistSource
     tv.add(guide=False)
     source, key = tv.window._channels_server, channel_key(tv.channel(2))
     tv.window.open_direct_playlist(PlaylistSource('Other', str(tv.file), 'direct'))

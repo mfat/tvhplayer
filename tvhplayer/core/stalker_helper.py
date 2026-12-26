@@ -38,7 +38,7 @@ from .dns_errors import dns_problem
 from .errors import PlaylistError
 from .guide_feeds import DOWNLOAD_FAILED, GuideError
 from .stream_commands import _quote, ffmpeg_input, tvh_split
-from .playlist_sync import valid_state_id
+from .playlist_source import valid_state_id
 from .proxy import configure_session
 from .stalker import GUIDE_CUT_SHORT, Portal, PortalError, SessionEnded, write_guide
 

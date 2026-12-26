@@ -85,7 +85,7 @@ def test_free_guides_are_found_for_a_playlist_that_is_not_watched(tv, manager, g
     path = tv.folder / 'UK.m3u'
     path.write_text('#EXTM3U\n' + ''.join(f'#EXTINF:-1 group-title="UK",{name}\nhttps://o.invalid/{n}\n'
                                           for n, (name, _on) in enumerate(UK)))
-    from tvhplayer.core.playlist_sync import PlaylistSource
+    from tvhplayer.core.playlist_source import PlaylistSource
     source = PlaylistSource('UK', str(path), 'direct')
     tv.window.open_direct_playlist(source)
     tv.settle()

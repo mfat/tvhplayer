@@ -37,7 +37,7 @@ try:
     )
     from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from .core.player import hardware_decoding_choices
-    from .core.playlist_sync import UPDATE_LABELS
+    from .core.playlist_source import UPDATE_LABELS
     from .core.suggestions import FAVORITES, GROUP, RECENTS
     from .core.teams import MOST_FAVORITES, find_known
     from .two_line_list import dot_icon
@@ -52,7 +52,7 @@ except ImportError:
     )
     from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from core.player import hardware_decoding_choices
-    from core.playlist_sync import UPDATE_LABELS
+    from core.playlist_source import UPDATE_LABELS
     from core.suggestions import FAVORITES, GROUP, RECENTS
     from core.teams import MOST_FAVORITES, find_known
     from two_line_list import dot_icon

@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 from tvhplayer.core.iptv_catalog import Catalog
 from tvhplayer.core.playlist import PlaylistEntry
-from tvhplayer.core.playlist_sync import PlaylistSource
+from tvhplayer.core.playlist_source import PlaylistSource
 
 
 def entries(count):

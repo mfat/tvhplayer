@@ -27,16 +27,18 @@ from PyQt6.QtWidgets import (
 try:
     from .a11y import announce_label, buddy_label, describe, explain
     from .core.playlist import playlist_name, xtream_account, xtream_playlist_url
-    from .core.playlist_sync import (
-        UPDATE_LABELS, UPDATE_SETTINGS, PlaylistSource, find_source, normalize_request_headers, same_source, server_key,
+    from .core.playlist_sync import server_key
+    from .core.playlist_source import (
+        UPDATE_LABELS, UPDATE_SETTINGS, PlaylistSource, find_source, normalize_request_headers, same_source,
         unique_name,
     )
     from .core.stalker import clean_mac, portal_account, portal_location, portal_name
 except ImportError:
     from a11y import announce_label, buddy_label, describe, explain
     from core.playlist import playlist_name, xtream_account, xtream_playlist_url
-    from core.playlist_sync import (
-        UPDATE_LABELS, UPDATE_SETTINGS, PlaylistSource, find_source, normalize_request_headers, same_source, server_key,
+    from core.playlist_sync import server_key
+    from core.playlist_source import (
+        UPDATE_LABELS, UPDATE_SETTINGS, PlaylistSource, find_source, normalize_request_headers, same_source,
         unique_name,
     )
     from core.stalker import clean_mac, portal_account, portal_location, portal_name

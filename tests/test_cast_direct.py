@@ -13,7 +13,7 @@ from tests.test_chromecast import casting  # noqa: F401
 from tests.test_direct_window import Window
 from tvhplayer.core import cast_relay
 from tvhplayer.core.cast_relay import CastRelay
-from tvhplayer.core.playlist_sync import PlaylistSource
+from tvhplayer.core.playlist_source import PlaylistSource
 from tvhplayer.core.source_session import Stream
 from tvhplayer.core.stalker import portal_location
 

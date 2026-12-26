@@ -1545,7 +1545,7 @@ def test_the_panel_reads_again_with_another_login_and_drops_the_old_answer(monke
 
 
 def test_a_playlist_is_refreshed_and_edited_with_the_chosen_login(monkeypatch, tvh):
-    from tvhplayer.core.playlist_sync import PlaylistSource
+    from tvhplayer.core.playlist_source import PlaylistSource
 
     host = Host(FIRST, SECOND)
     source = PlaylistSource('News', 'http://x/a.m3u', FIRST['url'])
@@ -1698,7 +1698,7 @@ def test_the_networks_of_another_server_are_listed(tvh):
 
 
 def test_networks_of_removed_servers_can_be_forgotten(tvh):
-    from tvhplayer.core.playlist_sync import PlaylistSource
+    from tvhplayer.core.playlist_source import PlaylistSource
 
     host = Manager(SERVER)
     left = PlaylistSource('Old', 'http://x/old.m3u', 'http://gone:9981')
@@ -1714,7 +1714,7 @@ def test_networks_of_removed_servers_can_be_forgotten(tvh):
 
 def test_a_server_that_cannot_be_reached_can_be_tried_again(tvh, monkeypatch):
     from tvhplayer.core.errors import TvhConnectionError
-    from tvhplayer.core.playlist_sync import PlaylistSource
+    from tvhplayer.core.playlist_source import PlaylistSource
 
     real, down = sources_panel.read_sources, [True]
 
@@ -1784,7 +1784,7 @@ def test_the_built_in_server_is_started_from_its_sources(tvh):
 
 
 def test_every_source_shows_its_type(tvh):
-    from tvhplayer.core.playlist_sync import PlaylistSource
+    from tvhplayer.core.playlist_source import PlaylistSource
 
     _aerial(tvh)
     for uuid, node_class in (('list', 'iptv_auto_network'), ('hand', 'iptv_network'), ('odd', 'dvb_network_isdb_c')):
@@ -1872,7 +1872,7 @@ def test_escape_answers_the_question_and_leaves_the_window_open(tvh):
     ('C:\\TV\\a.m3u', 'm3u', 'File', 'C:\\TV\\a.m3u'),
 ])
 def test_the_page_does_not_show_a_password(location, kind, title, words):
-    from tvhplayer.core.playlist_sync import PlaylistSource
+    from tvhplayer.core.playlist_source import PlaylistSource
 
     assert source_pages.address_words(PlaylistSource('a', location, 'x', source_type=kind)) == (title, words)
 

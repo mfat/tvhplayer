@@ -10,7 +10,7 @@ from tvhplayer.core.epg import Epg
 from tvhplayer.core.iptv_catalog import Catalog
 from tvhplayer.core.library import Library
 from tvhplayer.core.playlist import PlaylistEntry
-from tvhplayer.core.playlist_sync import PlaylistSource
+from tvhplayer.core.playlist_source import PlaylistSource
 
 
 def timed(label, work, runs=20):

@@ -97,9 +97,9 @@ try:
     from .core.mpv_player import MpvPlayer
     from .core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from .core.playlist import read_account
-    from .core.playlist_sync import (
-        PlaylistSource, account_key, failed_channels, find_server, retest_entry, same_source, saved_source_key, server_key, source_key,
-        account_is_due, account_state, update_is_due,
+    from .core.playlist_sync import account_key, failed_channels, find_server, retest_entry, server_key
+    from .core.playlist_source import (
+        PlaylistSource, same_source, saved_source_key, source_key, account_is_due, account_state, update_is_due,
         valid_state_id,
     )
     from .core.playback_status import (
@@ -245,9 +245,9 @@ except ImportError:
     from core.mpv_player import MpvPlayer
     from core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from core.playlist import read_account
-    from core.playlist_sync import (
-        PlaylistSource, account_key, failed_channels, find_server, retest_entry, same_source, saved_source_key, server_key, source_key,
-        account_is_due, account_state, update_is_due,
+    from core.playlist_sync import account_key, failed_channels, find_server, retest_entry, server_key
+    from core.playlist_source import (
+        PlaylistSource, same_source, saved_source_key, source_key, account_is_due, account_state, update_is_due,
         valid_state_id,
     )
     from core.playback_status import (

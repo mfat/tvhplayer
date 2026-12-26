@@ -9,7 +9,7 @@ import pytest
 from tests.test_pyqt6_ui import _make_player, _wait_for_channels, _wait_until
 from tvhplayer.core.iptv_catalog import PAGE_SIZE
 from tvhplayer.core.models import Channel
-from tvhplayer.core.playlist_sync import PlaylistSource
+from tvhplayer.core.playlist_source import PlaylistSource
 from tvhplayer.core.source_session import CatalogSnapshot, SourceInfo, SourceSession, Stream
 
 SIZE = 1_000_000

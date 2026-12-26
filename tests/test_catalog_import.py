@@ -13,7 +13,7 @@ from tvhplayer.core.direct_playlist import DirectPlaylist
 from tvhplayer.core.errors import PlaylistError
 from tvhplayer.core.iptv_catalog import Catalog
 from tvhplayer.core.playlist import iter_json_array, xtream_playlist_url
-from tvhplayer.core.playlist_sync import PlaylistSource
+from tvhplayer.core.playlist_source import PlaylistSource
 
 
 def never():
@@ -255,7 +255,7 @@ def test_an_accounts_playlist_that_names_no_guide_has_the_accounts(tmp_path, sai
     from types import SimpleNamespace
     from tvhplayer.core.catalog_import import import_file
     from tvhplayer.core.iptv_catalog import Catalog
-    from tvhplayer.core.playlist_sync import PlaylistSource
+    from tvhplayer.core.playlist_source import PlaylistSource
     path = tmp_path / 'list.m3u'
     path.write_text(f'#EXTM3U{said}\n#EXTINF:-1,One\nhttp://tv.invalid/1\n')
     source = PlaylistSource('Mine', address, 'direct')
