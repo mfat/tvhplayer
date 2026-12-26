@@ -898,7 +898,9 @@ class ThemeStyle(QProxyStyle):
         super().__init__(key)
         self._busy = {}
         self._busy_timer = QTimer(self)
-        self._busy_timer.setInterval(33)
+        # As often as most screens show a new picture.
+        self._busy_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._busy_timer.setInterval(16)
         self._busy_timer.timeout.connect(self._step_busy)
 
     # Widgets ---------------------------------------------------------------
@@ -1299,8 +1301,9 @@ class ThemeStyle(QProxyStyle):
                 if not self._busy_timer.isActive():
                     self._busy_timer.start()
             size = max(r.width() * 3 // 10, 8)
-            step = int(time.monotonic() * r.width() * 0.8) % (r.width() + size)
-            chunk = QRect(r.left() + step - size, r.top(), size, r.height())
+            # Not in whole pixels, which would make it jerk along.
+            step = time.monotonic() * r.width() * 0.8 % (r.width() + size)
+            chunk = QRectF(r.left() + step - size, r.top(), size, r.height())
             painter.save()
             painter.setClipRect(r)
             _box(painter, chunk, 2, color('accent'))
