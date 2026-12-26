@@ -9,6 +9,7 @@ on:
       - 'macos/**'
       - 'packaging/render_icon.py'
       - '.github/workflows/build-macos.yml'
+      - '!**/*.md'
   workflow_dispatch:
     inputs:
       release_tag:

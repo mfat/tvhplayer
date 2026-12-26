@@ -1,43 +1,82 @@
 name: Tests
 
-# The whole test suite on Linux, Windows and macOS, on every push and pull
-# request, so a change that breaks one platform shows up before a release.
-# Packages are not built here; the platform build workflows do that.
 on:
   push:
-    branches:
-      - '**'
+    branches: ['**']
+    paths-ignore: &docs ['docs/**', '**/*.md']
   pull_request:
+    paths-ignore: *docs
+  schedule:
+    - cron: '17 21 * * *'
   workflow_dispatch:
+    inputs:
+      platforms:
+        type: choice
+        description: Platforms to test
+        options: [macos, no-macos, all]
+        default: macos
+      macos_tests:
+        type: string
+        description: Space-separated pytest files on macOS (blank runs all three configurations)
+  workflow_call:
+    inputs:
+      candidate:
+        type: string
+        required: true
+        description: Commit in the Release workflow's candidate bundle
 
 permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
-  cancel-in-progress: true
+  group: tests-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.platforms }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Choose platforms and macOS coverage
+        id: select
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PLATFORMS: ${{ inputs.platforms }}
+          MACOS_TESTS: ${{ inputs.macos_tests }}
+          CANDIDATE: ${{ inputs.candidate }}
+        run: python3 .github/test_matrix.py
+
   test:
+    needs: plan
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          # The Python each platform's package ships with.
-          - os: ubuntu-24.04
-            python: '3.12'
-          - os: windows-2025
-            python: '3.13'
-          - os: macos-15
-            python: '3.15'
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONFAULTHANDLER: '1'
     steps:
       - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        if: inputs.candidate != ''
+        with:
+          name: candidate-${{ inputs.candidate }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Check out the exact release candidate
+        if: inputs.candidate != ''
+        shell: bash
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          git fetch --no-tags "$RUNNER_TEMP/candidate/source.bundle" HEAD
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout --detach "$CANDIDATE"
 
       - uses: actions/setup-python@v6
         with:
@@ -71,15 +110,21 @@ jobs:
         run: python packaging/build-native.py
 
       - name: Run tests
-        run: python -m pytest tests -q -p no:cacheprovider --timeout=300 -ra
+        id: suite
+        shell: bash
+        env:
+          FILES: ${{ matrix.files }}
+        run: |
+          read -r -a targets <<< "${FILES:-tests}"
+          python -m pytest "${targets[@]}" -q -p no:cacheprovider --timeout=300 -ra
 
       # The app must work without its Tvheadend part, and without only the built-in server.
       - name: Run the tests of playlists without the Tvheadend files
         # Also when a test of the whole app failed.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.suite.outcome != 'skipped' && !matrix.files }}
         run: python packaging/test_smaller_build.py tvheadend --timeout=300 -ra
 
       - name: Run the tests of remote servers without the built-in one
         # Also when a test of the whole app failed.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.suite.outcome != 'skipped' && !matrix.files }}
         run: python packaging/test_smaller_build.py server --timeout=300 -ra
