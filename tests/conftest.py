@@ -1,5 +1,7 @@
+import gc
 import os
 import sys
+import threading
 import traceback
 
 import pytest
@@ -53,6 +55,37 @@ def no_hidden_errors():
     yield
     sys.excepthook = previous
     assert not errors, errors[0]
+
+
+@pytest.fixture(autouse=True)
+def free_closed_windows():
+    """Delete the main windows a test closed.
+
+    Closing only hides them, and timers and signals keep them alive. With some
+    40 MB each, one file of tests took over 3 GB, and several files at a time
+    filled the memory and froze the computer.
+    """
+    yield
+    from PyQt6 import sip
+    from PyQt6.QtCore import QEvent
+    from PyQt6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    closed = [window for window in app.topLevelWidgets()
+              if type(window).__name__ == 'TVHeadendClient' and getattr(window, '_close_resources_done', False)]
+    for window in closed:
+        # Its workers report to the window, which must still be there then.
+        workers = [thread for thread in (getattr(child, '_thread', None) for child in window.children())
+                   if isinstance(thread, threading.Thread) and thread.is_alive()]
+        for thread in workers:
+            thread.join(2)
+        app.sendPostedEvents(None, QEvent.Type.MetaCall)
+        if not sip.isdeleted(window) and not any(thread.is_alive() for thread in workers):
+            window.deleteLater()
+    if closed:
+        app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        closed.clear()
+        gc.collect()
 
 
 def pytest_addoption(parser):
