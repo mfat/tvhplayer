@@ -3212,6 +3212,55 @@ class ServerCall(QObject):
             pass
 
 
+# Requests for a channel's address to one connection. A slow server answers them one after
+# the other or not at all, and going through the channels would add one with each step.
+ADDRESSES_AT_ONCE = 3
+
+
+class AddressQueue:
+    """Lets only a few requests at a time go to one connection. For the UI thread.
+
+    One that waits is dropped, unasked, once nobody wants it any more. The
+    newest goes first: it is what the user looks at. One already under way
+    cannot be taken back from a connection others use, so it ends by itself.
+    """
+
+    def __init__(self, at_once=ADDRESSES_AT_ONCE):
+        self._at_once = at_once
+        self._waiting = []
+        # By the connection's id(): each one is kept alive by its request until that has ended.
+        self._running = {}
+
+    def ask(self, connection, wanted, start):
+        """Call ``start()`` when there is room, if ``wanted()`` still holds. It must not raise, and ``ended`` must follow it."""
+        self._waiting.append((connection, wanted, start))
+        self._next()
+
+    def ended(self, connection):
+        left = self._running.get(id(connection), 0) - 1
+        if left > 0:
+            self._running[id(connection)] = left
+        else:
+            self._running.pop(id(connection), None)
+        self._next()
+
+    def idle(self):
+        return not self._waiting and not self._running
+
+    def _next(self):
+        self._waiting = [request for request in self._waiting if request[1]()]
+        while True:
+            # Looked up again each time: a start that fails at once has ended and let others go already.
+            request = next((request for request in reversed(self._waiting)
+                            if self._running.get(id(request[0]), 0) < self._at_once), None)
+            if request is None:
+                return
+            self._waiting.remove(request)
+            connection, _wanted, start = request
+            self._running[id(connection)] = self._running.get(id(connection), 0) + 1
+            start()
+
+
 # Tvheadend's highest recording priority.
 PRIORITY_IMPORTANT = 0
 
@@ -3676,6 +3725,7 @@ class TVHeadendClient(QMainWindow):
         self.open_backend = create_backend
         self._dvr_changes = set()
         self._server_calls = set()
+        self._addresses = AddressQueue()
         # Counts channel changes, so a stream address that arrives late for
         # a channel no longer wanted is dropped.
         self._play_generation = 0
@@ -11787,14 +11837,39 @@ class TVHeadendClient(QMainWindow):
         """Ask the selected source for the stream address on a worker, then play it."""
         generation = self._resolving = self._play_generation
         session = self._session or ServerSession(backend=self.get_backend())
-        job = ServerCall(session, lambda source: source.resolve(channel, profile), self)
-        self._server_calls.add(job)
+        # Each server session is new, but its connection is the window's.
+        connection = self._session or session.backend
 
-        def address_ready(stream, error):
-            self._server_calls.discard(job)
-            job.deleteLater()
+        def waiting_pane():
             pane = self.split.started_as(generation)
             if self._closing or pane is None or self.split.state(pane, '_playback_channel') is not channel:
+                return None
+            return pane
+
+        def ask():
+            def ended(stream, error):
+                try:
+                    address_ready(stream, error)
+                finally:
+                    self._addresses.ended(connection)
+
+            try:
+                job = ServerCall(session, lambda source: source.resolve(channel, profile), self)
+
+                def done(stream, error):
+                    self._server_calls.discard(job)
+                    job.deleteLater()
+                    ended(stream, error)
+
+                job.done.connect(done)
+                job.start()
+                self._server_calls.add(job)
+            except Exception as error:
+                ended(None, error)
+
+        def address_ready(stream, error):
+            pane = waiting_pane()
+            if pane is None:
                 # Another channel was chosen, or playback stopped, meanwhile.
                 return
             if pane is not self.split.selected:
@@ -11815,8 +11890,7 @@ class TVHeadendClient(QMainWindow):
             except Exception as e:
                 self._playback_start_failed(e)
 
-        job.done.connect(address_ready)
-        job.start()
+        self._addresses.ask(connection, lambda: waiting_pane() is not None, ask)
 
     def _play_stream(self, channel, stream_url, scroll=True, headers=None):
         """Hand the channel's stream address to the player."""

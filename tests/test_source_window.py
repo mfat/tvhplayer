@@ -521,3 +521,94 @@ def test_next_while_the_list_is_read_again(fake):
     t.window._fill_channel_rows()
     session.find_gate.set()
     _wait_until(t.app, lambda: t.window._playback_channel.name == f'Huge {DEEP + 1}', 'switch')
+
+
+def test_channels_skipped_while_the_source_is_slow_are_not_asked_for(fake):
+    t = fake()
+    session = t.add('A')
+    t.loaded()
+    session.address.clear()
+    for row in range(40):
+        t.play(row)
+        t.app.processEvents()
+    most = t.ui.ADDRESSES_AT_ONCE
+    _wait_until(t.app, lambda: len(session.asked) == most, 'address lookups')
+    assert len(t.window._server_calls) == most
+    session.address.set()
+    t.idle()
+    # Those under way end by themselves; of the others only the last is asked for.
+    assert len(session.asked) == most + 1 and session.asked[-1] == 'A 39'
+    assert [url for url, _headers in t.played] == ['https://fake.invalid/A 39']
+
+
+@pytest.mark.parametrize('what', ['stop', 'closing'])
+def test_a_channel_that_waits_its_turn_is_dropped(fake, what):
+    t = fake()
+    session = t.add('A')
+    t.loaded()
+    session.address.clear()
+    most = t.ui.ADDRESSES_AT_ONCE
+    for row in range(most + 1):
+        t.play(row)
+    _wait_until(t.app, lambda: len(session.asked) == most, 'address lookups')
+    if what == 'stop':
+        t.window.stop_playback()
+    else:
+        t.window._closing = True
+    session.address.set()
+    t.idle()
+    t.window._closing = False
+    assert len(session.asked) == most and not t.played
+
+
+def test_a_slow_source_does_not_hold_up_another(fake):
+    t = fake()
+    slow = t.add('A')
+    t.loaded()
+    slow.address.clear()
+    for row in range(t.ui.ADDRESSES_AT_ONCE + 2):
+        t.play(row)
+    t.add('B')
+    t.loaded()
+    t.play(1)
+    _wait_until(t.app, lambda: bool(t.played), 'playback')
+    assert [url for url, _headers in t.played] == ['https://fake.invalid/B 1']
+
+
+def test_addresses_that_fail_or_cannot_be_asked_leave_room_for_the_next(fake, monkeypatch):
+    t = fake()
+    session = t.add('A')
+    t.loaded()
+    call = t.ui.ServerCall
+
+    def broken(*_args):
+        raise RuntimeError('no thread')
+
+    session.error = OSError('no')
+    for row in range(t.ui.ADDRESSES_AT_ONCE + 1):
+        monkeypatch.setattr(t.ui, 'ServerCall', broken)
+        t.play(row)
+        assert not t.window._awaiting_playback
+        monkeypatch.setattr(t.ui, 'ServerCall', call)
+        t.play(row)
+        t.idle()
+    session.error = None
+    t.play(9)
+    _wait_until(t.app, lambda: bool(t.played), 'playback')
+    assert [url for url, _headers in t.played] == ['https://fake.invalid/A 9']
+
+
+def test_every_pane_gets_its_address_when_they_wait_in_turn(fake):
+    t = fake()
+    session = t.add('A')
+    t.loaded()
+    asked, done = [], []
+    queue = t.ui.AddressQueue(2)
+    for number in range(5):
+        queue.ask(session, lambda: True, lambda number=number: asked.append(number))
+    assert asked == [0, 1]
+    while len(done) < len(asked):
+        done.append(asked[len(done)])
+        queue.ended(session)
+    # The newest first: it is the one the user looks at.
+    assert asked == [0, 1, 4, 3, 2] and queue.idle()
