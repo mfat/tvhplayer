@@ -8648,6 +8648,13 @@ class TVHeadendClient(QMainWindow):
         source = self._direct_source() if hasattr(self, 'server_combo') else None
         return self.playlist_languages(source) if source is not None else self.current_server()
 
+    def source_languages(self, key):
+        """The settings with the languages of the source ``key``, whichever source is shown, or None when it is gone."""
+        source = next((source for source in self._direct_sources if self._source_info(source).key == key), None)
+        if source is not None:
+            return self.playlist_languages(source)
+        return next((server for server in self.servers if server_key(server) == key), None)
+
     def set_server_language(self, server, key, value):
         """Keep the language of sound or subtitles for a source's channels. None follows Settings."""
         playlist = server.get('playlist')

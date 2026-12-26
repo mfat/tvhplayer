@@ -803,6 +803,38 @@ def test_whatever_else_is_done_ends_it(world, again, monkeypatch, when, what):
     monkeypatch.undo()
 
 
+@pytest.mark.parametrize('behind', [False, True])
+@pytest.mark.parametrize('kind', ['server', 'playlist'])
+@pytest.mark.parametrize('when', ['before', 'asked'])
+def test_it_keeps_the_languages_of_its_own_source(world, again, monkeypatch, behind, kind, when):
+    window, ui = world.window, world.ui
+    shown = {'name': 'Shown', 'url': 'http://192.0.2.1:9981', 'audio_language': 'de', 'subtitle_language': 'de'}
+    window.config['subtitle_language'] = 'en'
+    if kind == 'server':
+        # It has no choice of its own for subtitles, so those follow Settings.
+        own = {'name': 'Own', 'url': 'http://192.0.2.7:9981', 'audio_language': 'es'}
+        window.servers, key = [shown, own], ui.server_key(own)
+    else:
+        own = SimpleNamespace(state_id='own', name='Own')
+        window.servers, window._direct_sources, key = [shown], [own], 'direct:own'
+        monkeypatch.setattr(window, '_source_info', lambda source: SimpleNamespace(key=f'direct:{source.state_id}'))
+        window.config['playlist_languages'] = {'own': {'audio_language': 'es'}}
+    window._channels_server = key
+    pane = _behind(world, behind)
+    heard = []
+    monkeypatch.setattr(pane.player, 'set_languages', lambda *languages: heard.append((languages, len(pane.player.urls))))
+    again.ends(pane)
+    if when == 'before':
+        window.current_server = lambda: shown
+        again.wait_over(pane)
+    else:
+        again.wait_over(pane)
+        window.current_server = lambda: shown
+    again.answer()
+    # They are set before the player gets the address.
+    assert heard == [(('es', 'en'), 1)] and pane.player.urls == ['http://tv/c1', 'http://tv/again1']
+
+
 def test_selecting_panes_does_not_disturb_it(world, again):
     window, split = world.window, world.split
     pane = _behind(world, True)

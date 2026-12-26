@@ -578,7 +578,8 @@ class SplitPlayer(QObject):
             if error is None:
                 host = self.host
                 try:
-                    pane.player.set_languages(*host._languages_for(host._watched_languages()))
+                    source = self.state(pane, '_playback_server')
+                    pane.player.set_languages(*host._languages_for(host.source_languages(source)))
                     pane.player.play(stream.url, **({'headers': stream.headers} if stream.headers else {}))
                     self._put(pane, _stream=host.new_stream(channel, stream.url))
                     pane.watch.start()
