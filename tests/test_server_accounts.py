@@ -152,6 +152,9 @@ class Window:
 
         def prepare(ui):
             monkeypatch.setattr(ui, 'create_backend', self.server.open)
+            # The tasks open a connection of their own. Never to the made-up address, which a network may accept and never answer.
+            monkeypatch.setattr(sys.modules[ui.RecordingTasks.__module__], 'create_backend', self.server.open)
+            monkeypatch.setattr(ui.ServerLogWatch, 'start', lambda self: None)
             # The connection a channel is started again over takes the default.
             start = ui.ServerSession.__init__
             monkeypatch.setattr(start, '__defaults__', tuple(
@@ -202,6 +205,8 @@ class Window:
     def close(self):
         self.server.gate.set()
         self.window._confirm_quit = lambda: True
+        # Ends the watch of a channel that never starts, which the clean-up after each test would wait for.
+        self.window.stop_playback()
         self.window.close()
         self.app.processEvents()
 
