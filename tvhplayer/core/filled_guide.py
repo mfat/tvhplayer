@@ -11,15 +11,10 @@ import time
 from dataclasses import dataclass, replace
 from typing import List, Tuple
 
-from .channel_info import NowNext, channel_key
+from .channel_info import NowNext, channel_key, is_filled
 
 _ESCAPED = re.compile(r'\\(.)')
 _UUID = re.compile(r'[0-9a-f]{32}')
-
-
-def is_filled(event) -> bool:
-    """Whether a programme is one the server does not know."""
-    return event is not None and (event.event_id or 0) < 0
 
 
 def record_programme(backend, channel, event):

@@ -179,6 +179,7 @@ def test_from_a_recording_back_to_the_channel_watched_last(world, monkeypatch):
     assert window.player_toolbar.sidebar_btn.accessibleName() == 'Channel sidebar'
 
 
+@pytest.mark.servers
 def test_the_corner_of_the_guide_names_the_recording_and_leads_back_to_it(world):
     window = world.window
     _start(world)

@@ -17,13 +17,19 @@ PRESENT = find_spec(f'{__package__}.backend') is not None
 
 if PRESENT:
     from .backend import create_backend
+    from .conflicts import conflict_key, find_conflicts, read_tuner_use
+    from .filled_guide import entry_of, record_programme
     from .guide import literal
     from .guide_process import run_guide_update
+    from .hdhomerun import (
+        firewall_allow_command, firewall_blocked_devices, hdhomerun_address, read_windows_builtin_tuners,
+    )
     from .playlist_sync import (
         NETWORK_GONE, SyncResult, check_message, error_message, failed_channels,
         ffmpeg_for_server, health_counts, remove_playlist, rename_playlist, result_message, retest_entry,
         show_all_channels, sync_playlist, update_provider, wait_for_checks,
     )
+    from .server_guide_update import server_channels
     from .server_log import ServerLogFeed
     from .server_session import ServerSession, ready_address, server_info
     from .source_streams import add_stream, make_channel, read_streams, remove_stream, save_stream
@@ -39,6 +45,7 @@ if PRESENT:
         drop_empty_channels, place_of, places, prepare_networks, read_sources, remove_networks, scan_results,
         set_devices, source_settings, tuner_networks, unused_streams, without_numbers,
     )
+    from .tuners import read_tuners
     from .tvh_admin import TvhAdmin
 
 

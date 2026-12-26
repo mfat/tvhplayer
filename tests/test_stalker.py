@@ -626,7 +626,7 @@ def test_tvheadend_plays_a_portal_channel_again_and_again(tmp_path, fake, qapp):
     from tvhplayer.builtin_supervisor import BuiltinSupervisor
     from tvhplayer.core.builtin_server import find_bundled_binary
     from tvhplayer.core.playlist_sync import ffmpeg_for_server, sync_playlist
-    from tvhplayer.core.guide_update import update_server_guide
+    from tvhplayer.core.server_guide_update import update_server_guide
     from tvhplayer.core.tvh_admin import TvhAdmin
 
     binary = find_bundled_binary()

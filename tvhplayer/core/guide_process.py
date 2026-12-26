@@ -8,7 +8,7 @@ import time
 
 from .errors import TvhError
 from .guide_feeds import DOWNLOAD_FAILED, PORTAL_GUIDE, GuideCache, GuideError
-from .guide_update import update_server_guide
+from .server_guide_update import update_server_guide
 from .tvh_admin import TvhAdmin
 
 # Give cooperative cancellation time to close files before interrupting I/O.

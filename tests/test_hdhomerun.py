@@ -7,6 +7,10 @@ import zlib
 
 import pytest
 
+from builds import needs_servers
+
+needs_servers()
+
 from tvhplayer.core import hdhomerun
 
 

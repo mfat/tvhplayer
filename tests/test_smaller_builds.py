@@ -114,7 +114,8 @@ def build(tmp_path):
         shutil.copytree(ROOT / 'tvhplayer', copy / 'tvhplayer', ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copytree(ROOT / 'icons', copy / 'icons')
         (copy / 'tests').mkdir()
-        shutil.copy(ROOT / 'tests' / 'test_pyqt6_ui.py', copy / 'tests')
+        for name in ('test_pyqt6_ui.py', 'builds.py'):
+            shutil.copy(ROOT / 'tests' / name, copy / 'tests')
         done = subprocess.run([sys.executable, str(LEAVE_OUT), part, str(copy / 'tvhplayer')],
                               capture_output=True, text=True, timeout=30)
         assert done.returncode == 0, done.stderr
@@ -131,7 +132,7 @@ def run(copy, gone, code, home, **settings):
     conf = profile / 'Roaming' / 'TVHplayer' / 'tvhplayer.conf'
     conf.parent.mkdir(parents=True)
     conf.write_text(json.dumps(settings), encoding='utf-8')
-    env = dict(os.environ, TVHPLAYER_PROFILE_DIR=str(profile), QT_QPA_PLATFORM='offscreen', PYTHONPATH=str(copy))
+    env = dict(os.environ, TVHPLAYER_PROFILE_DIR=str(profile), QT_QPA_PLATFORM='offscreen', PYTHONPATH=os.pathsep.join((str(copy), str(copy / 'tests'))))
     done = subprocess.run([sys.executable, '-c', code, str(home), ','.join(gone)],
                           cwd=copy, env=env, capture_output=True, text=True, timeout=90)
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-5000:]

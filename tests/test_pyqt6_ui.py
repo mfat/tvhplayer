@@ -9,6 +9,13 @@ import types
 from pathlib import Path
 
 import pytest
+from builds import optional, set_backend
+from PyQt6 import QtWidgets
+from tvhplayer import channel_view
+from tvhplayer import local_server
+from tvhplayer.core import errors
+
+connection_problem, = optional('server_jobs', 'connection_problem')
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,9 +75,10 @@ def _onboarding_channels(ui, window, server, channels):
     _load_channels(window, fetch, {'channels': channels, 'tags': [], 'services': [], 'now_next': {}})
 
 
+@pytest.mark.servers
 def test_guides_an_update_finds_are_kept_until_the_user_removes_them(monkeypatch, tmp_path):
     from tvhplayer.core.guide_feeds import GuideSource
-    from tvhplayer.core.guide_update import GuideReport
+    from tvhplayer.core.server_guide_update import GuideReport
 
     app, ui, window, player = _make_player(monkeypatch, tmp_path)
     try:
@@ -115,8 +123,9 @@ def test_an_import_loads_guides_even_when_there_are_none_yet(monkeypatch, tmp_pa
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_a_loaded_guide_shows_in_the_channel_list_without_a_reload(monkeypatch, tmp_path):
-    from tvhplayer.core.guide_update import GuideReport
+    from tvhplayer.core.server_guide_update import GuideReport
 
     app, ui, window, player = _make_player(monkeypatch, tmp_path)
     try:
@@ -182,7 +191,7 @@ def test_choosing_a_guide_from_the_channel_list_loads_it(monkeypatch, tmp_path):
         app.processEvents()
 
 
-@pytest.mark.servers
+@pytest.mark.builtin
 def test_legacy_offered_flag_does_not_suppress_incomplete_onboarding(monkeypatch, tmp_path):
     app, ui, window, player = _make_player(monkeypatch, tmp_path)
     try:
@@ -516,7 +525,7 @@ def test_window_starts_on_the_last_server_only(monkeypatch, tmp_path):
     def prepare(ui):
         monkeypatch.setattr(ui, 'platform_supports_builtin', lambda: True)
         monkeypatch.setattr(ui, 'find_bundled_binary', lambda: '/bin/true')
-        monkeypatch.setattr(ui.BuiltinSupervisor, 'start', lambda self, *a, **k: events.append('builtin'))
+        monkeypatch.setattr(local_server.BuiltinSupervisor, 'start', lambda self, *a, **k: events.append('builtin'))
         monkeypatch.setattr(ui.ChannelFetch, 'start', lambda self: events.append(self.server['name']))
 
     app, ui, window, fake_player = _make_player(monkeypatch, tmp_path, prepare)
@@ -901,15 +910,16 @@ def test_a_channel_that_fails_after_a_dns_error_says_so(monkeypatch, tmp_path, e
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_a_connection_test_says_it_was_dns(monkeypatch, tmp_path):
     import socket
 
     _app, ui, window, _fake_player = _make_player(monkeypatch, tmp_path)
     try:
-        error = ui.TvhConnectionError('x')
+        error = errors.TvhConnectionError('x')
         error.__cause__ = socket.gaierror(socket.EAI_NONAME, 'getaddrinfo failed')
-        assert ui.connection_problem(error).startswith('DNS error: ')
-        assert ui.connection_problem(ui.TvhConnectionError('refused')).startswith('Nothing answers')
+        assert connection_problem(error).startswith('DNS error: ')
+        assert connection_problem(errors.TvhConnectionError('refused')).startswith('Nothing answers')
     finally:
         window.close()
 
@@ -1303,6 +1313,7 @@ def _column_widths_fill_viewport(table):
     return abs(widths - table.viewport().width()) <= 2
 
 
+@pytest.mark.servers
 def test_status_dialogs_fill_window_width(monkeypatch):
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
     sys.modules.pop('tvhplayer.tvhplayer', None)
@@ -1362,6 +1373,7 @@ def test_status_dialogs_fill_window_width(monkeypatch):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_accessibility_names_keyboard_and_contrast(monkeypatch, tmp_path):
     from PyQt6.QtCore import QEvent, Qt
     from PyQt6.QtGui import QKeyEvent
@@ -1576,10 +1588,10 @@ def test_accessibility_names_keyboard_and_contrast(monkeypatch, tmp_path):
 
         status = ui.ServerStatusDialog(_StatusBackend(), None)
         status.update_timer.stop()
-        good = ui.QTableWidgetItem("80.0%")
+        good = QtWidgets.QTableWidgetItem("80.0%")
         status.color_code_cell(good, 52428, 1, "signal")
         assert good.text() == "80.0% (good)"
-        poor = ui.QTableWidgetItem("1.0%")
+        poor = QtWidgets.QTableWidgetItem("1.0%")
         status.color_code_cell(poor, 655, 1, "signal")
         assert poor.text().endswith("(poor)")
         assert poor.foreground().color().name() == "#ffffff"
@@ -2262,6 +2274,7 @@ def test_quit_asks_while_recording_to_this_computer(monkeypatch, tmp_path):
     app.processEvents()
 
 
+@pytest.mark.builtin
 def test_opening_builtin_web_ui_does_not_copy_a_password(monkeypatch, tmp_path):
     # Built-in uses --noacl on loopback, so the web UI needs no login handoff.
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
@@ -2323,7 +2336,7 @@ def test_quit_asks_the_builtin_server_even_when_another_is_selected(monkeypatch,
         def close(self):
             pass
 
-    monkeypatch.setattr(ui, 'create_backend', _Backend)
+    set_backend(monkeypatch, ui, _Backend)
     messages = []
     monkeypatch.setattr(
         ui.QMessageBox, 'question',
@@ -2425,6 +2438,7 @@ def test_reload_channel_list_reads_the_channels_again_in_place(monkeypatch, tmp_
         window.close()
 
 
+@pytest.mark.servers
 def test_spinner_sits_above_the_video_and_shows_the_server_status(monkeypatch, tmp_path):
     import time
 
@@ -2447,7 +2461,7 @@ def test_spinner_sits_above_the_video_and_shows_the_server_status(monkeypatch, t
             def close(self):
                 pass
 
-        monkeypatch.setattr(ui, 'create_backend', lambda _server: FakeBackend())
+        set_backend(monkeypatch, ui, lambda _server: FakeBackend())
         monkeypatch.setattr(window, 'current_server', lambda: {'url': 'http://127.0.0.1:1'})
         window._playback_channel = Channel.from_raw({'name': 'TBN', 'uuid': 'u1'})
         window._show_playback_wait()
@@ -2468,6 +2482,7 @@ def test_spinner_sits_above_the_video_and_shows_the_server_status(monkeypatch, t
         window.close()
 
 
+@pytest.mark.builtin
 def test_playlists_are_not_refreshed_when_the_builtin_server_starts(monkeypatch, tmp_path):
     app, ui, window, _fake_player = _make_player(monkeypatch, tmp_path)
     try:
@@ -2780,8 +2795,8 @@ def test_channel_list_columns_and_options_are_user_settings(monkeypatch, tmp_pat
         # Defaults: name, now, and status show; disabled channels are left out.
         assert [_cell(table, row, ui.COL_NAME).text() for row in range(table.rowCount())] == ['News', 'Sport']
         assert not header.isSectionHidden(ui.COL_NOW)
-        assert header.isSectionHidden(ui.COL_NUMBER)
-        assert header.isSectionHidden(ui.COL_NEXT) and header.isSectionHidden(ui.COL_TYPE)
+        assert header.isSectionHidden(channel_view.COL_NUMBER)
+        assert header.isSectionHidden(ui.COL_NEXT) and header.isSectionHidden(channel_view.COL_TYPE)
         news_row = _channel_row(table, 'News')
         now_item = _cell(table, news_row, ui.COL_NOW)
         assert now_item.text() == 'Headlines'
@@ -2812,17 +2827,17 @@ def test_channel_list_columns_and_options_are_user_settings(monkeypatch, tmp_pat
 
         # Columns: the menu shows and hides them, and the choice is saved.
         window._channel_column_actions['type'].setChecked(True)
-        assert not header.isSectionHidden(ui.COL_TYPE)
+        assert not header.isSectionHidden(channel_view.COL_TYPE)
         assert backend.service_calls == 1
-        assert _cell(table, _channel_row(table, 'News'), ui.COL_TYPE).text() == 'Radio, Encrypted'
-        assert _cell(table, _channel_row(table, 'Sport'), ui.COL_TYPE).text() == 'HD'
+        assert _cell(table, _channel_row(table, 'News'), channel_view.COL_TYPE).text() == 'Radio, Encrypted'
+        assert _cell(table, _channel_row(table, 'Sport'), channel_view.COL_TYPE).text() == 'HD'
         window._channel_column_actions['now'].setChecked(False)
         assert header.isSectionHidden(ui.COL_NOW)
         saved = window.config_store.load()['channel_list']
         assert saved['columns']['type'] is True and saved['columns']['now'] is False
 
         # Dragging a column saves the new order.
-        header.moveSection(header.visualIndex(ui.COL_STATUS), 0)
+        header.moveSection(header.visualIndex(channel_view.COL_STATUS), 0)
         assert window.config_store.load()['channel_list']['order'][0] == 'status'
 
         # Options: progress bar, disabled channels, and the group filter.
@@ -2844,11 +2859,11 @@ def test_channel_list_columns_and_options_are_user_settings(monkeypatch, tmp_pat
                          sched_status='recording', raw={'channel': 'sport'})
         window.channel_recordings_changed([entry])
         sport_row = _channel_row(table, 'Sport')
-        assert _cell(table, sport_row, ui.COL_STATUS).text() == 'Recording'
+        assert _cell(table, sport_row, channel_view.COL_STATUS).text() == 'Recording'
         window.play_channel_by_data(backend.sport)
-        assert _cell(table, _channel_row(table, 'Sport'), ui.COL_STATUS).text() == 'Playing, Recording'
+        assert _cell(table, _channel_row(table, 'Sport'), channel_view.COL_STATUS).text() == 'Playing, Recording'
         window._channel_option_actions['recording_status'].setChecked(False)
-        assert _cell(table, _channel_row(table, 'Sport'), ui.COL_STATUS).text() == 'Playing'
+        assert _cell(table, _channel_row(table, 'Sport'), channel_view.COL_STATUS).text() == 'Playing'
 
         # Row size: the menu and the zoom steps change it, stopping at the ends, and it is saved.
         comfortable = table.rowHeight(0)
@@ -2888,8 +2903,8 @@ def test_channel_list_columns_and_options_are_user_settings(monkeypatch, tmp_pat
         window._channel_option_actions['table'].setChecked(True)
         assert table.rowHeight(0) == comfortable
         assert not table.alternatingRowColors() and not window._channel_delegate.two_line
-        assert header.visualIndex(ui.COL_NUMBER) == 0
-        assert not header.isSectionHidden(ui.COL_NOW) and header.isSectionHidden(ui.COL_TYPE)
+        assert header.visualIndex(channel_view.COL_NUMBER) == 0
+        assert not header.isSectionHidden(ui.COL_NOW) and header.isSectionHidden(channel_view.COL_TYPE)
         assert _channel_row(table, 'Off') < 0
         assert window._channel_option_actions['tag_filter'].isChecked()
         assert window.config_store.load()['channel_list']['tag'] == ''
@@ -4525,6 +4540,7 @@ def test_a_playlist_moved_to_a_new_address_keeps_one_entry_and_its_guide(monkeyp
         window.close()
 
 
+@pytest.mark.builtin
 def test_reading_the_builtin_servers_recordings_does_not_sync_every_channel(monkeypatch, tmp_path):
     # The awake check opened an HTSP connection every 30 seconds, and HTSP
     # first sends every channel: most of a second of decoding with 50000.
@@ -4542,7 +4558,7 @@ def test_reading_the_builtin_servers_recordings_does_not_sync_every_channel(monk
             def close(self):
                 pass
 
-        monkeypatch.setattr(ui, 'create_backend', Backend)
+        set_backend(monkeypatch, ui, Backend)
         window._read_builtin_entries({'name': 'Built-in Server', 'builtin': True, 'protocol': 'htsp',
                                       'url': 'http://127.0.0.1:24111'})
         assert [server['protocol'] for server in opened] == ['http']
@@ -4756,7 +4772,7 @@ def test_builtin_playback_does_not_wait_for_htsp_metadata(monkeypatch, tmp_path)
         app.processEvents()
 
 
-@pytest.mark.servers
+@pytest.mark.builtin
 def test_builtin_server_starting_keeps_the_other_servers_connection(monkeypatch, tmp_path):
     # The built-in server starts in the background while another server is
     # shown. When it was ready, the window dropped its connection to the server
@@ -4990,6 +5006,7 @@ def test_one_start_watch_per_channel_start(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_start_watches_go_when_they_are_done(monkeypatch, tmp_path):
     app, ui, window, _fake_player = _make_player(monkeypatch, tmp_path)
     let_go = threading.Event()
@@ -5005,7 +5022,7 @@ def test_start_watches_go_when_they_are_done(monkeypatch, tmp_path):
         def close(self):
             pass
 
-    monkeypatch.setattr(ui, 'create_backend', lambda _server: Backend())
+    set_backend(monkeypatch, ui, lambda _server: Backend())
     window.current_server = lambda: {'name': 'Home', 'url': 'http://192.0.2.1:9981'}
     try:
         for number in range(30):
@@ -5146,6 +5163,7 @@ def test_late_tasks_read_closes_its_backend_on_the_worker_during_quit(monkeypatc
         app.processEvents()
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('failure', ['poll', 'auth', 'constructor'])
 def test_stopped_log_watcher_does_not_report_shutdown_disconnect(monkeypatch, capsys, failure):
     import tvhplayer.tvhplayer as ui
@@ -5164,19 +5182,20 @@ def test_stopped_log_watcher_does_not_report_shutdown_disconnect(monkeypatch, ca
         def poll(self):
             watch.stop()
             if failure == 'auth':
-                raise ui.TvhAuthError('connection closed')
+                raise errors.TvhAuthError('connection closed')
             raise RuntimeError('Remote end closed connection without response')
 
         def close(self):
             closed.append(True)
 
-    monkeypatch.setattr(ui, 'ServerLogFeed', Feed)
+    monkeypatch.setattr('tvhplayer.server_dialogs.ServerLogFeed', Feed)
     watch._run()
     assert notes == lines == []
     assert 'Server log unavailable' not in capsys.readouterr().out
     assert closed == ([] if failure == 'constructor' else [True])
 
 
+@pytest.mark.servers
 def test_log_watcher_reports_a_real_connection_failure(monkeypatch, capsys):
     import tvhplayer.tvhplayer as ui
 
@@ -5200,7 +5219,7 @@ def test_log_watcher_reports_a_real_connection_failure(monkeypatch, capsys):
         def close(self):
             closed.append(True)
 
-    monkeypatch.setattr(ui, 'ServerLogFeed', Feed)
+    monkeypatch.setattr('tvhplayer.server_dialogs.ServerLogFeed', Feed)
     watch._run()
     assert 'Server log unavailable: server unreachable' in capsys.readouterr().out
     assert notes[0] == 'Cannot reach the server. Trying again every few seconds.'
@@ -5466,7 +5485,7 @@ def test_hidden_login_loads_the_last_server_without_play_on_start(monkeypatch, t
         monkeypatch.setattr(ui.MainWindow, '_new_video_surface', lambda self: ui.QWidget())
         monkeypatch.setattr(ui.MainWindow, 'fetch_channels', lambda self, **kwargs: calls.append('fetch'))
         monkeypatch.setattr(ui, 'find_bundled_binary', lambda: tmp_path / 'tvheadend')
-        monkeypatch.setattr(ui.BuiltinSupervisor, 'start', lambda self: calls.append('server'))
+        monkeypatch.setattr(local_server.BuiltinSupervisor, 'start', lambda self: calls.append('server'))
     app, ui, window, player = _make_player(monkeypatch, tmp_path, prepare=prepare, start_hidden=True)
     try:
         window.background.start_hidden()
@@ -6394,6 +6413,7 @@ def test_enter_in_the_list_of_servers_goes_to_the_fields(monkeypatch, tmp_path):
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_a_server_says_why_it_does_not_answer_and_keeps_its_languages(monkeypatch, tmp_path):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     first, second = ({'name': name, 'url': f'http://{name}:9981', 'protocol': 'http', 'audio_language': 'fr'}
@@ -6417,6 +6437,7 @@ def test_a_server_says_why_it_does_not_answer_and_keeps_its_languages(monkeypatc
         app.processEvents()
 
 
+@pytest.mark.servers
 def test_saving_on_the_way_to_another_server_shows_that_server(monkeypatch, tmp_path):
     app, ui, window, _player = _make_player(monkeypatch, tmp_path)
     try:
@@ -6617,10 +6638,10 @@ def test_first_run_direct_playlist_does_not_start_packaged_server(monkeypatch, t
 
     def prepare(ui):
         monkeypatch.setattr(ui, 'windows_backend_enabled', lambda: True)
-        monkeypatch.setattr(ui, 'create_supervisor', ui.BuiltinSupervisor)
-        monkeypatch.setattr(ui.BuiltinSupervisor, 'start', lambda *args: calls.append('start'))
+        monkeypatch.setattr('tvhplayer.builtin_window.create_supervisor', local_server.BuiltinSupervisor)
+        monkeypatch.setattr(local_server.BuiltinSupervisor, 'start', lambda *args: calls.append('start'))
         monkeypatch.setattr(ui.MainWindow, 'ensure_server_ready', lambda *args: calls.append('setup'))
-        monkeypatch.setattr(ui, 'create_backend', lambda *args: calls.append('backend'))
+        set_backend(monkeypatch, ui, lambda *args: calls.append('backend'))
 
     playlist = tmp_path / 'news.m3u'
     playlist.write_text('#EXTM3U\n#EXTINF:-1 group-title="Local" tvg-chno="3.2",News\nhttps://example.test/live\n')
@@ -6756,7 +6777,7 @@ def test_direct_sources_and_server_keep_separate_channel_lists(monkeypatch, tmp_
             pass
 
     def prepare(ui):
-        monkeypatch.setattr(ui, 'create_backend', lambda server: Server())
+        set_backend(monkeypatch, ui, lambda server: Server())
 
     (tmp_path / 'tvhplayer.conf').write_text(json.dumps({
         'servers': [{'name': 'Remote', 'url': 'http://test.invalid:9981'}], 'last_server': 0,

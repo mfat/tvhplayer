@@ -43,7 +43,7 @@ try:
     )
     from .core.playlist_source import account_state
     from .core.stalker import portal_account
-    from .core.tuners import read_tuners
+    from .core.tvheadend import read_tuners
     from .playlist_dialogs import ChannelChooser, SourceEditor, channel_count, found_text, group_count, health_details, health_text
     from .settings_widgets import SettingRow, SettingsGroup, ToggleSwitch
     from .source_form import PORTAL, XTREAM, fill_updates
@@ -60,7 +60,7 @@ except ImportError:
     )
     from core.playlist_source import account_state
     from core.stalker import portal_account
-    from core.tuners import read_tuners
+    from core.tvheadend import read_tuners
     from playlist_dialogs import ChannelChooser, SourceEditor, channel_count, found_text, group_count, health_details, health_text
     from settings_widgets import SettingRow, SettingsGroup, ToggleSwitch
     from source_form import PORTAL, XTREAM, fill_updates

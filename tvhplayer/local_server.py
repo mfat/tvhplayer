@@ -27,6 +27,8 @@ if PRESENT:
         from .core.dns_address import DnsAddressError, canonical_dns_address
         from .core.windows_prerequisites import failed_checks, pending_setup, restart_still_required
         from .windows_setup_checks import WindowsSetupChecks, problem_summary, setup_step
+        # Last: it takes names from here.
+        from .builtin_window import BuiltinWindow
     else:
         from backend_download_dialog import BackendDownloadDialog
         from core.builtin_runtime import (
@@ -39,6 +41,8 @@ if PRESENT:
         from core.dns_address import DnsAddressError, canonical_dns_address
         from core.windows_prerequisites import failed_checks, pending_setup, restart_still_required
         from windows_setup_checks import WindowsSetupChecks, problem_summary, setup_step
+        # Last: it takes names from here.
+        from builtin_window import BuiltinWindow
 else:
     def windows_backend_enabled():
         return False
@@ -51,6 +55,27 @@ else:
 
     def find_bundled_binary():
         return None
+
+    class BuiltinWindow:
+        """The same part of the main window without a built-in server: nothing to start, set up or ask."""
+
+        def builtin_offer(self):
+            return None
+
+        def _builtin_credentials(self):
+            return '', ''
+
+        def _on_builtin_entries_read(self, _entries):
+            pass
+
+        def _fix_builtin_setup(self, _action):
+            pass
+
+        def _resume_windows_backend_setup(self):
+            pass
+
+        def _offer_channel_setup(self):
+            pass
 
 
 def __getattr__(name):

@@ -1,5 +1,9 @@
 import pytest
 
+from builds import needs_servers
+
+needs_servers()
+
 from tvhplayer.core.channel_edit import short_id
 from tvhplayer.core.conflicts import TunerUse, conflict_key, find_conflicts, read_tuner_use
 from tvhplayer.core.models import DvrEntry

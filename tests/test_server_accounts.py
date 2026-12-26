@@ -18,6 +18,7 @@ from tvhplayer.core.models import Channel, ServerConfig, with_server_ids
 from tvhplayer.core.playlist_sync import SyncResult
 from tvhplayer.core.saved_servers import account_key, find_server, login_key, server_key
 from tvhplayer.core.playlist_source import PlaylistSource
+from builds import set_backend
 
 URL = 'http://192.0.2.9:9981'
 
@@ -157,7 +158,7 @@ class Window:
         self.server = Server()
 
         def prepare(ui):
-            monkeypatch.setattr(ui, 'create_backend', self.server.open)
+            set_backend(monkeypatch, ui, self.server.open)
             # The tasks open a connection of their own. Never to the made-up address, which a network may accept and never answer.
             monkeypatch.setattr(sys.modules[ui.RecordingTasks.__module__], 'create_backend', self.server.open)
             monkeypatch.setattr(ui.ServerLogWatch, 'start', lambda self: None)

@@ -3,23 +3,18 @@ import os
 import shutil
 import sys
 from PyQt6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QComboBox, QSplitter, QFrame,
-    QListWidget, QDialog, QFormLayout, QLineEdit,
-    QDialogButtonBox, QMessageBox, QApplication,
-    QPushButton, QLabel, QSlider, QStatusBar, QSpinBox, QFileDialog,
-    QMenu, QMenuBar, QListWidgetItem, QTableWidget, QTableWidgetItem, QHeaderView, QTabWidget, QTextEdit, QPlainTextEdit, QSizePolicy, QToolButton,
-    QAbstractItemView, QStyledItemDelegate, QStyle, QStyleOptionViewItem, QCheckBox, QStackedWidget, QProgressBar, QButtonGroup, QRadioButton,
-    QInputDialog, QSpacerItem,
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QSplitter, QFrame, QListWidget, QDialog, QFormLayout,
+    QLineEdit, QDialogButtonBox, QMessageBox, QApplication, QPushButton, QLabel, QStatusBar, QSpinBox, QFileDialog,
+    QMenu, QMenuBar, QListWidgetItem, QHeaderView, QTextEdit, QSizePolicy, QToolButton, QAbstractItemView, QStyle,
+    QStackedWidget, QProgressBar, QButtonGroup, QRadioButton, QInputDialog, QSpacerItem,
 )
-from PyQt6.QtCore import QThread, Qt, QObject, pyqtSignal, QSize, QStandardPaths, QTimer, QEvent, QPoint, QPointF, QRect, QRectF, QUrl
+from PyQt6.QtCore import QThread, Qt, QObject, pyqtSignal, QSize, QStandardPaths, QTimer, QEvent, QPoint, QRectF, QUrl
 from PyQt6.QtGui import (
     QIcon, QStandardItemModel, QAction, QActionGroup, QShortcut, QPainter, QPen, QColor, QPixmap, QDesktopServices,
-    QFont, QFontDatabase, QFontMetrics, QKeySequence, QPalette, QValidator, QTextCursor,
+    QFont, QFontMetrics, QKeySequence, QPalette, QValidator,
 )
 import html
 import ipaddress
-import json
 import re
 try:
     from .portal_paths import document_host_path
@@ -36,10 +31,7 @@ try:
 except ImportError:
     import resources_rc  # noqa: F401  # source-tree fallback; registers Qt icons
 try:
-    from .core.tvheadend import (
-        PRESENT as HAS_SERVERS, ServerLogFeed, ServerSession, TvhAdmin, create_backend, failed_channels, ready_address,
-        retest_entry,
-    )
+    from .core.tvheadend import PRESENT as HAS_SERVERS, ServerSession, create_backend, failed_channels, ready_address
     from .core.source_session import Capability, stream_apart
     from .catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
     from .core.open_source import OpenSource, close_session
@@ -48,7 +40,6 @@ try:
     from .plain_source_page import PlainSourcePage
     from .direct_features import DirectFeatures
     from .direct_recordings import busy_message
-    from .server_guide import ServerGuide
     from .detached_player import DetachedPlayer, places_windows
     from .mini_player import MiniPlayer
     from .online_guides import OnlineGuidesDialog
@@ -65,14 +56,15 @@ try:
     from .recordings_view import RecordingsPane
     from .player_toolbar import NoticeButton, NowPlaying, PlayerToolbar, menu_button
     from .sidebar import GroupEdge, GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
-    from .core.filled_guide import is_filled, record_programme
-    from .local_server import (
-        builtin_config_dir, BuiltinSupervisor, create_supervisor, find_bundled_binary, platform_supports_builtin,
-        windows_backend_dir, windows_backend_enabled, windows_backend_offer, windows_download_root, windows_image_dir,
+    from .core.tvheadend import record_programme
+    from .core.channel_info import is_filled
+    from .calls import AddressQueue, ServerCall
+    from .server_ui import (
+        ServerGuide, RecordingConflictDialog, ServerLogDialog, ServerLogWatch, ServerStatusDialog, StartWatch,
+        ChannelCount, ChannelEditJob, ConnectionTest, DvrChange, NowNextFetch, RetestJob, TunerUseFetch,
     )
-    from .core.saved_servers import (
-        apply_builtin_endpoint, ensure_builtin_server, find_builtin_server, builtin_requests_ready,
-    )
+    from .local_server import BuiltinWindow, find_bundled_binary, platform_supports_builtin, windows_backend_enabled
+    from .core.saved_servers import ensure_builtin_server, find_builtin_server, builtin_requests_ready
     from .core.quitting import quit_confirmation, recording_titles, upcoming_recordings
     from .core.config import DEFAULT_THEME, ConfigStore, default_cache_dir
     from .core.chromecast import CastManager
@@ -82,13 +74,13 @@ try:
     from .core.guide_policy import clean_policy, policy_of
     from .core.guide_update import GuideSearch
     from .core.xmltv import is_local_server
-    from .core.logs import SERVER_LOG, configure_logging, log_dir
+    from .core.logs import configure_logging, log_dir
     from .core.channel_info import instant_recording_title
-    from .core.dns_errors import dns_problem, report_server_line, server_dns_failure, server_problem
-    from .core.errors import TvhAuthError, TvhConnectionError, TvhError
+    from .core.dns_errors import dns_problem, server_dns_failure, server_problem
+    from .core.errors import TvhError
     from .core.models import PROTOCOL_HTTP, PROTOCOL_HTSP, Channel, DvrEntryUpdate, new_server_id, recordings_to_stop, with_server_ids
     from .core.urls import http_base_url
-    from .core.recorder import DEFAULT_FORMAT, STALL_LIMIT, LocalRecorder, free_path, parse_ffmpeg_options
+    from .core.recorder import DEFAULT_FORMAT, LocalRecorder, free_path, parse_ffmpeg_options
     from .core import convert
     from .core import frozen_libs
     from .core.engine import mpv_missing
@@ -101,17 +93,15 @@ try:
         valid_state_id,
     )
     from .core.playback_status import (
-        SIGNAL_FAIR, SIGNAL_GOOD, RECONNECTING, STARTING, find_subscription, find_tuner, receiving, scrambled_notice, signal_report,
-        starting_caption, stream_path, stream_reason,
+        SIGNAL_FAIR, SIGNAL_GOOD, RECONNECTING, STARTING, scrambled_notice, stream_path, stream_reason,
     )
     from .background import BackgroundMode
     from . import cursor_debug
     from . import spinner_debug
     from . import window_frame
-    from .file_manager import show_in_file_manager
     from .ui_theme import (
-        THEME_TVHPLAYER, ThemeStyle, apply as apply_theme, color as theme_color, is_organic, normalize_accent,
-        polish_main_window, set_accent, set_color_scheme, set_window_color, style_key,
+        ThemeStyle, apply as apply_theme, is_organic, normalize_accent, polish_main_window, set_accent,
+        set_color_scheme, set_window_color, style_key,
     )
     from .player_bar import (
         DOT_SVG,
@@ -143,10 +133,10 @@ try:
     from .core.sleep_guard import SCHEDULED_REASON, awake_reason, server_on_this_computer
     from .core.storage import free_bytes, low_space_message
     from .core.updates import UpdateCheckError, check_due, fetch_latest, installed_by_flatpak, is_newer
-    from .core.channel_edit import ChannelEditor, check_number, favourites_tag, is_favourite, number_text
+    from .core.channel_edit import check_number, favourites_tag, is_favourite, number_text
     from .core.stream_quality import StreamWatch, parse_stats, server_quality
     from .core.recents import remember as remember_recent
-    from .core.conflicts import conflict_key, find_conflicts, read_tuner_use
+    from .core.tvheadend import conflict_key, find_conflicts
     from .core.picons import STYLE_DARK, STYLE_LIGHT, PiconIndex, default_picon_dir, download_pack
     from .guide_view import GuidePane
     from .core.channel_info import (
@@ -160,28 +150,12 @@ try:
         tag_channel_counts,
     )
     from .channel_view import (
-        COL_NAME,
-        COL_NEXT,
-        COL_NOW,
-        COL_NUMBER,
-        COL_STATUS,
-        COL_TYPE,
-        COLUMN_INDEX,
-        COLUMN_KEYS,
-        COLUMN_MENU,
-        ChannelDelegate,
-        ChannelTableModel,
-        ChannelGrid,
-        ChannelTableView,
-        LogoLoader,
-        padded_pixmap,
+        COL_NAME, COL_NEXT, COL_NOW, COLUMN_INDEX, COLUMN_KEYS, COLUMN_MENU, ChannelDelegate, ChannelTableModel,
+        ChannelGrid, ChannelTableView, LogoLoader, padded_pixmap,
     )
 except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from core.tvheadend import (
-        PRESENT as HAS_SERVERS, ServerLogFeed, ServerSession, TvhAdmin, create_backend, failed_channels, ready_address,
-        retest_entry,
-    )
+    from core.tvheadend import PRESENT as HAS_SERVERS, ServerSession, create_backend, failed_channels, ready_address
     from core.source_session import Capability, stream_apart
     from catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
     from core.open_source import OpenSource, close_session
@@ -190,7 +164,6 @@ except ImportError:
     from plain_source_page import PlainSourcePage
     from direct_features import DirectFeatures
     from direct_recordings import busy_message
-    from server_guide import ServerGuide
     from detached_player import DetachedPlayer, places_windows
     from mini_player import MiniPlayer
     from online_guides import OnlineGuidesDialog
@@ -207,14 +180,15 @@ except ImportError:
     from recordings_view import RecordingsPane
     from player_toolbar import NoticeButton, NowPlaying, PlayerToolbar, menu_button
     from sidebar import GroupEdge, GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_RECORDINGS, ViewRail
-    from core.filled_guide import is_filled, record_programme
-    from local_server import (
-        builtin_config_dir, BuiltinSupervisor, create_supervisor, find_bundled_binary, platform_supports_builtin,
-        windows_backend_dir, windows_backend_enabled, windows_backend_offer, windows_download_root, windows_image_dir,
+    from core.tvheadend import record_programme
+    from core.channel_info import is_filled
+    from calls import AddressQueue, ServerCall
+    from server_ui import (
+        ServerGuide, RecordingConflictDialog, ServerLogDialog, ServerLogWatch, ServerStatusDialog, StartWatch,
+        ChannelCount, ChannelEditJob, ConnectionTest, DvrChange, NowNextFetch, RetestJob, TunerUseFetch,
     )
-    from core.saved_servers import (
-        apply_builtin_endpoint, ensure_builtin_server, find_builtin_server, builtin_requests_ready,
-    )
+    from local_server import BuiltinWindow, find_bundled_binary, platform_supports_builtin, windows_backend_enabled
+    from core.saved_servers import ensure_builtin_server, find_builtin_server, builtin_requests_ready
     from core.quitting import quit_confirmation, recording_titles, upcoming_recordings
     from core.config import DEFAULT_THEME, ConfigStore, default_cache_dir
     from core.chromecast import CastManager
@@ -224,13 +198,13 @@ except ImportError:
     from core.guide_policy import clean_policy, policy_of
     from core.guide_update import GuideSearch
     from core.xmltv import is_local_server
-    from core.logs import SERVER_LOG, configure_logging, log_dir
+    from core.logs import configure_logging, log_dir
     from core.channel_info import instant_recording_title
-    from core.dns_errors import dns_problem, report_server_line, server_dns_failure, server_problem
-    from core.errors import TvhAuthError, TvhConnectionError, TvhError
+    from core.dns_errors import dns_problem, server_dns_failure, server_problem
+    from core.errors import TvhError
     from core.models import PROTOCOL_HTTP, PROTOCOL_HTSP, Channel, DvrEntryUpdate, new_server_id, recordings_to_stop, with_server_ids
     from core.urls import http_base_url
-    from core.recorder import DEFAULT_FORMAT, STALL_LIMIT, LocalRecorder, free_path, parse_ffmpeg_options
+    from core.recorder import DEFAULT_FORMAT, LocalRecorder, free_path, parse_ffmpeg_options
     from core import convert
     from core import frozen_libs
     from core.engine import mpv_missing
@@ -243,17 +217,15 @@ except ImportError:
         valid_state_id,
     )
     from core.playback_status import (
-        SIGNAL_FAIR, SIGNAL_GOOD, RECONNECTING, STARTING, find_subscription, find_tuner, receiving, scrambled_notice, signal_report,
-        starting_caption, stream_path, stream_reason,
+        SIGNAL_FAIR, SIGNAL_GOOD, RECONNECTING, STARTING, scrambled_notice, stream_path, stream_reason,
     )
     from background import BackgroundMode
     import cursor_debug
     import spinner_debug
     import window_frame
-    from file_manager import show_in_file_manager
     from ui_theme import (
-        THEME_TVHPLAYER, ThemeStyle, apply as apply_theme, color as theme_color, is_organic, normalize_accent,
-        polish_main_window, set_accent, set_color_scheme, set_window_color, style_key,
+        ThemeStyle, apply as apply_theme, is_organic, normalize_accent, polish_main_window, set_accent,
+        set_color_scheme, set_window_color, style_key,
     )
     from player_bar import (
         DOT_SVG,
@@ -285,10 +257,10 @@ except ImportError:
     from core.sleep_guard import SCHEDULED_REASON, awake_reason, server_on_this_computer
     from core.storage import free_bytes, low_space_message
     from core.updates import UpdateCheckError, check_due, fetch_latest, installed_by_flatpak, is_newer
-    from core.channel_edit import ChannelEditor, check_number, favourites_tag, is_favourite, number_text
+    from core.channel_edit import check_number, favourites_tag, is_favourite, number_text
     from core.stream_quality import StreamWatch, parse_stats, server_quality
     from core.recents import remember as remember_recent
-    from core.conflicts import conflict_key, find_conflicts, read_tuner_use
+    from core.tvheadend import conflict_key, find_conflicts
     from core.picons import STYLE_DARK, STYLE_LIGHT, PiconIndex, default_picon_dir, download_pack
     from guide_view import GuidePane
     from core.channel_info import (
@@ -302,57 +274,18 @@ except ImportError:
         tag_channel_counts,
     )
     from channel_view import (
-        COL_NAME,
-        COL_NEXT,
-        COL_NOW,
-        COL_NUMBER,
-        COL_STATUS,
-        COL_TYPE,
-        COLUMN_INDEX,
-        COLUMN_KEYS,
-        COLUMN_MENU,
-        ChannelDelegate,
-        ChannelTableModel,
-        ChannelGrid,
-        ChannelTableView,
-        LogoLoader,
-        padded_pixmap,
+        COL_NAME, COL_NEXT, COL_NOW, COLUMN_INDEX, COLUMN_KEYS, COLUMN_MENU, ChannelDelegate, ChannelTableModel,
+        ChannelGrid, ChannelTableView, LogoLoader, padded_pixmap,
     )
 try:
     from .a11y import (
-        FULLSCREEN_KEY,
-        HELP_KEY,
-        ShortcutHelpDialog,
-        announce,
-        announce_label,
-        buddy_label,
-        button_stylesheet,
-        describe, explain,
-        find_shortcut,
-        keys_text,
-        prefers_high_contrast,
-        quality_colors,
-        quality_phrase,
-        set_item_access,
-        with_keys,
+        FULLSCREEN_KEY, HELP_KEY, ShortcutHelpDialog, announce, announce_label, buddy_label, button_stylesheet,
+        describe, explain, find_shortcut, keys_text, prefers_high_contrast, set_item_access, with_keys,
     )
 except ImportError:
     from a11y import (
-        FULLSCREEN_KEY,
-        HELP_KEY,
-        ShortcutHelpDialog,
-        announce,
-        announce_label,
-        buddy_label,
-        button_stylesheet,
-        describe, explain,
-        find_shortcut,
-        keys_text,
-        prefers_high_contrast,
-        quality_colors,
-        quality_phrase,
-        set_item_access,
-        with_keys,
+        FULLSCREEN_KEY, HELP_KEY, ShortcutHelpDialog, announce, announce_label, buddy_label, button_stylesheet,
+        describe, explain, find_shortcut, keys_text, prefers_high_contrast, set_item_access, with_keys,
     )
 # or
 #from tvhplayer import resources_rc  # Use absolute import
@@ -361,7 +294,6 @@ import subprocess
 import threading
 import traceback
 from pathlib import Path
-import logging
 import platform
 
 # Shown in About; the release notes in the metainfo file give the same version.
@@ -518,20 +450,6 @@ class LocalJob:
     def describe(self):
         name = getattr(self.channel, 'name', '') or 'Unknown channel'
         return f'{name} ({os.path.basename(getattr(self.recorder, "file_path", None) or "")})'
-
-
-
-def fit_table_columns(table, stretch_columns):
-    """Size short columns to their text and give the leftover window width to stretch_columns."""
-    header = table.horizontalHeader()
-    header.setStretchLastSection(False)
-    header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-    for column in stretch_columns:
-        header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
-    table.setWordWrap(False)
-    table.setTextElideMode(Qt.TextElideMode.ElideRight)
-    # Qt's headers cut a title that does not fit at both ends; shorten it with … instead.
-    header.setTextElideMode(Qt.TextElideMode.ElideRight)
 
 
 def _byte_count(value):
@@ -975,105 +893,6 @@ def server_connection_key(server):
 def _text_color(label, color):
     """Colour a label's text, or use the style's own colour."""
     label.setStyleSheet(f"color: {color};" if color and not prefers_high_contrast() else "")
-
-
-def connection_problem(exc):
-    """What is wrong with a connection, in plain words. The error itself goes to the log."""
-    print(f"Debug: Connection test failed: {type(exc).__name__}: {exc}")
-    if isinstance(exc, TvhAuthError):
-        return "The server did not accept the username and password."
-    problem = dns_problem(exc)
-    if problem:
-        return problem
-    if isinstance(exc, (TvhConnectionError, OSError)):
-        return "Nothing answers at this address. Check that the server is on, and that the address is right."
-    return "The server gave an answer that could not be understood. Check the address and the connection method."
-
-
-class ConnectionTest(QObject):
-    """Try to reach one server off the UI thread."""
-
-    # token, ok, milliseconds, error text
-    done = pyqtSignal(int, bool, int, str)
-
-    def __init__(self, server, token):
-        super().__init__()
-        self._server = dict(server)
-        self._token = token
-        self._thread = threading.Thread(target=self._run, name='server-test', daemon=True)
-
-    def start(self):
-        self._thread.start()
-
-    def _run(self):
-        started = time.monotonic()
-        backend = None
-        ok, error = True, ''
-        try:
-            backend = create_backend(self._server)
-            backend.ping()
-            if (self._server.get('protocol') or PROTOCOL_HTTP).lower() == PROTOCOL_HTSP:
-                backend.close()
-                backend = None
-                http_backend = None
-                try:
-                    http_backend = create_backend(dict(self._server, protocol=PROTOCOL_HTTP))
-                    http_backend.ping()
-                except Exception as exc:
-                    connection_problem(exc)
-                    error = ('Live TV works, but the server address does not answer, so sources cannot be '
-                             'listed or changed here.')
-                finally:
-                    if http_backend is not None:
-                        try:
-                            http_backend.close()
-                        except Exception:
-                            pass
-        except Exception as exc:
-            ok, error = False, connection_problem(exc)
-        finally:
-            if backend is not None:
-                try:
-                    backend.close()
-                except Exception:
-                    pass
-        self.done.emit(self._token, ok, int((time.monotonic() - started) * 1000), error)
-
-
-class ChannelCount(QObject):
-    """Ask one server how many channels it has, off the UI thread."""
-
-    # What was asked for, and ``(channels, those with a programme on now)``, None for what the server did not say.
-    done = pyqtSignal(object, object)
-
-    def __init__(self, server, key):
-        super().__init__()
-        # Every server has it over HTTP, where one short answer is enough.
-        self._server = dict(server, protocol=PROTOCOL_HTTP)
-        self._key = key
-
-    def start(self):
-        threading.Thread(target=self._run, name='channel-count', daemon=True).start()
-
-    def _run(self):
-        count = backend = None
-        try:
-            backend = create_backend(self._server)
-            count = backend.channel_count(), None
-            count = count[0], backend.channels_on_now()
-        except Exception as exc:
-            print(f"Debug: Channels not counted: {type(exc).__name__}: {exc}")
-        finally:
-            if backend is not None:
-                try:
-                    backend.close()
-                except Exception:
-                    pass
-        try:
-            self.done.emit(self._key, count)
-        except RuntimeError:
-            # The app ended meanwhile.
-            pass
 
 
 class TvSourcesDialog(QDialog):
@@ -2292,334 +2111,6 @@ class TvSourcesDialog(QDialog):
             QDesktopServices.openUrl(QUrl(http_base_url(server['url'])))
 
 
-class ServerStatusDialog(QDialog):
-    """What a server is doing. ``backend`` is a connection of its own, closed with the window."""
-
-    _closed = False
-
-    def __init__(self, backend, parent=None):
-        super().__init__(parent)
-        self.backend = backend
-        self.server = backend.server.to_dict()
-        self.parent = parent
-        # One request to the server at a time, off the UI thread.
-        self._fetching = False
-        self._fetch_again = False
-        self.setWindowTitle("Server Status")
-        self.resize(800, 600)
-        self.setup_ui()
-        
-        # Update timer
-        self.update_timer = QTimer()
-        self.update_timer.timeout.connect(self.update_status)
-        self.update_timer.start(5000)  # Update every 5 seconds
-        
-        # Initial update
-        self.update_status()
-        
-    def setup_ui(self):
-        layout = QVBoxLayout(self)
-        self.setAccessibleName("Server Status")
-        self.setAccessibleDescription(
-            "Active streams, signal quality, and server information. "
-            "Signal quality is written as good, fair, weak, or poor."
-        )
-        
-        # Create tab widget
-        self.tabs = QTabWidget()
-        self.tabs.setAccessibleName("Server status categories")
-        layout.addWidget(self.tabs)
-        
-        # Active streams/subscriptions tab
-        self.subscriptions_table = QTableWidget()
-        self.subscriptions_table.setTabKeyNavigation(False)
-        self.subscriptions_table.setColumnCount(5)
-        self.subscriptions_table.setHorizontalHeaderLabels([
-            'Channel/Peer', 
-            'User', 
-            'Start Time', 
-            'Duration',
-            'Type/Status'
-        ])
-        fit_table_columns(self.subscriptions_table, (0, 4))
-        describe(self.subscriptions_table, "Active streams", "Connections and subscriptions, with type or status in the last column.")
-        self.tabs.addTab(self.subscriptions_table, "Active Streams")
-        
-        # Signal Status tab (new)
-        self.signal_table = QTableWidget()
-        self.signal_table.setTabKeyNavigation(False)
-        self.signal_table.setColumnCount(5)
-        self.signal_table.setHorizontalHeaderLabels([
-            'Input', 
-            'Signal Strength', 
-            'SNR',
-            'Stream',
-            'Weight'
-        ])
-        fit_table_columns(self.signal_table, (0, 3))
-        describe(
-            self.signal_table,
-            "Signal status",
-            "Signal and SNR values include a quality word: good, fair, weak, or poor.",
-        )
-        self.tabs.addTab(self.signal_table, "Signal Status")
-        
-        # Server info tab
-        self.info_text = QTextEdit()
-        self.info_text.setReadOnly(True)
-        describe(self.info_text, "Server information", "Name, address, protocol, and version.")
-        self.tabs.addTab(self.info_text, "Server Info")
-        
-        # Close button
-        close_btn = QPushButton("&Close")
-        close_btn.setAutoDefault(True)
-        close_btn.clicked.connect(self.accept)
-        layout.addWidget(close_btn)
-        
-    @staticmethod
-    def _ask_server(backend):
-        """Everything the dialog shows, as ``{part: (result, error)}``; runs off the UI thread."""
-        answers = {}
-        for part, request in (
-            ('info', backend.get_server_info),
-            ('inputs', backend.get_inputs),
-            ('connections', backend.get_connections),
-            ('subscriptions', backend.get_subscriptions),
-        ):
-            try:
-                answers[part] = (request(), None)
-            except Exception as exc:
-                answers[part] = (None, exc)
-        return answers
-
-    def update_status(self):
-        """Ask the server for its status; the tabs fill when it answers.
-
-        A slow server kept the whole app from answering while this dialog
-        was open, on opening and on every refresh.
-        """
-        if self._fetching:
-            self._fetch_again = True
-            return
-        self._fetching = True
-        self._fetch_again = False
-        call = ServerCall(self.backend, self._ask_server, self)
-        call.done.connect(self._status_arrived)
-        call.start()
-
-    def _status_arrived(self, answers, error):
-        self._fetching = False
-        if self._closed:
-            self._release()
-            return
-        if self._fetch_again:
-            self.update_status()
-            return
-        if error is not None:
-            print(f"Debug: Error in update_status: {error}")
-            return
-        self._show_status(answers)
-
-    def _show_status(self, answers):
-        def answer(part):
-            result, error = answers[part]
-            if error is not None:
-                raise error
-            return result
-
-        try:
-            # 1. Update Server Info Tab
-            protocol = self.server.get('protocol', PROTOCOL_HTTP)
-            server_info = "Server Information:\n\n"
-            server_info += f"Name: {self.server.get('name', 'Unknown')}\n"
-            server_info += f"URL: {self.server.get('url', 'Unknown')}\n"
-            server_info += f"Protocol: {protocol.upper()}\n"
-            if protocol == PROTOCOL_HTSP:
-                server_info += f"HTSP port: {self.server.get('htsp_port', 9982)}\n"
-            try:
-                info = answer('info')
-                server_info += f"\nServer Version: {info.version or 'Unknown'}\n"
-                server_info += f"API Version: {info.api_version or 'Unknown'}\n"
-                server_info += f"Server Name: {info.name or 'Unknown'}\n"
-                if info.capabilities:
-                    server_info += "\nCapabilities:\n"
-                    for cap in info.capabilities:
-                        server_info += f"- {cap}\n"
-            except Exception as e:
-                server_info += f"\nError fetching server info: {str(e)}\n"
-            
-            self.info_text.setText(server_info)
-
-            # 2. Update Signal Status Tab
-            try:
-                inputs = answer('inputs') or []
-                if inputs is not None:
-                    
-                    # Set up table with double the rows (signal and SNR on separate rows)
-                    self.signal_table.setRowCount(len(inputs) * 2)
-                    
-                    for i, input in enumerate(inputs):
-                        # Base row for this input (multiply by 2 since we're using 2 rows per input)
-                        base_row = i * 2
-                        
-                        # Input name spans both rows
-                        input_item = QTableWidgetItem(str(input.get('input', 'Unknown')))
-                        self.signal_table.setItem(base_row, 0, input_item)
-                        self.signal_table.setSpan(base_row, 0, 2, 1)  # Span 2 rows
-                        
-                        # Signal row
-                        signal = input.get('signal')
-                        signal_scale = input.get('signal_scale', 0)
-                        if signal is not None and signal_scale > 0:
-                            if signal_scale == 1:  # Relative (65535 = 100%)
-                                signal_value = f"{(signal * 100 / 65535):.1f}%"
-                            elif signal_scale == 2:  # Absolute (1000 = 1dB)
-                                signal_value = f"{(signal / 1000):.1f} dB"
-                            else:
-                                signal_value = "N/A"
-                        else:
-                            signal_value = "N/A"
-                        
-                        signal_item = QTableWidgetItem(signal_value)
-                        self.signal_table.setItem(base_row, 1, signal_item)
-                        self.signal_table.setItem(base_row, 2, QTableWidgetItem("Signal"))
-                        
-                        # SNR row
-                        snr = input.get('snr')
-                        snr_scale = input.get('snr_scale', 0)
-                        if snr is not None and snr_scale > 0:
-                            if snr_scale == 1:  # Relative (65535 = 100%)
-                                snr_value = f"{(snr * 100 / 65535):.1f}%"
-                            elif snr_scale == 2:  # Absolute (1000 = 1dB)
-                                snr_value = f"{(snr / 1000):.1f} dB"
-                            else:
-                                snr_value = "N/A"
-                        else:
-                            snr_value = "N/A"
-                        
-                        snr_item = QTableWidgetItem(snr_value)
-                        self.signal_table.setItem(base_row + 1, 1, snr_item)
-                        self.signal_table.setItem(base_row + 1, 2, QTableWidgetItem("SNR"))
-                        
-                        # Stream and Weight info (spans both rows)
-                        self.signal_table.setItem(base_row, 3, QTableWidgetItem(str(input.get('stream', 'N/A'))))
-                        self.signal_table.setItem(base_row, 4, QTableWidgetItem(str(input.get('weight', 'N/A'))))
-                        self.signal_table.setSpan(base_row, 3, 2, 1)  # Span 2 rows for stream
-                        self.signal_table.setSpan(base_row, 4, 2, 1)  # Span 2 rows for weight
-                        
-                        # Color coding for signal and SNR
-                        self.color_code_cell(signal_item, signal, signal_scale, 'signal')
-                        self.color_code_cell(snr_item, snr, snr_scale, 'snr')
-            except Exception as e:
-                print(f"Debug: Error updating signal status: {str(e)}")
-
-            # 3. Update Active Streams Tab
-            try:
-                connections = answer('connections') or []
-                subscriptions = answer('subscriptions') or []
-                if connections is not None:
-                    
-                    # Calculate total rows needed (connections + subscriptions)
-                    total_rows = len(connections) + len(subscriptions)
-                    self.subscriptions_table.setRowCount(total_rows)
-                    
-                    # Add connections
-                    row = 0
-                    for conn in connections:
-                        # Peer (IP address/hostname)
-                        peer = conn.get('peer', 'Unknown')
-                        self.subscriptions_table.setItem(row, 0, QTableWidgetItem(str(peer)))
-                        self.subscriptions_table.setItem(row, 1, QTableWidgetItem(str(conn.get('user', 'N/A'))))
-                        
-                        # Start time
-                        start = datetime.fromtimestamp(conn.get('started', 0)).strftime('%H:%M:%S')
-                        self.subscriptions_table.setItem(row, 2, QTableWidgetItem(start))
-                        
-                        # Duration
-                        duration = int(time.time() - conn.get('started', 0))
-                        hours = duration // 3600
-                        minutes = (duration % 3600) // 60
-                        seconds = duration % 60
-                        duration_str = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
-                        self.subscriptions_table.setItem(row, 3, QTableWidgetItem(duration_str))
-                        
-                        # Type/Status
-                        self.subscriptions_table.setItem(row, 4, QTableWidgetItem("Connection"))
-                        
-                        row += 1
-                    
-                    # Add subscriptions
-                    for sub in subscriptions:
-                        # Channel/Service name
-                        channel = sub.get('channel', 'Unknown')
-                        if isinstance(channel, dict):
-                            channel = channel.get('name', 'Unknown')
-                        self.subscriptions_table.setItem(row, 0, QTableWidgetItem(str(channel)))
-                        self.subscriptions_table.setItem(row, 1, QTableWidgetItem(str(sub.get('username', 'N/A'))))
-                        
-                        # Start time
-                        start = datetime.fromtimestamp(sub.get('start', 0)).strftime('%H:%M:%S')
-                        self.subscriptions_table.setItem(row, 2, QTableWidgetItem(start))
-                        
-                        # Duration
-                        duration = int(time.time() - sub.get('start', 0))
-                        hours = duration // 3600
-                        minutes = (duration % 3600) // 60
-                        seconds = duration % 60
-                        duration_str = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
-                        self.subscriptions_table.setItem(row, 3, QTableWidgetItem(duration_str))
-                        
-                        # Type/Status
-                        status = f"Subscription ({sub.get('state', 'Unknown')})"
-                        self.subscriptions_table.setItem(row, 4, QTableWidgetItem(status))
-                        
-                        row += 1
-
-            except Exception as e:
-                print(f"Debug: Error fetching connections/subscriptions: {str(e)}")
-
-        except Exception as e:
-            print(f"Debug: Error in update_status: {str(e)}")
-            print(f"Debug: Traceback: {traceback.format_exc()}")
-
-    def color_code_cell(self, item, value, scale, type='signal'):
-        """Color a signal cell and add a quality word so color is not the only cue."""
-        if value is None or scale <= 0:
-            return
-        if scale == 1:
-            quality = (value * 100 / 65535)
-        elif type == 'signal':
-            quality = min(100, max(0, (value / 1000 + 15) * 6.67))
-        else:
-            quality = min(100, max(0, (value / 1000 - 10) * 10))
-
-        phrase = quality_phrase(quality)
-        reading = f"{item.text()} ({phrase})"
-        item.setText(reading)
-        kind = "Signal" if type == "signal" else "SNR"
-        set_item_access(item, reading, f"{kind} quality is {phrase}")
-        if prefers_high_contrast():
-            return
-        background, foreground = quality_colors(quality)
-        item.setBackground(background)
-        item.setForeground(foreground)
-    
-    def done(self, result):
-        # The Close button comes here too, and not to closeEvent.
-        if not self._closed:
-            self._closed = True
-            self.update_timer.stop()
-            if not self._fetching:
-                self._release()
-            # Otherwise when the answer is in: a request on a closed connection would open it again.
-        super().done(result)
-
-    def _release(self):
-        # Not in the GUI thread: a connection can wait for the network when it ends.
-        threading.Thread(target=self.backend.close, name='status-close', daemon=True).start()
-        self.deleteLater()
-
-
 # Dot colours for tuner reception; the words beside them say the same.
 SIGNAL_COLORS = {
     SIGNAL_GOOD: QColor('#22c55e'),
@@ -3049,51 +2540,6 @@ class ChannelFetch(QObject):
             self._close_session()
 
 
-class NowNextFetch(QObject):
-    """Fetch what is on now and next for the channel list, off the UI thread.
-
-    On the UI thread, a new HTSP connection waited for every channel of a big
-    list before it could ask, freezing the window for seconds. ``done`` carries
-    the server key and the result, or None when it could not be read.
-    """
-
-    done = pyqtSignal(str, object)
-
-    def __init__(self, server, channels, open_backend=create_backend, parent=None):
-        super().__init__(parent)
-        self.server = dict(server)
-        self.key = account_key(self.server)
-        self._channels = list(channels)
-        self._open_backend = open_backend
-        self._thread = threading.Thread(target=self._run, name='now-next', daemon=True)
-
-    def start(self):
-        self._thread.start()
-
-    def _run(self):
-        result = None
-        backend = None
-        try:
-            backend = self._open_backend(self.server)
-            # Refresh directly from the current EPG grid. For HTSP this avoids
-            # enableAsyncMetadata and a full channel sync every two minutes.
-            live = getattr(backend, 'get_now_next_live', None)
-            result = live(self._channels) if live is not None else backend.get_now_next(self._channels)
-        except Exception as e:
-            print(f"Debug: Could not refresh now and next: {e}")
-        finally:
-            if backend is not None:
-                try:
-                    backend.close()
-                except Exception:
-                    pass
-        try:
-            self.done.emit(self.key, result)
-        except RuntimeError:
-            # The window closed while this was on its way.
-            pass
-
-
 # Logo references that name a picon file on this computer instead of a server image.
 PICON_PREFIX = 'picon:'
 
@@ -3143,262 +2589,8 @@ class PiconJob(QObject):
             pass
 
 
-class TunerUseFetch(QObject):
-    """Read how many tuners a server has and which mux each channel needs, off the UI thread."""
-
-    done = pyqtSignal(str, object)
-
-    def __init__(self, server, key, parent=None):
-        super().__init__(parent)
-        self._server = dict(server)
-        self.key = key
-        self._thread = threading.Thread(target=self._run, name='tuner-use', daemon=True)
-
-    def start(self):
-        self._thread.start()
-
-    def _run(self):
-        use = None
-        try:
-            with TvhAdmin(self._server) as admin:
-                use = read_tuner_use(admin)
-        except Exception as exc:
-            # Without admin rights there is nothing to compare; no warnings for this server.
-            print(f"Debug: Could not read the server's tuners: {exc}")
-        try:
-            self.done.emit(self.key, use)
-        except RuntimeError:
-            pass
-
-
-class DvrChange(QObject):
-    """Stop or cancel recordings on a server, off the UI thread, over a connection of its own."""
-
-    # Result of the change or None, error or None.
-    done = pyqtSignal(object, object)
-
-    def __init__(self, server, change, open_backend=create_backend, parent=None):
-        super().__init__(parent)
-        self._server = server
-        self._change = change
-        self._open_backend = open_backend
-        self._thread = threading.Thread(target=self._run, name='dvr-change', daemon=True)
-
-    def start(self):
-        self._thread.start()
-
-    def _run(self):
-        result = error = None
-        backend = None
-        try:
-            backend = self._open_backend(self._server)
-            result = self._change(backend)
-        except Exception as exc:
-            error = exc
-            print(f"Debug: Recording change failed: {exc}")
-            print(f"Debug: Traceback: {traceback.format_exc()}")
-        finally:
-            if backend is not None:
-                try:
-                    backend.close()
-                except Exception:
-                    pass
-        try:
-            self.done.emit(result, error)
-        except RuntimeError:
-            # The window closed while the server was answering.
-            pass
-
-
-class ServerCall(QObject):
-    """One request to the window's server connection, off the UI thread.
-
-    A server that is slow or gone kept the whole window from answering for
-    as long as the request took, up to the network timeout.
-    """
-
-    # Result of the request or None, error or None.
-    done = pyqtSignal(object, object)
-
-    def __init__(self, backend, request, parent=None):
-        super().__init__(parent)
-        self._backend = backend
-        self._request = request
-        self._thread = threading.Thread(target=self._run, name='server-call', daemon=True)
-
-    def start(self):
-        self._thread.start()
-
-    def _run(self):
-        result = error = None
-        try:
-            result = self._request(self._backend)
-        except Exception as exc:
-            error = exc
-            print(f"Debug: Server request failed: {exc}")
-        try:
-            self.done.emit(result, error)
-        except RuntimeError:
-            # The window closed while the server was answering.
-            pass
-
-
-# Requests for a channel's address to one connection. A slow server answers them one after
-# the other or not at all, and going through the channels would add one with each step.
-ADDRESSES_AT_ONCE = 3
-
-
-class AddressQueue:
-    """Lets only a few requests at a time go to one connection. For the UI thread.
-
-    One that waits is dropped, unasked, once nobody wants it any more. The
-    newest goes first: it is what the user looks at. One already under way
-    cannot be taken back from a connection others use, so it ends by itself.
-    """
-
-    def __init__(self, at_once=ADDRESSES_AT_ONCE):
-        self._at_once = at_once
-        self._waiting = []
-        # By the connection's id(): each one is kept alive by its request until that has ended.
-        self._running = {}
-
-    def ask(self, connection, wanted, start):
-        """Call ``start()`` when there is room, if ``wanted()`` still holds. It must not raise, and ``ended`` must follow it."""
-        self._waiting.append((connection, wanted, start))
-        self._next()
-
-    def ended(self, connection):
-        left = self._running.get(id(connection), 0) - 1
-        if left > 0:
-            self._running[id(connection)] = left
-        else:
-            self._running.pop(id(connection), None)
-        self._next()
-
-    def idle(self):
-        return not self._waiting and not self._running
-
-    def _next(self):
-        self._waiting = [request for request in self._waiting if request[1]()]
-        while True:
-            # Looked up again each time: a start that fails at once has ended and let others go already.
-            request = next((request for request in reversed(self._waiting)
-                            if self._running.get(id(request[0]), 0) < self._at_once), None)
-            if request is None:
-                return
-            self._waiting.remove(request)
-            connection, _wanted, start = request
-            self._running[id(connection)] = self._running.get(id(connection), 0) + 1
-            start()
-
-
 # Tvheadend's highest recording priority.
 PRIORITY_IMPORTANT = 0
-
-
-class RecordingConflictDialog(QDialog):
-    """Recordings that overlap on more muxes than the server has tuners; pick the one to keep."""
-
-    def __init__(self, entries, tuners, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Not Enough Tuners")
-        self.setAccessibleName("Not enough tuners")
-        self.entries = list(entries)
-        layout = QVBoxLayout(self)
-        tuner_words = "1 tuner" if tuners == 1 else f"{tuners} tuners"
-        intro = QLabel(
-            f"These recordings overlap, and the server has only {tuner_words} for them. "
-            "The server records the most important ones; the others will fail.\n\n"
-            "Choose the recording that must not be missed:"
-        )
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-        self.list = QListWidget()
-        self.list.setAccessibleName("Overlapping recordings")
-        for entry in self.entries:
-            start = datetime.fromtimestamp(entry.start)
-            stop = datetime.fromtimestamp(entry.start + entry.duration)
-            self.list.addItem(
-                f"{entry.title} on {entry.channel_name}, {start:%a %H:%M}–{stop:%H:%M}"
-            )
-        self.list.setCurrentRow(0)
-        intro.setBuddy(self.list)
-        layout.addWidget(self.list)
-        buttons = QDialogButtonBox()
-        self.keep_button = buttons.addButton("&Record This One First", QDialogButtonBox.ButtonRole.AcceptRole)
-        buttons.addButton("&Leave as Is", QDialogButtonBox.ButtonRole.RejectRole)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def chosen(self):
-        row = self.list.currentRow()
-        return self.entries[row] if 0 <= row < len(self.entries) else None
-
-
-class ChannelEditJob(QObject):
-    """Run one channel change on the server, off the UI thread. Emits ``done`` with an error or ''."""
-
-    done = pyqtSignal(str)
-
-    def __init__(self, server, change, parent=None):
-        super().__init__(parent)
-        self._server = dict(server)
-        self._change = change
-        self._thread = threading.Thread(target=self._run, name='channel-edit', daemon=True)
-
-    def start(self):
-        self._thread.start()
-
-    def _run(self):
-        error = ''
-        try:
-            with TvhAdmin(self._server) as admin:
-                self._change(ChannelEditor(admin))
-        except TvhAuthError:
-            error = "This server's login is not allowed to change channels."
-        except Exception as exc:
-            error = str(exc) or type(exc).__name__
-        try:
-            self.done.emit(error)
-        except RuntimeError:
-            pass
-
-
-class RetestJob(QObject):
-    """Have the server test one playlist channel's stream again, off the UI thread.
-
-    ``done`` carries the verdict ('working', 'failed', 'untested', 'checking',
-    or '' on error), an error message, and the playlist source as saved.
-    """
-
-    done = pyqtSignal(str, str, object)
-
-    def __init__(self, server, source, key, hide, channel_uuid, parent=None):
-        super().__init__(parent)
-        self._server = dict(server)
-        self.source = source
-        self._key = key
-        self._hide = hide
-        self._channel = channel_uuid
-        self._thread = threading.Thread(target=self._run, name='channel-retest', daemon=True)
-
-    def start(self):
-        self._thread.start()
-
-    def _run(self):
-        status, error = '', ''
-        try:
-            with TvhAdmin(self._server) as admin:
-                status = retest_entry(admin, self.source, self._key, hide=self._hide, channel=self._channel)
-        except TvhAuthError:
-            error = "This server's login is not allowed to test channels."
-        except Exception as exc:
-            error = str(exc) or type(exc).__name__
-        try:
-            self.done.emit(status, error, self.source.to_dict())
-        except RuntimeError:
-            pass
 
 
 class UpdateCheck(QObject):
@@ -3433,256 +2625,11 @@ class UpdateCheck(QObject):
             pass
 
 
-class StartWatch(QObject):
-    """Follow the server's status for a channel that is starting, off the UI thread.
-
-    It uses its own backend connection, so it never shares one with the window.
-    """
-
-    caption = pyqtSignal(str)
-    # Tuner reception as (level, words); empty when the source gives no reading, as IPTV does.
-    signal = pyqtSignal(str, str)
-    give_up = pyqtSignal()
-    # The last it does: nothing of it runs any more, so it can be deleted.
-    finished = pyqtSignal()
-
-    def __init__(self, server, channel_name, parent=None):
-        super().__init__(parent)
-        self._server = dict(server)
-        self._name = channel_name
-        # Which start it follows, as (play generation, channel), set by the window.
-        self.start_of = None
-        self._stopped = threading.Event()
-        self._thread = threading.Thread(target=self._run, name='start-watch', daemon=True)
-
-    def start(self):
-        self._thread.start()
-
-    def stop(self):
-        self._stopped.set()
-
-    def _run(self):
-        backend = None
-        started = time.monotonic()
-        retried = False
-        last = None
-        last_signal = None
-        try:
-            backend = create_backend(self._server)
-            while not self._stopped.is_set():
-                try:
-                    subscription = find_subscription(backend.get_subscriptions(), self._name)
-                except Exception:
-                    subscription = None
-                report = None
-                if subscription is not None and not receiving(subscription):
-                    try:
-                        report = signal_report(find_tuner(subscription, backend.get_inputs()))
-                    except Exception:
-                        report = None
-                retried = retried or (subscription is not None and subscription.state == 'Bad')
-                text, done = starting_caption(subscription, time.monotonic() - started, retried)
-                if self._stopped.is_set():
-                    break
-                if text != last:
-                    last = text
-                    self.caption.emit(text)
-                if report != last_signal:
-                    last_signal = report
-                    self.signal.emit(*(report or ('', '')))
-                if done:
-                    self.give_up.emit()
-                    break
-                self._stopped.wait(1.0)
-        except Exception as exc:
-            print(f"Debug: Start status unavailable: {exc}")
-        finally:
-            if backend is not None:
-                try:
-                    backend.close()
-                except Exception:
-                    pass
-            try:
-                self.finished.emit()
-            except RuntimeError:
-                # The window closed meanwhile.
-                pass
-
-
-class ServerLogWatch(QObject):
-    """Read a remote server's live log off the UI thread."""
-
-    lines = pyqtSignal(list)
-    # Text for the note above the log; empty when there is nothing to say.
-    note = pyqtSignal(str)
-
-    RETRY_SECONDS = 5
-
-    def __init__(self, server):
-        super().__init__()
-        self._server = dict(server)
-        self._stopped = threading.Event()
-        self._thread = threading.Thread(target=self._run, name='server-log', daemon=True)
-
-    def start(self):
-        self._thread.start()
-
-    def stop(self):
-        self._stopped.set()
-
-    def _run(self):
-        feed = None
-        try:
-            feed = ServerLogFeed(self._server)
-            failing = False
-            while not self._stopped.is_set():
-                try:
-                    poll = feed.poll()
-                except TvhAuthError:
-                    if self._stopped.is_set():
-                        break
-                    self.note.emit(
-                        "The server did not accept this sign-in. "
-                        "Check the username and password in the server settings."
-                    )
-                    break
-                except Exception as exc:
-                    if self._stopped.is_set():
-                        break
-                    if not failing:
-                        print(f"Debug: Server log unavailable: {exc}")
-                    failing = True
-                    self.note.emit("Cannot reach the server. Trying again every few seconds.")
-                    self._stopped.wait(self.RETRY_SECONDS)
-                    continue
-                if self._stopped.is_set():
-                    break
-                if poll.admin is False:
-                    self.note.emit(
-                        "This account is not an administrator on the server, and "
-                        "Tvheadend only sends its log to administrators. "
-                        "Sign in with an admin account in the server settings to see it."
-                    )
-                    break
-                if poll.admin or failing:
-                    failing = False
-                    self.note.emit("")
-                if poll.lines:
-                    for line in poll.lines:
-                        report_server_line(line)
-                    self.lines.emit(poll.lines)
-        except Exception as exc:
-            if not self._stopped.is_set():
-                self.note.emit(f"Cannot show this server's log: {exc}")
-        finally:
-            if feed is not None:
-                feed.close()
-
-
-class BuiltinLogDialog(QDialog):
-    """Retained built-in log followed by live process output."""
-
-    def __init__(self, supervisor, parent=None):
-        super().__init__(parent)
-        self._supervisor = supervisor
-        self.setWindowTitle("Built-in server log")
-        layout = QVBoxLayout(self)
-        where = QLabel(f"The full log is saved in {log_dir() / SERVER_LOG}")
-        where.setWordWrap(True)
-        where.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(where)
-        self.view = QPlainTextEdit()
-        self.view.setReadOnly(True)
-        self.view.setMaximumBlockCount(5000)
-        self.view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        self.view.setPlaceholderText("No log yet.")
-        describe(self.view, "Built-in server log", "Live log messages, newest at the bottom")
-        layout.addWidget(self.view)
-        close_btn = QPushButton("&Close")
-        close_btn.clicked.connect(self.accept)
-        layout.addWidget(close_btn)
-        self.resize(640, 360)
-        if supervisor is not None:
-            self.add_output(supervisor.log_text())
-            supervisor.log_output.connect(self.add_output)
-            self.finished.connect(self._stop_updates)
-
-    def add_output(self, text):
-        bar = self.view.verticalScrollBar()
-        position = bar.value()
-        at_end = position == bar.maximum()
-        previous_blocks = self.view.document().blockCount()
-        cursor = QTextCursor(self.view.document())
-        cursor.movePosition(QTextCursor.MoveOperation.End)
-        cursor.insertText(text)
-        if at_end:
-            bar.setValue(bar.maximum())
-        else:
-            removed = max(0, previous_blocks + text.count('\n') - self.view.document().blockCount())
-            bar.setValue(max(0, position - removed))
-
-    def _stop_updates(self):
-        if self._supervisor is not None:
-            self._supervisor.log_output.disconnect(self.add_output)
-            self._supervisor = None
-
-
-class ServerLogDialog(QDialog):
-    """A remote server's live log, from when the window opens until it closes."""
-
-    def __init__(self, server, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(f"Server log: {server.get('name') or server.get('url')}")
-        layout = QVBoxLayout(self)
-        about = QLabel(
-            "Messages appear here as the server logs them, starting when this window opened."
-        )
-        about.setWordWrap(True)
-        layout.addWidget(about)
-        self.note = QLabel("Connecting…")
-        self.note.setWordWrap(True)
-        self.note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.note)
-        self.view = QPlainTextEdit()
-        self.view.setReadOnly(True)
-        self.view.setMaximumBlockCount(5000)
-        self.view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        describe(self.view, "Server log", "Log messages from the server, newest at the bottom")
-        layout.addWidget(self.view)
-        close_btn = QPushButton("&Close")
-        close_btn.clicked.connect(self.accept)
-        layout.addWidget(close_btn)
-        self.resize(760, 420)
-
-        self._watch = ServerLogWatch(server)
-        self._watch.note.connect(self.show_note)
-        self._watch.lines.connect(self.add_lines)
-        self.finished.connect(self._stop_watch)
-        self._watch.start()
-
-    def show_note(self, text):
-        self.note.setText(text)
-        self.note.setVisible(bool(text))
-
-    def add_lines(self, lines):
-        bar = self.view.verticalScrollBar()
-        at_end = bar.value() == bar.maximum()
-        for line in lines:
-            self.view.appendPlainText(line)
-        if at_end:
-            bar.setValue(bar.maximum())
-
-    def _stop_watch(self):
-        self._watch.stop()
-        self._watch.note.disconnect(self.show_note)
-        self._watch.lines.disconnect(self.add_lines)
-
-
 # The environment as the app was started (before any Qt platform tweaks).
 LAUNCH_ENVIRON = {}
 
 
-class MainWindow(QMainWindow):
+class MainWindow(BuiltinWindow, QMainWindow):
     # DVR entries of the built-in server, read in the background while another server is selected.
     _builtin_entries_read = pyqtSignal(object)
     # A LocalJob whose file is complete; sent from the thread that waited for it.
@@ -3736,7 +2683,8 @@ class MainWindow(QMainWindow):
         self.direct = DirectFeatures(self)
         self.playlists = PlaylistProvider(self.direct, lambda: self.config)
         self.direct.accounts_changed(self.playlists.sources)
-        self.server_guide = ServerGuide(self, self.direct.epg, self.direct.workers)
+        # Guides for servers elsewhere, where there are servers.
+        self.server_guide = ServerGuide(self, self.direct.epg, self.direct.workers) if HAS_SERVERS else None
         self._builtin_binary = find_bundled_binary() if platform_supports_builtin() and not windows_backend_enabled() else None
         self.servers = self._usable_servers(
             self.config_store.servers,
@@ -5291,7 +4239,7 @@ class MainWindow(QMainWindow):
     def guide_opener(self):
         """How the guide window connects to a server, or None for as always."""
         server = self.current_server()
-        return self.server_guide.opener(server) if server else None
+        return self.server_guide.opener(server) if server and self.server_guide is not None else None
 
     def native_guide(self):
         return self.direct.view if self._direct_source() is not None else None
@@ -6085,34 +5033,6 @@ class MainWindow(QMainWindow):
         if not message:
             label.setText("")
 
-    def _read_builtin_entries(self, server):
-        """Runs on the fetch thread."""
-        backend = None
-        entries = None
-        try:
-            # Over HTTP: an HTSP connection first sends every channel, which
-            # took the app most of a second for 50000 channels, every 30 seconds.
-            backend = create_backend(dict(server, protocol=PROTOCOL_HTTP))
-            entries = backend.list_dvr_entries()
-        except Exception as exc:
-            print(f"Debug: Could not read the built-in server's recordings: {exc}")
-        finally:
-            if backend is not None:
-                try:
-                    backend.close()
-                except Exception:
-                    pass
-        try:
-            self._builtin_entries_read.emit(entries)
-        except RuntimeError:
-            pass
-
-    def _on_builtin_entries_read(self, entries):
-        self._builtin_entries_fetching = False
-        if entries is not None:
-            self._builtin_entries = list(entries)
-        self._sync_awake()
-
     def _sync_awake(self):
         if self._closing:
             return
@@ -6724,7 +5644,8 @@ class MainWindow(QMainWindow):
             self.statusbar.showMessage("Channels loaded successfully")
         self._guide_channels_changed()
         self._channel_list_settled()
-        self.server_guide.refresh()
+        if self.server_guide is not None:
+            self.server_guide.refresh()
         # It waited for this connection instead of opening its own.
         self.tasks.refresh()
         if self._show_playing_on_load:
@@ -8927,7 +7848,7 @@ class MainWindow(QMainWindow):
             available=self.builtin is not None,
         )
         self._servers_aside = set_aside(servers, self.servers)
-        if hasattr(self, 'server_guide'):
+        if getattr(self, 'server_guide', None) is not None:
             self.server_guide.servers_changed(self.servers)
         selected = next((index for index, server in enumerate(self.servers)
                          if account_key(server) == previous_account),
@@ -9848,19 +8769,12 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
         self._quit_after_close()
 
-    def _builtin_shutdown_finished(self):
-        print(f'Debug: Shutdown: built-in backend took '
-              f'{time.monotonic() - self._shutdown_backend_started_at:.3f}s')
-        self.builtin.shutdown_finished.disconnect(self._builtin_shutdown_finished)
-        self._finish_close_resources()
-        self.close()
-        self._quit_after_close()
-
     def _finish_close_resources(self):
         """Release remaining resources once the built-in backend is stopped."""
         if getattr(self, '_close_resources_done', False):
             return
-        self.server_guide.shutdown()
+        if self.server_guide is not None:
+            self.server_guide.shutdown()
         self._shutdown_step('direct playlists', self.direct.shutdown)
         workers_started = time.monotonic()
         # With the server gone, a running stream test notices within seconds.
@@ -9912,12 +8826,6 @@ class MainWindow(QMainWindow):
         # Hidden/transient windows must not keep an explicitly quit app alive.
         if getattr(QApplication.instance(), '_tvhplayer_instance', None) is not None:
             QApplication.instance().quit()
-
-    def _builtin_credentials(self):
-        supervisor = getattr(self, 'builtin', None)
-        if supervisor is None:
-            return '', ''
-        return supervisor.username, supervisor.password
 
     def _confirm_quit(self):
         """Ask before quitting would lose a recording."""
@@ -9995,245 +8903,6 @@ class MainWindow(QMainWindow):
         call.done.connect(done)
         call.start()
 
-    def _on_builtin_ready(self, http_port, htsp_port):
-        self.servers = apply_builtin_endpoint(
-            self.servers, http_port, htsp_port, *self._builtin_credentials()
-        )
-        self.config['builtin_http_port'] = http_port
-        self.config['builtin_htsp_port'] = htsp_port
-        # Setup is over; should the server need it again, that is news.
-        self.config['setup_window_shown'] = 0
-        self.config['portal_port'] = getattr(self.builtin, 'portal_port', 0) or self.config['portal_port']
-        # Only the built-in server's connection is out of date. Another server's
-        # holds its channel list: dropped, the next request opened a new one
-        # whose fresh start emptied the list, and nothing loaded it again.
-        if is_builtin_server(self.current_server()):
-            self.close_backend()
-            self.fetch_channels()
-        self._load_guides_after_start(find_builtin_server(self.servers))
-        if (self.builtin is not None and hasattr(self.builtin, 'applied_recordings_dir')
-                and self.builtin.recordings_dir
-                and self.builtin.applied_recordings_dir != self.builtin.recordings_dir):
-            self.statusbar.showMessage(
-                'The built-in server is available, but its recordings folder could not be applied. '
-                'Check the folder in Settings before recording.'
-            )
-
-    def _on_builtin_failed(self, message):
-        print(f"Debug: Built-in server failed: {message}")
-        if self.background.hidden:
-            self.background.show_window()
-        if getattr(self.builtin, 'disabled', False):
-            self.config['builtin_autostart'] = False
-            self.save_config()
-        windows_problem = hasattr(self.builtin, 'setup_checks')
-        issue = getattr(self.builtin, 'setup_issue', None)
-        step = self._builtin_setup_step(issue.action) if issue is not None else None
-        self.statusbar.showMessage(step[0] if step else
-                                   'The built-in server needs attention.' if windows_problem else message)
-        if is_builtin_server(self.current_server()) and not self._channels:
-            if windows_problem:
-                self._show_builtin_problem()
-            else:
-                self._show_channel_state(message, retry=True)
-        if (getattr(self.builtin, 'setup_issue', None) is not None
-                and self.builtin.setup_issue.action != 'download'
-                and not getattr(self.builtin, 'disabled', False) and is_builtin_server(self.current_server())):
-            self._offer_windows_backend_setup()
-
-    def _create_builtin(self):
-        self.builtin = create_supervisor(
-            self._builtin_binary,
-            builtin_config_dir(self.config_dir),
-            self.config['builtin_http_port'],
-            self.config['builtin_htsp_port'],
-        )
-        folder = self.local_recording_dir()
-        if ensure_recording_dir(folder):
-            self.builtin.recordings_dir = folder
-        self.builtin.padding = self.recording_padding()
-        if hasattr(self.builtin, 'portals'):
-            self.builtin.portal_port = self.config['portal_port']
-            self.builtin.portals.set_accounts(self.config.get('playlists'))
-        if getattr(self.builtin, 'uses_wslc', False):
-            self.builtin.extra_dns = (
-                self.config['wslc_extra_dns_address'] if self.config['wslc_extra_dns'] else '')
-        self.builtin.ready.connect(self._on_builtin_ready)
-        self.builtin.failed.connect(self._on_builtin_failed)
-        self.builtin.status_changed.connect(self._on_builtin_phase, Qt.ConnectionType.QueuedConnection)
-        if hasattr(self.builtin, 'setup_progress'):
-            self.builtin.setup_progress.connect(self._on_builtin_progress)
-
-    def builtin_offer(self):
-        """What there is to download for a built-in server that the user does not have, or None."""
-        return windows_backend_offer() if self.builtin is None else None
-
-    def show_backend_download(self):
-        """Ask whether to download the built-in server, or a newer one for this version."""
-        dialog = self._backend_download
-        if dialog is None:
-            offer = windows_backend_offer()
-            if offer is None:
-                return None
-            try:
-                from .local_server import BackendDownloadDialog
-            except ImportError:
-                from local_server import BackendDownloadDialog
-            dialog = self._backend_download = BackendDownloadDialog(
-                offer, windows_download_root(), windows_backend_dir(), self, update=self.builtin is not None)
-            dialog.setWindowModality(Qt.WindowModality.WindowModal)
-            dialog.finished.connect(self._backend_download_closed)
-        dialog.show()
-        dialog.raise_()
-        return dialog
-
-    def _backend_download_closed(self, result):
-        dialog, self._backend_download = self._backend_download, None
-        dialog.deleteLater()
-        if result != QDialog.DialogCode.Accepted or self._closing:
-            return
-        if self.builtin is not None:
-            self.builtin.backend_dir = windows_image_dir()
-            if is_builtin_server(self.current_server()):
-                self.fetch_channels()
-            else:
-                self.builtin.start()
-            return
-        self._create_builtin()
-        self._apply_servers(self.servers)
-        # Shown, it is started, and says what Windows still needs for it.
-        self.server_combo.setCurrentIndex(self.servers.index(find_builtin_server(self.servers)))
-
-    def _offer_windows_backend_setup(self, restarted=0):
-        """Open the setup window without being asked: once, and once more after the restart an install needs.
-
-        The channel list and Add Source show the same step with a button, so a
-        window that was closed does not come back until it is asked for.
-        """
-        shown = self.config.get('setup_window_shown') or 0
-        if shown and (not restarted or restarted == shown):
-            return
-        self.config['setup_window_shown'] = restarted or 1
-        self.save_config()
-        self.show_windows_backend_setup()
-
-    @staticmethod
-    def _builtin_setup_step(action):
-        try:
-            from .local_server import setup_step
-        except ImportError:
-            from local_server import setup_step
-        return setup_step(action)
-
-    def _show_builtin_problem(self):
-        try:
-            from .local_server import failed_checks
-        except ImportError:
-            from local_server import failed_checks
-        issue = getattr(self.builtin, 'setup_issue', None)
-        action = issue.action if issue else ('bios' if getattr(self.builtin, 'disabled', False) else 'diagnose')
-        rows = getattr(self.builtin, 'setup_checks', []) or failed_checks([], action)
-        try:
-            from .local_server import problem_summary
-        except ImportError:
-            from local_server import problem_summary
-        diagnostic = getattr(self.builtin, 'last_error', '')
-        summary = problem_summary(diagnostic) if diagnostic and action == 'diagnose' else 'The built-in server needs attention'
-        step = self._builtin_setup_step(action) if issue else None
-        if step:
-            summary = '\n\n'.join(step)
-        self._show_channel_state(summary,
-                                 retry=not getattr(self.builtin, 'disabled', False))
-        self.channel_state.checklist.set_checks(rows, setup=action if step else None)
-        self.channel_state.checklist.set_diagnostics(getattr(self.builtin, 'last_error', ''))
-        self.channel_state.checklist.show()
-
-    def _on_builtin_progress(self, message):
-        if is_builtin_server(self.current_server()) and not self._channels:
-            self._show_channel_state('Loading channels', busy=True)
-            self.statusbar.showMessage(message)
-
-    def _fix_builtin_setup(self, action):
-        if action == 'download':
-            self.show_backend_download()
-            return
-        dialog = self.show_windows_backend_setup()
-        if action in ('install', 'update', 'repair'):
-            dialog._fix(action)
-
-    def _on_builtin_phase(self, phase):
-        if (self.builtin is not None and self.builtin.status == phase
-                and phase in ('stopped', 'failed') and self.background.hidden):
-            self.background.show_window()
-        if self.builtin is None or self.builtin.status != phase or not is_builtin_server(self.current_server()):
-            return
-        if phase == 'installing':
-            if not self._channels:
-                self._show_channel_state('Loading channels', busy=True)
-        elif phase == 'stopping':
-            self._show_channel_state('Stopping the built-in server…', busy=True)
-        elif phase == 'stopped':
-            self._show_channel_state('The built-in server is stopped.', retry=True)
-            self.statusbar.showMessage('The built-in server is stopped.')
-
-    def _resume_windows_backend_setup(self):
-        if self.background.hidden:
-            self.background.deferred_backend_setup = True
-            return
-        if getattr(self.builtin, 'disabled', False):
-            return
-        try:
-            from .local_server import pending_setup, restart_still_required
-        except ImportError:
-            from local_server import pending_setup, restart_still_required
-        # An unfinished setup is remembered. Someone who uses another server was
-        # asked to install WSL at every start, with no way to say no.
-        if not is_builtin_server(self.current_server()) and not self.config.get('builtin_autostart'):
-            return
-        pending = None if self.builtin.is_running() else pending_setup(self.builtin.config_dir)
-        if pending:
-            restarted = (pending.get('stage') == 'restart_required'
-                         and not restart_still_required(self.builtin.config_dir))
-            self._offer_windows_backend_setup((pending.get('boot_time') or 1) if restarted else 0)
-            self.builtin.start()
-
-    def show_windows_backend_setup(self, parent=None):
-        issue = getattr(self.builtin, 'setup_issue', None)
-        if issue is not None and issue.action == 'download' and self.show_backend_download() is not None:
-            return self._backend_download
-        parent = parent or QApplication.activeModalWidget() or self
-        if getattr(self, '_windows_setup_dialog', None) is not None:
-            if parent is not None and self._windows_setup_dialog.parentWidget() is not parent:
-                dialog = self._windows_setup_dialog
-                dialog.setParent(parent, dialog.windowFlags())
-                dialog.show()
-            self._windows_setup_dialog.raise_()
-            return self._windows_setup_dialog
-        try:
-            from .local_server import WindowsBackendSetup
-        except ImportError:
-            from local_server import WindowsBackendSetup
-        dialog = WindowsBackendSetup(self.builtin, parent or self)
-        self._windows_setup_dialog = dialog
-        def closed(_result):
-            self._windows_setup_dialog = None
-            dialog.deleteLater()
-        dialog.finished.connect(closed)
-        dialog.show()
-        return dialog
-
-    def _set_builtin_autostart(self, checked):
-        self.config['builtin_autostart'] = bool(checked)
-        self.save_config()
-
-    def open_builtin_web(self):
-        supervisor = getattr(self, 'builtin', None)
-        if supervisor is None or not supervisor.is_running():
-            self.statusbar.showMessage("The built-in server is not running.")
-            return
-        # Access control is off (--noacl); the loopback URL needs no login.
-        QDesktopServices.openUrl(QUrl(f"http://127.0.0.1:{supervisor.http_port}/"))
-
     def show_add_source(self, automatic=False):
         """Add channels to a server. ``automatic`` when the app offers it for a built-in server without any."""
         existing = self._add_source
@@ -10247,16 +8916,6 @@ class MainWindow(QMainWindow):
         self.save_config()
         dialog.finished.connect(lambda _result: self._add_source_closed(dialog))
         dialog.open()
-
-    def _offer_channel_setup(self):
-        if self._closing:
-            return
-        if self.background.hidden:
-            self.background.deferred_setup = True
-            return
-        if (is_builtin_server(self.current_server()) and not self._channels
-                and not self.config.get('setup_dismissed')):
-            self.show_add_source(automatic=True)
 
     def _add_source_closed(self, dialog):
         if dialog.automatic:
@@ -10890,37 +9549,6 @@ class MainWindow(QMainWindow):
         self.save_config()
         self._sync_awake()
 
-    def extra_dns_enabled(self):
-        return bool(self.config.get('wslc_extra_dns'))
-
-    def extra_dns_address(self):
-        return self.config.get('wslc_extra_dns_address') or ''
-
-    def set_extra_dns(self, enabled, address):
-        """Save an extra WSLc DNS server. It is used the next time the server starts."""
-        try:
-            from .local_server import canonical_dns_address, DnsAddressError
-        except ImportError:
-            from local_server import canonical_dns_address, DnsAddressError
-        enabled = bool(enabled)
-        text = '' if address is None else str(address)
-        if enabled:
-            stored = canonical_dns_address(text)
-        else:
-            try:
-                stored = canonical_dns_address(text) if text.strip() else self.extra_dns_address()
-            except DnsAddressError:
-                stored = self.extra_dns_address()
-        self.config['wslc_extra_dns'] = bool(enabled and stored)
-        if stored:
-            self.config['wslc_extra_dns_address'] = stored
-        elif not enabled:
-            self.config['wslc_extra_dns_address'] = ''
-        self.save_config()
-        if getattr(self.builtin, 'uses_wslc', False):
-            self.builtin.extra_dns = stored if self.config['wslc_extra_dns'] else ''
-        return self.config['wslc_extra_dns']
-
     def recording_padding(self):
         """Minutes that recordings of the built-in server and direct playlists start early and end late."""
         return self.config['builtin_padding_early'], self.config['builtin_padding_late']
@@ -10967,6 +9595,10 @@ class MainWindow(QMainWindow):
             self._settings_dialog._refresh_folder_status()
         self._check_disk_space()
         return True
+
+    @staticmethod
+    def can_record_in(folder):
+        return ensure_recording_dir(folder)
 
     def server_recordings_ready(self, server=None):
         """Before recording on the built-in server: a folder it can save in, asked for if needed."""
@@ -11397,12 +10029,6 @@ class MainWindow(QMainWindow):
         """Whether the built-in server can have them: it runs with the app that asks the portal."""
         return self.builtin is not None and self.builtin.available and hasattr(self.builtin, 'portals')
 
-    def portal_helper(self):
-        """The helper that gives portal channels their addresses, started."""
-        helper = self.builtin.start_portals()
-        self.config['portal_port'] = helper.port
-        return helper
-
     def _playlist_accounts_changed(self):
         if self.builtin is not None and hasattr(self.builtin, 'portals'):
             self.builtin.portals.set_accounts(self.config.get('playlists'))
@@ -11533,13 +10159,6 @@ class MainWindow(QMainWindow):
             pass
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
         self.statusbar.showMessage(f"Logs are in {folder}")
-
-    def show_builtin_log(self, *, dialog_parent=None):
-        supervisor = getattr(self, 'builtin', None)
-        dialog = BuiltinLogDialog(supervisor, dialog_parent if dialog_parent is not None else self)
-        dialog.setWindowModality(Qt.WindowModality.WindowModal)
-        dialog.exec()
-        dialog.deleteLater()
 
     def show_server_log(self, server, *, dialog_parent=None):
         dialog = ServerLogDialog(server, dialog_parent if dialog_parent is not None else self)

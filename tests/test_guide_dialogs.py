@@ -173,6 +173,7 @@ def _shown(dialog):
             for index in (model.index(row) for row in range(model.rowCount()))]
 
 
+@pytest.mark.servers
 def test_the_window_lists_channels_without_a_guide(app, tmp_path):
     host, _location = _host(tmp_path, CHANNELS)
     dialog = dialogs.GuideDialog(host)
@@ -199,6 +200,7 @@ def test_the_window_lists_channels_without_a_guide(app, tmp_path):
     dialog.done(0)
 
 
+@pytest.mark.servers
 def test_without_channels_or_a_server(app, tmp_path):
     host, _location = _host(tmp_path, [])
     dialog = dialogs.GuideDialog(host)
@@ -220,6 +222,7 @@ def _rows(dialog):
     return [_text(dialog.guide_list.item(row)) for row in range(dialog.guide_list.count())]
 
 
+@pytest.mark.servers
 def test_choosing_a_guide_for_one_channel(app, tmp_path):
     host, location = _host(tmp_path, CHANNELS)
     dialog = dialogs.ChooseGuideDialog(host, BUILTIN, 'c3', 'Something else')
@@ -247,6 +250,7 @@ def test_choosing_a_guide_for_one_channel(app, tmp_path):
         assert host.choices == choices
 
 
+@pytest.mark.servers
 def test_the_chooser_offers_similar_names_and_an_hour_later(app, tmp_path):
     host, location = _host(tmp_path, [{'uuid': 'c1', 'name': 'E4 +1'}])
     dialog = dialogs.ChooseGuideDialog(host, BUILTIN, 'c1', 'E4 +1')
@@ -257,6 +261,7 @@ def test_the_chooser_offers_similar_names_and_an_hour_later(app, tmp_path):
     assert host.choices == {'c1': Choice(location, 'E4.uk', 60)}
 
 
+@pytest.mark.servers
 def test_a_channel_that_is_gone(app, tmp_path):
     host, _location = _host(tmp_path, CHANNELS)
     dialog = dialogs.ChooseGuideDialog(host, BUILTIN, 'gone', 'Gone')
@@ -283,6 +288,7 @@ def test_my_guides_lists_changes_and_removes(app, tmp_path, monkeypatch):
     dialog.done(0)
 
 
+@pytest.mark.servers
 def test_a_very_long_channel_list_stays_quick(app, tmp_path):
     host, _location = _host(tmp_path, [{'uuid': str(at), 'name': f'Channel {at}'} for at in range(30_000)])
     dialog = dialogs.GuideDialog(host)
@@ -304,6 +310,7 @@ def test_add_guide_checks_files(app, tmp_path):
     assert dialog.location == 'https://example.com/g.xml.gz'
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('which', ['window', 'chooser'])
 def test_closing_while_the_server_answers_does_not_wait_for_it(app, tmp_path, monkeypatch, which):
     # Closing waited for the server's answer, up to 15 seconds, with the whole app frozen.

@@ -3,6 +3,7 @@
 Each check runs in a fresh process: this one has loaded everything already.
 """
 
+import ast
 import os
 import subprocess
 import sys
@@ -137,3 +138,45 @@ assert not tried, f'tried to import: {tried}'
 def test_config_loads_server_only_keys_without_the_modules(tmp_path):
     """Smaller builds keep server-only settings (including WSL DNS) without importing removed modules."""
     run(BLOCKED + NORMALIZE_SERVER_KEYS, tmp_path)
+
+
+# How many names each shared file still takes through the doors to a server's code. The
+# aim is none (#120). Lower a number when code moves to a file of PARTS; never raise one.
+THROUGH_THE_DOORS = {
+    'add_source.py': 38,
+    'core/chromecast.py': 1,
+    'guide_dialogs.py': 4,
+    'guide_view.py': 4,
+    'playlist_dialogs.py': 16,
+    'recording_tasks.py': 1,
+    'settings_dialog.py': 1,
+    'source_pages.py': 21,
+    'source_providers.py': 2,
+    'sources_panel.py': 10,
+    'tvhplayer.py': 21,
+}
+
+
+def through_the_doors(path):
+    doors = {'tvheadend', 'local_server', 'server_ui'}
+    # What only tells which build this is.
+    asked = {'PRESENT', 'platform_supports_builtin', 'windows_backend_enabled', 'find_bundled_binary', 'BuiltinWindow'}
+    return {name.name for node in ast.walk(ast.parse(path.read_text(encoding='utf-8')))
+            if isinstance(node, ast.ImportFrom) and (node.module or '').rpartition('.')[2] in doors
+            for name in node.names} - asked
+
+
+def test_no_more_server_code_comes_into_shared_files():
+    kept = [path for folder in ('', 'core') for path in (ROOT / 'tvhplayer' / folder).glob('*.py')
+            if path.relative_to(ROOT / 'tvhplayer').as_posix() not in PARTS['tvheadend']]
+    now = {path.relative_to(ROOT / 'tvhplayer').as_posix(): len(through_the_doors(path)) for path in kept}
+    now = {name: count for name, count in now.items() if count and name != 'server_ui.py'}
+    assert now == THROUGH_THE_DOORS, 'a server\'s code belongs in a file that leave_out.py deletes'
+    # And nothing shared goes round the doors.
+    gone = {name[:-3].rpartition('/')[2] for name in PARTS['tvheadend'] if name.endswith('.py')}
+    for path in kept:
+        if path.name in ('tvheadend.py', 'local_server.py', 'server_ui.py'):
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+            if isinstance(node, ast.ImportFrom):
+                assert (node.module or '').rpartition('.')[2] not in gone, f'{path.name} imports {node.module}'

@@ -63,7 +63,8 @@ try:
         timing_text,
         when_text,
     )
-    from .core.filled_guide import entry_of, is_filled, record_programme
+    from .core.tvheadend import entry_of, record_programme
+    from .core.channel_info import is_filled
     from .core.models import GRID_LIMIT, EpgQuery
     from .core.saved_servers import login_key
     from .two_line_list import STATUS_ROLE, TwoLineDelegate
@@ -98,7 +99,8 @@ except ImportError:
         timing_text,
         when_text,
     )
-    from core.filled_guide import entry_of, is_filled, record_programme
+    from core.tvheadend import entry_of, record_programme
+    from core.channel_info import is_filled
     from core.models import GRID_LIMIT, EpgQuery
     from core.saved_servers import login_key
     from two_line_list import STATUS_ROLE, TwoLineDelegate

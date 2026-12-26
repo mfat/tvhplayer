@@ -362,3 +362,8 @@ def instant_recording_title(channel_name: str, when: datetime) -> str:
     """
     name = (channel_name or '').strip() or 'Unknown Channel'
     return f"{name} {when.strftime('%Y-%m-%d %H:%M:%S')}"
+
+
+def is_filled(event) -> bool:
+    """Whether a programme is one the server does not know."""
+    return event is not None and (event.event_id or 0) < 0

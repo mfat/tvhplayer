@@ -14,6 +14,8 @@ from tvhplayer.core.models import Channel, EpgEvent
 from tvhplayer.core.playlist_source import PlaylistSource
 from tvhplayer.core.source_session import Capability, CatalogSnapshot, ServerSnapshot, SourceInfo, SourceSession, Stream
 from tvhplayer.core.sources import SourceProvider
+from builds import set_backend
+from tvhplayer.calls import ADDRESSES_AT_ONCE
 
 SIZE = 1_000_000
 
@@ -87,11 +89,11 @@ class Window:
         def prepare(ui):
             if local_server.PRESENT:
                 monkeypatch.setattr(ui, 'windows_backend_enabled', lambda: True)
-                monkeypatch.setattr(ui, 'create_supervisor', ui.BuiltinSupervisor)
-                monkeypatch.setattr(ui.BuiltinSupervisor, 'start', lambda *a: self.server_calls.append('start'))
+                monkeypatch.setattr('tvhplayer.builtin_window.create_supervisor', local_server.BuiltinSupervisor)
+                monkeypatch.setattr(local_server.BuiltinSupervisor, 'start', lambda *a: self.server_calls.append('start'))
             monkeypatch.setattr(ui.MainWindow, 'ensure_server_ready',
                                 lambda *a: self.server_calls.append('setup'))
-            monkeypatch.setattr(ui, 'create_backend', lambda *a: self.server_calls.append('connect'))
+            set_backend(monkeypatch, ui, lambda *a: self.server_calls.append('connect'))
 
         self.app, self.ui, self.window, self.player = _make_player(monkeypatch, tmp_path, prepare)
         self.sessions = []
@@ -536,7 +538,7 @@ def test_channels_skipped_while_the_source_is_slow_are_not_asked_for(fake):
     for row in range(40):
         t.play(row)
         t.app.processEvents()
-    most = t.ui.ADDRESSES_AT_ONCE
+    most = ADDRESSES_AT_ONCE
     _wait_until(t.app, lambda: len(session.asked) == most, 'address lookups')
     assert len(t.window._server_calls) == most
     session.address.set()
@@ -552,7 +554,7 @@ def test_a_channel_that_waits_its_turn_is_dropped(fake, what):
     session = t.add('A')
     t.loaded()
     session.address.clear()
-    most = t.ui.ADDRESSES_AT_ONCE
+    most = ADDRESSES_AT_ONCE
     for row in range(most + 1):
         t.play(row)
     _wait_until(t.app, lambda: len(session.asked) == most, 'address lookups')
@@ -571,7 +573,7 @@ def test_a_slow_source_does_not_hold_up_another(fake):
     slow = t.add('A')
     t.loaded()
     slow.address.clear()
-    for row in range(t.ui.ADDRESSES_AT_ONCE + 2):
+    for row in range(ADDRESSES_AT_ONCE + 2):
         t.play(row)
     t.add('B')
     t.loaded()
@@ -590,7 +592,7 @@ def test_addresses_that_fail_or_cannot_be_asked_leave_room_for_the_next(fake, mo
         raise RuntimeError('no thread')
 
     session.error = OSError('no')
-    for row in range(t.ui.ADDRESSES_AT_ONCE + 1):
+    for row in range(ADDRESSES_AT_ONCE + 1):
         monkeypatch.setattr(t.ui, 'ServerCall', broken)
         t.play(row)
         assert not t.window._awaiting_playback
@@ -648,7 +650,7 @@ def aerial(monkeypatch, tmp_path):
 
     def prepare(ui):
         monkeypatch.setattr(ui, 'platform_supports_builtin', lambda: False)
-        monkeypatch.setattr(ui, 'create_backend', lambda *_a: pytest.fail('connected to a server'))
+        set_backend(monkeypatch, ui, lambda *_a: pytest.fail('connected to a server'))
 
     app, _ui, window, player = _make_player(monkeypatch, tmp_path, prepare)
     player.play = lambda url, headers=None: opened.append((url, headers))
@@ -863,7 +865,7 @@ def radio(monkeypatch, tmp_path):
     def make(*capabilities):
         def prepare(ui):
             monkeypatch.setattr(ui, 'platform_supports_builtin', lambda: False)
-            monkeypatch.setattr(ui, 'create_backend', lambda *_a: pytest.fail('connected to a server'))
+            set_backend(monkeypatch, ui, lambda *_a: pytest.fail('connected to a server'))
             monkeypatch.setattr(ui.RecordingDurationDialog, 'exec', lambda _dialog: ui.QDialog.DialogCode.Accepted)
 
         app, ui, window, _player = _make_player(monkeypatch, tmp_path, prepare)

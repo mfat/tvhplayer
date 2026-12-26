@@ -113,6 +113,7 @@ def _key(widget, key, text='', modifiers=None):
     QApplication.sendEvent(widget, event)
 
 
+@pytest.mark.servers
 def test_guide_window_reads_spans_moves_by_keyboard_and_records(monkeypatch):
     app = _app()
     from PyQt6.QtCore import Qt

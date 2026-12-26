@@ -5,15 +5,21 @@ import time
 
 import pytest
 
+from builds import needs_servers
+
+needs_servers()
+
 from tests.test_epg import HOUR
 from tests.test_online_guide import FILE, Sites
 from tests.test_pyqt6_ui import _make_player, _wait_for_channels, _wait_until
 from tvhplayer.core import guide_feeds
 from tvhplayer.core.epg import Epg
 from tvhplayer.core.filled_guide import (
-    FilledBackend, channels_without_guide, entry_of, is_filled, record_programme, server_channel_key,
+    FilledBackend, channels_without_guide, entry_of, record_programme, server_channel_key,
 )
+from tvhplayer.core.channel_info import is_filled
 from tvhplayer.core.models import Channel, ChannelTag, DvrEntry, EpgEvent, EpgQuery
+from builds import set_backend
 
 REMOTE = {'name': 'Remote', 'url': 'http://192.0.2.1:9981'}
 TAGS = [ChannelTag('t1', 'UK', htsp_id=7)]
@@ -151,7 +157,7 @@ class Window:
         monkeypatch.setattr('tvhplayer.guide_view.create_backend', lambda *_args: self.server, raising=False)
 
         def prepare(ui):
-            monkeypatch.setattr(ui, 'create_backend', lambda *_args: self.server)
+            set_backend(monkeypatch, ui, lambda *_args: self.server)
 
         self.app, self.ui, self.window, _player = _make_player(monkeypatch, tmp_path, prepare)
         self.window.guide_cache = lambda: guide_feeds.GuideCache(tmp_path / 'cache')

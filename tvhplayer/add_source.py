@@ -46,7 +46,7 @@ from PyQt6.QtWidgets import (
 try:
     from .a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast, set_item_access
     from .core.errors import PlaylistError, TvhAuthError, TvhConnectionError
-    from .core.hdhomerun import (
+    from .core.tvheadend import (
         firewall_allow_command,
         firewall_blocked_devices,
         hdhomerun_address,
@@ -64,7 +64,7 @@ try:
     from .core.saved_servers import find_server
     from .core.signal import SignalReadings
     from .core.stalker import PortalRefused
-    from .core.tuners import read_tuners
+    from .core.tvheadend import read_tuners
     from .player_bar import IconToolButton, file_icon
     from .playlist_dialogs import (
         ChannelChooser,
@@ -75,14 +75,14 @@ try:
         skipped_words,
     )
     from .settings_widgets import FlowLayout
-    from .signal_meter import SignalMeter
+    from .server_ui import SignalMeter
     from .source_form import PLAYLIST, PORTAL, XTREAM, SourceForm
     from .ui_theme import color as theme_color, is_active as theme_is_active, is_organic
     from .local_server import setup_step
 except ImportError:
     from a11y import announce_label, buddy_label, describe, explain, prefers_high_contrast, set_item_access
     from core.errors import PlaylistError, TvhAuthError, TvhConnectionError
-    from core.hdhomerun import (
+    from core.tvheadend import (
         firewall_allow_command,
         firewall_blocked_devices,
         hdhomerun_address,
@@ -100,7 +100,7 @@ except ImportError:
     from core.saved_servers import find_server
     from core.signal import SignalReadings
     from core.stalker import PortalRefused
-    from core.tuners import read_tuners
+    from core.tvheadend import read_tuners
     from player_bar import IconToolButton, file_icon
     from playlist_dialogs import (
         ChannelChooser,
@@ -111,7 +111,7 @@ except ImportError:
         skipped_words,
     )
     from settings_widgets import FlowLayout
-    from signal_meter import SignalMeter
+    from server_ui import SignalMeter
     from source_form import PLAYLIST, PORTAL, XTREAM, SourceForm
     from ui_theme import color as theme_color, is_active as theme_is_active, is_organic
     from local_server import setup_step

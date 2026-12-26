@@ -34,3 +34,12 @@ def optional(module, *names):
             raise
         return [None] * len(names) if names else None
     return [getattr(found, name) for name in names] if names else found
+
+
+def set_backend(monkeypatch, ui, factory):
+    """Connect to ``factory(server)`` in place of a server, from the window and from its jobs."""
+    monkeypatch.setattr(ui, 'create_backend', factory)
+    if tvheadend.PRESENT:
+        parts = ['server_jobs', 'server_dialogs'] + (['builtin_window'] if local_server.PRESENT else [])
+        for part in parts:
+            monkeypatch.setattr(f'tvhplayer.{part}.create_backend', factory)

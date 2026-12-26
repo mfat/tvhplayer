@@ -1,6 +1,8 @@
 import os
 import types
 
+import pytest
+
 from tvhplayer.core.playback_status import SIGNAL_FAIR, SIGNAL_GOOD, SIGNAL_NONE, SIGNAL_POOR
 from tvhplayer.core.signal import (
     UNRATED,
@@ -61,6 +63,7 @@ def test_better_prefers_quality_then_strength():
     assert better(SignalReadings(), weak) is weak
 
 
+@pytest.mark.servers
 def test_signal_meter_shows_bars_numbers_and_words():
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
     from PyQt6.QtWidgets import QApplication

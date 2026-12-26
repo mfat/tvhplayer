@@ -7,6 +7,7 @@ from test_pyqt6_ui import _make_player, _settle
 
 from tvhplayer.core.models import ChannelTag
 from tvhplayer.core.recents import MOST, clean_recents, remember
+from PyQt6 import QtWidgets
 
 
 def test_recents_keep_the_newest_first_and_only_so_many():
@@ -48,7 +49,7 @@ def test_a_servers_groups_start_with_favorites_and_recents(monkeypatch, tmp_path
         shown = [model.index(row, 0).data() for row in range(model.rowCount())]
         # The server's own tag for favorites is not listed a second time.
         assert shown == ['Favorites (1)', 'Recents', 'All channels', 'News (24h) (1)']
-        option = ui.QStyleOptionViewItem()
+        option = QtWidgets.QStyleOptionViewItem()
         groups.itemDelegate().initStyleOption(option, model.index(3, 0))
         assert option.text == 'News (24h)'
         assert groups.currentIndex().row() == 2 and names() == ['Alpha', 'Beta', 'Gamma']

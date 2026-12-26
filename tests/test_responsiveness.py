@@ -24,6 +24,7 @@ import pytest
 
 # These tests measure window work with a fake player, without an mpv GL context.
 from test_pyqt6_ui import _load_channels, _make_background_player as _make_player, _wait_until
+from builds import set_backend
 
 # How long the fake server takes to answer.
 SERVER_DELAY = 1.0
@@ -416,6 +417,7 @@ def test_a_server_that_cannot_record_is_reported(monkeypatch, tmp_path):
         _close(app, window)
 
 
+@pytest.mark.servers
 def test_stopping_when_nothing_records_says_so(monkeypatch, tmp_path):
     app, ui, window, backend, channel, played = _remote_window(monkeypatch, tmp_path)
     backend.delay = 0.05
@@ -430,6 +432,7 @@ def test_stopping_when_nothing_records_says_so(monkeypatch, tmp_path):
         _close(app, window)
 
 
+@pytest.mark.servers
 def test_a_guide_the_server_cannot_give_is_reported(monkeypatch, tmp_path):
     app, ui, window, backend, channel, played = _remote_window(monkeypatch, tmp_path)
 
@@ -446,6 +449,7 @@ def test_a_guide_the_server_cannot_give_is_reported(monkeypatch, tmp_path):
         _close(app, window)
 
 
+@pytest.mark.servers
 def test_opening_a_channel_guide_on_a_slow_server_keeps_the_window_answering(monkeypatch, tmp_path):
     app, ui, window, backend, channel, played = _remote_window(monkeypatch, tmp_path)
     shown = []
@@ -503,6 +507,7 @@ class _LocalRecorder:
         self.is_running = False
 
 
+@pytest.mark.servers
 def test_recording_to_this_computer_on_a_slow_server_keeps_the_window_answering(monkeypatch, tmp_path):
     app, ui, window, backend, channel, played = _remote_window(monkeypatch, tmp_path)
 
@@ -585,6 +590,7 @@ def _tv_guide(monkeypatch, ui, window, backend):
     return guide_view, guide, channel, on_now, later
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('action', ['record', 'stop', 'series'])
 def test_recording_from_the_tv_guide_on_a_slow_server_keeps_the_window_answering(monkeypatch, tmp_path, action):
     app, ui, window, backend, channel, played = _remote_window(monkeypatch, tmp_path)
@@ -612,6 +618,7 @@ def test_recording_from_the_tv_guide_on_a_slow_server_keeps_the_window_answering
         _close(app, window)
 
 
+@pytest.mark.servers
 def test_pressing_record_twice_in_the_tv_guide_asks_the_server_once(monkeypatch, tmp_path):
     app, ui, window, backend, channel, played = _remote_window(monkeypatch, tmp_path)
     guide_view, guide, channel, on_now, later = _tv_guide(monkeypatch, ui, window, backend)
@@ -654,6 +661,7 @@ class _SlowStatusServer(_SlowServer):
         return [{'channel': 'News', 'username': 'tv', 'start': int(time.time()) - 5, 'state': 'Running'}]
 
 
+@pytest.mark.servers
 def test_opening_server_status_on_a_slow_server_keeps_the_window_answering(monkeypatch, tmp_path):
     app, ui, window, backend, channel, played = _remote_window(monkeypatch, tmp_path)
     backend = _SlowStatusServer(delay=0.3)
@@ -675,6 +683,7 @@ def test_opening_server_status_on_a_slow_server_keeps_the_window_answering(monke
         _close(app, window)
 
 
+@pytest.mark.servers
 def test_choosing_the_recording_to_keep_on_a_slow_server_keeps_the_window_answering(monkeypatch, tmp_path):
     from tvhplayer.core.models import DvrEntry
 
@@ -729,7 +738,7 @@ def test_quitting_while_the_builtin_server_is_slow_keeps_the_window_answering(mo
         def close(self):
             pass
 
-    monkeypatch.setattr(ui, 'create_backend', Backend)
+    set_backend(monkeypatch, ui, Backend)
     asked = []
     monkeypatch.setattr(
         ui.QMessageBox, 'question',

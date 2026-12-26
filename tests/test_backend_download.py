@@ -20,6 +20,7 @@ from tests.test_pyqt6_ui import _make_player, _settle, _wait_until
 from tvhplayer.core import backend_download as download
 from tvhplayer.core import builtin_runtime as runtime
 from tvhplayer.core.backend_bundle import TVHEADEND_COMMIT, verify_bundle
+from tvhplayer import local_server
 
 # Hard to compress, so that a download is more than one piece.
 IMAGE = random.Random(5).randbytes(3_000_000)
@@ -261,13 +262,13 @@ def world(monkeypatch, tmp_path, packaged, web):
     offer = download.read_offer(packaged)
 
     def prepare(ui):
-        monkeypatch.setattr(ui, 'windows_backend_offer', lambda: offer)
-        monkeypatch.setattr(ui, 'windows_backend_dir', lambda: packaged)
-        monkeypatch.setattr(ui, 'windows_download_root', lambda: root)
-        monkeypatch.setattr(ui, 'windows_image_dir', lambda: download.downloaded_image(root, packaged) or packaged)
-        monkeypatch.setattr(ui, 'create_supervisor', ui.BuiltinSupervisor)
-        monkeypatch.setattr(ui.BuiltinSupervisor, 'start', lambda self: started.append(self))
-        monkeypatch.setattr(ui.BuiltinSupervisor, 'available', True)
+        monkeypatch.setattr('tvhplayer.builtin_window.windows_backend_offer', lambda: offer)
+        monkeypatch.setattr('tvhplayer.builtin_window.windows_backend_dir', lambda: packaged)
+        monkeypatch.setattr('tvhplayer.builtin_window.windows_download_root', lambda: root)
+        monkeypatch.setattr('tvhplayer.builtin_window.windows_image_dir', lambda: download.downloaded_image(root, packaged) or packaged)
+        monkeypatch.setattr('tvhplayer.builtin_window.create_supervisor', local_server.BuiltinSupervisor)
+        monkeypatch.setattr(local_server.BuiltinSupervisor, 'start', lambda self: started.append(self))
+        monkeypatch.setattr(local_server.BuiltinSupervisor, 'available', True)
 
     fetch = download.fetch_image
     monkeypatch.setattr(dialogs, 'fetch_image', lambda *args: fetch(*args, session=web))

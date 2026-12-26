@@ -7,8 +7,11 @@ import pytest
 
 from tests.test_pyqt6_ui import _make_player, _wait_until
 from tvhplayer.core.library import DONE, MISSING, RECORDING, SCHEDULED
+from tvhplayer import channel_view
+from tvhplayer.core import tvheadend
 from tvhplayer.core.playlist_source import PlaylistSource
 from tvhplayer.core.saved_servers import account_key
+from builds import set_backend
 
 
 class Window:
@@ -41,7 +44,7 @@ class Window:
 
     def open(self):
         def prepare(ui):
-            self.monkeypatch.setattr(ui, 'create_backend', lambda *args: self.server_calls.append(args))
+            set_backend(self.monkeypatch, ui, lambda *args: self.server_calls.append(args))
 
         self.app, self.ui, self.window, self.player = _make_player(self.monkeypatch, self.folder, prepare)
         self.features = self.window.direct
@@ -417,7 +420,8 @@ def manager(tv, monkeypatch):
             pass
 
     monkeypatch.setattr(tv.ui, 'TvSourcesDialog', Dialog)
-    monkeypatch.setattr(tv.ui.ConnectionTest, 'start', lambda _test: None)
+    if tvheadend.PRESENT:
+        monkeypatch.setattr(tv.ui.ConnectionTest, 'start', lambda _test: None)
     monkeypatch.setattr(sources_panel.SourcesPanel, 'read_server', lambda _panel: None)
 
     def open_it(**options):
@@ -482,6 +486,7 @@ def test_the_window_lists_servers_and_direct_playlists(tv, manager):
     assert page.saved_row.isHidden()
 
 
+@pytest.mark.servers
 def test_the_list_says_what_type_each_source_is(tv, manager):
     from PyQt6.QtCore import Qt
     from tvhplayer.sources_panel import KIND_ROLE, TYPE_ROLE
@@ -563,6 +568,7 @@ def test_a_new_server_has_no_networks_until_it_is_saved(tv, manager):
     assert tv.window._direct_source() is tv.source
 
 
+@pytest.mark.servers
 def test_what_is_added_from_the_window_is_shown_in_it(tv, manager, monkeypatch):
     tv.add(guide=False)
     remote(tv, 'Remote')
@@ -606,6 +612,7 @@ def test_a_server_is_added_from_the_file_menu(tv, manager):
     assert opened == [{'add_server': True}] and tv.window._add_source is None
 
 
+@pytest.mark.servers
 def test_the_status_of_a_server_that_is_not_watched(tv, manager, monkeypatch):
     import threading
     tv.add(guide=False)
@@ -630,7 +637,7 @@ def test_the_status_of_a_server_that_is_not_watched(tv, manager, monkeypatch):
         def __init__(self, server):
             self.to_dict = lambda: dict(server)
 
-    monkeypatch.setattr(tv.ui, 'create_backend', Backend)
+    set_backend(monkeypatch, tv.ui, Backend)
     windows = []
 
     def use(status):
@@ -731,7 +738,7 @@ def test_servers_say_how_many_channels_they_have(tv, manager, monkeypatch):
         def close(self):
             closed.append(self.server['name'])
 
-    monkeypatch.setattr(tv.ui, 'create_backend', Backend)
+    set_backend(monkeypatch, tv.ui, Backend)
     monkeypatch.setattr(tv.ui.ConnectionTest, 'start', lambda test: tests.append(test))
     dialog = manager()
     assert not asked and lines(dialog)[0] == ('Remote', 'Connecting…')
@@ -1102,7 +1109,7 @@ def test_jump_to_a_channel_played_from_the_guide(long_list):
 def test_jump_in_a_sorted_list(long_list, column, descending):
     from PyQt6.QtCore import Qt
     order = Qt.SortOrder.DescendingOrder if descending else Qt.SortOrder.AscendingOrder
-    long_list.window.channel_model.sort(getattr(long_list.ui, column), order)
+    long_list.window.channel_model.sort(getattr(channel_view, column), order)
     long_list.window.go_to_playing_action.trigger()
     long_list.until(lambda: jumped(long_list), 'jump')
 
@@ -1183,6 +1190,7 @@ def test_next_counts_from_the_selection_when_a_search_hides_the_channel(long_lis
     assert window.search_box.text() == 'chan1'
 
 
+@pytest.mark.servers
 def test_the_status_bar_warns_of_a_subscription_that_ends(tv, manager, monkeypatch):
     from tvhplayer.core.playlist import AccountInfo
     tv.add(guide=False)
@@ -1706,6 +1714,7 @@ def test_renaming_a_server_does_not_lose_what_was_typed_in_its_connection(tv, ma
     tv.server_calls.clear()
 
 
+@pytest.mark.servers
 def test_the_password_of_the_next_server_is_not_shown(tv, manager):
     remote(tv, 'Remote', 'Second')
     for server in tv.window.servers:

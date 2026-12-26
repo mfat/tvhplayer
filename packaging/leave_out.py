@@ -4,8 +4,8 @@
     python3 packaging/leave_out.py server       COPY/tvhplayer   # keep remote servers
     python3 packaging/leave_out.py tvheadend    COPY/tvhplayer   # playlists only
 
-COPY is what a package is about to install, never the checkout: the files are
-deleted. ``core/tvheadend.py`` and ``local_server.py`` notice they are gone.
+For tests, and for an AppImage to try: no released package is made this way. COPY is never the checkout, since the
+files are deleted. ``core/tvheadend.py`` and ``local_server.py`` notice they are gone.
 """
 
 import sys
@@ -13,7 +13,7 @@ from pathlib import Path
 
 # The built-in server: running, setting up and downloading it, and WSL.
 SERVER = (
-    'builtin_supervisor.py', 'wslc_builtin_supervisor.py', 'windows_backend_setup.py', 'windows_setup_checks.py',
+    'builtin_window.py', 'builtin_supervisor.py', 'wslc_builtin_supervisor.py', 'windows_backend_setup.py', 'windows_setup_checks.py',
     'backend_download_dialog.py', 'core/builtin_server.py', 'core/builtin_runtime.py', 'core/backend_bundle.py',
     'core/backend_download.py', 'core/container_dns.py', 'core/portal_tunnel.py', 'core/windows_backend_paths.py',
     'core/windows_backend_storage.py', 'core/windows_dns.py', 'core/windows_prerequisites.py', 'core/windows_wslc.py',
@@ -21,6 +21,8 @@ SERVER = (
 )
 # Everything that talks to a server, wherever it is.
 CLIENT = (
+    'server_dialogs.py', 'server_guide.py', 'server_jobs.py', 'signal_meter.py', 'core/conflicts.py', 'core/filled_guide.py',
+    'core/server_guide_update.py', 'core/tuners.py', 'core/hdhomerun.py',
     'core/backend.py', 'core/http_backend.py', 'core/htsp_backend.py', 'core/htsp_connection.py', 'core/htsmsg.py',
     'core/_htsmsg.c', 'core/server_session.py', 'core/dvr.py', 'core/guide.py', 'core/guide_process.py',
     'core/server_log.py', 'core/tvh_admin.py', 'core/tuner_setup.py', 'core/tuner_sources.py', 'core/source_streams.py',

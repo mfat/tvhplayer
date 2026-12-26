@@ -35,7 +35,7 @@ try:
     from .core.errors import TvhError
     from .core.guide_feeds import UPDATE_HOURS, GuideError, build_index, guide_name, is_web_address
     from .core.guide_match import Choice, assign, channel_country, clean_name, id_country
-    from .core.guide_update import server_channels
+    from .core.tvheadend import server_channels
     from .core.tvheadend import error_message, run_guide_update, TvhAdmin
     from .playlist_dialogs import _Task
     from .two_line_list import STATUS_ROLE, TwoLineDelegate
@@ -44,7 +44,7 @@ except ImportError:
     from core.errors import TvhError
     from core.guide_feeds import UPDATE_HOURS, GuideError, build_index, guide_name, is_web_address
     from core.guide_match import Choice, assign, channel_country, clean_name, id_country
-    from core.guide_update import server_channels
+    from core.tvheadend import server_channels
     from core.tvheadend import error_message, run_guide_update, TvhAdmin
     from playlist_dialogs import _Task
     from two_line_list import STATUS_ROLE, TwoLineDelegate

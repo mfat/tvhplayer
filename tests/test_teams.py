@@ -13,13 +13,14 @@ from tests.test_start_screen import _rows, _watched, server  # noqa: F401
 from builds import optional
 from tvhplayer.core.config import _normalize
 from tvhplayer.core.guide_feeds import GuideCache, format_time
-from tvhplayer.core.guide_update import GuideSource, update_server_guide
+from tvhplayer.core.guide_update import GuideSource
 from tvhplayer.core.models import Channel, EpgEvent
 from tvhplayer.core.teams import (
     channel_words, clean_favorites, find_known, like_pattern, matches, server_pattern, sides, until_when,
 )
 
 TvhAdmin, = optional('core.tvh_admin', 'TvhAdmin')
+update_server_guide, = optional('core.server_guide_update', 'update_server_guide')
 
 NOW = 1_800_000_000
 

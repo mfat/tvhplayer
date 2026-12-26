@@ -3,6 +3,10 @@ import sys
 import time
 
 import pytest
+from builds import optional, set_backend
+from tvhplayer import server_ui
+
+connection_problem, = optional('server_jobs', 'connection_problem')
 
 _app = None
 
@@ -24,7 +28,7 @@ def ui(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(module, 'create_backend', lambda server: Backend())
+    set_backend(monkeypatch, module, lambda server: Backend())
     return module
 
 
@@ -133,6 +137,7 @@ def test_passing_through_an_address_without_a_port_is_no_change(ui):
     dialog.reject()
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('leave', ['close', 'other server'])
 def test_leaving_an_edit_asks_about_it(ui, monkeypatch, leave):
     dialog = _editing(ui, _remote(), _remote('B', 'http://other:9981'))
@@ -175,6 +180,7 @@ def test_an_invalid_edit_is_not_saved_on_the_way_to_another_server(ui, monkeypat
     dialog.reject()
 
 
+@pytest.mark.servers
 def test_portless_address_is_normalized_on_edit_and_save(ui):
     dialog = _editing(ui, _remote(url='http://tvh.example/tvh'))
     dialog.url_input.editingFinished.emit()
@@ -185,6 +191,7 @@ def test_portless_address_is_normalized_on_edit_and_save(ui):
     dialog.reject()
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('address, expected', [
     ('myserver', 'http://myserver:9981'),
     ('127.0.0.1', 'http://127.0.0.1:9981'),
@@ -217,6 +224,7 @@ def test_query_and_fragment_are_rejected_without_rewriting(ui, address):
     assert 'query or fragment' in dialog.url_hint.text()
 
 
+@pytest.mark.servers
 def test_bad_address_is_flagged_and_not_saved(ui):
     dialog = _editing(ui)
     dialog.url_input.setText('ftp://192.168.1.20:9981')
@@ -232,6 +240,7 @@ def test_bad_address_is_flagged_and_not_saved(ui):
     dialog.reject()
 
 
+@pytest.mark.servers
 def test_add_duplicate_and_remove(ui, monkeypatch):
     dialog = ui.TvSourcesDialog()
     dialog.load_servers([_remote('A'), _remote('B')])
@@ -324,6 +333,7 @@ def test_opening_checks_all_valid_remote_servers_once(ui, monkeypatch):
     dialog.reject()
 
 
+@pytest.mark.servers
 def test_a_server_that_cannot_be_reached_opens_for_editing(ui, monkeypatch):
     class Backend:
         def __init__(self, server):
@@ -336,7 +346,7 @@ def test_a_server_that_cannot_be_reached_opens_for_editing(ui, monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(ui, 'create_backend', Backend)
+    set_backend(monkeypatch, ui, Backend)
     dialog = ui.TvSourcesDialog()
     dialog.load_servers([_remote(), _remote('Cabin', 'http://bad.local:9981')])
     assert _status(ui, dialog) == "Not checked"
@@ -366,6 +376,7 @@ def test_a_server_that_cannot_be_reached_opens_for_editing(ui, monkeypatch):
     dialog.reject()
 
 
+@pytest.mark.servers
 def test_a_test_the_user_asks_for_shows_that_it_ran(ui, monkeypatch):
     # A near server answered so fast that the button seemed to do nothing.
     dialog = ui.TvSourcesDialog()
@@ -386,15 +397,17 @@ def test_a_test_the_user_asks_for_shows_that_it_ran(ui, monkeypatch):
     assert dialog.test_label.text() == 'Connecting…'
 
 
+@pytest.mark.servers
 def test_connection_problems_in_plain_words(ui):
     from tvhplayer.core.errors import TvhAuthError, TvhConnectionError, TvhProtocolError
 
-    assert 'username and password' in ui.connection_problem(TvhAuthError('HTTP 401'))
+    assert 'username and password' in connection_problem(TvhAuthError('HTTP 401'))
     for error in (TvhConnectionError('x'), OSError('x'), TimeoutError('x')):
-        assert ui.connection_problem(error).startswith('Nothing answers')
-    assert 'could not be understood' in ui.connection_problem(TvhProtocolError('bad json'))
+        assert connection_problem(error).startswith('Nothing answers')
+    assert 'could not be understood' in connection_problem(TvhProtocolError('bad json'))
 
 
+@pytest.mark.servers
 @pytest.mark.parametrize('http_error', [None, 'TLS handshake failed'])
 def test_htsp_connection_requires_working_http_endpoint(ui, monkeypatch, http_error):
     checked, closed, results = [], [], []
@@ -413,7 +426,7 @@ def test_htsp_connection_requires_working_http_endpoint(ui, monkeypatch, http_er
         def close(self):
             closed.append(self.server['protocol'])
 
-    monkeypatch.setattr(ui, 'create_backend', Backend)
+    set_backend(monkeypatch, ui, Backend)
     server = _remote(url='https://127.0.0.1:9981', protocol='htsp')
     test = ui.ConnectionTest(server, 1)
     test.done.connect(lambda *result: results.append(result))
@@ -564,6 +577,7 @@ def test_open_web_normalizes_without_requiring_save(ui, monkeypatch, url, expect
     assert opened == [expected]
 
 
+@pytest.mark.builtin
 @pytest.mark.parametrize('builtin', [False, True])
 def test_log_viewer_is_modal_child_of_server_management(ui, monkeypatch, builtin):
     from PyQt6.QtWidgets import QWidget
@@ -593,6 +607,7 @@ def test_log_viewer_is_modal_child_of_server_management(ui, monkeypatch, builtin
     assert opened == [(dialog, ui.Qt.WindowModality.WindowModal)]
 
 
+@pytest.mark.servers
 def test_builtin_log_streams_preserves_scroll_and_stops_on_close(ui):
     from PyQt6.QtCore import QObject, pyqtSignal
     from PyQt6.QtWidgets import QApplication
@@ -604,7 +619,7 @@ def test_builtin_log_streams_preserves_scroll_and_stops_on_close(ui):
             return ''.join(f'line {i}\n' for i in range(200)) + 'partial'
 
     supervisor = Supervisor()
-    dialog = ui.BuiltinLogDialog(supervisor)
+    dialog = server_ui.BuiltinLogDialog(supervisor)
     dialog.show()
     QApplication.processEvents()
     supervisor.log_output.emit(' completed\n')

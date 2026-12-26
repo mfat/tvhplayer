@@ -13,7 +13,7 @@ needs_servers()
 
 from tvhplayer.core.guide_feeds import GuideCache, GuideError, GuideSource, format_time
 from tvhplayer.core.guide_match import Choice
-from tvhplayer.core.guide_update import GuideReport, NO_SOCKET, server_channels, update_server_guide
+from tvhplayer.core.server_guide_update import GuideReport, NO_SOCKET, server_channels, update_server_guide
 
 NOW = 1_800_000_000
 
