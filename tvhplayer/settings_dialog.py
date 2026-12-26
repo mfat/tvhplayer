@@ -328,7 +328,8 @@ class SettingsDialog(QDialog):
         describe(self.live_resize_check, description=LIVE_RESIZE_HELP)
         panes.add_row(SettingRow('&Live resize', LIVE_RESIZE_HELP, self.live_resize_check))
         self.other_player_btn = None
-        if movies_and_series():
+        # Where there is a window with movies and series; Settings is also opened without one.
+        if movies_and_series() and getattr(host, 'media_window', None) is not None:
             other = page.add(SettingsGroup('Movies and series'))
             self.other_player_btn = QPushButton('Choose…')
             self.other_player_btn.setAutoDefault(False)
