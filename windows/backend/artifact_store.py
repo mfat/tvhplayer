@@ -1,7 +1,9 @@
 """GitHub Release storage for immutable backend bundles (backend-<fingerprint>)."""
 from __future__ import annotations
 
+import hashlib
 import json
+import lzma
 import os
 import sys
 import urllib.error
@@ -25,8 +27,11 @@ input_digests = backend_fingerprint.input_digests
 release_tag = backend_fingerprint.release_tag
 
 BUNDLE_FILES = sorted(
-    RELEASE_ARTIFACTS | {'manifest.json', 'TVHplayer-LICENSE.txt', 'tvheadend-source.md', 'inputs.json'}
+    RELEASE_ARTIFACTS | {'manifest.json', 'TVHplayer-LICENSE.txt', 'tvheadend-source.md', 'inputs.json', 'tvheadend.tar.xz'}
 )
+# What the app downloads, once its user asks for the built-in server.
+COMPRESSED = 'tvheadend.tar.xz'
+CHUNK = 4 * 1024 * 1024
 USER_AGENT = 'tvhplayer-backend-artifact'
 
 
@@ -85,6 +90,59 @@ def verify_inputs_document(directory: Path, fingerprint: str) -> dict:
     return document
 
 
+def compress_archive(directory: Path) -> Path:
+    """Write the image as the app downloads it, unless it is there already."""
+    directory = Path(directory)
+    target = directory / COMPRESSED
+    if not target.is_file():
+        temporary = directory / (COMPRESSED + '.tmp')
+        with (directory / 'tvheadend.tar').open('rb') as source, lzma.open(temporary, 'wb', preset=6) as packed:
+            while data := source.read(CHUNK):
+                packed.write(data)
+        temporary.replace(target)
+    return target
+
+
+def verify_compressed(directory: Path) -> None:
+    """The compressed image must unpack to the one that the manifest names."""
+    directory = Path(directory)
+    wanted = json.loads((directory / 'manifest.json').read_text(encoding='utf-8-sig'))['sha256']
+    digest = hashlib.sha256()
+    try:
+        with lzma.open(directory / COMPRESSED) as packed:
+            while data := packed.read(CHUNK):
+                digest.update(data)
+    except (lzma.LZMAError, EOFError) as error:
+        raise ValueError('Compressed backend image is damaged') from error
+    if digest.hexdigest() != wanted:
+        raise ValueError('Compressed backend image checksum mismatch')
+
+
+def download_offer(directory: Path, *, repository: str | None = None) -> dict:
+    """download.json for the packages: where this bundle's image is published, and what to expect there."""
+    directory = Path(directory)
+    fingerprint = json.loads((directory / 'inputs.json').read_text(encoding='utf-8-sig'))['fingerprint']
+    path = directory / COMPRESSED
+    return {
+        'schema': 1,
+        'url': f'https://github.com/{_repo_slug(repository)}/releases/download/{release_tag(fingerprint)}/{COMPRESSED}',
+        'size': path.stat().st_size,
+        'sha256': file_digest(path),
+        'unpacked': (directory / 'tvheadend.tar').stat().st_size,
+    }
+
+
+def check_published(directory: Path, *, repository: str | None = None, token: str | None = None) -> None:
+    """An app release must not offer an image that is not there, as after a forced rebuild that was not published."""
+    offer = download_offer(directory, repository=repository)
+    fingerprint = json.loads((Path(directory) / 'inputs.json').read_text(encoding='utf-8-sig'))['fingerprint']
+    release = _release_metadata(fingerprint, repository=repository, token=token)
+    asset = next((asset for asset in release.get('assets', []) if asset['name'] == COMPRESSED), None)
+    if (release.get('draft') or asset is None or asset.get('size') != offer['size']
+            or asset.get('digest') != 'sha256:' + offer['sha256']):
+        raise ValueError('The published backend image is not the one in this package')
+
+
 def release_exists(fingerprint: str, *, repository: str | None = None, token: str | None = None) -> bool:
     tag = release_tag(fingerprint)
     owner, repo = _repo_slug(repository).split('/')
@@ -123,6 +181,7 @@ def download_release(fingerprint: str, directory: Path, *, repository: str | Non
         (directory / name).write_bytes(body)
     verify_inputs_document(directory, fingerprint)
     verify_bundle(directory, release=True)
+    verify_compressed(directory)
     return directory
 
 
@@ -137,6 +196,8 @@ def publish_release(fingerprint: str, directory: Path, *, repository: str | None
     write_inputs_document(directory, fingerprint=fingerprint)
     verify_inputs_document(directory, fingerprint)
     verify_bundle(directory, release=True)
+    compress_archive(directory)
+    verify_compressed(directory)
     for name in BUNDLE_FILES:
         if not (directory / name).is_file():
             raise FileNotFoundError(f'Missing bundle file for publish: {name}')
@@ -232,6 +293,9 @@ def resolve_bundle(directory: Path, *, fingerprint: str | None = None, force_reb
         build_command()
         write_inputs_document(directory, fingerprint=fingerprint)
         verify_bundle(directory, release=True)
+        # An earlier build's may still be here.
+        (directory / COMPRESSED).unlink(missing_ok=True)
+        compress_archive(directory)
         if allow_publish:
             try:
                 publish_release(

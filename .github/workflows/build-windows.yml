@@ -12,6 +12,8 @@ on:
       - 'tvhplayer/core/playlist_sync.py'
       - 'tvhplayer/core/hdhomerun.py'
       - 'tvhplayer/core/backend_bundle.py'
+      - 'tvhplayer/core/backend_download.py'
+      - 'tvhplayer/backend_download_dialog.py'
       - 'tvhplayer/windows_backend_setup.py'
       - 'tvhplayer/windows_setup_checks.py'
       - 'tvhplayer/wslc_builtin_supervisor.py'
@@ -102,7 +104,7 @@ jobs:
       - name: Test WSLc contracts without virtualization
         run: |
           python -m pip install pytest -r windows/requirements-build.txt
-          python -m pytest tests/test_windows_wslc.py tests/test_windows_backend_storage.py tests/test_hdhomerun.py tests/test_builtin_server.py tests/test_tuner_setup.py tests/test_backend_bundle.py tests/test_backend_fingerprint.py tests/test_wslc_lifecycle.py tests/test_portal_tunnel.py tests/test_container_dns.py tests/test_wslc_dns.py tests/test_windows_backend_setup.py tests/test_windows_setup_checks.py tests/test_windows_prerequisites.py tests/test_config.py tests/test_logs.py tests/test_pyqt6_ui.py::test_onboarding_cancel_is_not_completion_and_explicit_dismissal_is_saved tests/test_pyqt6_ui.py::test_legacy_offered_flag_does_not_suppress_incomplete_onboarding -q
+          python -m pytest tests/test_windows_wslc.py tests/test_windows_backend_storage.py tests/test_hdhomerun.py tests/test_builtin_server.py tests/test_tuner_setup.py tests/test_backend_bundle.py tests/test_backend_download.py tests/test_backend_fingerprint.py tests/test_wslc_lifecycle.py tests/test_portal_tunnel.py tests/test_container_dns.py tests/test_wslc_dns.py tests/test_windows_backend_setup.py tests/test_windows_setup_checks.py tests/test_windows_prerequisites.py tests/test_config.py tests/test_logs.py tests/test_pyqt6_ui.py::test_onboarding_cancel_is_not_completion_and_explicit_dismissal_is_saved tests/test_pyqt6_ui.py::test_legacy_offered_flag_does_not_suppress_incomplete_onboarding -q
 
       - name: Download the offline backend bundle
         uses: actions/download-artifact@v8
@@ -113,6 +115,14 @@ jobs:
       - name: Verify cached or freshly built backend
         shell: bash
         run: python windows/backend/verify-bundle.py windows/backend/dist
+
+      # The packages download it from there.
+      - name: Check that the offered backend is published
+        if: github.ref_type == 'tag' || inputs.release_tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python windows/backend/ci_artifact.py check-published --directory windows/backend/dist
 
       - name: Build installer and portable ZIP
         shell: bash
@@ -160,7 +170,7 @@ jobs:
           }
           $baseline = Join-Path $env:RUNNER_TEMP 'tvhplayer-upgrade-baseline'
           New-Item -ItemType Directory -Path $baseline -Force | Out-Null
-          $testArgs = @('windows/test-packages.py', '--portable', (Get-ChildItem windows/dist/*-windows-x86_64.zip | Select-Object -First 1).FullName, '--installer', (Get-ChildItem windows/dist/*-setup.exe | Select-Object -First 1).FullName)
+          $testArgs = @('windows/test-packages.py', '--bundle', 'windows/backend/dist', '--portable', (Get-ChildItem windows/dist/*-windows-x86_64.zip | Select-Object -First 1).FullName, '--installer', (Get-ChildItem windows/dist/*-setup.exe | Select-Object -First 1).FullName)
           if ($previous) {
             gh release download $previous.tagName --repo $env:GITHUB_REPOSITORY --pattern '*-setup.exe' --dir $baseline
             if ($LASTEXITCODE -ne 0) { throw 'Could not download the previous distributed installer' }
@@ -236,5 +246,5 @@ jobs:
         run: |
           $zip = (Get-ChildItem windows/dist/*-windows-x86_64.zip | Select-Object -First 1).FullName
           $installer = (Get-ChildItem windows/dist/*-setup.exe | Select-Object -First 1).FullName
-          python windows/test-packages.py --portable $zip --installer $installer --exercise-backend
+          python windows/test-packages.py --bundle windows/backend/dist --portable $zip --installer $installer --exercise-backend
           if ($LASTEXITCODE -ne 0) { throw 'Packaged backend acceptance failed' }

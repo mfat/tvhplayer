@@ -80,6 +80,7 @@ def _fake_bundle(directory: Path, fingerprint_value: str):
     (directory / 'TVHplayer-LICENSE.txt').write_text('license\n', encoding='utf-8')
     (directory / 'tvheadend-source.md').write_text('source\n', encoding='utf-8')
     artifact_store.write_inputs_document(directory, ROOT, fingerprint_value)
+    artifact_store.compress_archive(directory)
     verify_bundle(directory, release=True)
 
 
@@ -264,3 +265,36 @@ def test_download_rejects_unpublished_draft(tmp_path, monkeypatch):
     monkeypatch.setattr(artifact_store, '_release_metadata', lambda *a, **k: {'draft': True})
     with pytest.raises(ValueError, match='draft'):
         artifact_store.download_release('a' * 64, tmp_path)
+
+
+def test_the_packages_offer_the_published_image(tmp_path, monkeypatch):
+    fp = 'a' * 64
+    _fake_bundle(tmp_path, fp)
+    artifact_store.verify_compressed(tmp_path)
+    offer = artifact_store.download_offer(tmp_path, repository='someone/app')
+    packed = tmp_path / 'tvheadend.tar.xz'
+    assert offer['url'] == f'https://github.com/someone/app/releases/download/backend-{fp}/tvheadend.tar.xz'
+    assert (offer['size'], offer['sha256']) == (packed.stat().st_size, file_digest(packed))
+    asset = {'name': packed.name, 'size': offer['size'], 'digest': 'sha256:' + offer['sha256']}
+    monkeypatch.setattr(artifact_store, '_release_metadata', lambda *_a, **_k: {'assets': [asset]})
+    artifact_store.check_published(tmp_path)
+    # A rebuild that was not published, and a release without the file.
+    asset['digest'] = 'sha256:' + '0' * 64
+    with pytest.raises(ValueError, match='not the one'):
+        artifact_store.check_published(tmp_path)
+    asset['name'] = 'other'
+    with pytest.raises(ValueError, match='not the one'):
+        artifact_store.check_published(tmp_path)
+    packed.write_bytes(b'damaged')
+    with pytest.raises(ValueError, match='damaged'):
+        artifact_store.verify_compressed(tmp_path)
+
+
+def test_a_build_does_not_keep_the_compressed_image_of_an_earlier_one(tmp_path, monkeypatch):
+    fp = 'b' * 64
+    monkeypatch.setattr(artifact_store, 'release_exists', lambda *_a, **_k: False)
+    (tmp_path / 'tvheadend.tar.xz').write_bytes(b'earlier')
+    def build():
+        _fake_bundle(tmp_path, fp)
+    artifact_store.resolve_bundle(tmp_path, fingerprint=fp, build_command=build)
+    artifact_store.verify_compressed(tmp_path)

@@ -32,7 +32,7 @@ HELP = {
 }
 BUTTONS = {'bios': 'How to turn it on', 'repair': 'Enable Virtual Machine Platform…',
            'install': 'Install WSL…', 'update': 'Update WSL…', 'diagnose': 'Troubleshooting help',
-           'image': 'Download TVHplayer'}
+           'image': 'Download TVHplayer', 'download': 'Download…'}
 
 # What a computer that never ran the built-in server is expected to need. These
 # are steps to take, not faults: heading, explanation, step and what it involves.
@@ -48,6 +48,9 @@ SETUP_STEPS = {
                'The feature is part of Windows. Servers on other computers work without it.',
                'Turn on Virtual Machine Platform',
                'Windows asks for administrator permission and needs a restart afterwards.'),
+    'download': ('Update the built-in server',
+                 'This version of TVHplayer needs a newer one. Your channels and settings stay.',
+                 'Download the server', 'You see how large it is before it begins.'),
     'reboot': ('Restart Windows to finish setting up',
                'Setup continues when you open TVHplayer again.',
                'Restart Windows', 'Save your work first.'),

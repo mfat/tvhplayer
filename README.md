@@ -52,7 +52,7 @@ Their channels can be cast to a Chromecast as well. Existing server imports stay
 - Cast live channels to Chromecast and Cast-enabled televisions from the player bar
 - Client-side timeshif - rewind, watch and even record past moments
 **Built-in server (Linux and Windows)**
-- Optional bundled Tvheadend; existing remote servers remain available
+- Optional: included on Linux, a separate download from inside the app on Windows; remote servers work without it
 - Native Linux backend, or WSL Containers on Windows (no Docker or separate Ubuntu installation)
 - Windows does not provide USB tuner passthrough; use supported network tuners or a remote server
 
@@ -73,7 +73,7 @@ Their channels can be cast to a Chromecast as well. Existing server imports stay
 - **macOS:** [Apple silicon](https://mfat.github.io/tvhplayer/download.html?format=macos-arm64). For Intel Macs, [4.7.6](https://github.com/mfat/tvhplayer/releases/tag/v4.7.6) is the last version.
 - **Windows:** [installer](https://mfat.github.io/tvhplayer/download.html?format=windows-setup) · [portable zip](https://mfat.github.io/tvhplayer/download.html?format=windows-zip)
 
-The download links automatically get the latest version. The Flatpak, AppImage, deb and rpm include the built-in server, mpv and ffmpeg, or pull them in as dependencies. Complete Windows installer and ZIP packages include the optional offline WSL Containers backend. macOS supports playlists and remote Tvheadend servers.
+The download links automatically get the latest version. The Flatpak, AppImage, deb and rpm include the built-in server, mpv and ffmpeg, or pull them in as dependencies. On Windows the built-in server is optional and is downloaded only when you choose it. macOS supports playlists and remote Tvheadend servers.
 
 Python requirements depend on the package format:
 
@@ -151,8 +151,13 @@ Doge:  `DRzNb8DycFD65H6oHNLuzyTzY1S5avPHHx`
 
 ## Windows built-in server
 
-Windows packages can include an offline WSL Containers backend with native UI,
-automatic credentials and HDHomeRun discovery. Build/setup instructions and
+The built-in server is not part of the Windows packages. To get it, choose
+**Menu → Add TV Source → Server on this computer**; TVHplayer says how large the
+download is before it begins, and an interrupted one goes on where it stopped.
+Playlists and servers on other computers work without it. If you used it in an
+earlier version, it stays, and TVHplayer asks before it downloads a newer one.
+
+It runs in WSL Containers with native UI, automatic credentials and HDHomeRun discovery. Build/setup instructions and
 release qualification notes are in [windows/backend/README.md](windows/backend/README.md).
 
 When you start the Windows built-in server, TVHplayer checks WSL, Virtual

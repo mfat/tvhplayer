@@ -10,6 +10,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tvhplayer.core.backend_bundle import verify_bundle
+from tvhplayer.core.backend_bundle import read_manifest, verify_bundle
+from tvhplayer.core.backend_download import ARCHIVE, OFFER, image_folder, read_offer
 from tvhplayer.core.logs import sanitize
 
 
@@ -170,8 +172,27 @@ def install(installer, target, profile):
     return executable
 
 
+def check_offer(packaged):
+    """The packages have the server's identity and where to get it, and not the server."""
+    if read_offer(packaged) is None:
+        raise AssertionError('The package does not say where to download the built-in server')
+    if (packaged / ARCHIVE).exists():
+        raise AssertionError('The package contains the built-in server, which is a download')
+    read_manifest(packaged)
+
+
+def put_image(bundle, packaged, profile):
+    """The image as if the app had downloaded it for this profile."""
+    folder = image_folder(profile / 'Local/TVHplayer/Backend', packaged)
+    folder.mkdir(parents=True, exist_ok=True)
+    for source in (packaged / 'manifest.json', packaged / OFFER, bundle / ARCHIVE):
+        shutil.copyfile(source, folder / source.name)
+    verify_bundle(folder)
+    return folder
+
+
 def damaged_bundle_checks(bundle):
-    """Damage only the extracted private test copy, always restoring its bytes."""
+    """Damage only the private test copy, always restoring its bytes."""
     archive = bundle / 'tvheadend.tar'
     missing = bundle / 'tvheadend.tar.missing'
     archive.rename(missing)
@@ -203,6 +224,7 @@ def damaged_bundle_checks(bundle):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--portable', type=Path, required=True)
+    parser.add_argument('--bundle', type=Path, required=True, help='The verified backend bundle that the packages offer')
     parser.add_argument('--installer', type=Path)
     parser.add_argument('--previous-installer', type=Path)
     parser.add_argument('--exercise-backend', action='store_true')
@@ -219,25 +241,27 @@ def main():
             archive.extractall(work / 'portable')
         portable = work / 'portable/TVHplayer/TVHplayer.exe'
         assert portable.is_file(), 'Portable ZIP has no application'
-        verify_bundle(portable.parent / 'backend')
-        damaged_bundle_checks(portable.parent / 'backend')
+        check_offer(portable.parent / 'backend')
+        damaged_bundle_checks(put_image(args.bundle, portable.parent / 'backend', work / 'damaged-profile'))
         results.append('distributed archive: missing/corrupt files rejected by the production verifier')
         remote_smoke(portable, work / 'portable-profile')
-        results.append('portable: verified bundled image and real remote connection without local setup')
+        results.append('portable: server offered as a download, and real remote connection without local setup')
         profile, backend_profile = work / 'installed-profile', work / 'backend-profile'
         if args.previous_installer:
             previous = install(args.previous_installer.resolve(), work / 'installed', profile)
             remote_smoke(previous, profile)
         if args.installer:
             installed = install(args.installer.resolve(), work / 'installed', profile)
-            verify_bundle(installed.parent / 'backend')
+            check_offer(installed.parent / 'backend')
             remote_smoke(installed, profile)
             results.append('installer: real remote connection and preserved profile')
             if args.previous_installer:
                 results.append('upgrade: previous distributed installer replaced without losing profile')
         if args.exercise_backend:
+            put_image(args.bundle, portable.parent / 'backend', work / 'portable-backend-profile')
             builtin_smoke(portable, work / 'portable-backend-profile')
             if args.installer:
+                put_image(args.bundle, installed.parent / 'backend', backend_profile)
                 builtin_smoke(installed, backend_profile)
             results.append('packaged backend: authenticated readiness, first-run setup, orphan recovery and credential preservation')
         status = 'passed'

@@ -52,12 +52,28 @@ def main(argv: list[str] | None = None) -> int:
     resolve.add_argument('--target-commitish')
     resolve.add_argument('--engine', default='docker')
 
+    offer = sub.add_parser('offer', help='Write download.json, which tells the packaged app where its image is')
+    offer.add_argument('--directory', type=Path, default=BACKEND_DIR / 'dist')
+    offer.add_argument('--output', type=Path, required=True)
+
+    published = sub.add_parser('check-published', help='Fail unless the image that the packages offer is published')
+    published.add_argument('--directory', type=Path, default=BACKEND_DIR / 'dist')
+
     args = parser.parse_args(argv)
     if args.command == 'fingerprint':
         value = fingerprint.compute_fingerprint(ROOT)
         print(value)
         _output('fingerprint', value)
         _output('tag', fingerprint.release_tag(value))
+        return 0
+
+    if args.command == 'offer':
+        document = artifact_store.download_offer(args.directory)
+        args.output.write_text(json.dumps(document, indent=2) + '\n', encoding='utf-8')
+        return 0
+
+    if args.command == 'check-published':
+        artifact_store.check_published(args.directory)
         return 0
 
     fp = getattr(args, 'fingerprint', None) or fingerprint.compute_fingerprint(ROOT)

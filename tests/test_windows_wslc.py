@@ -88,6 +88,10 @@ def test_complete_windows_package_is_available_before_wsl_setup(monkeypatch, tmp
     monkeypatch.delenv('TVHPLAYER_EXPERIMENTAL_WSLC', raising=False)
     monkeypatch.setattr('tvhplayer.core.builtin_runtime.windows_backend_dir', lambda: tmp_path)
     (tmp_path / 'manifest.json').write_text(json.dumps({'schema': 2, 'architecture': 'amd64', 'tvheadend_commit': TVHEADEND_COMMIT}))
+    monkeypatch.setenv('TVHPLAYER_PROFILE_DIR', str(tmp_path / 'profile'))
+    # Only what the server is; the user has not asked for it.
+    assert not windows_backend_enabled()
+    (tmp_path / 'tvheadend.tar').write_bytes(b'image')
     assert windows_backend_enabled()
     monkeypatch.setenv('TVHPLAYER_EXPERIMENTAL_WSLC', '0')
     assert not windows_backend_enabled()

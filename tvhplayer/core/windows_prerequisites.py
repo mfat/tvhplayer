@@ -97,7 +97,7 @@ def setup_checks(state=None, installed=None, version=None):
 def failed_checks(checks, action):
     rows = [dict(row) for row in (checks or setup_checks())]
     key = {'install': 'wsl', 'update': 'version', 'bios': 'virtualization',
-           'repair': 'platform', 'image': 'image'}.get(action, 'server')
+           'repair': 'platform', 'image': 'image', 'download': 'image'}.get(action, 'server')
     for row in rows:
         if row['key'] == key:
             row['status'] = 'failed'

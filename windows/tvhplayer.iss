@@ -53,6 +53,12 @@ Source: "{#RepoRoot}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 ; A new version replaces the program files; settings and logs stay in AppData.
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
+; Earlier versions installed the built-in server's image here.
+Type: files; Name: "{app}\backend\tvheadend.tar"
+
+; The image is a download of the app's, not the user's data.
+[UninstallDelete]
+Type: filesandordirs; Name: "{localappdata}\TVHplayer\Backend"
 
 [Icons]
 Name: "{group}\TVHplayer"; Filename: "{app}\TVHplayer.exe"

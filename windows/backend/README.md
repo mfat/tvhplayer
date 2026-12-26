@@ -1,8 +1,10 @@
 # Windows built-in server
 
 Native Windows TVHplayer runs its built-in TVHeadend in an app-owned WSL container.
-Remote servers remain usable without WSL. Complete Windows packages include the
-offline image and expose Built-in Server before WSL is installed. Installing or
+Remote servers remain usable without WSL. The Windows packages name the image and
+where to download it; the image itself is fetched only when the user asks for it
+(see [The image is a download](#the-image-is-a-download)). Built-in Server is listed
+from then on, also before WSL is installed. Installing or
 repairing WSL requires an explicit button click and a Windows elevation prompt;
 the app never changes global WSL settings. Docker is a build-host tool only.
 
@@ -41,12 +43,36 @@ Windows adapter DNS or any application runtime setting.
 
 For a Windows release build, set `TVHPLAYER_BACKEND_BUNDLE` to that output directory
 before running `windows/build-windows.sh`. Both installer and ZIP receive the same
-verified runtime files next to the EXE in `backend/`. Corresponding source is a
+files next to the EXE in `backend/`: the manifest, licenses, package inventory and
+`download.json`, without `tvheadend.tar`. Corresponding source is a
 separate release asset. The installer copies the backend directory recursively
 and preserves AppData and recordings on upgrades and uninstall. Windows CI resolves
 a content-addressed backend artifact (see below), verifies it, and packages the same
 bundle into both Windows release formats. No WSL setup is performed as an installer
-side effect. The app never downloads a backend at runtime.
+side effect.
+
+## The image is a download
+
+`download.json` in the package has the address of `tvheadend.tar.xz` in the
+`backend-<fingerprint>` release, its size and SHA256, and the unpacked size. It is
+written by `ci_artifact.py offer`. For a tagged release, `ci_artifact.py
+check-published` fails the build unless that release has exactly this file, so a
+forced rebuild that was not published cannot be shipped.
+
+The app (`core/backend_download.py`) downloads after a click, into
+`%LOCALAPPDATA%\TVHplayer\Backend\<first 16 digits of the image archive's SHA256>`.
+A partial file is resumed with a range request. The compressed file must match
+`download.json`, and the unpacked archive must match the manifest that came with the
+app, before it takes its place; images of other versions are then removed. The first
+start verifies the archive again before WSLc imports it.
+
+`windows_backend_enabled()` is true once the image was downloaded, or when
+`.tvhplayer-runtime.json` or an unfinished `wslc-setup.json` shows that the server
+was in use before the image became a download. In that case an image still in WSLc is used without a download; when the
+app needs another one, startup stops with the action `download` and the UI asks. A
+development bundle in `windows/backend/dist` needs no download.
+
+The uninstaller removes the downloaded image. Settings and recordings stay.
 
 ## Investigating startup time
 

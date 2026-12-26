@@ -103,14 +103,16 @@ echo "==> PyInstaller"
 
 app="$WORK/dist/TVHplayer"
 test -f "$app/TVHplayer.exe"
-# Optional offline backend artifact. Kept next to the EXE across installer/ZIP builds.
+# The built-in server: its identity and where to download it, not the image, which
+# is several times the size of the app and only some use. Next to the EXE in both formats.
 # Public builds remain gated until Windows-host acceptance tests pass.
 if [[ -n "${TVHPLAYER_BACKEND_BUNDLE:-}" ]]; then
   "$PYTHON" "$HERE/backend/verify-bundle.py" "$TVHPLAYER_BACKEND_BUNDLE"
   mkdir -p "$app/backend"
-  for name in tvheadend.tar manifest.json sbom.spdx.json licenses.tar.gz TVHplayer-LICENSE.txt tvheadend-source.md; do
+  for name in manifest.json sbom.spdx.json licenses.tar.gz TVHplayer-LICENSE.txt tvheadend-source.md; do
     cp "$TVHPLAYER_BACKEND_BUNDLE/$name" "$app/backend/"
   done
+  "$PYTHON" "$HERE/backend/ci_artifact.py" offer --directory "$TVHPLAYER_BACKEND_BUNDLE" --output "$app/backend/download.json"
   cp "$TVHPLAYER_BACKEND_BUNDLE/corresponding-source.tar.gz" "$DIST/tvhplayer-$VERSION-backend-source.tar.gz"
 fi
 test -f "$app/_internal/libmpv-2.dll"

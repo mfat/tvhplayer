@@ -1,8 +1,9 @@
 # Built-in server startup and first-run behavior
 
 The installer and portable ZIP run the same application. The installer does not
-install WSL. On Windows the app detects the bundled backend from its manifest;
-that means the backend is offered, not that the archive or host has been verified.
+install WSL. On Windows the package has the backend's manifest and the address of
+its image, not the image. Add TV Source offers "Server on this computer"; nothing is
+downloaded or listed before the user chooses it and confirms the download.
 Remote-server use does not require WSL or local setup.
 
 ## Discovery, provisioning, and readiness

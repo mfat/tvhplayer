@@ -631,7 +631,7 @@ class WslcBuiltinSupervisor(QObject):
                 try:
                     if self.disabled:
                         save_setup(self.config_dir, 'disabled', exc.action, self.setup_checks)
-                    elif not pending_setup(self.config_dir):
+                    elif exc.action != 'download' and not pending_setup(self.config_dir):
                         save_setup(self.config_dir, 'check_required', exc.action)
                 except OSError:
                     logging.getLogger(__name__).exception('Could not save built-in server setup progress')

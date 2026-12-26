@@ -293,12 +293,17 @@ class WslcRuntimeAdapter:
             'Built-in startup: image inspect %s in %.3fs (WSLc already checked: %s)',
             'hit' if present else 'miss', time.monotonic() - inspect_started, self.established)
         if not present:
+            offered = (directory / 'download.json').is_file()
+            if offered and not (directory / 'tvheadend.tar').is_file():
+                raise WslcPrerequisiteError('The built-in server has to be downloaded for this version.', 'download')
             self._progress('Verifying the server files…')
             try:
                 verify_bundle(directory, cancel=self.cancel)
                 self.archive_verified = True
                 self.image_state = 'verified'
             except (OSError, ValueError, KeyError, TypeError) as exc:
+                if offered and not (self.cancel is not None and self.cancel.is_set()):
+                    raise WslcPrerequisiteError(f'The downloaded server is damaged: {exc}', 'download') from exc
                 raise WslcError(f'Install the matching offline backend bundle: {exc}') from exc
             logging.getLogger(__name__).info('Offline backend archive verified in %.1fs', time.monotonic() - started)
             loading = time.monotonic()

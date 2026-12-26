@@ -107,7 +107,9 @@ try:
     )
     from .background import BackgroundMode
     from .builtin_supervisor import BuiltinSupervisor
-    from .core.builtin_runtime import create_supervisor, windows_backend_enabled
+    from .core.builtin_runtime import (
+        create_supervisor, windows_backend_dir, windows_backend_enabled, windows_backend_offer, windows_download_root, windows_image_dir,
+    )
     from . import cursor_debug
     from . import spinner_debug
     from . import window_frame
@@ -253,7 +255,9 @@ except ImportError:
     )
     from background import BackgroundMode
     from builtin_supervisor import BuiltinSupervisor
-    from core.builtin_runtime import create_supervisor, windows_backend_enabled
+    from core.builtin_runtime import (
+        create_supervisor, windows_backend_dir, windows_backend_enabled, windows_backend_offer, windows_download_root, windows_image_dir,
+    )
     import cursor_debug
     import spinner_debug
     import window_frame
@@ -1528,6 +1532,11 @@ class TvSourcesDialog(QDialog):
         dialog.deleteLater()
         if dialog.wants_server:
             self.add_server()
+            return
+        if dialog.wants_builtin:
+            # The new server is shown in the main window, where it starts.
+            self.accept()
+            QTimer.singleShot(0, self._host.show_backend_download)
             return
         added = next((source for source in self._host.direct_sources() if source.state_id not in before), None)
         self._list_servers(self.server_list.currentRow())
@@ -3648,6 +3657,11 @@ class TVHeadendClient(QMainWindow):
             self.config['builtin_htsp_port'],
             available=self._builtin_binary is not None or windows_backend_enabled(),
         )
+        # Without the built-in server's entry the others move up.
+        saved, chosen = self.config_store.servers, self.config.get('last_server', 0)
+        if len(self.servers) < len(saved) and type(chosen) is int and 0 <= chosen < len(saved):
+            self.config['last_server'] = -1 if is_builtin_server(saved[chosen]) else sum(
+                not is_builtin_server(server) for server in saved[:chosen])
         self._backend = None
         self._backend_key = None
         # Stops and cancels go over a connection of their own, off the UI thread.
@@ -3768,29 +3782,9 @@ class TVHeadendClient(QMainWindow):
         self.conversions = []
         self._conversion_timer = QTimer(self)
         self._conversion_timer.timeout.connect(self._tick_conversions)
-        self.builtin = None
+        self.builtin = self._backend_download = None
         if self._builtin_binary is not None or windows_backend_enabled():
-            self.builtin = create_supervisor(
-                self._builtin_binary,
-                builtin_config_dir(self.config_dir),
-                self.config['builtin_http_port'],
-                self.config['builtin_htsp_port'],
-            )
-            folder = self.local_recording_dir()
-            if ensure_recording_dir(folder):
-                self.builtin.recordings_dir = folder
-            self.builtin.padding = self.recording_padding()
-            if hasattr(self.builtin, 'portals'):
-                self.builtin.portal_port = self.config['portal_port']
-                self.builtin.portals.set_accounts(self.config.get('playlists'))
-            if getattr(self.builtin, 'uses_wslc', False):
-                self.builtin.extra_dns = (
-                    self.config['wslc_extra_dns_address'] if self.config['wslc_extra_dns'] else '')
-            self.builtin.ready.connect(self._on_builtin_ready)
-            self.builtin.failed.connect(self._on_builtin_failed)
-            self.builtin.status_changed.connect(self._on_builtin_phase, Qt.ConnectionType.QueuedConnection)
-            if hasattr(self.builtin, 'setup_progress'):
-                self.builtin.setup_progress.connect(self._on_builtin_progress)
+            self._create_builtin()
         # Keep the computer awake while a recording on it is running or waiting.
         self.sleep_inhibitor = SleepInhibitor()
         self._builtin_entries = []
@@ -9543,6 +9537,8 @@ class TVHeadendClient(QMainWindow):
             self._shutdown_step('TV guide', guide.shutdown)
             guide.close()
         self._visible_logo_timer.stop()
+        if self._backend_download is not None:
+            self._backend_download.reject()
         self._shutdown_step('logo loader', self.logo_loader.shutdown)
         if self.picon_job is not None:
             self.picon_job.cancel()
@@ -9693,8 +9689,72 @@ class TVHeadendClient(QMainWindow):
             else:
                 self._show_channel_state(message, retry=True)
         if (getattr(self.builtin, 'setup_issue', None) is not None
+                and self.builtin.setup_issue.action != 'download'
                 and not getattr(self.builtin, 'disabled', False) and is_builtin_server(self.current_server())):
             self._offer_windows_backend_setup()
+
+    def _create_builtin(self):
+        self.builtin = create_supervisor(
+            self._builtin_binary,
+            builtin_config_dir(self.config_dir),
+            self.config['builtin_http_port'],
+            self.config['builtin_htsp_port'],
+        )
+        folder = self.local_recording_dir()
+        if ensure_recording_dir(folder):
+            self.builtin.recordings_dir = folder
+        self.builtin.padding = self.recording_padding()
+        if hasattr(self.builtin, 'portals'):
+            self.builtin.portal_port = self.config['portal_port']
+            self.builtin.portals.set_accounts(self.config.get('playlists'))
+        if getattr(self.builtin, 'uses_wslc', False):
+            self.builtin.extra_dns = (
+                self.config['wslc_extra_dns_address'] if self.config['wslc_extra_dns'] else '')
+        self.builtin.ready.connect(self._on_builtin_ready)
+        self.builtin.failed.connect(self._on_builtin_failed)
+        self.builtin.status_changed.connect(self._on_builtin_phase, Qt.ConnectionType.QueuedConnection)
+        if hasattr(self.builtin, 'setup_progress'):
+            self.builtin.setup_progress.connect(self._on_builtin_progress)
+
+    def builtin_offer(self):
+        """What there is to download for a built-in server that the user does not have, or None."""
+        return windows_backend_offer() if self.builtin is None else None
+
+    def show_backend_download(self):
+        """Ask whether to download the built-in server, or a newer one for this version."""
+        dialog = self._backend_download
+        if dialog is None:
+            offer = windows_backend_offer()
+            if offer is None:
+                return None
+            try:
+                from .backend_download_dialog import BackendDownloadDialog
+            except ImportError:
+                from backend_download_dialog import BackendDownloadDialog
+            dialog = self._backend_download = BackendDownloadDialog(
+                offer, windows_download_root(), windows_backend_dir(), self, update=self.builtin is not None)
+            dialog.setWindowModality(Qt.WindowModality.WindowModal)
+            dialog.finished.connect(self._backend_download_closed)
+        dialog.show()
+        dialog.raise_()
+        return dialog
+
+    def _backend_download_closed(self, result):
+        dialog, self._backend_download = self._backend_download, None
+        dialog.deleteLater()
+        if result != QDialog.DialogCode.Accepted or self._closing:
+            return
+        if self.builtin is not None:
+            self.builtin.backend_dir = windows_image_dir()
+            if is_builtin_server(self.current_server()):
+                self.fetch_channels()
+            else:
+                self.builtin.start()
+            return
+        self._create_builtin()
+        self._apply_servers(self.servers)
+        # Shown, it is started, and says what Windows still needs for it.
+        self.server_combo.setCurrentIndex(self.servers.index(find_builtin_server(self.servers)))
 
     def _offer_windows_backend_setup(self, restarted=0):
         """Open the setup window without being asked: once, and once more after the restart an install needs.
@@ -9746,6 +9806,9 @@ class TVHeadendClient(QMainWindow):
             self.statusbar.showMessage(message)
 
     def _fix_builtin_setup(self, action):
+        if action == 'download':
+            self.show_backend_download()
+            return
         dialog = self.show_windows_backend_setup()
         if action in ('install', 'update', 'repair'):
             dialog._fix(action)
@@ -9787,6 +9850,9 @@ class TVHeadendClient(QMainWindow):
             self.builtin.start()
 
     def show_windows_backend_setup(self, parent=None):
+        issue = getattr(self.builtin, 'setup_issue', None)
+        if issue is not None and issue.action == 'download' and self.show_backend_download() is not None:
+            return self._backend_download
         parent = parent or QApplication.activeModalWidget() or self
         if getattr(self, '_windows_setup_dialog', None) is not None:
             if parent is not None and self._windows_setup_dialog.parentWidget() is not parent:
@@ -9854,6 +9920,8 @@ class TVHeadendClient(QMainWindow):
         if dialog.wants_server:
             # After this window is gone.
             QTimer.singleShot(0, lambda: self.manage_sources(add_server=True))
+        elif dialog.wants_builtin:
+            QTimer.singleShot(0, self.show_backend_download)
 
     def picon_count(self):
         return len(self.picons) if self.picons is not None else 0

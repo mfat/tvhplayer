@@ -1187,12 +1187,21 @@ class SourcePage(_Page):
         describe(self.tuner_radio, 'Antenna, cable or satellite', tuner_words)
         server_words = 'Watch and record with a server you have.'
         explain(self.server_radio, 'You need its address, and the login if it has one', 'TVHeadend server')
-        for radio in (self.tuner_radio, self.iptv_radio, self.server_radio):
+        # Only where it is a download that was not made yet.
+        offer = getattr(window.host, 'builtin_offer', lambda: None)() if not window.fixed else None
+        self.builtin_radio = QRadioButton('Server on this &computer')
+        builtin_words = 'Runs a TVHeadend server here, for a TV tuner and for recordings. It is downloaded first.'
+        explain(self.builtin_radio, 'You see how large the download is before it begins', 'Server on this computer')
+        for radio in (self.tuner_radio, self.iptv_radio, self.server_radio, self.builtin_radio):
             self.group.addButton(radio)
         self.tuner_card = ChoiceCard(self.tuner_radio, tuner_words, SourceIcon(folder, SATELLITE, 'Antenna, cable or satellite'))
         self.iptv_card = ChoiceCard(self.iptv_radio, '', SourceIcon(folder, 'iptv', 'IPTV'))
         self.server_card = ChoiceCard(self.server_radio, server_words, SourceIcon(folder, 'server', 'TVHeadend server'))
         self.server_card.setVisible(not window.fixed)
+        self.builtin_card = ChoiceCard(self.builtin_radio, builtin_words, SourceIcon(folder, 'server', 'Server on this computer'))
+        self.builtin_card.setVisible(offer is not None)
+        self._no_server = ('A tuner needs a TVHeadend server. Choose Server on this computer, or add one first.' if offer is not None
+                           else 'A tuner needs a TVHeadend server. Add one first.')
 
         self.tuner_box = QWidget()
         rows = QVBoxLayout(self.tuner_box)
@@ -1234,7 +1243,8 @@ class SourcePage(_Page):
         self.tuner_card.body.addWidget(self.server_row)
         self.tuner_card.body.addWidget(self.tuner_box)
 
-        for part in (self.tuner_card, self.iptv_card) if window.fixed else (self.iptv_card, self.server_card, self.tuner_card):
+        for part in (self.tuner_card, self.iptv_card) if window.fixed else (
+                self.iptv_card, self.server_card, self.builtin_card, self.tuner_card):
             self.layout_.addWidget(part)
         self.layout_.addStretch(1)
         self.dismiss_automatic = QCheckBox('Don’t open setup automatically')
@@ -1246,11 +1256,12 @@ class SourcePage(_Page):
         self._picked = False
         self.iptv_radio.setChecked(True)
         self.tuner_radio.toggled.connect(self._kind_changed)
-        for radio in (self.tuner_radio, self.iptv_radio, self.server_radio):
+        for radio in (self.tuner_radio, self.iptv_radio, self.server_radio, self.builtin_radio):
             radio.clicked.connect(self._pick)
         self.tuner_card.picked.connect(self._pick)
         self.iptv_card.picked.connect(self._pick)
         self.server_card.picked.connect(self._pick)
+        self.builtin_card.picked.connect(self._pick)
         self.server_combo.currentIndexChanged.connect(self.choose_server)
         self._show_iptv_kinds()
         self._show_tuner_part()
@@ -1322,7 +1333,7 @@ class SourcePage(_Page):
         window = self.window_
         if not 0 <= index < len(window.targets):
             self.look_btn.setEnabled(False)
-            self._say('A tuner needs a TVHeadend server. Add one first.')
+            self._say(self._no_server)
             return
         window.calls.drop()
         window.server_index = index = index + window.first_target
@@ -1815,6 +1826,8 @@ class AddSourceDialog(QDialog):
         self.calls = Calls(self)
         self.fixed = fixed
         self.wants_server = False
+        # The built-in server is to be downloaded.
+        self.wants_builtin = False
         # Where channels can go, and those of them that are servers, from ``first_target`` on.
         self.first_target = 0 if fixed else 1
         self.servers = [dict(server)] if fixed else [dict(DIRECT), *(dict(target) for target in host.import_targets())]
@@ -1960,6 +1973,9 @@ class AddSourceDialog(QDialog):
                 self.show_page(self.tuner_page)
             elif page.is_server():
                 self.wants_server = True
+                self.accept()
+            elif page.builtin_radio.isChecked():
+                self.wants_builtin = True
                 self.accept()
             else:
                 if not self.fixed:
