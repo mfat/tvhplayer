@@ -77,10 +77,23 @@ class Position(NamedTuple):
     length: float
 
 
+class Elapsed(NamedTuple):
+    """Where a movie or an episode is. Each part is known by itself: a title can play without a known length."""
+
+    paused: bool
+    seconds: float
+    # 0 while it is not known, and for a stream that has none.
+    length: float
+    # Whether another place in it can be gone to.
+    seekable: bool
+
+
 class Player(ABC):
     """Play one media URL into the window's video surface."""
 
     def __init__(self):
+        # Whether what last stopped ran to its own end, as told with ``on_stopped``. A stop that was asked for is not.
+        self.ran_out = False
         self._on_playing: Optional[Callable[[], None]] = None
         self._on_stopped: Optional[Callable[[], None]] = None
         self._on_error: Optional[Callable[[], None]] = None
@@ -242,6 +255,10 @@ class Player(ABC):
 
     def position(self) -> Optional[Position]:
         """Where a recording is, or None while its length is not known."""
+        return None
+
+    def elapsed(self) -> Optional[Elapsed]:
+        """Where what plays is, also while its length is not known. None when nothing plays or the engine cannot say."""
         return None
 
     def seek_to(self, seconds: float):

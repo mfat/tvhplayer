@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from . import series
-from .playlist import EPISODE, LIVE, MOVIE, _icon
+from .playlist import EPISODE, MOVIE, _icon
 
 FORMAT = 1
 # Sections.

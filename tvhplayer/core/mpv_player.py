@@ -15,6 +15,7 @@ from .languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_codes, language_na
 from .player import (
     BufferRecordingPoint, DEINTERLACE_AUTO, DEINTERLACE_MODES, DEINTERLACE_OFF, DEINTERLACE_ON,
     HARDWARE_DECODING_DEFAULT, HARDWARE_DECODING_MODES, NO_TRACK, Player, Timeshift,
+    Elapsed,
     Position,
 )
 from .proxy import hide_http_proxy, stream_proxy
@@ -147,9 +148,10 @@ class MpvPlayer(Player):
             if reason == mpv.MpvEventEndFile.ERROR:
                 self._report(event.data.playlist_entry_id, '_on_error')
             elif reason in (mpv.MpvEventEndFile.EOF, mpv.MpvEventEndFile.ABORTED):
-                self._report(event.data.playlist_entry_id, '_on_stopped')
+                # Both end playback. Only one that ran out may count a movie as watched.
+                self._report(event.data.playlist_entry_id, '_on_stopped', reason == mpv.MpvEventEndFile.EOF)
 
-    def _report(self, entry, handler):
+    def _report(self, entry, handler, ran_out=False):
         """Tell the window about playlist entry ``entry``, if that is still what plays when the window hears it.
 
         Events wait in mpv's queue and again in the window's. A channel chosen
@@ -172,6 +174,8 @@ class MpvPlayer(Player):
                     'expand-text', '${=seekable} ${=partially-seekable} ${=file-size:none} ${file-format}')
             elif handler == '_on_error':
                 self._waiting_for_picture = False
+            elif handler == '_on_stopped':
+                self.ran_out = ran_out
             callback()
 
         self._emit(report)
@@ -182,6 +186,7 @@ class MpvPlayer(Player):
         self._stop_buffer_recording()
         self._stream_serial += 1
         self._entry = self._kind = None
+        self.ran_out = False
         self._configure_timeshift_store()
         self._waiting_for_picture = True
         self._mpv['http-proxy'] = stream_proxy(url)
@@ -558,6 +563,17 @@ class MpvPlayer(Player):
         at, length = mpv.time_pos, mpv.duration
         # A broadcast's clock need not begin at zero, and mpv counts from the file's start.
         return None if at is None or not length else Position(bool(mpv.pause), min(max(at, 0.0), length), length)
+
+    def elapsed(self):
+        mpv = self._mpv
+        if mpv is None or mpv.idle_active:
+            return None
+        at = mpv.time_pos
+        if at is None:
+            return None
+        # A live stream is seekable in mpv's own buffer only, which mpv calls partially.
+        seekable = bool(getattr(mpv, 'seekable', False)) and not getattr(mpv, 'partially_seekable', False)
+        return Elapsed(bool(mpv.pause), max(float(at), 0.0), float(mpv.duration or 0.0), seekable)
 
     def seek_to(self, seconds):
         self._seek_to(seconds)

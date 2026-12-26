@@ -542,6 +542,46 @@ def test_a_film_is_told_from_a_live_stream(engine, kind, film):
     assert player.has_an_end() is False
 
 
+def test_a_stream_that_ran_out_is_told_from_one_that_was_stopped(engine):
+    player, mpv, seen = engine
+    player.play('http://localhost/1')
+    mpv.fire(_event(_EventID.PLAYBACK_RESTART))
+    assert player.ran_out is False
+    mpv.fire(_event(_EventID.END_FILE, _EndFile.EOF))
+    assert seen[-1] == 'stopped' and player.ran_out is True
+    # The next stream begins without the word of the last one.
+    player.play('http://localhost/2')
+    assert player.ran_out is False
+    mpv.fire(_event(_EventID.PLAYBACK_RESTART))
+    mpv.fire(_event(_EventID.END_FILE, _EndFile.ABORTED))
+    assert seen[-1] == 'stopped' and player.ran_out is False
+    # The end of a stream that was replaced meanwhile says nothing of the one that plays.
+    player.play('http://localhost/3')
+    player.play('http://localhost/4')
+    mpv.fire(_event(_EventID.END_FILE, _EndFile.EOF, entry=3))
+    assert player.ran_out is False
+
+
+def test_where_a_title_is_also_without_a_known_length(engine):
+    player, mpv, _seen = engine
+    assert player.elapsed() is None
+    player.play('http://localhost/1')
+    mpv.time_pos, mpv.duration, mpv.pause = None, None, False
+    assert player.elapsed() is None
+    mpv.time_pos = 12.5
+    assert player.elapsed() == (False, 12.5, 0.0, False) and player.position() is None
+    mpv.duration, mpv.pause, mpv.seekable, mpv.partially_seekable = 5400.0, True, True, False
+    assert player.elapsed() == (True, 12.5, 5400.0, True)
+    assert player.position() == (True, 12.5, 5400.0)
+    # mpv's own buffer of a live stream is no place to go to.
+    mpv.partially_seekable = True
+    assert player.elapsed().seekable is False
+    mpv.time_pos = -3
+    assert player.elapsed().seconds == 0.0
+    player.stop()
+    assert player.elapsed() is None
+
+
 @pytest.mark.parametrize('film', [False, True])
 def test_real_libmpv_when_the_server_ends_the_stream(film):
     try:
@@ -581,6 +621,109 @@ def test_real_libmpv_when_the_server_ends_the_stream(film):
         player.play(f'http://127.0.0.1:{server.getsockname()[1]}/live')
         assert done.wait(15) and seen == ['playing', 'stopped']
         assert not player.is_playing() and player.has_an_end() is film
+        assert player.ran_out is True
+    finally:
+        player.close()
+        server.close()
+
+
+def _wait(what, seconds=15):
+    import time
+
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        value = what()
+        if value:
+            return value
+        time.sleep(0.02)
+    return what()
+
+
+def _sound(seconds):
+    import io
+    import wave
+
+    sound = io.BytesIO()
+    with wave.open(sound, 'wb') as file:
+        file.setnchannels(1), file.setsampwidth(2), file.setframerate(8000)
+        file.writeframes(bytes(16000 * seconds))
+    return sound.getvalue()
+
+
+def test_real_libmpv_plays_a_title_from_a_place_and_says_where_it_is(tmp_path):
+    try:
+        import mpv  # noqa: F401
+    except (ImportError, OSError):
+        pytest.skip('libmpv is not installed')
+    from tvhplayer.core.mpv_player import MpvPlayer
+
+    path = tmp_path / 'title.wav'
+    path.write_bytes(_sound(6))
+    player, seen, done = MpvPlayer(), [], threading.Event()
+    player._mpv['ao'] = 'null'
+    player.set_handlers(lambda: seen.append('playing'), lambda: (seen.append('stopped'), done.set()),
+                        on_error=lambda: (seen.append('error'), done.set()))
+    try:
+        player.play(str(path), start=2.0)
+        assert _wait(lambda: seen == ['playing'])
+        at = _wait(player.elapsed)
+        # It began where it was told to, and its length and whether it can be moved in are known.
+        assert 2.0 <= at.seconds < 3.5 and abs(at.length - 6.0) < 0.2 and at.seekable and not at.paused
+        player._mpv.pause = True
+        assert _wait(lambda: player.elapsed().paused)
+        player.seek_to(4.5)
+        # mpv lands on the piece of the file that holds the place, a little before it.
+        assert _wait(lambda: 4.0 <= player.elapsed().seconds <= 4.6)
+        assert not done.is_set() and player.ran_out is False
+        player._mpv.pause = False
+        assert done.wait(15) and seen == ['playing', 'stopped'] and player.ran_out is True
+        # Stopped by hand, the next one did not run out.
+        seen.clear()
+        player.play(str(path))
+        assert _wait(lambda: seen == ['playing'])
+        player.stop()
+        assert player.ran_out is False and player.elapsed() is None
+    finally:
+        player.close()
+
+
+def test_real_libmpv_says_when_a_title_cannot_be_moved_in():
+    try:
+        import mpv  # noqa: F401
+    except (ImportError, OSError):
+        pytest.skip('libmpv is not installed')
+    import socket
+
+    from tvhplayer.core.mpv_player import MpvPlayer
+
+    data = _sound(4)
+    server = socket.create_server(('127.0.0.1', 0))
+
+    def serve():
+        while True:
+            try:
+                client, _address = server.accept()
+            except OSError:
+                return
+            with client:
+                client.recv(4096)
+                # No length and no ranges: it can only be read from its start to its end.
+                client.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nAccept-Ranges: none\r\n\r\n' + data[:len(data) // 2])
+                threading.Event().wait(1.5)
+                try:
+                    client.sendall(data[len(data) // 2:])
+                except OSError:
+                    pass
+
+    threading.Thread(target=serve, daemon=True).start()
+    player, seen = MpvPlayer(), []
+    player._mpv['ao'] = 'null'
+    player.set_handlers(lambda: seen.append('playing'), lambda: seen.append('stopped'), on_error=lambda: seen.append('error'))
+    try:
+        player.play(f'http://127.0.0.1:{server.getsockname()[1]}/title')
+        assert _wait(lambda: seen == ['playing'])
+        at = _wait(player.elapsed)
+        assert at is not None and at.seekable is False and at.seconds >= 0
     finally:
         player.close()
         server.close()
