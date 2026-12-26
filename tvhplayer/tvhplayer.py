@@ -7995,6 +7995,8 @@ class TVHeadendClient(QMainWindow):
 
     def _on_cast_connected(self, _uuid, name):
         manager = self.cast_manager
+        channel = self._playback_channel if (self._playback_active or self._awaiting_playback) else None
+        source = self._playback_server
         # A TV plays one channel.
         self.split.close_others()
         if not self._cast_target:
@@ -8003,11 +8005,89 @@ class TVHeadendClient(QMainWindow):
         self._sync_cast_button()
         self._refill_cast_menu()
         self._on_cast_audio_changed(manager.volume, manager.is_muted)
-        channel = self._playback_channel if (self._playback_active or self._awaiting_playback) else None
-        if channel is not None:
+        if channel is None:
+            self.statusbar.showMessage(f"Connected to {name}; the next channel will play there")
+        elif source is None:
             self.play_channel_by_data(channel)
         else:
-            self.statusbar.showMessage(f"Connected to {name}; the next channel will play there")
+            self._hand_to_cast(source, channel)
+
+    def _hand_to_cast(self, key, channel):
+        """Move the channel that plays here from source ``key`` to the TV, whichever source is shown.
+
+        When it cannot, it stops here as well: the controls are the TV's by now.
+        """
+        server, source = self.source_of(key)
+        problem = self._cast_problem(key, channel, server, source)
+        if problem:
+            self.stop_playback()
+            self.player.stop()
+            self._show_playback_problem(problem)
+            return
+        self._pending_play_row = None
+        self._jump = self._adjacent = None
+        try:
+            if source is None:
+                self._start_on_cast(channel, key, server=server)
+                return
+            source = copy.deepcopy(source)
+
+            def address():
+                # On a worker. The list being browsed may close its session meanwhile, so this has its own.
+                if self.source_of(key) == (None, None):
+                    # Opening it would save its list again.
+                    raise LookupError('The source was removed')
+                return stream_apart(self._open_source_session(source, False, None), channel)
+
+            self._start_on_cast(channel, key, resolve=address)
+        except Exception as error:
+            self._playback_start_failed(error)
+
+    def _cast_problem(self, key, channel, server, source):
+        """Why a TV cannot get the channel that plays from source ``key``, or nothing."""
+        if server is None and source is None:
+            return f"The source of {channel.name} is no longer among your TV sources."
+        if server is not None:
+            running = self.builtin is not None and self.builtin.is_running()
+            return '' if builtin_requests_ready(server, running) else "Built-in server is not running yet"
+        if not self._source_info(source).supports(Capability.CAST):
+            return "Disconnect the Chromecast to play channels from this source."
+        return self._streams_taken(key, source)
+
+    def _streams_taken(self, key, source):
+        """What to say when the provider has no stream left for the selected pane, or nothing."""
+        if not source.max_streams:
+            return ''
+        recorded = self.direct.recordings.recording_count(source.state_id)
+        watched = self.split.playing_from(key, but=self.split.selected)
+        if recorded + watched < source.max_streams:
+            return ''
+        using = 'A recording' if recorded else 'Another pane'
+        return f'{busy_message(source.max_streams)} {using} is using it.'
+
+    def _start_on_cast(self, channel, key, server=None, resolve=None):
+        """Play a channel of source ``key`` on the TV: of ``server``, or at the address ``resolve`` gives on a worker."""
+        self._begin_channel(channel, key)
+        self._stream = None
+        self._show_playback_wait(watch=False)
+        self._mark_playing_channel(scroll=True)
+        self.player.stop()
+        if resolve is not None:
+            started = self.cast_manager.play_stream(resolve, channel.name)
+        else:
+            profile = self.config.get('cast_profiles', {}).get(account_key(server), AUTO_PROFILE) if server else AUTO_PROFILE
+            started = self.cast_manager.play_channel(server, channel, profile)
+        if started:
+            self.statusbar.showMessage(f"Starting {channel.name} on {self.cast_manager.connected_name}")
+
+    def _begin_channel(self, channel, key):
+        """The selected pane plays a channel of source ``key`` from now on. What was asked for it before is void."""
+        self._play_generation += 1
+        self.start.broken = None
+        self._leave_recording()
+        self._playback_channel = channel
+        self._playback_server = key
+        self._remember_channel(channel, key)
 
     def _disconnect_cast(self):
         name = self.cast_manager.connected_name
@@ -10890,12 +10970,14 @@ class TVHeadendClient(QMainWindow):
             return ''
         return folder if self.set_local_recording_dir(folder) else ''
 
-    def _remember_channel(self, channel):
-        last = {'server': self._channels_server, 'key': channel_key(channel), 'name': channel.name}
-        if not self._channels_server:
+    def _remember_channel(self, channel, source=None):
+        """Keep it as watched last, of ``source`` or of the one shown."""
+        source = source or self._channels_server
+        last = {'server': source, 'key': channel_key(channel), 'name': channel.name}
+        if not source:
             return
-        recent = remember_recent(self.config['recent_channels'], self._channels_server, last['key'])
-        if recent and self.tag_combo.currentData() == RECENTS:
+        recent = remember_recent(self.config['recent_channels'], source, last['key'])
+        if recent and source == self._channels_server and self.tag_combo.currentData() == RECENTS:
             self._apply_channel_filter()
         if recent or self.config['last_channel'] != last:
             self.config['last_channel'] = last
@@ -11662,43 +11744,21 @@ class TVHeadendClient(QMainWindow):
                 self.statusbar.showMessage("Disconnect the Chromecast to play channels from this source.")
                 return
             source = self._direct_source()
-            if source and source.max_streams:
-                recorded = self.direct.recordings.recording_count(source.state_id)
-                watched = self.split.playing_from(self._channels_server, but=self.split.selected)
-                if recorded + watched >= source.max_streams:
-                    using = 'A recording' if recorded else 'Another pane'
-                    words = f'{busy_message(source.max_streams)} {using} is using it.'
-                    self.statusbar.showMessage(words)
-                    if self.split.split and not self.split.is_busy(self.split.selected):
-                        # It stays in the empty pane, where the channel was meant to play.
-                        self.split.show_problem(words)
-                    return
-            self._play_generation += 1
-            self.start.broken = None
-            self._leave_recording()
-            self._playback_channel = channel
-            self._playback_server = self._channels_server
-            self._remember_channel(channel)
-            server = self.current_server()
-            casting = self.cast_manager.is_connected
-            profiles = self.config.get('cast_profiles' if casting else 'stream_profiles', {})
-            profile = profiles.get(account_key(server), AUTO_PROFILE if casting else '') if server else ''
-            if casting:
-                self._stream = None
-                self._show_playback_wait(watch=False)
-                self._mark_playing_channel(scroll=True)
-                self.player.stop()
-                session = self._session
-                if session is not None:
-                    started = self.cast_manager.play_stream(lambda: session.resolve(channel), channel.name)
-                else:
-                    started = self.cast_manager.play_channel(server, channel, profile)
-                if not started:
-                    return
-                self.statusbar.showMessage(
-                    f"Starting {channel.name} on {self.cast_manager.connected_name}"
-                )
+            words = self._streams_taken(self._channels_server, source) if source else ''
+            if words:
+                self.statusbar.showMessage(words)
+                if self.split.split and not self.split.is_busy(self.split.selected):
+                    # It stays in the empty pane, where the channel was meant to play.
+                    self.split.show_problem(words)
                 return
+            server = self.current_server()
+            if self.cast_manager.is_connected:
+                session = self._session
+                self._start_on_cast(channel, self._channels_server, server=server,
+                                    resolve=(lambda: session.resolve(channel)) if session is not None else None)
+                return
+            self._begin_channel(channel, self._channels_server)
+            profile = self.config.get('stream_profiles', {}).get(account_key(server), '') if server else ''
             if is_builtin_server(server) and channel.htsp_id is not None:
                 # The owned server's HTTP endpoint and Basic login are
                 # configured by readiness. Do not wait for an HTSP ticket

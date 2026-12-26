@@ -241,3 +241,142 @@ def test_the_first_address_for_a_pane_left_meanwhile_has_its_own_languages(tv):
     tv.browse('B')
     window.split.play_behind(pane, 'https://A.invalid/1')
     assert pane.player.log == [('es', 'fr'), 'https://A.invalid/1']
+
+
+# A television
+
+
+@pytest.mark.parametrize('plays, browsed, address', [
+    ('A', 'A', 'https://A.invalid/1'), ('A', 'B', 'https://A.invalid/1'), ('A', 'First', 'https://A.invalid/1'),
+    ('First', 'First', 'http://192.0.2.9/one'), ('First', 'A', 'http://192.0.2.9/one'), ('First', 'Second', 'http://192.0.2.9/one'),
+])
+def test_the_television_gets_the_channel_that_plays_from_its_own_source(tv, plays, browsed, address):
+    window = tv.window
+    window.config['cast_profiles'] = {tv.key('First'): 'low', tv.key('Second'): 'high'}
+    tv.watch(browsed)
+    tv.watch(plays)
+    name = window._playback_channel.name
+    tv.browse(browsed)
+    recent = json.dumps(window.config['recent_channels'])
+    tv.server.asked.clear()
+    tv.connect()
+    server = plays if plays == 'First' else None
+    assert tv.asked() == [(server, name)]
+    assert not tv.player.is_playing() and window._awaiting_playback and window._playback_server == tv.key(plays)
+    tv.work()
+    assert tv.loaded == ['relay:' + address]
+    assert tv.server.asked == ([('one', name, 'low')] if server else [])
+    # The list stays where it was, and so does what was watched there.
+    assert window._channels_server == tv.key(browsed) and json.dumps(window.config['recent_channels']) == recent
+    assert window.config['last_channel']['server'] == tv.key(plays) and window.config['last_channel']['name'] == name
+
+
+def test_the_television_gets_it_while_another_list_still_loads(tv):
+    tv.watch('First')
+    tv.server.held = {'two'}
+    tv.choose('Second', wait=False)
+    tv.connect()
+    assert tv.asked() == [('First', 'one only')]
+    tv.server.gate.set()
+    tv.settle()
+    tv.work()
+    assert tv.loaded == ['relay:http://192.0.2.9/one'] and tv.window._channels_server == tv.key('Second')
+
+
+def test_the_television_gets_the_selected_pane(tv):
+    first = tv.watch('A')
+    tv.add_pane()
+    tv.watch('First')
+    tv.window.split.select(first)
+    tv.browse('B')
+    tv.connect()
+    assert tv.window.split.panes == [first] and tv.asked() == [(None, 'A one')]
+
+
+def test_a_channel_that_is_started_again_goes_to_the_television(tv, held):
+    pane = tv.watch('A')
+    tv.browse('B')
+    tv.ends(pane)
+    tv.until(lambda: held, 'the answer')
+    tv.connect()
+    held.pop()()
+    assert pane.player.log == [] and tv.asked() == [(None, 'A one')]
+
+
+def test_nothing_that_plays_leaves_the_television_waiting(tv):
+    tv.browse('B')
+    tv.connect()
+    assert tv.asked() == [] and tv.said[-1] == 'Connected to Living room; the next channel will play there'
+
+
+@pytest.mark.parametrize('plays, browsed', [('A', 'B'), ('A', 'First'), ('First', 'A'), ('First', 'Second')])
+def test_a_removed_source_is_said_and_no_other_is_tried(tv, plays, browsed):
+    window = tv.window
+    tv.watch(plays)
+    name = window._playback_channel.name
+    tv.browse(browsed)
+    if plays in tv.sources:
+        window.remove_direct_source(tv.sources[plays])
+    else:
+        window._apply_servers([server for server in window.servers if server['name'] != plays])
+    tv.settle()
+    recent, last = json.dumps(window.config['recent_channels']), dict(window.config['last_channel'])
+    tv.connect()
+    assert tv.asked() == [] and tv.said[-1] == f'The source of {name} is no longer among your TV sources.'
+    # The buttons are the television's now: nothing plays on here.
+    assert not tv.player.is_playing() and not window._playback_active and not window._awaiting_playback
+    assert json.dumps(window.config['recent_channels']) == recent and window.config['last_channel'] == last
+    assert window._channels_server == tv.key(browsed)
+
+
+def test_a_provider_without_a_free_stream_is_not_asked(tv):
+    tv.sources['A'].max_streams = 1
+    tv.watch('A')
+    tv.browse('B')
+    tv.window.direct.recordings.recording_count = lambda source: int(source == tv.sources['A'].state_id)
+    tv.connect()
+    assert tv.asked() == [] and tv.said[-1] == 'Your provider allows one stream at a time. A recording is using it.'
+    assert not tv.player.is_playing()
+
+
+def test_a_source_removed_before_its_address_is_known_is_not_read_again(tv):
+    tv.watch('A')
+    tv.browse('B')
+    tv.connect()
+    tv.window.remove_direct_source(tv.sources['A'])
+    tv.settle()
+    files = sorted(tv.window.direct.directory.iterdir())
+    tv.work()
+    assert tv.loaded == [] and sorted(tv.window.direct.directory.iterdir()) == files
+    assert tv.said[-1] == 'Chromecast: Could not open this channel.' and not tv.window._awaiting_playback
+
+
+@pytest.mark.parametrize('plays', ['A', 'First'])
+@pytest.mark.parametrize('what', ['disconnect', 'stop', 'another', 'close'])
+def test_what_is_done_meanwhile_ends_the_handoff(tv, plays, what):
+    window = tv.window
+    tv.watch(plays)
+    tv.browse('B')
+    tv.connect()
+    assert len(tv.asked()) == 1
+    if what == 'disconnect':
+        window._disconnect_cast()
+    elif what == 'stop':
+        window.stop_playback()
+    elif what == 'another':
+        window.play_channel_by_data(window.channel_model.channel_at(1))
+    else:
+        window.cast_manager.close()
+    tv.work()
+    assert tv.loaded == (['relay:https://B.invalid/2'] if what == 'another' else [])
+
+
+def test_an_address_for_this_computer_that_comes_late_is_not_played(tv):
+    window = tv.window
+    tv.browse('A')
+    window.play_channel_by_data(window.channel_model.channel_at(0))
+    asked = window._play_generation
+    tv.connect()
+    assert window.split.started_as(asked) is None and tv.asked() == [(None, 'A one')]
+    tv.until(lambda: not window._server_calls, 'the late address')
+    assert tv.player.log == [] and window._awaiting_playback

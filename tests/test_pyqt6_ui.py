@@ -3376,7 +3376,7 @@ def test_player_bar_casts_the_selected_channel_and_routes_audio(monkeypatch, tmp
         assert window.idle_splash.caption.isHidden()
 
         channel = ui.Channel(uuid='news', name='News')
-        window._remember_channel = lambda _channel: None
+        window._remember_channel = lambda *_args: None
         window._server_requests_ready = lambda: True
         window.get_backend = lambda: types.SimpleNamespace(
             stream_url=lambda _channel, profile=None: 'http://tv.local/live.ts?ticket=one'
@@ -3495,7 +3495,7 @@ def test_next_and_previous_channel_follow_the_list_and_wrap(monkeypatch, tmp_pat
     window.get_backend = lambda: types.SimpleNamespace(
         stream_url=lambda channel, profile=None: played.append(channel.name) or 'http://tv/stream'
     )
-    window._remember_channel = lambda _channel: None
+    window._remember_channel = lambda *_args: None
     window._server_requests_ready = lambda: True
     try:
         window.channel_model.set_channels([
@@ -3616,7 +3616,7 @@ def test_choosing_a_stream_profile_restarts_the_local_channel(monkeypatch, tmp_p
     window.get_backend = lambda: types.SimpleNamespace(
         stream_url=lambda _channel, profile=None: requested.append(profile) or 'http://tv/stream'
     )
-    window._remember_channel = lambda _channel: None
+    window._remember_channel = lambda *_args: None
     window._server_requests_ready = lambda: True
     try:
         from tvhplayer.core.models import StreamProfile
