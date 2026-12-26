@@ -966,6 +966,18 @@ def test_a_short_wait_for_data_is_left_alone(world, again):
     assert not pane.frozen.isActive() and not pane.tries
 
 
+def test_each_pane_keeps_its_own_stalls(world, again):
+    pane = _behind(world, True)
+    other = world.split.selected
+    pane.player.on_waiting(True)
+    pane.player.on_waiting(False)
+    now = time.monotonic()
+    assert pane.stalls.bars(now) == 2 and other.stalls.bars(now) == 4
+    # Selecting it does not forget what it did behind.
+    world.split.select(pane)
+    assert world.window.split.selected.stalls.bars(now) == 2
+
+
 def test_a_paused_channel_is_not_started_again(world, again, monkeypatch):
     pane = _behind(world, False)
     monkeypatch.setattr(pane.player, 'is_paused', lambda: True)
