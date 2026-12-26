@@ -10,6 +10,7 @@ on:
       - 'tvhplayer/core/builtin*'
       - 'tvhplayer/core/windows*'
       - 'tvhplayer/core/playlist_sync.py'
+      - 'tvhplayer/core/stream_commands.py'
       - 'tvhplayer/core/hdhomerun.py'
       - 'tvhplayer/core/backend_bundle.py'
       - 'tvhplayer/core/backend_download.py'

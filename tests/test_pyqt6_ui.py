@@ -6399,7 +6399,7 @@ def _buttons(window):
 
 def test_buttons_say_what_they_do_in_plain_words(monkeypatch, tmp_path):
     from tvhplayer import guide_dialogs, playlist_dialogs, source_pages, sources_panel
-    from tvhplayer.core.playlist import ChannelPlan
+    from tvhplayer.core.stream_commands import ChannelPlan
     from tvhplayer.core.playlist_sync import PlaylistSource, server_key
     from tvhplayer.core.source_streams import SourceStream
     from tvhplayer.core.tuner_sources import OtherSource, TunerSource

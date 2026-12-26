@@ -489,7 +489,7 @@ def test_windows_playlist_uses_guest_ffmpeg(monkeypatch):
 
 
 def test_old_ffmpeg_mux_commands_migrate_idempotently():
-    from tvhplayer.core.playlist import _quote, tvh_split
+    from tvhplayer.core.stream_commands import _quote, tvh_split
     from tvhplayer.core.playlist_sync import guest_ffmpeg_changes
     rows = [{'uuid': 'one', 'iptv_url': 'pipe://' + _quote(r'C:\Program Files\TVHplayer\ffmpeg.exe') + ' -i https://example.test/live -c copy -f mpegts pipe:1'},
             {'uuid': 'two', 'iptv_url': 'pipe:///usr/local/bin/tvhplayer-ffmpeg -i https://example.test/live -c copy -f mpegts pipe:1'},

@@ -25,11 +25,8 @@ from PyQt6.QtWidgets import (
 try:
     from .a11y import describe, explain
     from .source_form import SourceForm
-    from .core.playlist import (
-        AccountError,
-        load_playlist, load_xtream, plan_channels, playlist_commands,
-        read_account, xtream_guide_url,
-    )
+    from .core.playlist import AccountError, load_playlist, load_xtream, read_account, xtream_guide_url
+    from .core.stream_commands import plan_channels, playlist_commands
     from .core.playlist_sync import (
         NETWORK_GONE,
         PlaylistSource,
@@ -55,11 +52,8 @@ try:
 except ImportError:
     from a11y import describe, explain
     from source_form import SourceForm
-    from core.playlist import (
-        AccountError,
-        load_playlist, load_xtream, plan_channels, playlist_commands,
-        read_account, xtream_guide_url,
-    )
+    from core.playlist import AccountError, load_playlist, load_xtream, read_account, xtream_guide_url
+    from core.stream_commands import plan_channels, playlist_commands
     from core.playlist_sync import (
         NETWORK_GONE,
         PlaylistSource,

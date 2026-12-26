@@ -39,7 +39,7 @@ try:
         page_area, run_unwatched,
     )
     from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
-    from .core.playlist import ChannelPlan
+    from .core.stream_commands import ChannelPlan
     from .core.playlist_sync import (
         UPDATE_LABELS, PlaylistSource, account_state, choose_channels, find_source, same_source, server_key, unique_name,
     )
@@ -64,7 +64,7 @@ except ImportError:
         page_area, run_unwatched,
     )
     from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
-    from core.playlist import ChannelPlan
+    from core.stream_commands import ChannelPlan
     from core.playlist_sync import (
         UPDATE_LABELS, PlaylistSource, account_state, choose_channels, find_source, same_source, server_key, unique_name,
     )

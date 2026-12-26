@@ -23,16 +23,15 @@ import time
 import uuid as uuid_module
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
+from urllib.parse import quote
 
 from .dns_errors import dns_problem
 from .errors import PlaylistError, TvhAuthError, TvhConnectionError, TvhError
 from .ffmpeg_starter import install_starter
-from .tvh_admin import SAVE_BATCH
-from urllib.parse import quote
-
-from .playlist import NO_CHANNELS, ChannelPlan, SkippedEntry, _header_args, _quote, ffmpeg_input, xtream_identity
-from .playlist import AccountInfo, has_xtream_account, tvh_split, xtream_account
+from .playlist import NO_CHANNELS, AccountInfo, SkippedEntry, has_xtream_account, xtream_account, xtream_identity
 from .stalker import portal_identity
+from .stream_commands import ChannelPlan, _header_args, _quote, ffmpeg_input, tvh_split
+from .tvh_admin import SAVE_BATCH
 
 BUILTIN_SERVER_KEY = 'builtin'
 # Distro packages and the common Docker images install ffmpeg here. A bare

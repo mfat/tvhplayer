@@ -13,7 +13,8 @@ import pytest
 
 from tvhplayer.core.builtin_server import find_bundled_binary
 from tvhplayer.core.errors import PlaylistError, TvhAuthError, TvhConnectionError
-from tvhplayer.core.playlist import SkippedEntry, ffmpeg_command, ffmpeg_input, parse_playlist, plan_channels
+from tvhplayer.core.playlist import SkippedEntry, parse_playlist
+from tvhplayer.core.stream_commands import ffmpeg_command, ffmpeg_input, plan_channels
 from tvhplayer.core.playlist_sync import (
     failed_channels,
     retest_entry,

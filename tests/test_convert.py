@@ -172,7 +172,7 @@ def test_a_conversion_keeps_every_language_unless_the_user_picks_tracks():
 
 @pytest.mark.skipif(not shutil.which('ffmpeg') or not shutil.which('ffprobe'), reason='needs ffmpeg')
 def test_sound_tracks_survive_and_a_silent_one_breaks_nothing(tmp_path):
-    from tvhplayer.core.playlist import ffmpeg_command, tvh_split
+    from tvhplayer.core.stream_commands import ffmpeg_command, tvh_split
     from tvhplayer.core.recorder import build_ffmpeg_command
 
     both = tmp_path / 'both.ts'

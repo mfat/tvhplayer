@@ -19,7 +19,7 @@ from tvhplayer.core.ffmpeg_starter import (
     with_best_variant,
     with_short_probe,
 )
-from tvhplayer.core.playlist import ffmpeg_command, tvh_split
+from tvhplayer.core.stream_commands import ffmpeg_command, tvh_split
 from tvhplayer.core.playlist_sync import ffmpeg_for_server, retarget_commands
 
 MASTER = """#EXTM3U

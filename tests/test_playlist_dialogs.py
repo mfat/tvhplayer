@@ -1267,7 +1267,8 @@ GROUPS = (
 
 
 def _grouped_plans():
-    from tvhplayer.core.playlist import parse_playlist, plan_channels
+    from tvhplayer.core.playlist import parse_playlist
+    from tvhplayer.core.stream_commands import plan_channels
 
     plans, _skipped = plan_channels(parse_playlist(GROUPS), '/usr/bin/ffmpeg', 'news')
     return plans
@@ -1309,7 +1310,7 @@ def test_choose_window_selects_groups_and_searches(app):
 def test_choose_window_stays_quick_with_a_huge_playlist(app):
     # Opening it took 2 seconds for 50000 channels, and each click or key in
     # Search a third of a second, because every row was a widget item.
-    from tvhplayer.core.playlist import ChannelPlan
+    from tvhplayer.core.stream_commands import ChannelPlan
     plans = [ChannelPlan(f'id:{i}', f'Channel {i}', 'x', groups=[f'Group {i % 300}']) for i in range(50000)]
     source = PlaylistSource('big', '/tmp/big.m3u', 'builtin')
     started = time.perf_counter()
@@ -1384,7 +1385,8 @@ def test_user_agent_offers_common_players_and_still_takes_typed_text(app):
 
 
 def test_edit_saves_new_agent_and_password_into_channels_without_reading_the_playlist(app, monkeypatch):
-    from tvhplayer.core.playlist import ffmpeg_input, parse_playlist
+    from tvhplayer.core.playlist import parse_playlist
+    from tvhplayer.core.stream_commands import ffmpeg_input
 
     loaded = []
 
@@ -1458,7 +1460,7 @@ def _imported_xtream(app, monkeypatch, fail_at=None):
 
 
 def test_edit_moves_a_playlist_to_the_providers_new_address(app, monkeypatch):
-    from tvhplayer.core.playlist import ffmpeg_input
+    from tvhplayer.core.stream_commands import ffmpeg_input
 
     host, source, loaded = _imported_xtream(app, monkeypatch)
     [uuid] = source.muxes.values()
@@ -1481,7 +1483,7 @@ def test_edit_moves_a_playlist_to_the_providers_new_address(app, monkeypatch):
 
 
 def test_edit_playlist_url_updates_existing_streams_without_checks(app, tmp_path, monkeypatch):
-    from tvhplayer.core.playlist import ffmpeg_input
+    from tvhplayer.core.stream_commands import ffmpeg_input
 
     old = tmp_path / 'old.m3u'
     new = tmp_path / 'new.m3u'
