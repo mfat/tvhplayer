@@ -37,7 +37,7 @@ class OpenSource:
     @property
     def backend(self):
         """A server's connection, or None for other sources."""
-        return getattr(self._session, 'backend', None)
+        return self._session.backend if self._session is not None else None
 
     @property
     def name(self):

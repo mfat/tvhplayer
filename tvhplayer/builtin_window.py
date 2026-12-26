@@ -17,7 +17,6 @@ try:
     )
     from .core.saved_servers import apply_builtin_endpoint, find_builtin_server
     from .core.models import PROTOCOL_HTTP
-    from .core.saved_servers import is_builtin_server
 except ImportError:
     from core.tvheadend import create_backend
     from server_ui import BuiltinLogDialog
@@ -27,7 +26,6 @@ except ImportError:
     )
     from core.saved_servers import apply_builtin_endpoint, find_builtin_server
     from core.models import PROTOCOL_HTTP
-    from core.saved_servers import is_builtin_server
 
 
 class BuiltinWindow:
@@ -85,7 +83,7 @@ class BuiltinWindow:
         # Only the built-in server's connection is out of date. Another server's
         # holds its channel list: dropped, the next request opened a new one
         # whose fresh start emptied the list, and nothing loaded it again.
-        if is_builtin_server(self.current_server()):
+        if self._runs_here():
             self.close_backend()
             self.fetch_channels()
         self._load_guides_after_start(find_builtin_server(self.servers))
@@ -109,14 +107,14 @@ class BuiltinWindow:
         step = self._builtin_setup_step(issue.action) if issue is not None else None
         self.statusbar.showMessage(step[0] if step else
                                    'The built-in server needs attention.' if windows_problem else message)
-        if is_builtin_server(self.current_server()) and not self._channels:
+        if self._runs_here() and not self._channels:
             if windows_problem:
                 self._show_builtin_problem()
             else:
                 self._show_channel_state(message, retry=True)
         if (getattr(self.builtin, 'setup_issue', None) is not None
                 and self.builtin.setup_issue.action != 'download'
-                and not getattr(self.builtin, 'disabled', False) and is_builtin_server(self.current_server())
+                and not getattr(self.builtin, 'disabled', False) and self._runs_here()
                 and getattr(self, '_builtin_asked_for', False)):
             # The user just chose this server, so the next step follows. When the app starts nothing
             # opens by itself: the channel list says what is missing, with a button for it.
@@ -177,7 +175,7 @@ class BuiltinWindow:
         self._builtin_asked_for = True
         if self.builtin is not None:
             self.builtin.backend_dir = windows_image_dir()
-            if is_builtin_server(self.current_server()):
+            if self._runs_here():
                 self.fetch_channels()
             else:
                 self.builtin.start()
@@ -219,7 +217,7 @@ class BuiltinWindow:
         self.channel_state.checklist.show()
 
     def _on_builtin_progress(self, message):
-        if is_builtin_server(self.current_server()) and not self._channels:
+        if self._runs_here() and not self._channels:
             self._show_channel_state('Loading channels', busy=True)
             self.statusbar.showMessage(message)
 
@@ -235,7 +233,7 @@ class BuiltinWindow:
         if (self.builtin is not None and self.builtin.status == phase
                 and phase in ('stopped', 'failed') and self.background.hidden):
             self.background.show_window()
-        if self.builtin is None or self.builtin.status != phase or not is_builtin_server(self.current_server()):
+        if self.builtin is None or self.builtin.status != phase or not self._runs_here():
             return
         if phase == 'installing':
             if not self._channels:
@@ -258,7 +256,7 @@ class BuiltinWindow:
             from local_server import pending_setup
         # An unfinished setup goes on where it was, also after the restart it needed. It asks for
         # nothing: the channel list shows the next step, and only for who has this server selected.
-        if not is_builtin_server(self.current_server()) and not self.config.get('builtin_autostart'):
+        if not self._runs_here() and not self.config.get('builtin_autostart'):
             return
         if not self.builtin.is_running() and pending_setup(self.builtin.config_dir):
             self.builtin.start()
@@ -306,7 +304,7 @@ class BuiltinWindow:
         if self.background.hidden:
             self.background.deferred_setup = True
             return
-        if (is_builtin_server(self.current_server()) and not self._channels
+        if (self._runs_here() and not self._channels
                 and not self.config.get('setup_dismissed')):
             self.show_add_source(automatic=True)
 

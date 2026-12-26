@@ -74,7 +74,7 @@ def test_reopening_the_app_goes_on_with_an_unfinished_setup_and_opens_no_window(
     supervisor = SimpleNamespace(config_dir=tmp_path / 'config', is_running=lambda: False,
                                  start=lambda: calls.append('verify_and_start'))
     host = SimpleNamespace(builtin=supervisor, background=SimpleNamespace(hidden=False),
-                           current_server=lambda: {'builtin': True}, config={},
+                           current_server=lambda: {'builtin': True}, _runs_here=lambda: True, config={},
                            show_windows_backend_setup=lambda: calls.append('show_setup'))
     _resume(host)
     assert calls == []
@@ -113,7 +113,7 @@ def test_channel_list_spinner_stays_on_loading_channels(qapp):
     status = []
     host = SimpleNamespace(
         _channels=[],
-        current_server=lambda: {'builtin': True, 'name': 'Built-in Server'},
+        current_server=lambda: {'builtin': True, 'name': 'Built-in Server'}, _runs_here=lambda: True,
         _show_channel_state=lambda text, busy=False, retry=False: shown.append((text, busy, retry)),
         statusbar=SimpleNamespace(showMessage=status.append),
         builtin=SimpleNamespace(status='installing'),
@@ -148,7 +148,7 @@ def test_login_launch_defers_pending_backend_setup_until_window_is_open(tmp_path
                                  start=lambda: calls.append('start'))
     background = SimpleNamespace(hidden=True, deferred_backend_setup=False)
     host = SimpleNamespace(builtin=supervisor, background=background,
-                           current_server=lambda: {'builtin': True}, config={},
+                           current_server=lambda: {'builtin': True}, _runs_here=lambda: True, config={},
                            show_windows_backend_setup=lambda: calls.append('dialog'))
     save_setup(supervisor.config_dir, 'restart_required', 'repair')
     _resume(host)
@@ -168,7 +168,7 @@ def test_unfinished_setup_does_not_nag_someone_who_uses_another_server(tmp_path,
     supervisor = SimpleNamespace(config_dir=tmp_path / 'config', is_running=lambda: False,
                                  start=lambda: calls.append('start'))
     host = SimpleNamespace(builtin=supervisor, background=SimpleNamespace(hidden=False),
-                           current_server=lambda: {'name': 'Remote', 'url': 'http://tv:9981'}, config={},
+                           current_server=lambda: {'name': 'Remote', 'url': 'http://tv:9981'}, _runs_here=lambda: False, config={},
                            show_windows_backend_setup=lambda: calls.append('dialog'))
     save_setup(supervisor.config_dir, 'check_required', 'install')
     _resume(host)
@@ -237,7 +237,7 @@ def test_channel_list_shows_the_setup_step_in_place_of_a_problem(tmp_path, qapp)
         _channels=[], config={}, channel_state=state, background=SimpleNamespace(hidden=False),
         builtin=SimpleNamespace(setup_issue=issue, last_error=str(issue),
                                 setup_checks=failed_checks(setup_checks({}, False), 'install')),
-        current_server=lambda: {'builtin': True}, statusbar=SimpleNamespace(showMessage=status.append),
+        current_server=lambda: {'builtin': True}, _runs_here=lambda: True, statusbar=SimpleNamespace(showMessage=status.append),
         _show_channel_state=state.show_state, _builtin_setup_step=MainWindow._builtin_setup_step,
         _show_builtin_problem=lambda: MainWindow._show_builtin_problem(host),
         save_config=lambda: None, show_windows_backend_setup=lambda: opened.append(True))
@@ -265,7 +265,7 @@ def _windows_host(tmp_path, config):
         _channels=[], config=config, background=SimpleNamespace(hidden=False),
         builtin=SimpleNamespace(setup_issue=issue, setup_checks=[], config_dir=tmp_path / 'config',
                                 is_running=lambda: False, start=lambda: None),
-        current_server=lambda: {'builtin': True}, statusbar=SimpleNamespace(showMessage=lambda _text: None),
+        current_server=lambda: {'builtin': True}, _runs_here=lambda: True, statusbar=SimpleNamespace(showMessage=lambda _text: None),
         _builtin_setup_step=MainWindow._builtin_setup_step, _show_builtin_problem=lambda: None,
         save_config=lambda: saved.append(dict(config)), show_windows_backend_setup=lambda: opened.append(True))
     host.fail = lambda: MainWindow._on_builtin_failed(host, str(issue))
@@ -309,6 +309,6 @@ def test_a_server_that_works_needs_no_next_step(tmp_path, qapp):
     from tvhplayer.tvhplayer import MainWindow
     config = {'portal_port': 0}
     ready = SimpleNamespace(servers=[], config=config, builtin=None, _builtin_credentials=lambda: ('', ''), _builtin_asked_for=True,
-                            current_server=lambda: {'name': 'Remote'}, _load_guides_after_start=lambda _server: None)
+                            current_server=lambda: {'name': 'Remote'}, _runs_here=lambda: False, _load_guides_after_start=lambda _server: None)
     MainWindow._on_builtin_ready(ready, 9981, 9982)
     assert not ready._builtin_asked_for

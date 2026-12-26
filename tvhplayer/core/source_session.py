@@ -46,6 +46,8 @@ class SourceInfo:
     key: str = field(repr=False)
     name: str
     capabilities: frozenset = frozenset()
+    # Whether this app runs it: it has to be started first, and stops with the app.
+    runs_here: bool = False
 
     def supports(self, capability: Capability) -> bool:
         return capability in self.capabilities
@@ -119,6 +121,8 @@ class SourceSession(ABC):
 
     # Whether it holds a connection that the window keeps using: a server's.
     connected = False
+    # That connection while it is open, for what only a server is asked.
+    backend = None
 
     def __init__(self):
         self._closed = threading.Event()

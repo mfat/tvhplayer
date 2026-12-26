@@ -2493,7 +2493,7 @@ class ChannelFetch(QObject):
     @property
     def backend(self):
         """The server connection, or None before it is open and for other sources."""
-        return getattr(self.session, 'backend', None)
+        return self.session.backend
 
     @backend.setter
     def backend(self, backend):
@@ -4128,6 +4128,11 @@ class MainWindow(BuiltinWindow, QMainWindow):
         source = self.selected_source()
         return source is not None and not source.supports(Capability.ADMINISTRATION)
 
+    def _runs_here(self):
+        """Whether the source chosen is a server this app runs itself."""
+        source = self.selected_source()
+        return source is not None and source.runs_here
+
     def _supports(self, capability):
         """Whether the selected source can do this. With none selected, commands explain themselves."""
         source = self.selected_source()
@@ -4983,7 +4988,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
         """Read the built-in server's recordings when it is not the selected server, then decide."""
         supervisor = getattr(self, 'builtin', None)
         running = supervisor is not None and supervisor.is_running()
-        if not running or is_builtin_server(self.current_server()):
+        if not running or self._runs_here():
             self._builtin_entries = []
         elif not self._builtin_entries_fetching:
             server = find_builtin_server(self.servers)
@@ -5936,7 +5941,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
             if not self.server_recordings_ready():
                 return
             point = None
-            if is_builtin_server(self.current_server()) and not self._local_jobs_for(channel):
+            if self._runs_here() and not self._local_jobs_for(channel):
                 point = self._timeshift_point(channel)
             self._asking_to_record = True
             self.statusbar.showMessage(f"Asking the server about {channel.name}…")
@@ -7598,7 +7603,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
             menu.clear()
             # The built-in server's one Record window covers both kinds. The
             # actions stay on the window, so Ctrl+Shift+R still opens it.
-            builtin = is_builtin_server(self.current_server())
+            builtin = self._runs_here()
             record, stop, record_local, stop_local = self._record_items
             record.setText("&Record" if builtin else "&Record on Server")
             stop.setText("Stop R&ecording" if builtin else "Stop Server R&ecording")
@@ -8553,7 +8558,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
             until = f"{event.title}, until {datetime.fromtimestamp(event.stop).strftime('%H:%M')}"
         else:
             until = f"{duration // 60} minutes"
-        if is_builtin_server(self.current_server()):
+        if self._runs_here():
             self.statusbar.showMessage(f"Recording started ({until}): {file_path}")
             self._show_on_picture("Recording from where you were watching")
         else:

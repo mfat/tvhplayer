@@ -22,7 +22,7 @@ SERVER_CAPABILITIES = frozenset((
 def server_info(server) -> SourceInfo:
     # The built-in server saves on this computer, so there is one way to record.
     capabilities = SERVER_CAPABILITIES - {Capability.LOCAL_RECORDING} if is_builtin_server(server) else SERVER_CAPABILITIES
-    return SourceInfo(account_key(server), server.get('name') or '', capabilities)
+    return SourceInfo(account_key(server), server.get('name') or '', capabilities, is_builtin_server(server))
 
 
 def ready_address(server, channel, profile=''):
