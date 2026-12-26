@@ -458,6 +458,8 @@ def test_apply_persists_and_only_reloads_changed_active_connection(ui, monkeypat
             self.server_combo = ui.ServerPicker()
             self.server_combo.addItems(['A', 'B'])
             self.builtin = None
+            self.sources = ui.SourceRegistry()
+            self.sources.register(ui.ServerProvider(self))
             self.config = {'builtin_http_port': 9981, 'builtin_htsp_port': 9982, 'builtin_autostart': True}
             self.config_store = SimpleNamespace(servers=self.servers)
             self.saved = []

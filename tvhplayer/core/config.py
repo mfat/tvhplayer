@@ -22,7 +22,7 @@ from .player import (
     DEINTERLACE_AUTO, DEINTERLACE_MODES, HARDWARE_DECODING_DEFAULT, HARDWARE_DECODING_MODES,
     SUBTITLE_POSITIONS, SUBTITLE_SCALES,
 )
-from .saved_servers import DIRECT_PREFIX, account_key, server_key, without_builtin_secrets
+from .saved_servers import BUILTIN_SERVER_KEY, DIRECT_PREFIX, account_key, server_key, without_builtin_secrets
 from .playlist_source import UPDATE_NEVER, PlaylistSource, clean_updates, valid_state_id
 from .recents import clean_recents
 from .guide_policy import clean_policy
@@ -435,12 +435,17 @@ def _selected_source(cfg):
     """The source ``last_direct`` or ``last_server`` stands for, which every version writes.
 
     A version before 2 keeps ``selected_source`` as it found it, so the older settings are right
-    where they differ. A place outside the list stands for nothing.
+    where they differ. A place outside the list stands for nothing. They cannot say another kind
+    of source, whose key is kept while they say none.
     """
     if cfg['last_direct']:
         return DIRECT_PREFIX + cfg['last_direct']
     place = cfg['last_server']
-    return account_key(cfg['servers'][place]) if 0 <= place < len(cfg['servers']) else ''
+    if 0 <= place < len(cfg['servers']):
+        return account_key(cfg['servers'][place])
+    key = cfg.get('selected_source')
+    known = (BUILTIN_SERVER_KEY, 'server:', DIRECT_PREFIX, 'http://', 'https://')
+    return key if isinstance(key, str) and not key.startswith(known) else ''
 
 
 def _name_accounts(cfg, servers):

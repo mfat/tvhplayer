@@ -134,7 +134,7 @@ class ServerGuide(QObject):
 
     def _show(self):
         host = self.host
-        if host._direct_source() is not None:
+        if host.current_server() is None:
             return
         if host._channels and host._wants_now_next():
             host._start_now_next_fetch()

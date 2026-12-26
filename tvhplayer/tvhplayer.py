@@ -19,7 +19,6 @@ from PyQt6.QtGui import (
 )
 import html
 import ipaddress
-import copy
 import json
 import re
 try:
@@ -38,9 +37,11 @@ except ImportError:
     import resources_rc  # noqa: F401  # source-tree fallback; registers Qt icons
 try:
     from .core.backend import create_backend
-    from .core.source_session import Capability, CatalogSnapshot, DirectSession, direct_info, direct_key, stream_apart
-    from .core.server_session import ServerSession, server_info
+    from .core.source_session import Capability, CatalogSnapshot, DirectSession, direct_info, stream_apart
+    from .core.server_session import ServerSession
     from .catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
+    from .core.sources import SourceRegistry
+    from .source_providers import PlaylistProvider, ServerProvider
     from .direct_features import DirectFeatures
     from .direct_recordings import busy_message
     from .server_guide import ServerGuide
@@ -177,9 +178,11 @@ try:
 except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from core.backend import create_backend
-    from core.source_session import Capability, CatalogSnapshot, DirectSession, direct_info, direct_key, stream_apart
-    from core.server_session import ServerSession, server_info
+    from core.source_session import Capability, CatalogSnapshot, DirectSession, direct_info, stream_apart
+    from core.server_session import ServerSession
     from catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
+    from core.sources import SourceRegistry
+    from source_providers import PlaylistProvider, ServerProvider
     from direct_features import DirectFeatures
     from direct_recordings import busy_message
     from server_guide import ServerGuide
@@ -3698,6 +3701,10 @@ class TVHeadendClient(QMainWindow):
         )
         # Saved servers that cannot be used here now. They stay in the settings.
         self._servers_aside = set_aside(self.config_store.servers, self.servers)
+        # Every kind of source, in the order of the picker: its rows are those of sources.all().
+        self.sources = SourceRegistry()
+        self.sources.register(ServerProvider(self))
+        self.sources.register(PlaylistProvider(self))
         self._backend = None
         self._backend_key = None
         # Stops and cancels go over a connection of their own, off the UI thread.
@@ -4697,7 +4704,7 @@ class TVHeadendClient(QMainWindow):
                 self._stats_request = None
         if (self._asks_tuner and self._tuner_call is None
                 and (self._tuner_asked is None or now - self._tuner_asked >= TUNER_SECONDS)
-                and self._direct_source() is None and self._playing_listed_here() and self._server_requests_ready()):
+                and not self._read_here() and self._playing_listed_here() and self._server_requests_ready()):
             self._ask_tuner(now)
 
     def _ask_tuner(self, now):
@@ -5071,11 +5078,19 @@ class TVHeadendClient(QMainWindow):
 
     def selected_source(self):
         """The ``SourceInfo`` of the row chosen in the picker, or None."""
-        source = self._direct_source()
-        if source is not None:
-            return self._source_info(source)
-        server = self.current_server()
-        return server_info(server) if server else None
+        source = self._chosen_source()
+        return source.info if source is not None else None
+
+    def _chosen_source(self):
+        """The ``SavedSource`` of the row chosen in the picker, or None."""
+        combo = getattr(self, 'server_combo', None)
+        index, sources = combo.currentIndex() if combo is not None else -1, self.sources.all()
+        return sources[index] if 0 <= index < len(sources) else None
+
+    def _read_here(self):
+        """Whether the source chosen is one this app reads itself, and no server."""
+        source = self._chosen_source()
+        return source is not None and source.provider.id != ServerProvider.id
 
     def _supports(self, capability):
         """Whether the selected source can do this. With none selected, commands explain themselves."""
@@ -5095,26 +5110,20 @@ class TVHeadendClient(QMainWindow):
 
     def _shown_key(self):
         """The key of the row chosen in the picker, or ''."""
-        source = self._direct_source()
-        if source is not None:
-            return direct_key(source)
-        server = self.current_server()
-        return account_key(server) if server else ''
+        source = self.selected_source()
+        return source.key if source is not None else ''
 
     def _fill_source_picker(self, key):
         """List every source and choose the one of ``key``, or none."""
         combo, selected = self.server_combo, -1
         blocked = combo.blockSignals(True)
         combo.clear()
-        combo.setPlaceholderText("Choose a source" if self.servers or self._direct_sources else "")
-        for server in self.servers:
-            if key and account_key(server) == key:
-                selected = combo.count()
-            combo.add_source(server['name'], 'server', "TVHeadend")
-        for source in self._direct_sources:
-            if direct_key(source) == key:
-                selected = combo.count()
-            combo.add_source(source.name, 'playlist', IPTV_TYPES.get(source.source_type, 'IPTV'))
+        sources = self.sources.all()
+        combo.setPlaceholderText("Choose a source" if sources else "")
+        for row, source in enumerate(sources):
+            if source.key == key:
+                selected = row
+            combo.add_source(source.info.name, *source.provider.label(source.entry))
         combo.setCurrentIndex(selected)
         combo.blockSignals(blocked)
 
@@ -5276,7 +5285,7 @@ class TVHeadendClient(QMainWindow):
 
     def _save_direct_selection(self, source):
         self._store_direct_sources()
-        self._fill_source_picker(direct_key(source) if source else '')
+        self._fill_source_picker(self._source_info(source).key if source else '')
         self._source_changed()
 
     def current_server(self):
@@ -5538,8 +5547,7 @@ class TVHeadendClient(QMainWindow):
             self.show_channel_in_list(playing)
             return
         # It plays from another server: list that server's channels, then show it.
-        keys = [account_key(server) for server in self.servers]
-        keys.extend(self._source_info(item).key for item in self._direct_sources)
+        keys = [source.key for source in self.sources.all()]
         for index, key in enumerate(keys):
             if key == self._playback_server:
                 self._show_playing_on_load = True
@@ -6436,10 +6444,10 @@ class TVHeadendClient(QMainWindow):
         # The built-in server has one Record button; others a menu of two kinds.
         self._sync_record_controls()
         server = self.current_server()
-        source = self._direct_source()
-        if source is not None:
-            info = self._source_info(source)
-            server = {'url': info.key, 'name': info.name}
+        source, chosen = self._direct_source(), self._chosen_source()
+        if server is None and chosen is not None:
+            # Not a server: the key stands where one has its address.
+            server = {'url': chosen.key, 'name': chosen.info.name}
         self._sync_source_actions()
         if not server:
             self._clear_channels()
@@ -6473,7 +6481,7 @@ class TVHeadendClient(QMainWindow):
         self._watch_stream_log()
         refresh = keep_place and refresh or self._refresh_direct
         self._refresh_direct = False
-        if source is None:
+        if self.current_server() is not None:
             fetch = ChannelFetch(
                 server,
                 kinds=self._visible_channel_column('type'),
@@ -6483,13 +6491,13 @@ class TVHeadendClient(QMainWindow):
             )
         else:
             # Keep the saved selection available during offline Xtream cache upgrades.
-            need_key = self._play_on_start or source.source_type == 'xc'
+            need_key = self._play_on_start or source is not None and source.source_type == 'xc'
             last_key = self.config['last_channel'].get('key') if need_key else None
             fetch = ChannelFetch(
-                server, parent=self, session=self._open_source_session(source, refresh, last_key))
+                server, parent=self, session=chosen.open(refresh, last_key))
         fetch.keep_place = keep_place
         fetch.refreshed = refresh or source is not None and not source.last_updated
-        if source:
+        if self.current_server() is None:
             def progress(message):
                 if fetch is self._channel_fetch and not self._closing:
                     self.statusbar.showMessage(message)
@@ -6507,7 +6515,7 @@ class TVHeadendClient(QMainWindow):
             else:
                 caption = f"Loading channels from {server.get('name') or 'the server'}…"
             self._show_channel_state(caption, busy=True)
-        self.statusbar.showMessage("Opening playlist…" if source else "Connecting to server...")
+        self.statusbar.showMessage("Opening playlist…" if source else f"Opening {chosen.info.name}…" if self.current_server() is None else "Connecting to server...")
         fetch.start()
 
     def _open_channel_backend(self, server):
@@ -6638,7 +6646,8 @@ class TVHeadendClient(QMainWindow):
                 self._setup_offer_this_session = True
                 QTimer.singleShot(0, self._offer_channel_setup)
         else:
-            self._show_channel_state("This server has no channels yet.")
+            self._show_channel_state(
+                "This server has no channels yet." if self.current_server() is not None else "This source has no channels.")
         if is_builtin_server(fetch.server) and getattr(self.builtin, 'startup_warnings', []):
             self.statusbar.showMessage('Channels loaded. Some server preferences need attention; open Server Log for details.')
         else:
@@ -6678,8 +6687,7 @@ class TVHeadendClient(QMainWindow):
         if source == self._channels_server and self._channel_fetch is None:
             self._watch_loaded()
             return
-        keys = [account_key(server) for server in self.servers]
-        keys.extend(self._source_info(item).key for item in self._direct_sources)
+        keys = [source.key for source in self.sources.all()]
         if source not in keys:
             self._watch_on_load = None
             if any(server_key(server) == source for server in self.servers):
@@ -6902,7 +6910,7 @@ class TVHeadendClient(QMainWindow):
         in the background so a slow server does not hold up the window.
         """
         key = channel_key(channel)
-        if key in self._now_next or self._direct_source():
+        if key in self._now_next or self._read_here():
             then(self._event_on_now(self._now_next.get(key)))
             return
 
@@ -7698,15 +7706,13 @@ class TVHeadendClient(QMainWindow):
 
         It uses a connection of its own, off the UI thread, for ``answered(stream, error)``.
         """
-        server, source = self.source_of(key)
-        if server is None and source is None:
+        source = self.sources.find(key)
+        if source is None:
             return False
-        server, source = dict(server) if server is not None else None, copy.deepcopy(source)
-        profile = self.config.get('stream_profiles', {}).get(key) if server is not None else None
+        source, profile = source.apart(), self.config.get('stream_profiles', {}).get(key)
 
         def ask(_backend):
-            session = ServerSession(server) if server is not None else self._open_source_session(source, False, None)
-            return stream_apart(session, channel, profile)
+            return stream_apart(source.open(), channel, profile)
 
         job = ServerCall(None, ask, self)
         self._server_calls.add(job)
@@ -8063,17 +8069,17 @@ class TVHeadendClient(QMainWindow):
         self._pending_play_row = None
         self._jump = self._adjacent = None
         try:
-            if source is None:
+            if server is not None:
                 self._start_on_cast(channel, key, server=server)
                 return
-            source = copy.deepcopy(source)
+            source = self.sources.find(key).apart()
 
             def address():
                 # On a worker. The list being browsed may close its session meanwhile, so this has its own.
-                if self.source_of(key) == (None, None):
+                if self.sources.find(key) is None:
                     # Opening it would save its list again.
                     raise LookupError('The source was removed')
-                return stream_apart(self._open_source_session(source, False, None), channel)
+                return stream_apart(source.open(), channel)
 
             self._start_on_cast(channel, key, resolve=address)
         except Exception as error:
@@ -8081,14 +8087,15 @@ class TVHeadendClient(QMainWindow):
 
     def _cast_problem(self, key, channel, server, source):
         """Why a TV cannot get the channel that plays from source ``key``, or nothing."""
-        if server is None and source is None:
+        saved = self.sources.find(key)
+        if saved is None:
             return f"The source of {channel.name} is no longer among your TV sources."
         if server is not None:
             running = self.builtin is not None and self.builtin.is_running()
             return '' if builtin_requests_ready(server, running) else "Built-in server is not running yet"
-        if not self._source_info(source).supports(Capability.CAST):
+        if not saved.info.supports(Capability.CAST):
             return "Disconnect the Chromecast to play channels from this source."
-        return self._streams_taken(key, source)
+        return self._streams_taken(key, source) if source is not None else ''
 
     def _streams_taken(self, key, source):
         """What to say when the provider has no stream left for the selected pane, or nothing."""
@@ -8853,7 +8860,7 @@ class TVHeadendClient(QMainWindow):
             if key in connections and connections[key] != server_connection_key(server):
                 self._connection_changes[key] = self._connection_changes.get(key, 0) + 1
         self._fill_source_picker(
-            direct_key(direct) if direct else account_key(self.servers[selected]) if 0 <= selected < len(self.servers) else '')
+            self._source_info(direct).key if direct else account_key(self.servers[selected]) if 0 <= selected < len(self.servers) else '')
         self.save_config()
         if server_connection_key(self.current_server()) != previous_key:
             # Another login may see other channels, though the entry is the same one.
@@ -8936,7 +8943,7 @@ class TVHeadendClient(QMainWindow):
             print(f"Debug: Traceback: {traceback.format_exc()}")
 
     def on_server_changed(self, index):
-        if index >= len(self.servers) + len(self._direct_sources):
+        if index >= len(self.sources.all()):
             # A native popup chose Manage TV Sources itself.
             self._fill_source_picker(self.config['selected_source'])
             QTimer.singleShot(0, self.manage_sources)
@@ -11777,8 +11784,9 @@ class TVHeadendClient(QMainWindow):
                 channel = channel_data
             else:
                 channel = Channel.from_raw(channel_data)
-            if self._direct_source() and not self._session:
-                self.statusbar.showMessage("Waiting for the playlist to open.")
+            if self._read_here() and not self._session:
+                self.statusbar.showMessage(
+                    "Waiting for the playlist to open." if self._direct_source() else "Waiting for the source to open.")
                 return
             if self._catalog and not self._catalog.owns(channel):
                 self.statusbar.showMessage("This channel is no longer in the playlist.")

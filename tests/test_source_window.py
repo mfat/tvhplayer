@@ -11,6 +11,7 @@ from tvhplayer.core.iptv_catalog import PAGE_SIZE
 from tvhplayer.core.models import Channel
 from tvhplayer.core.playlist_source import PlaylistSource
 from tvhplayer.core.source_session import CatalogSnapshot, SourceInfo, SourceSession, Stream
+from tvhplayer.core.sources import SourceProvider
 
 SIZE = 1_000_000
 
@@ -612,3 +613,92 @@ def test_every_pane_gets_its_address_when_they_wait_in_turn(fake):
         queue.ended(session)
     # The newest first: it is the one the user looks at.
     assert asked == [0, 1, 4, 3, 2] and queue.idle()
+
+
+class Aerial(SourceProvider):
+    """A third kind of source, known to the window only through the registry."""
+
+    id = 'aerial'
+
+    def __init__(self, *names):
+        self.saved, self.sessions, self.address = [PlaylistSource(name, '', '') for name in names], [], threading.Event()
+        self.address.set()
+
+    def entries(self):
+        return self.saved
+
+    def info(self, entry):
+        return SourceInfo('aerial:' + entry.state_id, entry.name)
+
+    def open(self, entry, refresh=False, last_key=None):
+        session = FakeSession(entry)
+        session.address = self.address
+        self.sessions.append(session)
+        return session
+
+
+@pytest.fixture
+def aerial(monkeypatch, tmp_path):
+    (tmp_path / 'tvhplayer.conf').write_text('{}', encoding='utf-8')
+    opened = []
+
+    def prepare(ui):
+        monkeypatch.setattr(ui, 'platform_supports_builtin', lambda: False)
+        monkeypatch.setattr(ui, 'create_backend', lambda *_a: pytest.fail('connected to a server'))
+
+    app, _ui, window, player = _make_player(monkeypatch, tmp_path, prepare)
+    player.play = lambda url, headers=None: opened.append((url, headers))
+    provider = Aerial('Roof', 'Attic')
+    window.sources.register(provider)
+    window._fill_source_picker('')
+    yield app, window, provider, opened
+    provider.address.set()
+    window.close()
+    app.processEvents()
+
+
+def test_a_third_kind_of_source_needs_only_the_registry(aerial):
+    app, window, provider, opened = aerial
+    combo = window.server_combo
+    assert [combo.itemText(row) for row in range(combo.count())] == ['Roof', 'Attic']
+    combo.setCurrentIndex(0)
+    _wait_for_channels(app, window)
+    assert window.channel_model.rowCount() == SIZE and window.current_server() is None and window._direct_source() is None
+    # What it did not declare is off, in actions as well as buttons.
+    for button in (window.guide_btn, window.dvr_status_action):
+        assert not button.isEnabled()
+    said = []
+    window.statusbar.showMessage = lambda text, *_args: said.append(text)
+    window.show_guide(window.channel_from_row(0))
+    assert said == ['The guide is not available for this source.']
+    window.play_channel_by_data(window.channel_from_row(2))
+    _wait_until(app, lambda: bool(opened), 'playback')
+    assert opened == [('https://fake.invalid/Roof 2', {'X-Token': 'secret'})]
+    window.save_config()
+    key = provider.info(provider.saved[0]).key
+    assert window.config['selected_source'] == window._playback_server == window.config['last_channel']['server'] == key
+    # The channel plays on, and can be asked for again, while another source is browsed.
+    combo.setCurrentIndex(1)
+    _wait_for_channels(app, window)
+    answers = []
+    assert window.ask_address(key, window._playback_channel, lambda *answer: answers.append(answer))
+    _wait_until(app, lambda: answers, 'address')
+    assert answers[0][0].url == 'https://fake.invalid/Roof 2' and provider.sessions[-1].closed
+
+
+def test_an_address_that_comes_after_the_change_of_a_third_source_is_dropped(aerial):
+    app, window, provider, opened = aerial
+    window.server_combo.setCurrentIndex(0)
+    _wait_for_channels(app, window)
+    provider.address.clear()
+    window.play_channel_by_data(window.channel_from_row(1))
+    _wait_until(app, lambda: provider.sessions[0].asked, 'question')
+    window.server_combo.setCurrentIndex(1)
+    provider.address.set()
+    _wait_for_channels(app, window)
+    _wait_until(app, lambda: not window._server_calls, 'last reply')
+    assert opened == [] and provider.sessions[0].closed
+    # Removed while another is shown: it is not asked again.
+    gone = provider.saved.pop(0)
+    window._fill_source_picker(window.config['selected_source'])
+    assert not window.ask_address(provider.info(gone).key, None, None)

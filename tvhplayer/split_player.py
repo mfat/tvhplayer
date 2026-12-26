@@ -602,7 +602,7 @@ class SplitPlayer(QObject):
         def answered(stream, error):
             if not self._still_waits(pane) or pane.retry_of != start:
                 return
-            if host.source_of(source) == (None, None):
+            if host.sources.find(source) is None:
                 removed()
                 return
             if error is None:

@@ -32,6 +32,9 @@ def saved(tmp_path):
     ({'last_server': 9}, ''),
     ({'last_server': 'x'}, 'server:' + 'a' * 32),
     ({'last_server': -1}, ''),
+    ({'last_server': -1, 'selected_source': 'server:gone'}, ''),
+    ({'last_server': -1, 'selected_source': 'aerial:roof'}, 'aerial:roof'),
+    ({'last_server': -1, 'selected_source': 3}, ''),
 ))
 def test_an_earlier_choice_gets_the_name_of_its_source(tmp_path, settings, key):
     path = write(tmp_path, servers=[ATTIC, NAS, BUILTIN], direct_playlists=[LIST], **settings)
