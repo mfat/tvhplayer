@@ -9,6 +9,10 @@ import pytest
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 
+# Kept until the process ends: see qapp.
+_application = None
+
+
 @pytest.fixture(scope='session', autouse=True)
 def qapp():
     """One QApplication for the whole run.
@@ -18,11 +22,15 @@ def qapp():
     end of each test, taking that test's windows with it, while Python still held
     wrappers of their menus. The next application could put new menus at the same
     addresses, PyQt handed back the stale wrappers, and the run crashed at random.
+
+    The fixture alone let go of it at the end of the run, while windows and
+    threads of the last tests were left, and some runs crashed there.
     """
+    global _application
     from PyQt6.QtWidgets import QApplication
 
-    app = QApplication.instance() or QApplication([])
-    yield app
+    _application = QApplication.instance() or QApplication([])
+    return _application
 
 
 @pytest.fixture(autouse=True)
