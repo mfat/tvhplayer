@@ -16,6 +16,8 @@ from __future__ import annotations
 import ipaddress
 import sys
 
+from .dns_address import DnsAddressError, canonical_dns_address
+
 # glibc consults MAXNS (3) nameservers. WSL stops at the same limit.
 INHERITED_DNS_LIMIT = 3
 
@@ -39,32 +41,8 @@ DISCOVERY_FAILED = (
 )
 
 
-class DnsAddressError(ValueError):
-    """The DNS address the user typed cannot be passed to WSLc."""
-
-
 class DnsDiscoveryError(RuntimeError):
     """Windows DNS could not be read, so an extra server must not replace it."""
-
-
-def canonical_dns_address(text):
-    """Return a plain IPv4 or IPv6 address, or raise ``DnsAddressError``."""
-    raw = (text or '').strip()
-    if raw.startswith('[') and raw.endswith(']'):
-        raw = raw[1:-1].strip()
-    if not raw:
-        raise DnsAddressError('Enter a DNS server address.')
-    if '%' in raw or '/' in raw:
-        raise DnsAddressError('Enter an IPv4 or IPv6 address, such as 1.1.1.1.')
-    try:
-        address = ipaddress.ip_address(raw)
-    except ValueError:
-        raise DnsAddressError('Enter an IPv4 or IPv6 address, such as 1.1.1.1.') from None
-    if address.is_unspecified or address.is_multicast:
-        raise DnsAddressError('Enter the address of a DNS server.')
-    if isinstance(address, ipaddress.IPv6Address):
-        return address.compressed
-    return str(address)
 
 
 def _dedupe(addresses):

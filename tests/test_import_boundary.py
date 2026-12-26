@@ -98,3 +98,49 @@ def test_a_playlist_plays_without_the_modules(tmp_path):
     (tmp_path / 'tv.m3u').write_text('#EXTM3U\n#EXTINF:-1 group-title="News",One\n'
                                      '#EXTVLCOPT:http-user-agent=Box\nhttps://test.invalid/1\n')
     run(BLOCKED + PLAY, tmp_path)
+
+
+NORMALIZE_SERVER_KEYS = '''
+import json
+from pathlib import Path
+from tvhplayer.core import config
+
+settings = {
+    'settings_version': config.SETTINGS_VERSION,
+    'wslc_extra_dns': True,
+    'wslc_extra_dns_address': ' 1.1.1.1 ',
+    'builtin_http_port': 19981,
+    'builtin_htsp_port': 19982,
+    'portal_port': 19983,
+    'builtin_padding_early': 5,
+    'builtin_padding_late': 10,
+    'servers': [{'name': 'Home', 'url': 'http://192.168.1.10:9981'}],
+}
+normalized = config._normalize(dict(settings))
+assert normalized['wslc_extra_dns'] is True
+assert normalized['wslc_extra_dns_address'] == '1.1.1.1'
+assert normalized['builtin_http_port'] == 19981
+assert normalized['builtin_htsp_port'] == 19982
+assert normalized['portal_port'] == 19983
+assert len(normalized['servers']) == 1
+
+ipv6 = config._normalize({'wslc_extra_dns': True, 'wslc_extra_dns_address': '[2001:db8:0:0:0:0:0:1]'})
+assert ipv6['wslc_extra_dns'] is True
+assert ipv6['wslc_extra_dns_address'] == '2001:db8::1'
+
+bad = config._normalize({'wslc_extra_dns': True, 'wslc_extra_dns_address': 'not-an-ip'})
+assert bad['wslc_extra_dns'] is False
+assert bad['wslc_extra_dns_address'] == ''
+
+path = Path(sys.argv[2]) / 'config.json'
+path.write_text(json.dumps(settings), encoding='utf-8')
+loaded = config.ConfigStore(str(path)).load()
+assert loaded['wslc_extra_dns'] is True
+assert loaded['wslc_extra_dns_address'] == '1.1.1.1'
+assert not tried, f'tried to import: {tried}'
+'''
+
+
+def test_config_loads_server_only_keys_without_the_modules(tmp_path):
+    """Smaller builds keep server-only settings (including WSL DNS) without importing removed modules."""
+    run(BLOCKED + NORMALIZE_SERVER_KEYS, tmp_path)
