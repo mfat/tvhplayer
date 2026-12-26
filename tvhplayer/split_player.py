@@ -7,6 +7,7 @@ play on without sound, and what they report comes here.
 """
 
 import threading
+import time
 
 from PyQt6.QtCore import QEvent, QObject, QRect, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QLabel, QPushButton, QToolButton, QWidget
@@ -263,11 +264,21 @@ class SplitPlayer(QObject):
     def listen(self, pane, schedule):
         """What the pane's mpv reports goes to the window while it is selected."""
         host = self.host
+
+        def tell(window, behind):
+            def report():
+                if pane is self.selected:
+                    window()
+                elif pane in self.panes:
+                    behind(pane)
+                # Otherwise it was closed while the report was on its way, and may be deleted.
+            return report
+
         pane.player.set_handlers(
-            lambda: host._on_playback_started() if pane is self.selected else self._started(pane),
-            lambda: host._on_playback_stopped() if pane is self.selected else self._stopped(pane),
+            tell(host._on_playback_started, self._started),
+            tell(host._on_playback_stopped, self._stopped),
             schedule,
-            on_error=lambda: host._on_playback_failed() if pane is self.selected else self._failed(pane),
+            on_error=tell(host._on_playback_failed, self._failed),
         )
 
     def add(self):
@@ -371,9 +382,15 @@ class SplitPlayer(QObject):
         player.set_handlers(None, None, None)
         try:
             player.stop()
-            player.detach()
-        except (OSError, RuntimeError) as error:
+        except Exception as error:
             print(f'Debug: Could not stop the player of a pane: {error}')
+        try:
+            player.detach()
+        except Exception as error:
+            # mpv must not end while its renderer may be left: this one stays, without a picture.
+            print(f'Debug: Could not free the graphics of a pane, its player is left: {error}')
+            pane.deleteLater()
+            return
         pane.deleteLater()
 
         def end():
@@ -394,8 +411,13 @@ class SplitPlayer(QObject):
             self.close(pane)
 
     def finish(self, timeout=5):
+        """Wait for the players that are ending, ``timeout`` seconds for all of them together."""
+        deadline = time.monotonic() + timeout
         for thread in list(self._closing):
-            thread.join(timeout)
+            thread.join(max(0, deadline - time.monotonic()))
+        left = sum(thread.is_alive() for thread in list(self._closing))
+        if left:
+            print(f'Debug: {left} players of panes did not end in time')
 
     # Sound
 

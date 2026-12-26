@@ -5,7 +5,8 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from PyQt6.QtCore import QEvent, QPointF, Qt
+from PyQt6 import sip
+from PyQt6.QtCore import QCoreApplication, QEvent, QPointF, Qt
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent
 from PyQt6.QtTest import QTest
 
@@ -515,3 +516,83 @@ def test_the_number_of_panes_is_chosen_from_the_button(world):
     _grown(world)
     assert len(split.panes) == 1
     picker.hide()
+
+
+def _delete_now(app):
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+
+@pytest.mark.parametrize('error', [RuntimeError, SystemError])
+def test_graphics_go_in_the_ui_thread_when_a_player_cannot_stop(world, error):
+    split = world.split
+    split.add()
+    pane, player, order = split.selected, world.made[0], []
+    split.select(split.panes[0])
+
+    def stop():
+        raise error('mpv')
+
+    player.stop = stop
+    player.detach = lambda: order.append(('graphics', threading.current_thread() is threading.main_thread()))
+    player.close = lambda: order.append(('mpv', threading.current_thread() is threading.main_thread()))
+    split.close(pane)
+    split.finish()
+    assert order == [('graphics', True), ('mpv', False)] and len(split.panes) == 1
+    _delete_now(world.app)
+    assert sip.isdeleted(pane)
+
+
+def test_mpv_does_not_end_while_its_graphics_are_left(world):
+    split = world.split
+    split.add()
+    player = world.made[0]
+
+    def detach():
+        raise RuntimeError('no context')
+
+    player.detach = detach
+    split.close(split.selected)
+    split.finish()
+    assert not player.closed and len(split.panes) == 1 and not split._closing
+
+
+@pytest.mark.parametrize('deleted', [False, True])
+@pytest.mark.parametrize('report', ['playing', 'stopped', 'error'])
+@pytest.mark.parametrize('recording', [False, True])
+def test_a_report_that_comes_after_its_pane_was_closed(world, deleted, report, recording):
+    split = world.split
+    split.add()
+    _play(world, 2, starts=False)
+    pane, player = split.selected, world.made[0]
+    reports = {'playing': player._on_playing, 'stopped': player._on_stopped, 'error': player._on_error}
+    split.select(split.panes[0])
+    if recording:
+        pane.state.update(_recording_on=SimpleNamespace(title='Film'), _recording_place='film', _playback_active=True)
+    split.close(pane)
+    split.finish()
+    if deleted:
+        _delete_now(world.app)
+        assert sip.isdeleted(pane)
+    before = dict(pane.state)
+    reports[report]()
+    assert pane.state == before and pane.problem == '' and len(split.panes) == 1
+
+
+def test_players_that_do_not_end_are_waited_for_once(world, capsys):
+    split = world.split
+    let_go = threading.Event()
+    try:
+        for _ in range(4):
+            split.add()
+        for player in world.made:
+            player.close = let_go.wait
+        split.close_others()
+        started = time.monotonic()
+        split.finish(timeout=0.2)
+        assert time.monotonic() - started < 0.6
+        assert '3 players of panes did not end in time' in capsys.readouterr().out
+    finally:
+        let_go.set()
+    split.finish()
+    assert not split._closing
