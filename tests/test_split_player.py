@@ -13,7 +13,7 @@ from PyQt6.QtTest import QTest
 from tests.test_pyqt6_ui import _FakePlayer, _make_player, _settle
 from tvhplayer.core.models import Channel
 from tvhplayer.core.player import Position
-from tvhplayer.split_player import MOST, PaneGrid
+from tvhplayer.split_player import MOST, RETRY_SECONDS, STEADY_SECONDS, PaneGrid
 
 
 class Player(_FakePlayer):
@@ -663,3 +663,209 @@ def test_streams_of_another_source_do_not_count_for_a_provider(world):
     split.add()
     split.add()
     assert len(split.panes) == 4 and split.room() == (False, 'Your provider allows 2 streams at a time')
+
+
+# A live channel that ends by itself
+
+
+@pytest.fixture
+def again(world, monkeypatch):
+    """Its waits are over when the test says so, and so are the answers of its source."""
+    asked = []
+    monkeypatch.setattr(world.window, 'ask_address',
+                        lambda source, channel, answered: asked.append((source, channel.name, answered)) or True)
+
+    def ends(pane):
+        pane.player._playing = False
+        pane.player._events.handlers['ended'](None)
+
+    def wait_over(pane):
+        assert pane.retry.isActive()
+        pane.retry.stop()
+        pane.retry.timeout.emit()
+
+    def answer(error=None):
+        asked[-1][2](None if error else SimpleNamespace(url=f'http://tv/again{len(asked)}', headers={}), error)
+
+    return SimpleNamespace(asked=asked, ends=ends, wait_over=wait_over, answer=answer)
+
+
+def _behind(world, behind):
+    """Channel 1 plays, alone or behind an empty pane."""
+    _play(world, 1)
+    pane = world.split.selected
+    if behind:
+        world.split.add()
+    return pane
+
+
+@pytest.mark.parametrize('behind', [False, True])
+def test_a_live_channel_that_ends_is_started_again(world, again, behind):
+    window, split = world.window, world.split
+    pane = _behind(world, behind)
+    again.ends(pane)
+    assert split.is_busy(pane) and not split.state(pane, '_playback_active') and split.playing_from('tv') == 1
+    if behind:
+        assert _words(world)[0] == 'Reconnecting: Channel 1'
+    else:
+        assert window.playback_spinner.isVisible() and window.playback_spinner._caption == 'Reconnecting…'
+        assert window.status_label.text() == 'Reconnecting: Channel 1'
+    again.wait_over(pane)
+    assert again.asked[0][:2] == ('tv', 'Channel 1')
+    again.answer()
+    assert pane.player.urls == ['http://tv/c1', 'http://tv/again1'] and pane.watch.isActive()
+    pane.player._events.handlers['playing'](None)
+    assert split.state(pane, '_playback_active') and not split.state(pane, '_awaiting_playback') and not pane.watch.isActive()
+    assert split.state(pane, '_playback_channel').name == 'Channel 1'
+    if behind:
+        assert _words(world)[0] == ''
+    else:
+        assert not window.playback_spinner.isVisible() and not window.idle_splash.isVisible()
+
+
+@pytest.mark.parametrize('behind', [False, True])
+@pytest.mark.parametrize('how', ['no address', 'does not open', 'no picture', 'ends at once'])
+def test_it_is_given_up_after_a_few_times(world, again, behind, how):
+    window, split = world.window, world.split
+    pane = _behind(world, behind)
+    again.ends(pane)
+    waits = []
+    for _number in RETRY_SECONDS:
+        waits.append(pane.retry.interval() / 1000)
+        again.wait_over(pane)
+        if how == 'no address':
+            again.answer(OSError('no'))
+            continue
+        again.answer()
+        if how == 'does not open':
+            pane.player._playing = False
+            pane.player._events.handlers['error'](None)
+        elif how == 'no picture':
+            pane.watch.timeout.emit()
+        else:
+            pane.player._events.handlers['playing'](None)
+            again.ends(pane)
+    assert all(least <= wait <= least * 1.25 for least, wait in zip(RETRY_SECONDS, waits))
+    assert not pane.retry.isActive() and not split.is_busy(pane) and split.playing_from('tv') == 0
+    assert not pane.player.is_playing() and len(again.asked) == len(RETRY_SECONDS)
+    if behind:
+        assert _words(world)[0] == 'Channel 1 does not play right now.' and pane.again_btn.isVisible()
+        pane.again_btn.click()
+    else:
+        assert window.status_label.text() == 'Channel 1 does not play right now.'
+        _play(world, 1, starts=False)
+    # Asked for by the user, it has all its times again.
+    assert pane.tries == 0 and split.is_busy(pane)
+
+
+def test_one_that_played_well_has_all_its_times_again(world, again):
+    pane = _behind(world, False)
+    again.ends(pane)
+    again.wait_over(pane)
+    again.answer()
+    pane.player._events.handlers['playing'](None)
+    assert pane.tries == 1
+    pane.playing_since -= STEADY_SECONDS
+    again.ends(pane)
+    assert pane.tries == 1 and pane.retry.interval() < 1000 * RETRY_SECONDS[1]
+
+
+@pytest.mark.parametrize('when', ['waiting', 'asked'])
+@pytest.mark.parametrize('what', ['stop', 'another', 'close', 'recording', 'cast', 'closing'])
+def test_whatever_else_is_done_ends_it(world, again, monkeypatch, when, what):
+    window, split = world.window, world.split
+    pane = _behind(world, False)
+    split.add()
+    split.select(pane)
+    again.ends(pane)
+    if when == 'asked':
+        again.wait_over(pane)
+    before = list(pane.player.urls)
+    if what == 'stop':
+        window.stop_playback()
+    elif what == 'another':
+        _play(world, 5)
+        before.append('http://tv/c5')
+    elif what == 'close':
+        split.close(pane)
+    elif what == 'recording':
+        window.stop_for_recording(SimpleNamespace(source='s', title='Film'), 1)
+    elif what == 'cast':
+        monkeypatch.setattr(type(window.cast_manager), 'is_connected', property(lambda _self: True))
+    else:
+        monkeypatch.setattr(window, '_closing', True)
+    if when == 'asked':
+        again.answer()
+    else:
+        split._start_again(pane)
+        assert not again.asked
+    assert pane.player.urls == before
+    monkeypatch.undo()
+
+
+def test_selecting_panes_does_not_disturb_it(world, again):
+    window, split = world.window, world.split
+    pane = _behind(world, True)
+    again.ends(pane)
+    split.select(pane)
+    assert window.playback_spinner._caption == 'Reconnecting…' and pane.retry.isActive()
+    again.wait_over(pane)
+    split.select(split.panes[1])
+    again.answer()
+    assert pane.player.urls[-1] == 'http://tv/again1' and pane.watch.isActive()
+    split.select(pane)
+    split.select(split.panes[1])
+    assert pane.watch.isActive()
+    pane.player._events.handlers['playing'](None)
+    assert pane.state['_playback_active'] and window._playback_channel is None
+
+
+@pytest.mark.parametrize('behind', [False, True])
+def test_a_film_in_a_playlist_ends_for_good(world, again, monkeypatch, behind):
+    pane = _behind(world, behind)
+    monkeypatch.setattr(pane.player, 'has_an_end', lambda: True)
+    again.ends(pane)
+    assert not world.split.is_busy(pane) and not pane.retry.isActive()
+    said = _words(world)[0] if behind else world.window.status_label.text()
+    assert said == 'Channel 1 has ended'
+
+
+def test_a_source_that_was_removed_is_not_asked_again(world):
+    pane = _behind(world, True)
+    pane.player._playing = False
+    pane.player._events.handlers['ended'](None)
+    pane.retry.stop()
+    pane.retry.timeout.emit()
+    assert not pane.retry.isActive() and _words(world)[0] == 'Channel 1 does not play right now.'
+
+
+def test_the_address_comes_from_the_channels_own_source(world, monkeypatch):
+    window, ui = world.window, world.ui
+    threads, closed = [], []
+
+    class Session:
+        def __init__(self, server):
+            self.server = server
+
+        def resolve(self, channel, profile):
+            threads.append(threading.current_thread() is threading.main_thread())
+            if channel.name == 'Channel 2':
+                raise OSError('gone')
+            return SimpleNamespace(url=f"{self.server['url']}/{channel.uuid}/{profile}", headers={})
+
+        def close(self):
+            closed.append(self.server['name'])
+
+    monkeypatch.setattr(ui, 'ServerSession', Session)
+    other = {'name': 'Other', 'url': 'http://192.0.2.7:9981'}
+    window.servers = [{'name': 'Shown', 'url': 'http://192.0.2.1:9981'}, other]
+    window.config['stream_profiles'] = {ui.server_key(other): 'pass'}
+    answers = []
+    for number in (0, 1):
+        assert window.ask_address(ui.server_key(other), window._channels[number], lambda *answer: answers.append(answer))
+    deadline = time.monotonic() + 5
+    while len(answers) < 2 and time.monotonic() < deadline:
+        world.app.processEvents()
+    assert sorted(stream.url if stream else str(error) for stream, error in answers) == ['gone', 'http://192.0.2.7:9981/c1/pass']
+    assert threads == [False, False] and closed == ['Other', 'Other']
+    assert not window.ask_address('direct:nothing', window._channels[0], None)

@@ -85,6 +85,8 @@ class MpvPlayer(Player):
         # Set by play(); the first picture of that stream reports playback started.
         self._waiting_for_picture = False
         self._shutting_down = False
+        # What mpv says of the stream that plays, for has_an_end().
+        self._kind = None
         # The proxy goes to mpv per stream, so a local or LAN server is reached directly.
         hide_http_proxy()
         # QApplication sets the numeric locale from the desktop; libmpv refuses anything but C.
@@ -163,6 +165,8 @@ class MpvPlayer(Player):
                 if not self._waiting_for_picture:
                     return
                 self._waiting_for_picture = False
+                self._kind = self._mpv.command_async(
+                    'expand-text', '${=seekable} ${=partially-seekable} ${=file-size:none} ${file-format}')
             elif handler == '_on_error':
                 self._waiting_for_picture = False
             callback()
@@ -174,7 +178,7 @@ class MpvPlayer(Player):
             return
         self._stop_buffer_recording()
         self._stream_serial += 1
-        self._entry = None
+        self._entry = self._kind = None
         self._configure_timeshift_store()
         self._waiting_for_picture = True
         self._mpv['http-proxy'] = stream_proxy(url)
@@ -538,6 +542,16 @@ class MpvPlayer(Player):
 
     def set_speed(self, speed):
         self._mpv['speed'] = float(speed)
+
+    def has_an_end(self):
+        if self._kind is None or not self._kind.done():
+            return False
+        try:
+            seekable, partially, size, kind = str(self._kind.result()).split(maxsplit=3)
+        except Exception:
+            return False
+        # A live stream is seekable in mpv's own buffer only. An HLS playlist's size is not its stream's.
+        return (seekable == 'yes' and partially != 'yes') or (size != 'none' and kind != 'hls')
 
     def stream_stats(self):
         # Answered on mpv's event thread, as media_info: a read here could wait for the stream.

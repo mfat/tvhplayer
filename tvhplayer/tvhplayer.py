@@ -19,6 +19,7 @@ from PyQt6.QtGui import (
 )
 import html
 import ipaddress
+import copy
 import json
 import re
 try:
@@ -38,7 +39,7 @@ except ImportError:
 try:
     from .core.backend import create_backend
     from .core.source_session import (
-        Capability, CatalogSnapshot, DirectSession, ServerSession, direct_info, server_info,
+        Capability, CatalogSnapshot, DirectSession, ServerSession, stream_apart, direct_info, server_info,
     )
     from .catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
     from .direct_features import DirectFeatures
@@ -102,7 +103,7 @@ try:
         valid_state_id,
     )
     from .core.playback_status import (
-        SIGNAL_FAIR, SIGNAL_GOOD, STARTING, find_subscription, find_tuner, receiving, scrambled_notice, signal_report,
+        SIGNAL_FAIR, SIGNAL_GOOD, RECONNECTING, STARTING, find_subscription, find_tuner, receiving, scrambled_notice, signal_report,
         starting_caption, stream_path, stream_reason,
     )
     from .background import BackgroundMode
@@ -186,7 +187,7 @@ except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from core.backend import create_backend
     from core.source_session import (
-        Capability, CatalogSnapshot, DirectSession, ServerSession, direct_info, server_info,
+        Capability, CatalogSnapshot, DirectSession, ServerSession, stream_apart, direct_info, server_info,
     )
     from catalog_view import FAVORITES, RECENTS, ROW_ALL, ROW_FAVORITES, CatalogGroups
     from direct_features import DirectFeatures
@@ -250,7 +251,7 @@ except ImportError:
         valid_state_id,
     )
     from core.playback_status import (
-        SIGNAL_FAIR, SIGNAL_GOOD, STARTING, find_subscription, find_tuner, receiving, scrambled_notice, signal_report,
+        SIGNAL_FAIR, SIGNAL_GOOD, RECONNECTING, STARTING, find_subscription, find_tuner, receiving, scrambled_notice, signal_report,
         starting_caption, stream_path, stream_reason,
     )
     from background import BackgroundMode
@@ -4580,8 +4581,9 @@ class TVHeadendClient(QMainWindow):
         self._timeshift_shown = None
         self._protect_video_surface(self._playback_active)
         if self._awaiting_playback:
-            self.playback_spinner.set_caption(STARTING)
-            if self._recording_on is None and self._playback_server == self._channels_server:
+            again = self.split.selected.tries
+            self.playback_spinner.set_caption(RECONNECTING if again else STARTING)
+            if not again and self._recording_on is None and self._playback_server == self._channels_server:
                 self._watch_start()
         self._mark_playing_channel()
         self._sync_record_controls()
@@ -7478,6 +7480,8 @@ class TVHeadendClient(QMainWindow):
         if not self._awaiting_playback and not self._playback_active:
             # Already stopped, for example by the server's reason; keep that message.
             return
+        if self.split.selected.tries and self.split.reconnect(self.split.selected):
+            return
         self._stop_start_watch()
         self._awaiting_playback = False
         self._playback_active = False
@@ -7591,11 +7595,57 @@ class TVHeadendClient(QMainWindow):
             self.stop_playback()
             self.statusbar.showMessage(f"{title} has ended")
             return
+        channel = self._playback_channel
+        if (channel is not None and self._playback_active and not self.cast_manager.is_connected
+                and not self.player.is_playing()):
+            if self.player.has_an_end():
+                self.stop_playback()
+                self.statusbar.showMessage(f"{channel.name} has ended")
+            elif not self.split.reconnect(self.split.selected):
+                self._on_playback_failed()
+            return
         if self._playback_active or self._awaiting_playback:
             return
         if not hasattr(self, '_splash_idle_timer'):
             return
         self._splash_idle_timer.start(400)
+
+    def show_reconnecting(self):
+        """The channel ended by itself and is started again in a moment."""
+        self._stop_start_watch()
+        spinner = getattr(self, 'playback_spinner', None)
+        if spinner is not None:
+            spinner.set_signal('', '')
+            spinner.set_caption(RECONNECTING)
+        self._protect_video_surface(False)
+        self.statusbar.showMessage(f"Reconnecting: {self._playback_channel.name}")
+
+    def ask_address(self, key, channel, answered):
+        """Ask the source ``key`` for a channel's address now, whichever source is shown. False when it is gone.
+
+        It uses a connection of its own, off the UI thread, for ``answered(stream, error)``.
+        """
+        server = next((dict(server) for server in self.servers if server_key(server) == key), None)
+        source = next((copy.deepcopy(source) for source in self._direct_sources if self._source_info(source).key == key), None)
+        if server is None and source is None:
+            return False
+        profile = self.config.get('stream_profiles', {}).get(key) if server is not None else None
+
+        def ask(_backend):
+            session = ServerSession(server) if server is not None else self._open_source_session(source, False, None)
+            return stream_apart(session, channel, profile)
+
+        job = ServerCall(None, ask, self)
+        self._server_calls.add(job)
+
+        def done(stream, error):
+            self._server_calls.discard(job)
+            job.deleteLater()
+            answered(stream, error)
+
+        job.done.connect(done)
+        job.start()
+        return True
 
     def _show_splash_if_idle(self):
         if self._playback_active or self._awaiting_playback:

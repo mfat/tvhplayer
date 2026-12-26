@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from .models import InputStatus, SubscriptionStatus
 
 STARTING = 'Starting…'
+RECONNECTING = 'Reconnecting…'
 WAITING = 'Waiting for channel'
 SLOW = 'This channel is slow to start. Still waiting…'
 RECEIVING = 'Receiving the channel…'

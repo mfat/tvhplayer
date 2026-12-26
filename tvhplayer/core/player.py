@@ -242,6 +242,10 @@ class Player(ABC):
     def set_speed(self, speed: float):
         """How fast a recording plays. Every stream starts at 1."""
 
+    def has_an_end(self) -> bool:
+        """True when the stream that plays, or just ended, is a film and not live. The default is live."""
+        return False
+
     def stream_stats(self):
         """A Future of text for ``stream_quality.parse_stats``, or None when nothing can be asked."""
         return None

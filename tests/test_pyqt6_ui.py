@@ -301,6 +301,9 @@ class _FakePlayer:
     def is_playing(self):
         return self._playing
 
+    def has_an_end(self):
+        return False
+
     def set_volume(self, value):
         self._volume = int(value)
 

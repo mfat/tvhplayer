@@ -18,6 +18,7 @@ from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 
 from .backend import create_backend
+from .channel_info import channel_key
 from .direct_playlist import DirectPlaylist
 from .iptv_catalog import PAGE_SIZE
 from .models import Channel, ChannelTag
@@ -248,3 +249,17 @@ class DirectSession(SourceSession):
         url, headers = self._playlist.stream(channel)
         self._check()
         return Stream(url, headers)
+
+
+def stream_apart(session, channel, profile=None):
+    """The address of ``channel`` now, over a ``session`` of its own, which is closed. Blocks."""
+    try:
+        if isinstance(session, DirectSession):
+            catalog = session.load()
+            with catalog.open() as reader:
+                channel = reader.channel(catalog.revision, channel_key(channel))
+            if channel is None:
+                raise LookupError('The channel is no longer in the playlist')
+        return session.resolve(channel, profile)
+    finally:
+        session.close()

@@ -6,6 +6,7 @@ puts them away with the old one and brings the new one's. The other panes
 play on without sound, and what they report comes here.
 """
 
+import random
 import threading
 import time
 
@@ -30,6 +31,10 @@ GAP = 2
 EDGE = '#3584e4'
 # A channel in the background that shows no picture for this long does not work.
 GIVE_UP_MS = 45000
+# A live channel that ended is started again after these many seconds, one after the other.
+RETRY_SECONDS = (1, 3, 8, 15, 30)
+# One that played this long may use all of them again.
+STEADY_SECONDS = 60
 CLOSE_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 12 12" fill="none" '
              'stroke="{c}" stroke-width="1.5" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg>')
 IDLE = {
@@ -55,6 +60,8 @@ class Pane(QWidget):
         self.problem = ''
         # What was started here last: its source, and a channel or a recording.
         self.tried = None
+        # How often its channel was started again by itself, for which start, and since when it plays.
+        self.tries, self.retry_of, self.playing_since = 0, None, None
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         surface.setParent(self)
         self.words = QLabel(self)
@@ -257,7 +264,10 @@ class SplitPlayer(QObject):
         pane.watch = QTimer(pane)
         pane.watch.setSingleShot(True)
         pane.watch.setInterval(GIVE_UP_MS)
-        pane.watch.timeout.connect(lambda: self._failed(pane))
+        pane.watch.timeout.connect(lambda: self._gave_up(pane))
+        pane.retry = QTimer(pane)
+        pane.retry.setSingleShot(True)
+        pane.retry.timeout.connect(lambda: self._start_again(pane))
         self.panes.append(pane)
         pane.setParent(self.view)
         self.view.arrange()
@@ -276,8 +286,16 @@ class SplitPlayer(QObject):
                 # Otherwise it was closed while the report was on its way, and may be deleted.
             return report
 
+        started = tell(host._on_playback_started, self._started)
+
+        def plays():
+            if pane in self.panes:
+                pane.playing_since = time.monotonic()
+                pane.watch.stop()
+                started()
+
         pane.player.set_handlers(
-            tell(host._on_playback_started, self._started),
+            plays,
             tell(host._on_playback_stopped, self._stopped),
             schedule,
             on_error=tell(host._on_playback_failed, self._failed),
@@ -362,9 +380,11 @@ class SplitPlayer(QObject):
         old.state = {name: getattr(host, name) for name in STATE}
         old.problem = host.start.broken[2] if host.start.broken is not None else old.problem
         host.start.broken = None
-        if old.state['_awaiting_playback']:
+        # One that is started again by itself has its time already.
+        if old.state['_awaiting_playback'] and not old.tries:
             old.watch.start()
-        pane.watch.stop()
+        if not pane.tries:
+            pane.watch.stop()
         self.selected = pane
         for name, value in pane.state.items():
             setattr(host, name, value)
@@ -386,6 +406,7 @@ class SplitPlayer(QObject):
         elif pane.state['_recording_on'] is not None:
             host.keep_position_of(pane.state['_recording_place'], pane.player.position())
         pane.watch.stop()
+        pane.retry.stop()
         self.panes.remove(pane)
         if pane is self.sounding:
             self.sound_here()
@@ -485,6 +506,8 @@ class SplitPlayer(QObject):
     def _failed(self, pane):
         if pane is self.selected or not self.is_busy(pane):
             return
+        if pane.tries and self.reconnect(pane):
+            return
         channel, row = pane.state['_playback_channel'], pane.state['_recording_on']
         name = channel.name if channel is not None else row.title if row is not None else 'This'
         self._end(pane, f'{name} does not play right now.')
@@ -495,9 +518,97 @@ class SplitPlayer(QObject):
             self.host.keep_position_of(pane.state['_recording_place'], None)
             pane.tried = None
             self._end(pane, f"{pane.state['_recording_on'].title} has ended")
+        elif pane.state['_playback_channel'] is not None and pane.state['_playback_active'] and not pane.player.is_playing():
+            if pane.player.has_an_end():
+                pane.tried = None
+                self._end(pane, f"{pane.state['_playback_channel'].name} has ended")
+            elif not self.reconnect(pane):
+                self._failed(pane)
+
+    # A live channel that ended by itself
+
+    def reconnect(self, pane):
+        """Start the pane's channel again in a while. False when it was tried often enough.
+
+        It keeps its place among the streams of its provider meanwhile. Whatever
+        else is started or stopped in the pane changes the number of its start,
+        which ends this.
+        """
+        host = self.host
+        if host._closing or host.cast_manager.is_connected or self.state(pane, '_playback_channel') is None:
+            return False
+        since, pane.playing_since = pane.playing_since, None
+        if since is not None and time.monotonic() - since >= STEADY_SECONDS:
+            pane.tries = 0
+        if pane.tries >= len(RETRY_SECONDS):
+            return False
+        pane.watch.stop()
+        pane.player.stop()
+        # Not all panes of a server that was gone ask at once.
+        delay = RETRY_SECONDS[pane.tries] * random.uniform(1, 1.25)
+        pane.tries += 1
+        pane.retry_of = self.state(pane, '_play_generation') + 1
+        self._put(pane, _play_generation=pane.retry_of, _resolving=None, _awaiting_playback=True, _playback_active=False)
+        pane.retry.start(round(delay * 1000))
+        if pane is self.selected:
+            host.show_reconnecting()
+        else:
+            self.show()
+        return True
+
+    def _put(self, pane, **values):
+        if pane is self.selected:
+            for name, value in values.items():
+                setattr(self.host, name, value)
+        else:
+            pane.state.update(values)
+
+    def _still_waits(self, pane):
+        return (pane in self.panes and not self.host._closing and not self.host.cast_manager.is_connected
+                and self.state(pane, '_play_generation') == pane.retry_of and self.state(pane, '_awaiting_playback'))
+
+    def _start_again(self, pane):
+        if not self._still_waits(pane):
+            return
+        channel, start = self.state(pane, '_playback_channel'), pane.retry_of
+
+        def answered(stream, error):
+            if not self._still_waits(pane) or pane.retry_of != start:
+                return
+            if error is None:
+                host = self.host
+                try:
+                    pane.player.set_languages(*host._languages_for(host._watched_languages()))
+                    pane.player.play(stream.url, **({'headers': stream.headers} if stream.headers else {}))
+                    self._put(pane, _stream=host.new_stream(channel, stream.url))
+                    pane.watch.start()
+                    return
+                except Exception as problem:
+                    error = problem
+            print(f'Debug: Could not start a channel again: {error}')
+            self._lost(pane)
+
+        if not self.host.ask_address(self.state(pane, '_playback_server'), channel, answered):
+            # Its source was removed.
+            pane.tries = len(RETRY_SECONDS)
+            self._lost(pane)
+
+    def _lost(self, pane):
+        if pane is self.selected:
+            self.host._on_playback_failed()
+        else:
+            self._failed(pane)
+
+    def _gave_up(self, pane):
+        """No picture for too long."""
+        if pane is not self.selected or (pane.tries and self.state(pane, '_awaiting_playback')):
+            # Its connection may still be open, and would count for the provider.
+            pane.player.stop()
+            self._lost(pane)
 
     def _end(self, pane, words):
         pane.watch.stop()
+        pane.retry.stop()
         kept = pane.state['_play_generation'] + 1
         pane.state = dict(IDLE, player=pane.player, video_frame=pane.surface, _play_generation=kept)
         pane.player.stop()
@@ -520,6 +631,9 @@ class SplitPlayer(QObject):
         """The selected pane starts something: what, for when it does not work."""
         host = self.host
         self.selected.problem = ''
+        self.selected.tries, self.selected.playing_since = 0, None
+        self.selected.retry.stop()
+        self.selected.watch.stop()
         self.selected.tried = host._playback_server, host._playback_channel, host._recording_on
 
     def try_again(self, pane):
@@ -566,7 +680,8 @@ class SplitPlayer(QObject):
             return '', False
         if self.is_busy(pane):
             waiting = self.state(pane, '_awaiting_playback')
-            return (f'Starting: {name}' if waiting and not chosen else ''), False
+            starting = 'Reconnecting' if pane.tries else 'Starting'
+            return (f'{starting}: {name}' if waiting and not chosen else ''), False
         return pane.problem or ("Double-click a channel or drag it here" if chosen else "Drag a channel here"), False
 
     def show_problem(self, text):

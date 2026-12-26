@@ -525,6 +525,67 @@ def test_the_disk_limit_holds_while_nobody_asks_for_the_timeshift(engine, tmp_pa
     assert mpv.props['cache-on-disk'] is True
 
 
+@pytest.mark.parametrize('kind, film', [
+    ('no no none mpegts', False), ('yes yes none mpegts', False), ('no no 169 hls', False), ('yes yes 169 hls', False),
+    ('yes no 353 hls', True), ('yes no 1848604 mpegts', True), ('no no 1848604 mpegts', True), ('', False),
+])
+def test_a_film_is_told_from_a_live_stream(engine, kind, film):
+    player, mpv, _seen = engine
+    mpv.kind = kind
+    player.play('http://localhost/1')
+    assert player.has_an_end() is False
+    mpv.fire(_event(_EventID.PLAYBACK_RESTART))
+    mpv.fire(_event(_EventID.END_FILE, _EndFile.EOF))
+    assert player.has_an_end() is film
+    mpv.kind = 'no no none mpegts'
+    player.play('http://localhost/2')
+    assert player.has_an_end() is False
+
+
+@pytest.mark.parametrize('film', [False, True])
+def test_real_libmpv_when_the_server_ends_the_stream(film):
+    try:
+        import mpv  # noqa: F401
+    except (ImportError, OSError):
+        pytest.skip('libmpv is not installed')
+    import io
+    import socket
+    import wave
+
+    from tvhplayer.core.mpv_player import MpvPlayer
+
+    sound = io.BytesIO()
+    with wave.open(sound, 'wb') as file:
+        file.setnchannels(1), file.setsampwidth(2), file.setframerate(8000)
+        file.writeframes(bytes(16000))
+    data = sound.getvalue()
+    server = socket.create_server(('127.0.0.1', 0))
+
+    def serve():
+        while True:
+            try:
+                client, _address = server.accept()
+            except OSError:
+                return
+            with client:
+                client.recv(4096)
+                length = f'Content-Length: {len(data)}\r\n' if film else ''
+                client.sendall(f'HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\n{length}\r\n'.encode() + data)
+
+    threading.Thread(target=serve, daemon=True).start()
+    player, seen, done = MpvPlayer(), [], threading.Event()
+    player._mpv['ao'] = 'null'
+    player.set_handlers(lambda: seen.append('playing'), lambda: (seen.append('stopped'), done.set()),
+                        on_error=lambda: (seen.append('error'), done.set()))
+    try:
+        player.play(f'http://127.0.0.1:{server.getsockname()[1]}/live')
+        assert done.wait(15) and seen == ['playing', 'stopped']
+        assert not player.is_playing() and player.has_an_end() is film
+    finally:
+        player.close()
+        server.close()
+
+
 def _clock(monkeypatch):
     now = {'t': 1000.0}
     from tvhplayer.core import mpv_player as engine_module
