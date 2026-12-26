@@ -4,8 +4,8 @@
 #   build-appimage.sh VERSION OUTDIR
 #
 # Writes OUTDIR/tvhplayer-VERSION-x86_64.AppImage.
-# LEAVE_OUT=server builds it without the built-in Tvheadend, and
-# LEAVE_OUT=tvheadend without anything of Tvheadend (packaging/leave_out.py).
+# LEAVE_OUT=server builds one for testing, without the built-in Tvheadend, as
+# tvhplayer-VERSION-no-builtin-server-x86_64.AppImage. It is never released.
 # It carries Python, PyQt6, libmpv with FFmpeg, the ffmpeg command, and the
 # built-in Tvheadend. Playback is libmpv.
 # Needs the packages that install-deps.sh installs, and network access for the
@@ -28,7 +28,11 @@ outdir=$(mkdir -p "$2" && cd "$2" && pwd)
 [ "$(uname -m)" = x86_64 ] || die "builds on x86_64 only"
 
 leave_out=${LEAVE_OUT:-}
-case $leave_out in ''|server|tvheadend) ;; *) die "LEAVE_OUT is server or tvheadend" ;; esac
+case $leave_out in
+    '') name=tvhplayer-$version ;;
+    server) name=tvhplayer-$version-no-builtin-server ;;
+    *) die "LEAVE_OUT can only be server" ;;
+esac
 work=${WORK:-$ROOT/build/appimage}
 APPDIR=$work/AppDir
 export APPDIR
@@ -143,7 +147,7 @@ install -m755 /usr/bin/ffprobe "$APPDIR/usr/bin/ffprobe"
 
 echo "==> TVHplayer"
 # The C decoder for HTSP messages, for the Python the AppImage ships.
-[ "$leave_out" = tvheadend ] || "$python" "$ROOT/packaging/build-native.py"
+"$python" "$ROOT/packaging/build-native.py"
 app=$APPDIR/usr/share/tvhplayer
 mkdir -p "$app"
 cp -a "$ROOT/tvhplayer/." "$app/"
@@ -183,7 +187,7 @@ python3 "$HERE/bundle_libs.py" "$excludelist" "$qt/lib" \
     $(find "$qt/lib" "$qt/plugins" "$site/PyQt6" -maxdepth 3 -type f -name '*.so*')
 
 echo "==> AppImage"
-output=$outdir/tvhplayer-$version-x86_64.AppImage
+output=$outdir/$name-x86_64.AppImage
 ARCH=x86_64 VERSION=$version APPIMAGE_EXTRACT_AND_RUN=1 \
     "$downloads/appimagetool-$APPIMAGETOOL_VERSION.AppImage" --no-appstream "$APPDIR" "$output"
 echo "==> Built $output"

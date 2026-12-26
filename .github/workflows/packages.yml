@@ -292,3 +292,32 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           files: release-assets/*
+
+  # For testing only: servers elsewhere work, and there is no built-in one.
+  # Not for a tag, so it cannot get into a release.
+  appimage-no-builtin-server:
+    if: github.ref_type != 'tag'
+    needs: pins
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: packaging/appimage/install-deps.sh
+
+      - name: Build AppImage
+        env:
+          LEAVE_OUT: server
+        run: packaging/appimage/build-appimage.sh "ci${GITHUB_RUN_NUMBER}" test-assets
+
+      - name: Check AppImage
+        run: packaging/appimage/check-appimage.sh test-assets/*.AppImage
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: test-appimage-no-builtin-server-x86_64
+          path: test-assets/*
+          if-no-files-found: error
+          retention-days: 14
