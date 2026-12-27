@@ -329,8 +329,11 @@ class StartScreen(QWidget):
             self.card_widgets['main'].setFocus()
 
     def _ask_to_drop(self, show):
-        """Only this time, or for good. The row may be gone by the time that is chosen, so the menu is the screen's."""
-        menu = self.drop_menu = QMenu(self)
+        """Only this time, or for good. The row may be gone by the time that is chosen, so the menu is not the row's.
+
+        It is the window's: here it would take on the black behind the picture, under words in the theme's color.
+        """
+        menu = self.drop_menu = QMenu(self.window())
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         menu.addAction("Not This Time").triggered.connect(lambda: self.host.dismiss(show))
         menu.addAction("Don't Suggest This Show Again").triggered.connect(lambda: self.host.hide_show(show))

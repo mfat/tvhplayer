@@ -393,6 +393,32 @@ def test_a_suggestion_is_put_away_once_or_for_good(server):
     assert any('Match' == title for title, _line in _rows(screen))
 
 
+@pytest.mark.parametrize('scheme', ('light', 'dark'))
+@pytest.mark.parametrize('theme', ('TVHplayer', 'Organic', 'Fusion'))
+def test_the_menu_of_a_suggestion_can_be_read(server, theme, scheme):
+    """The black behind the picture is not the menu's, whose words are dark in a light theme."""
+    from tvhplayer import ui_theme
+
+    before, mode = server.app.property('tvhplayer_theme') or 'Fusion', ui_theme._mode
+    try:
+        ui_theme.apply(server.app, theme)
+        ui_theme.set_color_scheme(server.app, scheme)
+        _watched(server, 'news', 'kids')
+        server.screen._rows[0][0].drop_btn.click()
+        menu = server.screen.drop_menu
+        _settle(server.app)
+        image = menu.grab().toImage()
+        spot = menu.actionGeometry(menu.actions()[1])
+        ratio = image.devicePixelRatio()
+        shades = [image.pixelColor(round(x * ratio), round(y * ratio)).lightness()
+                  for x in range(spot.left() + 4, spot.right() - 4) for y in range(spot.top() + 4, spot.bottom() - 4)]
+        menu.close()
+        assert max(shades) - min(shades) > 120
+    finally:
+        ui_theme.set_color_scheme(server.app, mode)
+        ui_theme.apply(server.app, before)
+
+
 def test_all_suggestions_are_cleared_until_there_are_new_ones(server):
     _watched(server, 'news', 'kids')
     window, screen = server.window, server.screen
