@@ -215,6 +215,17 @@ def test_what_is_offered_has_a_settings_page_of_its_own(server):
     assert not dialog.pages.currentWidget().isAncestorOf(dialog.suggest_check)
 
 
+def test_content_comes_after_channels_in_settings(server):
+    dialog = server.window.show_settings()
+    titles = [dialog.nav.item(row).text() for row in range(dialog.nav.count())]
+    assert titles.index('Channels') + 1 == titles.index('Content')
+    # Each name still opens its own page.
+    dialog.show_page('Channels')
+    assert dialog.pages.currentWidget().isAncestorOf(dialog.logos_check)
+    dialog.show_page('Content')
+    assert dialog.pages.currentWidget().isAncestorOf(dialog.suggest_check)
+
+
 def test_what_is_offered_is_on_until_it_is_turned_off():
     for key in ('show_last_watched', 'show_continue_watching'):
         assert _normalize({})[key] is True and _normalize({key: None})[key] is True
