@@ -386,6 +386,16 @@ def test_all_panes_go_along_and_one_shows_in_the_corner_of_the_guide(world):
     assert len(split.panes) == 2 and window._playback_channel.name == 'Channel 2'
 
 
+def test_the_bar_does_not_come_up_in_a_window_that_was_closed(world, monkeypatch):
+    window, shown = world.window, []
+    monkeypatch.setattr(window.floating_bar, 'poke', lambda: shown.append(True))
+    window.toggle_fullscreen()
+    window.close()
+    shown.clear()
+    QTest.qWait(400)
+    assert shown == []
+
+
 def test_quitting_closes_every_player(world):
     _add(world.split)
     _add(world.split)

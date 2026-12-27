@@ -7439,7 +7439,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
             self.floating_bar.hold(self.controls_bar)
             self.detached.fill_screen(True)
             self.is_fullscreen = True
-            QTimer.singleShot(300, lambda: self.is_fullscreen and self.floating_bar.poke())
+            QTimer.singleShot(300, self._show_floating_bar)
             return
         # The picture fills the window from its place over the controls, and goes back to the guide after.
         view = self._view
@@ -7483,7 +7483,12 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self.is_fullscreen = True
         self._corners.place()
         # Show the bar once so it is clear where the controls went.
-        QTimer.singleShot(300, lambda: self.is_fullscreen and self.floating_bar.poke())
+        QTimer.singleShot(300, self._show_floating_bar)
+
+    def _show_floating_bar(self):
+        # Fullscreen or the whole window may be gone by then.
+        if self.is_fullscreen and not self._closing:
+            self.floating_bar.poke()
 
     def _exit_fullscreen(self):
         if self.detached is not None:
