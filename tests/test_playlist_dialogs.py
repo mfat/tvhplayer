@@ -807,6 +807,18 @@ def test_settings_toggle_hiding_and_check_now(app, monkeypatch):
         def shows_suggestions(self):
             return True
 
+        def start_background(self):
+            return 'black'
+
+        def start_background_moves(self):
+            return True
+
+        def set_start_background(self, key):
+            pass
+
+        def set_start_background_moves(self, on):
+            pass
+
         def suggests_from(self):
             return ['favorites']
 

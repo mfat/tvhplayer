@@ -53,6 +53,7 @@ try:
     from .media_playing import BUSY as MEDIA_BUSY, CLOSED, FAILED, NOT_SEEKABLE, REPLACED, STOPPED, MediaPlaying
     from .core.recording_rows import look_at_files
     from .core.suggestions import clean_sources, keep_position
+    from .core.backdrops import clean_backdrop
     from .core.online_services import clean_services
     from .core.teams import clean_favorites
     from .recording_tasks import RecordingTasks
@@ -185,6 +186,7 @@ except ImportError:
     from media_playing import BUSY as MEDIA_BUSY, CLOSED, FAILED, NOT_SEEKABLE, REPLACED, STOPPED, MediaPlaying
     from core.recording_rows import look_at_files
     from core.suggestions import clean_sources, keep_position
+    from core.backdrops import clean_backdrop
     from core.online_services import clean_services
     from core.teams import clean_favorites
     from recording_tasks import RecordingTasks
@@ -9566,6 +9568,22 @@ class MainWindow(BuiltinWindow, QMainWindow):
 
     def set_shows_continue_watching(self, on):
         self.config['show_continue_watching'] = bool(on)
+        self.save_config()
+        self.start.refresh()
+
+    def start_background(self):
+        return self.config['start_background']
+
+    def set_start_background(self, key):
+        self.config['start_background'] = clean_backdrop(key)
+        self.save_config()
+        self.start.choose_backdrop()
+
+    def start_background_moves(self):
+        return self.config['start_background_moves']
+
+    def set_start_background_moves(self, on):
+        self.config['start_background_moves'] = bool(on)
         self.save_config()
         self.start.refresh()
 

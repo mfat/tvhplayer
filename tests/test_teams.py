@@ -129,7 +129,7 @@ def _answer(server, events):  # noqa: F811
     return asked
 
 
-def test_your_teams_come_first_and_can_be_waited_for(server):  # noqa: F811
+def test_your_teams_are_among_what_is_on_and_what_is_to_come(server):  # noqa: F811
     window, now = server.window, int(time.time())
     window.set_favorite_teams(['Real Madrid', 'Arsenal'])
     _watched(server, 'news')
@@ -137,9 +137,17 @@ def test_your_teams_come_first_and_can_be_waited_for(server):  # noqa: F811
               _event('Real Madrid v Barcelona', 'kids', now + 7300), _event('Real Madrid - Porto', 'unknown', now + 99)]
     asked = _answer(server, events)
     assert [query.fulltext for query in asked] == [True, True] and all(query.ends_after and query.starts_before for query in asked)
-    assert _rows(server.screen)[:2] == [('Arsenal – Chelsea', 'Arsenal · Film'), ('Real Madrid – Barcelona', 'Real Madrid · Sport and Kids')]
-    on, later = server.screen._rows[0][0], server.screen._rows[1][0]
-    assert on.remind_btn is None and on.when.text().endswith('min left') and later.when.text().startswith('Starts at ')
+    # A match that is on stands before the shows that are on. One to come is among what begins, by its time.
+    assert _rows(server.screen)[0] == ('Arsenal – Chelsea', 'Arsenal · Film')
+    assert _rows(server.screen)[-1] == ('Real Madrid – Barcelona', 'Real Madrid · Sport and Kids')
+    assert [show.start for _row, show, remind in server.screen._rows if remind] == sorted(
+        show.start for _row, show, remind in server.screen._rows if remind)
+    on, later = server.screen._rows[0][0], server.screen._rows[-1][0]
+    assert on.tile and on.remind_btn is None and on.when.text().endswith('min left')
+    assert not later.tile and later.when.text() == 'in 2 h 00 min'
+    # Its channels stand under the match, and the team it is shown for beside it.
+    assert (on.line.text(), on.why.text()) == ('Film', 'Arsenal')
+    assert (later.line.text(), later.why.text()) == ('Sport and Kids', 'Real Madrid')
     on.click()
     assert [channel.name for channel in server.played] == ['Film']
     later.remind_btn.click()

@@ -111,13 +111,18 @@ def server(monkeypatch, tmp_path):
     app.processEvents()
 
 
+def soon_start(server):
+    return server.window._now_next['film'].next.start
+
+
 def _watched(server, *keys):
     server.window.config['recent_channels'] = {'tv': list(keys)}
     server.window.start.refresh()
 
 
 def _rows(screen):
-    return [(row.title.text(), row.line.text()) for row, _show, _remind in screen._rows]
+    """Each show on the screen with its channel and why it is there, which the screen says in two places."""
+    return [(row.title.text(), show.line) for row, show, _remind in screen._rows]
 
 
 def test_first_start_says_what_to_do(server):
@@ -136,10 +141,20 @@ def test_the_last_channel_and_shows_on_liked_channels(server):
     _watched(server, 'news', 'kids')
     widgets, screen = server.screen.card_widgets, server.screen
     assert (widgets['caption'].text(), widgets['name'].text(), widgets['main'].text()) == ('Last watched', 'News', 'Watch')
-    assert widgets['line'].text().startswith('Evening Report · until ')
+    # The show leads, with until when it runs beside how far it is.
+    assert widgets['title'].text() == 'Evening Report' and widgets['line'].text().startswith('until ')
+    assert widgets['bar'].isVisible() and 250 < widgets['bar'].value() < 320
     assert _rows(screen) == [('Match', 'Sport · Favorite'), ('Cartoon', 'Kids · Recent'),
                              ('New Film', 'Film · Favorite'), ('Weather', 'News · Last watched')]
-    assert screen._rows[2][0].when.text().startswith('Starts in 0')
+    # Where it is on stands under the title, and why it is offered beside it.
+    assert [(row.line.text(), row.why.text()) for row, _show, _remind in screen._rows] == [
+        ('Sport', 'Favorite'), ('Kids', 'Recent'), ('Film', 'Favorite'), ('News', 'Last watched')]
+    # What is on says how far it is, and what is to come when it begins.
+    assert [row.tile for row, _show, _remind in screen._rows] == [True, True, False, False]
+    assert screen._rows[0][0].when.text() == '60 min left' and screen._rows[0][0].bar.isVisible()
+    soon = screen._rows[2][0]
+    assert soon.clock.text() == time.strftime('%H:%M', time.localtime(soon_start(server))) and soon.when.text().startswith('in 4:')
+    assert screen._rows[3][0].when.text() == 'in 25 min' and not soon.bar.isVisible()
     # What is on is watched with a click, and has no button.
     assert [row.remind_btn is not None for row, _show, _remind in screen._rows] == [False, False, True, True]
     widgets['main'].click()
@@ -331,7 +346,8 @@ def test_a_playlists_shows_come_from_its_own_guide(tv):  # noqa: F811
     tv.window.config['recent_channels'] = {source: [channel_key(tv.channel(0))]}
     screen = tv.window.idle_splash
     tv.until(lambda: (tv.window.start.refresh(), screen._rows and 'name' in screen.card_widgets)[1], 'suggestions')
-    assert screen.card_widgets['name'].text() == 'TV A' and screen.card_widgets['line'].text().startswith('a0 · until ')
+    assert screen.card_widgets['name'].text() == 'TV A' and screen.card_widgets['title'].text() == 'a0'
+    assert screen.card_widgets['line'].text().startswith('until ')
     assert sorted(_rows(screen)[:2]) == [('b0', 'TV B · Favorite'), ('c0', 'TV C · Favorite')]
     # A group, by name.
     tv.window.set_suggests_from(['group:Odd'])

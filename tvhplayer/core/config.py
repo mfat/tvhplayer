@@ -32,6 +32,7 @@ from .reminders import clean_reminders
 from .online_services import TVMAZE, clean_services
 from .teams import clean_favorites
 from .suggestions import FAVORITES, RECENTS, clean_dismissed, clean_hidden, clean_positions, clean_sources
+from .backdrops import RANDOM, clean_backdrop
 from .recorder import DEFAULT_FORMAT, RECORDING_FORMATS
 from .urls import pin_http_port
 
@@ -126,6 +127,9 @@ def default_config():
         # Shows to watch while nothing plays, and which channels they are from.
         'suggestions': True,
         'suggest_from': [FAVORITES, RECENTS],
+        # What is behind them: one of the backgrounds by name, or a random one for each run. Whether it moves.
+        'start_background': RANDOM,
+        'start_background_moves': True,
         # Shows never to suggest again, and those put away this once.
         'hidden_shows': [],
         'dismissed_shows': [],
@@ -355,6 +359,8 @@ def _normalize(data):
     for key in ('show_last_watched', 'show_continue_watching', 'suggestions'):
         cfg[key] = cfg.get(key) is not False
     cfg['suggest_from'] = clean_sources(cfg.get('suggest_from'))
+    cfg['start_background'] = clean_backdrop(cfg.get('start_background'))
+    cfg['start_background_moves'] = cfg.get('start_background_moves') is not False
     cfg['hidden_shows'] = clean_hidden(cfg.get('hidden_shows'))
     cfg['dismissed_shows'] = clean_dismissed(cfg.get('dismissed_shows'))
     cfg['recording_positions'] = clean_positions(cfg.get('recording_positions'))

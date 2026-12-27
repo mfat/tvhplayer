@@ -482,6 +482,8 @@ def _make_player(monkeypatch, tmp_path, prepare=None, start_hidden=False, cards=
     store = ConfigStore(tmp_path / 'tvhplayer.conf')
     # General UI tests exercise normal close/cleanup; background tests opt in below.
     store.data['keep_builtin_running'] = False
+    # Not a random background, which would move behind every window; test_start_backgrounds.py chooses its own.
+    store.data['start_background'] = 'black'
     # Most tests here read the columns; test_channel_cards.py has the cards.
     if not cards:
         store.data['channel_list']['table'] = True

@@ -244,7 +244,7 @@ def test_nothing_is_sent_until_it_is_turned_on(looked):
     assert widgets()['name'].text() == 'News' and not widgets()['picture'].isVisible()
     _wait_until(looked.app, lambda: widgets()['about'].text(), 'the description')
     assert widgets()['about'].text() == 'The natural world & more.' and widgets()['picture'].isVisible()
-    assert widgets()['picture'].height() == 81 and widgets()['picture'].width() == 58
+    assert (widgets()['picture'].width(), widgets()['picture'].height()) == (83, 117)
     assert [params for _address, params, _headers in looked.web.asked if params] == [{'q': 'Evening Report'}]
 
 

@@ -76,6 +76,10 @@ The **Split player** button over the player adds another pane. Double-click a ch
 
 The player offers the channel you watched last, and shows that are on now or start within 30 minutes on your favorite and recent channels. Click one that is on to watch it. For a playlist or an account with movies and series, **Continue watching** has those you have not finished. In **Settings → Content** choose groups to suggest from too, or turn off the last channel, Continue watching or the suggestions. When a channel stopped by itself, the reason shows there with **Try Again**.
 
+Shows that are on stand side by side with how far they are, and those to come are listed under **Coming up** in the order they begin, your teams' matches among them. Beside each is why it is offered: Favorite, Recent, the group or the team. A channel without a logo shows its initials.
+
+**Settings → Content → Background** chooses what is behind them: black, one of twelve pictures, or **Random** for a different one each time TVHplayer starts. Three of them are light, and the words over them are dark. Most move slowly while the screen is seen; turn off **Animate the background** to keep them still. They are still as well where your system has animations turned off.
+
 **Remind Me**, beside a show that has not started, tells you a minute before it does: with a button over the player that plays it, and with a notification while you use another app. TVHplayer has to be running for that.
 
 Add your teams and leagues in **Settings → Content → Favorite teams and leagues**, and their matches of today are suggested from all your channels. They come from the TV guide, so a match shows only when the guide names both sides, in the title or the line under it.

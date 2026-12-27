@@ -63,6 +63,9 @@ class Show:
     start: int
     stop: int
     event: object = None
+    # Where it is on and why it is offered, which ``line`` says together.
+    where: str = ''
+    why: str = ''
 
 
 @dataclass
@@ -88,9 +91,11 @@ def suggest(liked, last_key, key_of, now, unwanted=lambda show: False, most=MOST
         current, following = item.now, item.next
         if (key != last_key and is_on(current, now) and current.stop and current.stop - now >= WORTH_SECONDS
                 and len(result.on_now) < most and not unwanted(current)):
-            result.on_now.append(Show(current.title, line, item.channel, current.start, current.stop, current))
+            result.on_now.append(Show(current.title, line, item.channel, current.start, current.stop, current,
+                                      item.channel.name, item.why))
         if following is not None and 0 < following.start - now <= SOON_SECONDS and not unwanted(following):
-            soon.append(Show(following.title, line, item.channel, following.start, following.stop, following))
+            soon.append(Show(following.title, line, item.channel, following.start, following.stop, following,
+                             item.channel.name, item.why))
     result.soon = sorted(soon, key=lambda show: show.start)[:most]
     return result
 
@@ -107,6 +112,20 @@ def starts_words(start, now) -> Tuple[str, bool]:
     if left < WORTH_SECONDS:
         return f'Starts in {left // 60:02d}:{left % 60:02d}', True
     return f"Starts at {time.strftime('%H:%M', time.localtime(start))}", False
+
+
+def starts_parts(start, now) -> Tuple[str, str, bool]:
+    """The time it begins at, how long until then, and whether that is so soon that the seconds are counted."""
+    left = int(start - now)
+    clock = time.strftime('%H:%M', time.localtime(start))
+    if left <= 0:
+        return clock, 'now', True
+    if left < WORTH_SECONDS:
+        return clock, f'in {left // 60}:{left % 60:02d}', True
+    minutes = (left + 59) // 60
+    if minutes < 60:
+        return clock, f'in {minutes} min', False
+    return clock, f'in {minutes // 60} h {minutes % 60:02d} min', False
 
 
 # Where recordings were left

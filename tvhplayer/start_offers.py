@@ -10,6 +10,7 @@ from PyQt6.QtGui import QImage, QPixmap
 
 try:
     from .core import recording_rows
+    from .core.backdrops import pick
     from .core.channel_edit import favourites_tag
     from .core.channel_info import channel_key, channels_in_tag
     from .core.config import default_cache_dir
@@ -19,6 +20,7 @@ try:
     from .core.source_session import Capability
     from .core.proxy import configure_session
     from .core.sportscore import CREDIT, SITE
+    from .core.teams import channel_words
     from .core.suggestions import (
         FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, Show, clean_dismissed, clean_hidden, is_on, left_words, show_name,
         starts_words, suggest,
@@ -30,6 +32,7 @@ try:
     from .media_view import episode_place, joined, length_text
 except ImportError:
     from core import recording_rows
+    from core.backdrops import pick
     from core.channel_edit import favourites_tag
     from core.channel_info import channel_key, channels_in_tag
     from core.config import default_cache_dir
@@ -39,6 +42,7 @@ except ImportError:
     from core.source_session import Capability
     from core.proxy import configure_session
     from core.sportscore import CREDIT, SITE
+    from core.teams import channel_words
     from core.suggestions import (
         FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, Show, clean_dismissed, clean_hidden, is_on, left_words, show_name,
         starts_words, suggest,
@@ -64,6 +68,9 @@ class Continued(Show):
     position: float = 0.0
     duration: float = 0.0
 MOST_MATCHES = 3
+# Logos that were asked for and are not here yet. More than this and they are asked for again.
+MOST_LOGOS_WANTED = 200
+ON_NOW, COMING_UP = 'On now', 'Coming up'
 PICTURE_SIZE = QSize(288, 162)
 MOST_PICTURE_BYTES = 6 * 1024 * 1024
 KEPT_PICTURES = 40
@@ -114,6 +121,9 @@ class StartOffers(QObject):
         self._reading, self._read_at, self._wanted = False, 0.0, None
         self._pictures = OrderedDict()
         self._picture_wanted = set()
+        self._logo_wanted = set()
+        # The background of this run, once it was asked for: a random one stays until another is chosen.
+        self._backdrop = None
 
     # For the screen
 
@@ -125,6 +135,39 @@ class StartOffers(QObject):
 
     def show_suggestion_settings(self):
         self.window.show_settings().show_page('Content')
+
+    def backdrop(self):
+        """``(the background behind what is offered, whether it moves)``."""
+        if self._backdrop is None:
+            self._backdrop = pick(self.window.config['start_background'])
+        return self._backdrop, self.window.config['start_background_moves']
+
+    def choose_backdrop(self):
+        """After Settings changed it: Random picks anew."""
+        self._backdrop = None
+        self.refresh()
+
+    def logo(self, channel):
+        """The channel's logo once it is here, else None. It is asked for once, off this thread, as the channel list does."""
+        window = self.window
+        if channel is None or not window.channel_options['logos']:
+            return None
+        reference = window.channel_logo_reference(channel)
+        if not reference:
+            return None
+        pixmap = window._logo_pixmaps.get(reference)
+        wanted = window._channels_server, reference
+        if pixmap is not None:
+            self._logo_wanted.discard(wanted)
+        elif wanted not in self._logo_wanted:
+            if len(self._logo_wanted) >= MOST_LOGOS_WANTED:
+                self._logo_wanted.clear()
+            self._logo_wanted.add(wanted)
+            try:
+                window._logo_for(reference, None if reference.startswith('picon:') else window._logo_backend())
+            except Exception as error:
+                print(f'Debug: Could not ask for the logo of a channel: {type(error).__name__}')
+        return pixmap
 
     def has_reminder(self, show):
         return self.window.reminders.has(self.window._channels_server, channel_key(show.channel), show.title, show.start)
@@ -171,8 +214,8 @@ class StartOffers(QObject):
                         show = session.media_item(item.section, item.show) if item.show else None
                         line = joined(show.name if show is not None else '', episode_place(item))
                     title = item.title if item.title else item.name
-                    rows.append(Continued(title, line, None, 0, 0, None, key, item, entry.position,
-                                          entry.duration or float(item.runtime or 0)))
+                    rows.append(Continued(title, line, None, 0, 0, None, source=key, item=item, position=entry.position,
+                                          duration=entry.duration or float(item.runtime or 0)))
                 return rows[:MOST_CONTINUED]
             finally:
                 session.close()
@@ -264,11 +307,17 @@ class StartOffers(QObject):
             unwanted = self._unwanted()
             found = suggest(liked, last, channel_key, now, unwanted)
             playing = [match for match in self.teams.shown(now) if not unwanted(match)][:MOST_MATCHES]
-            games = [Show(match.title, match_line(match), match.channels[0], match.start, match.stop, match.event) for match in playing]
-            if any(match.online for match in playing):
-                # Its terms ask for a link wherever its data is seen.
-                credits["Your teams"] = CREDIT, SITE
-            sections = [part for part in (("Your teams", games), ("On now", found.on_now), ("Starting soon", found.soon)) if part[1]]
+            games = [(match, Show(match.title, match_line(match), match.channels[0], match.start, match.stop, match.event,
+                                  channel_words(match.channels), match.favorite)) for match in playing]
+            # A match that is on stands before the shows that are on; those to come are in the order they begin.
+            on_now = [game for match, game in games if match.start <= now] + found.on_now
+            coming = sorted([game for match, game in games if match.start > now] + found.soon, key=lambda show: show.start)
+            for title, online in ((ON_NOW, [match for match, _game in games if match.online and match.start <= now]),
+                                  (COMING_UP, [match for match, _game in games if match.online and match.start > now])):
+                if online:
+                    # Its terms ask for a link wherever its data is seen.
+                    credits[title] = CREDIT, SITE
+            sections = [part for part in ((ON_NOW, on_now), (COMING_UP, coming)) if part[1]]
         continued = [show for show in self._continued[1] if show.item.key not in self._continued_dropped] \
             if window.config['show_continue_watching'] and self._continued[0] == window._channels_server else []
         if continued:
@@ -282,21 +331,24 @@ class StartOffers(QObject):
                 return starts_words(show.start, time.time())
             return left_words(show, int(time.time())), False
 
-        state = StartState(sections=sections, when=when, settings=settings, reminds=True, credits=credits)
+        state = StartState(sections=sections, when=when, settings=settings, reminds=True, credits=credits, logo=self.logo)
         if self.broken is not None and self.broken[1] == window._channels_server:
             channel, _server, words = self.broken
             state.card = Card('Stopped', channel.name, words, 'Try Again',
-                              lambda: window.play_channel_by_data(channel), bad=True)
+                              lambda: window.play_channel_by_data(channel), bad=True, channel=channel)
         elif last is not None:
             channel, entry = known[last], now_next.get(last)
             event = entry.now if entry is not None and is_on(entry.now, now) else None
-            line, about, picture = '', '', None
+            line, about, picture, title, until, progress = '', '', None, '', '', None
             if event is not None:
-                until = f" · until {time.strftime('%H:%M', time.localtime(event.stop))}" if event.stop else ''
-                line = event.title + until
+                until = f"until {time.strftime('%H:%M', time.localtime(event.stop))}" if event.stop else ''
+                title, line = event.title, ' · '.join(part for part in (event.title, until) if part)
                 about, picture = self._about(event)
+                if event.stop and event.stop > event.start:
+                    progress = min(1.0, max(0.0, (now - event.start) / (event.stop - event.start)))
             state.card = Card('Last watched', channel.name, line, 'Watch', lambda: window.play_channel_by_data(channel),
-                              about=about, picture=picture)
+                              about=about, picture=picture, title=title, until=until, progress=progress if title else None,
+                              channel=channel)
         else:
             text = "Double-click a channel, or drag it here."
             if settings:

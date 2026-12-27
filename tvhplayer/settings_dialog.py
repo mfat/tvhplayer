@@ -46,6 +46,7 @@ try:
     from .two_line_list import dot_icon
     from .ui_theme import accent_choices, accent_swatch, style_names, window_color_choices, window_swatch
     from .settings_widgets import Chip, ChipRow, FindField, SettingRow, SettingsGroup, SettingsNav, SettingsPage, ToggleSwitch
+    from .start_backgrounds import BackdropChooser
 except ImportError:
     from a11y import describe, explain
     from core import features
@@ -64,6 +65,7 @@ except ImportError:
     from two_line_list import dot_icon
     from ui_theme import accent_choices, accent_swatch, style_names, window_color_choices, window_swatch
     from settings_widgets import Chip, ChipRow, FindField, SettingRow, SettingsGroup, SettingsNav, SettingsPage, ToggleSwitch
+    from start_backgrounds import BackdropChooser
 
 THEME_SHORT = ("TVHplayer is the app's own look, and Organic its rounder, warmer one, as in Jottr. "
                "The others are the styles Qt offers on this computer.")
@@ -82,6 +84,8 @@ MARK_HELP = (
 )
 CONTINUE_HELP = 'Movies and episodes you have not finished.'
 SUGGEST_HELP = 'Shows that are on now or start within 30 minutes.'
+BACKDROP_HELP = 'Random shows a different one each time TVHplayer starts.'
+BACKDROP_MOVES_HELP = 'It stays still where your system has animations turned off.'
 TEAMS_HELP = 'Today’s matches are suggested from all your channels.'
 ONLINE_HELP = 'Finds more about shows and matches with the services below.'
 SERVICE_ROWS = (
@@ -498,6 +502,14 @@ class SettingsDialog(QDialog):
         self.suggest_check.setChecked(host.shows_suggestions())
         describe(self.suggest_check, description=SUGGEST_HELP)
         group.add_row(SettingRow('Show su&ggestions', SUGGEST_HELP, self.suggest_check))
+        self.backdrop_chooser = BackdropChooser(host.start_background())
+        self.backdrop_chooser.picked.connect(host.set_start_background)
+        group.add_row(SettingRow('Background', BACKDROP_HELP, self.backdrop_chooser, stacked=True))
+        self.backdrop_moves_check = ToggleSwitch('Animate the background')
+        self.backdrop_moves_check.setChecked(host.start_background_moves())
+        describe(self.backdrop_moves_check, description=BACKDROP_MOVES_HELP)
+        self.backdrop_moves_check.toggled.connect(host.set_start_background_moves)
+        group.add_row(SettingRow('Animate the background', BACKDROP_MOVES_HELP, self.backdrop_moves_check))
 
     def _add_suggestions(self, page, host):
         group = page.add(SettingsGroup('Suggestions'))
