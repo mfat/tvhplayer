@@ -187,5 +187,5 @@ def test_damaged_sizes_are_left_out():
     from tvhplayer.core.config import _normalize
 
     for bad in ('wide', -4, True, None, 10 ** 6, 2.5):
-        config = _normalize({'group_list_width': bad, 'guide_details_height': bad})
-        assert config['group_list_width'] == 0 and config['guide_details_height'] == 0
+        config = _normalize({'group_list_width': bad, 'category_list_width': bad, 'guide_details_height': bad})
+        assert config['group_list_width'] == config['category_list_width'] == config['guide_details_height'] == 0

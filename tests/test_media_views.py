@@ -5,7 +5,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
 from test_direct_window import Window
 
@@ -324,6 +324,51 @@ def test_a_narrow_list_has_no_posters_and_a_drop_down_of_categories(tv):
     tv.window.splitter.setSizes([446, 734])
     tv.app.processEvents()
     assert pane.categories.isVisibleTo(pane) and pane.categories.currentItem().text() == 'Family'
+
+
+def test_the_categories_and_seasons_are_dragged_wider_and_stay_so(tv):
+    from tvhplayer.sidebar import GroupList
+
+    window = tv.window
+    pane = tv.go(VIEW_MOVIES)
+    window.splitter.setSizes([600, 580])
+    tv.settle()
+
+    def drag(edge, by):
+        QTest.mousePress(edge, Qt.MouseButton.LeftButton, pos=QPoint(3, 50))
+        QTest.mouseMove(edge, QPoint(3 + by, 50))
+        QTest.mouseRelease(edge, Qt.MouseButton.LeftButton, pos=QPoint(3, 50))
+        tv.settle()
+
+    before, listed = pane.categories.width(), pane.list.width()
+    drag(pane.categories_edge, 80)
+    assert pane.categories.width() == before + 80 and pane.list.width() == listed - 80
+    assert window.config['category_list_width'] == before + 80
+    # One width for Movies and Series, and for the seasons of a show. The channel groups keep their own.
+    assert window.config['group_list_width'] == 0
+    series = tv.go(VIEW_SERIES)
+    tv.settle()
+    assert series.categories.width() == before + 80
+    tv.double_click(series.list, tv.select(series.list, series.rows, 'North Bay'))
+    tv.until(lambda: series.seasons.count() == 2, 'the seasons')
+    tv.settle()
+    assert series.seasons.width() == before + 80 and series.seasons_edge.isVisibleTo(series)
+    drag(series.seasons_edge, -40)
+    assert series.seasons.width() == before + 40 == pane.categories.width()
+    # A narrower pane is not held open by them, and the width chosen comes back with the room.
+    drag(series.seasons_edge, 200)
+    chosen = window.config['category_list_width']
+    assert before + 40 < chosen <= GroupList.MOST
+    tv.go(VIEW_MOVIES)
+    window.splitter.setSizes([330, 850])
+    tv.settle()
+    assert pane.width() < 340 and pane.categories_edge.isHidden() and pane.category_combo.isVisibleTo(pane)
+    window.splitter.setSizes([600, 580])
+    tv.settle()
+    assert pane.categories.width() == chosen and pane.categories_edge.isVisibleTo(pane)
+    QTest.mouseDClick(pane.categories_edge, Qt.MouseButton.LeftButton)
+    tv.settle()
+    assert pane.categories.width() == before == series.seasons.width() and window.config['category_list_width'] == 0
 
 
 def test_an_answer_for_a_source_that_was_left_is_dropped(tv, monkeypatch):

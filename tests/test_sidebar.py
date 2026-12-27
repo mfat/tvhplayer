@@ -270,3 +270,39 @@ def test_the_list_of_groups_is_dragged_wider_and_stays_so(monkeypatch, tmp_path)
     finally:
         window.close()
         app.processEvents()
+
+
+def test_in_a_narrow_pane_the_groups_still_follow_the_pointer(monkeypatch, tmp_path):
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+
+    app, _ui, window, _names = _server_window(monkeypatch, tmp_path)
+    try:
+        window.resize(1200, 700)
+        window.splitter.setSizes([200, 1000])
+        _settle(app)
+        groups, edge = window.tag_row, window.tag_edge
+
+        def drag(by):
+            before = groups.width()
+            QTest.mousePress(edge, Qt.MouseButton.LeftButton, pos=QPoint(3, 50))
+            QTest.mouseMove(edge, QPoint(3 + by, 50))
+            QTest.mouseRelease(edge, Qt.MouseButton.LeftButton, pos=QPoint(3, 50))
+            _settle(app)
+            return groups.width() - before
+
+        # As wide as long names make them by themselves.
+        groups.choose_width(groups.WIDEST - 40)
+        _settle(app)
+        pane = window.left_pane.width()
+        assert drag(40) == 40
+        # At the most there is room for, dragging further does not make them narrower.
+        assert drag(200) >= 0
+        assert drag(20) == 0
+        QTest.keyClick(edge, Qt.Key.Key_Right)
+        assert groups.width() >= groups.WIDEST
+        assert window.channel_list.width() >= 90 and window.left_pane.width() <= pane + 16
+        assert drag(-60) == -60
+    finally:
+        window.close()
+        app.processEvents()

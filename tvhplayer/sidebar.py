@@ -5,7 +5,7 @@ import re
 from PyQt6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QApplication, QButtonGroup, QListView, QMenu, QStyle, QStyledItemDelegate, QStyleOption,
+    QAbstractItemView, QApplication, QButtonGroup, QListView, QListWidget, QMenu, QStyle, QStyledItemDelegate, QStyleOption,
     QStyleOptionViewItem, QVBoxLayout, QWidget,
 )
 
@@ -142,15 +142,48 @@ class GroupDelegate(QStyledItemDelegate):
         painter.restore()
 
 
-class GroupList(QListView):
+class ChosenWidth:
+    """A list whose width is chosen with the GroupEdge beside it."""
+
+    # What a chosen width is kept within.
+    LEAST, MOST = 60, 400
+    # 0 is as wide as the list is by itself.
+    chosen_width = 0
+    _natural = 0
+
+    def choose_width(self, width):
+        """Keep the list ``width`` wide, or with 0 as wide as it is by itself."""
+        self.chosen_width = max(self.LEAST, min(self.MOST, width)) if width else 0
+        self._apply_width()
+
+    def _apply_width(self):
+        self.setFixedWidth(self.chosen_width or self._natural)
+
+
+class SideList(ChosenWidth, QListWidget):
+    """Categories or seasons, beside what is in them. Gives way in a narrow pane."""
+
+    def __init__(self, natural, parent=None):
+        super().__init__(parent)
+        self._natural, self._room = natural, self.MOST
+        self._apply_width()
+
+    def fit(self, pane):
+        """Leave the other list its room in a pane ``pane`` wide; the chosen width returns with the space."""
+        self._room = max(self.LEAST, pane - GroupEdge.WIDTH - GroupEdge.ROOM)
+        self._apply_width()
+
+    def _apply_width(self):
+        self.setFixedWidth(min(self.chosen_width or self._natural, self._room))
+
+
+class GroupList(ChosenWidth, QListView):
     """The channel groups. ``combo``, which is never shown, holds them and the chosen one."""
 
     WIDTH = 104
     # Many playlists begin their groups' names alike, such as with a country.
     WIDEST = 190
     clear_recents = pyqtSignal()
-    # What a width chosen with the edge beside the list is kept within.
-    LEAST, MOST = 60, 400
     # Enough to know how long the names are; a playlist can have thousands.
     MEASURED = 200
 
@@ -198,14 +231,6 @@ class GroupList(QListView):
         self._natural = max(self.WIDTH, min(self.WIDEST, longest + room))
         self._apply_width()
 
-    def choose_width(self, width):
-        """Keep the list ``width`` wide whatever its names, or with 0 as wide as they need."""
-        self.chosen_width = max(self.LEAST, min(self.MOST, width)) if width else 0
-        self._apply_width()
-
-    def _apply_width(self):
-        self.setFixedWidth(self.chosen_width or self._natural)
-
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() == QEvent.Type.FontChange and self.model() is not None:
@@ -228,37 +253,40 @@ class GroupList(QListView):
 
 
 class GroupEdge(QWidget):
-    """Between the groups and the channels: drag it, or use the arrow keys, for wider or narrower groups."""
+    """Between a list of groups and what is in them: drag it, or use the arrow keys, to resize the groups."""
 
     WIDTH = 6
     STEP = 10
-    # What stays for the channels.
-    ROOM = 160
+    # What stays for the other list. Long names take 190 by themselves, and the pane can be about 310.
+    ROOM = 112
 
     changed = pyqtSignal(int)
 
-    def __init__(self, groups, parent=None):
+    def __init__(self, groups, parent=None, name="groups"):
         super().__init__(parent)
-        self._groups, self._from = groups, None
+        self._groups, self._from, self._most = groups, None, 0
         self.setFixedWidth(self.WIDTH)
         self.setCursor(Qt.CursorShape.SplitHCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setToolTip("Drag to resize. Double-click to fit the names.")
-        describe(self, "Resize groups", "Drag left or right, or use the arrow keys, to resize the list of groups.")
+        describe(self, f"Resize {name}", f"Drag left or right, or use the arrow keys, to resize the list of {name}.")
 
-    def _resize(self, width):
-        room = self.parentWidget().width() - self.WIDTH - self.ROOM
-        self._groups.choose_width(max(GroupList.LEAST, min(width, room)))
+    def _limit(self):
+        """The widest the groups may get. Never less than they are: dragging right must not make them narrower."""
+        return max(self.parentWidget().width() - self.WIDTH - self.ROOM, self._groups.width())
+
+    def _resize(self, width, most):
+        self._groups.choose_width(max(self._groups.LEAST, min(width, most)))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self._from = event.globalPosition().x() - self._groups.width()
+            self._from, self._most = event.globalPosition().x() - self._groups.width(), self._limit()
             self.update()
 
     def mouseMoveEvent(self, event):
         if self._from is not None:
-            self._resize(round(event.globalPosition().x() - self._from))
+            self._resize(round(event.globalPosition().x() - self._from), self._most)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self._from is not None:
@@ -277,7 +305,7 @@ class GroupEdge(QWidget):
         if step is None:
             super().keyPressEvent(event)
             return
-        self._resize(self._groups.width() + step)
+        self._resize(self._groups.width() + step, self._limit())
         self.changed.emit(self._groups.chosen_width)
 
     def paintEvent(self, _event):

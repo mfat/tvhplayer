@@ -118,6 +118,8 @@ def default_config():
         'pane_widths_with_groups': False,
         # Width of the list of groups and height of the panel under the guide; 0 until dragged.
         'group_list_width': 0,
+        # The same for the categories and seasons of Movies and Series.
+        'category_list_width': 0,
         'guide_details_height': 0,
         # The channel list and the views' buttons, left of the player.
         'sidebar_visible': True,
@@ -389,7 +391,7 @@ def _normalize(data):
     usable = (isinstance(widths, list) and len(widths) == 3
               and all(isinstance(width, int) and not isinstance(width, bool) and 0 < width < 20000 for width in widths))
     cfg['pane_widths'] = list(widths) if usable else []
-    for key in ('group_list_width', 'guide_details_height'):
+    for key in ('group_list_width', 'category_list_width', 'guide_details_height'):
         size = cfg.get(key)
         cfg[key] = size if type(size) is int and 0 < size < 20000 else 0
     choice = cfg.get('live_resize', None)

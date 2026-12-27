@@ -24,7 +24,7 @@ try:
     from .core.media_catalog import EMPTY, MOVIES, NEVER, READY, SERIES, SHOW, STALE
     from .core.media_continue import continue_watching
     from .core.playlist import EPISODE, MOVIE
-    from .sidebar import GroupDelegate
+    from .sidebar import GroupDelegate, GroupEdge, GroupList, SideList
     from .two_line_list import on_enter
     from .workers import Workers
 except ImportError:
@@ -35,7 +35,7 @@ except ImportError:
     from core.media_catalog import EMPTY, MOVIES, NEVER, READY, SERIES, SHOW, STALE
     from core.media_continue import continue_watching
     from core.playlist import EPISODE, MOVIE
-    from sidebar import GroupDelegate
+    from sidebar import GroupDelegate, GroupEdge, GroupList, SideList
     from two_line_list import on_enter
     from workers import Workers
 
@@ -561,17 +561,18 @@ class MediaPane(QWidget):
         self.category_combo.hide()
         page.addWidget(self.category_combo)
         middle = QHBoxLayout()
-        middle.setSpacing(6)
-        self.categories = QListWidget()
+        middle.setSpacing(0)
+        self.categories = SideList(CATEGORIES)
         self.categories.setObjectName('channelGroups')
         self.categories.setItemDelegate(GroupDelegate(self.categories))
-        self.categories.setFixedWidth(CATEGORIES)
         self.categories.setUniformItemSizes(True)
         self.categories.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         describe(self.categories, 'Categories', f'Show only the {self.lower} of one category.')
         self.categories.currentItemChanged.connect(
             lambda item, _old: item is not None and self._choose_category(item.data(Qt.ItemDataRole.UserRole)))
+        self.categories_edge = GroupEdge(self.categories, self.list_page, 'categories')
         middle.addWidget(self.categories)
+        middle.addWidget(self.categories_edge)
         right = QVBoxLayout()
         right.setSpacing(6)
         self.search_box = QLineEdit()
@@ -628,14 +629,21 @@ class MediaPane(QWidget):
         head.addLayout(names, 1)
         show.addLayout(head)
         inner = QHBoxLayout()
-        inner.setSpacing(6)
-        self.seasons = QListWidget()
+        inner.setSpacing(0)
+        self.seasons = SideList(CATEGORIES)
         self.seasons.setObjectName('channelGroups')
         self.seasons.setItemDelegate(GroupDelegate(self.seasons))
-        self.seasons.setFixedWidth(CATEGORIES)
         describe(self.seasons, 'Seasons', 'Show the episodes of one season.')
         self.seasons.currentItemChanged.connect(lambda item, _old: item is not None and self._load_episodes())
+        self.seasons_edge = GroupEdge(self.seasons, self.show_page, 'seasons')
         inner.addWidget(self.seasons)
+        inner.addWidget(self.seasons_edge)
+        for edge in (self.categories_edge, self.seasons_edge):
+            edge.changed.connect(self.host.remember_category_width)
+        self.choose_list_width(self.host.config['category_list_width'])
+        # Wide categories do not hold the pane open: they give way in resizeEvent. The views share
+        # a pane, and this leaves the channels room beside groups with long names.
+        self.setMinimumWidth(GroupList.WIDEST + GroupEdge.WIDTH + GroupEdge.ROOM)
         side = QVBoxLayout()
         side.setSpacing(6)
         self.show_words = QLabel()
@@ -1026,6 +1034,7 @@ class MediaPane(QWidget):
         self.show_title.setText(row.title if row is not None else LOOSE)
         self.show_line.setText(str(row.item.year) if row is not None and row.item.year else '')
         self.seasons.setVisible(row is not None)
+        self.seasons_edge.setVisible(row is not None)
         self.stack.setCurrentWidget(self.show_page)
         if row is None:
             self._load_episodes()
@@ -1197,12 +1206,20 @@ class MediaPane(QWidget):
 
     # ---- its width
 
+    def choose_list_width(self, width):
+        """The categories and the seasons ``width`` wide, or with 0 as wide as they are by themselves."""
+        self.categories.choose_width(width)
+        self.seasons.choose_width(width)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self.categories.fit(self.width())
+        self.seasons.fit(self.width())
         narrow = self.width() < NARROW
         if narrow != self._narrow:
             self._narrow = narrow
             self.categories.setVisible(not narrow)
+            self.categories_edge.setVisible(not narrow)
             self.category_combo.setVisible(narrow)
             self.list.itemDelegate().posters = not narrow
             self.details.narrow(narrow)

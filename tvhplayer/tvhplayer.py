@@ -7452,6 +7452,13 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self.config['group_list_width'] = width
         self.save_config()
 
+    def remember_category_width(self, width):
+        """Movies and Series share one width for their categories and seasons."""
+        self.config['category_list_width'] = width
+        for pane in self.media_panes.values():
+            pane.choose_list_width(width)
+        self.save_config()
+
     def _show_guide_details(self):
         """The panel under the guide as high as it was left, once the guide has its size."""
         if self._guide is not None and not self._closing:
