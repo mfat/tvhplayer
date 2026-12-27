@@ -229,7 +229,7 @@ def test_nothing_is_sent_until_it_is_turned_on(looked):
     time.sleep(0.05)
     assert looked.web.asked == []
     dialog = window.show_settings()
-    dialog.show_page('Playback')
+    dialog.show_page('Content')
     dialog.look_up_check.click()
     assert window.config['look_up_shows'] is True
     widgets = lambda: looked.screen.card_widgets

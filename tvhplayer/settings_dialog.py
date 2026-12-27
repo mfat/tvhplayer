@@ -76,7 +76,7 @@ MARK_HELP = (
     "Channels that failed the server's last test are faded in the channel list and say Not working. "
     'Right-click one to test it again.'
 )
-PLAY_HELP = 'When this is off, the player offers your last channel instead.'
+CONTINUE_HELP = 'Movies and episodes you have not finished.'
 SUGGEST_HELP = 'Shows that are on now or start within 30 minutes.'
 TEAMS_HELP = 'Today’s matches are suggested from all your channels.'
 LOOK_UP_HELP = ('Finds a picture and a description when the program guide has none. '
@@ -158,7 +158,8 @@ class SettingsDialog(QDialog):
     PAGES = (
         ('General', 'Startup, background, sleep'),
         ('Appearance', 'Theme, light or dark'),
-        ('Playback', 'Startup, suggestions, timeshift'),
+        ('Playback', 'Startup, languages, timeshift'),
+        ('Content', 'Last watched, suggestions'),
         ('Channels', 'Logos, imported playlists'),
         ('Recordings', 'Folder, format, padding'),
         ('Conversion', 'Edit-friendly copies'),
@@ -166,7 +167,8 @@ class SettingsDialog(QDialog):
     )
     # In the icons folder: Google's Material Symbols, like those of the player.
     PAGE_ICONS = {
-        'General': 'tune.svg', 'Appearance': 'palette.svg', 'Playback': 'play_circle.svg', 'Channels': 'live_tv.svg',
+        'General': 'tune.svg', 'Appearance': 'palette.svg', 'Playback': 'play_circle.svg',
+        'Content': 'view_movies.svg', 'Channels': 'live_tv.svg',
         'Recordings': 'videocam.svg', 'Conversion': 'movie_edit.svg', 'Updates': 'update.svg', 'Built-in Server': 'dns.svg',
     }
 
@@ -187,6 +189,7 @@ class SettingsDialog(QDialog):
             self._general_page(host),
             self._appearance_page(host),
             self._playback_page(host),
+            self._content_page(host),
             self._channels_page(host),
             self._recordings_page(host, has_builtin),
             self._conversion_page(host),
@@ -270,9 +273,7 @@ class SettingsDialog(QDialog):
         startup = page.add(SettingsGroup('Startup'))
         self.play_check = ToggleSwitch('Play the last channel when TVHplayer starts')
         self.play_check.setChecked(host.plays_on_start())
-        describe(self.play_check, description=PLAY_HELP)
-        startup.add_row(SettingRow('&Play the last channel when TVHplayer starts', PLAY_HELP, self.play_check))
-        self._add_suggestions(page, host)
+        startup.add_row(SettingRow('&Play the last channel when TVHplayer starts', '', self.play_check))
         channels = page.add(SettingsGroup('Channels'))
         self.fast_start_check = ToggleSwitch('Start channels faster')
         self.fast_start_check.setChecked(host.starts_channels_fast())
@@ -345,12 +346,39 @@ class SettingsDialog(QDialog):
         page.finish()
         return page
 
-    def _add_suggestions(self, page, host):
-        group = page.add(SettingsGroup('Suggestions'))
-        self.suggest_check = ToggleSwitch('Show suggestions when nothing is playing')
+    def _content_page(self, host):
+        """What the player offers while nothing plays."""
+        page = SettingsPage('Content')
+        self._add_idle_offers(page, host)
+        self._add_suggestions(page, host)
+        page.finish()
+        return page
+
+    def _add_idle_offers(self, page, host):
+        group = page.add(SettingsGroup('When nothing is playing'))
+        self.last_watched_check = ToggleSwitch('Show the last watched channel')
+        self.last_watched_check.setChecked(host.shows_last_watched())
+        group.add_row(SettingRow('Show the last &watched channel', '', self.last_watched_check))
+
+        def switched(on):
+            host.set_shows_last_watched(on)
+            self._say_suggest_from()
+
+        self.last_watched_check.toggled.connect(switched)
+        self.continue_check = None
+        if movies_and_series():
+            self.continue_check = ToggleSwitch('Show Continue watching')
+            self.continue_check.setChecked(host.shows_continue_watching())
+            describe(self.continue_check, description=CONTINUE_HELP)
+            self.continue_check.toggled.connect(host.set_shows_continue_watching)
+            group.add_row(SettingRow('Show &Continue watching', CONTINUE_HELP, self.continue_check))
+        self.suggest_check = ToggleSwitch('Show suggestions')
         self.suggest_check.setChecked(host.shows_suggestions())
         describe(self.suggest_check, description=SUGGEST_HELP)
-        group.add_row(SettingRow('Show su&ggestions when nothing is playing', SUGGEST_HELP, self.suggest_check))
+        group.add_row(SettingRow('Show su&ggestions', SUGGEST_HELP, self.suggest_check))
+
+    def _add_suggestions(self, page, host):
+        group = page.add(SettingsGroup('Suggestions'))
         field = FindField(self._find_groups, 'Add a group')
         field.picked.connect(self._add_group)
         self.suggest_chips = ChipRow('Suggest shows from', field)
@@ -445,9 +473,13 @@ class SettingsDialog(QDialog):
         self._show_suggest_from()
 
     def _say_suggest_from(self):
-        self._suggest_row.description.setText(
-            'Your last channel is always included.' if self._host.suggests_from()
-            else 'With nothing chosen, only your last channel is used.')
+        chosen, last = self._host.suggests_from(), self._host.shows_last_watched()
+        if last:
+            words = 'Your last channel is always included.' if chosen else 'With nothing chosen, only your last channel is used.'
+        else:
+            words = '' if chosen else 'With nothing chosen, no channel is used.'
+        self._suggest_row.description.setText(words)
+        self._suggest_row.description.setVisible(bool(words))
 
     def show_page(self, title):
         self.nav.setCurrentRow([name for name, _words in self.PAGES].index(title))

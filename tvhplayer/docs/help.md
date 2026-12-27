@@ -74,11 +74,11 @@ The **Split player** button over the player adds another pane. Double-click a ch
 
 ### When nothing is playing
 
-The player offers the channel you watched last, and shows that are on now or start within 30 minutes on your favorite and recent channels. Click one that is on to watch it. In **Settings → Playback → Suggestions** choose groups to suggest from too, or turn this off. When a channel stopped by itself, the reason shows there with **Try Again**.
+The player offers the channel you watched last, and shows that are on now or start within 30 minutes on your favorite and recent channels. Click one that is on to watch it. For a playlist or an account with movies and series, **Continue watching** has those you have not finished. In **Settings → Content** choose groups to suggest from too, or turn off the last channel, Continue watching or the suggestions. When a channel stopped by itself, the reason shows there with **Try Again**.
 
 **Remind Me**, beside a show that has not started, tells you a minute before it does: with a button over the player that plays it, and with a notification while you use another app. TVHplayer has to be running for that.
 
-Add your teams and leagues in **Settings → Playback → Favorite teams and leagues**, and their matches of today are suggested from all your channels. They come from the TV guide, so a match shows only when the guide names both sides, in the title or the line under it.
+Add your teams and leagues in **Settings → Content → Favorite teams and leagues**, and their matches of today are suggested from all your channels. They come from the TV guide, so a match shows only when the guide names both sides, in the title or the line under it.
 
 With **Look up shows online**, in the same place, the last channel's show gets a picture and a description from [TVmaze](https://www.tvmaze.com) when the TV guide has none. Only the name of the show is sent. It is off until you turn it on.
 

@@ -119,7 +119,7 @@ class StartOffers(QObject):
         self.window.toggle_fullscreen()
 
     def show_suggestion_settings(self):
-        self.window.show_settings().show_page('Playback')
+        self.window.show_settings().show_page('Content')
 
     def has_reminder(self, show):
         return self.window.reminders.has(self.window._channels_server, channel_key(show.channel), show.title, show.start)
@@ -212,7 +212,7 @@ class StartOffers(QObject):
         now = int(time.time())
         known, now_next, groups = self._channels()
         recents = [key for key in self.window._recent_keys() if key in known]
-        last = recents[0] if recents else None
+        last = self._last_watched(recents)
         liked = self._liked(known, now_next, groups, last, recents)
         found = suggest(liked, last, channel_key, now, self._unwanted(), most=len(liked))
         self._put_away([*found.on_now, *found.soon, *self.teams.shown(now)])
@@ -252,7 +252,7 @@ class StartOffers(QObject):
                                           "Choose where your channels come from"))
         known, now_next, groups = self._channels()
         recents = [key for key in window._recent_keys() if key in known]
-        last = recents[0] if recents else None
+        last = self._last_watched(recents)
         sections, settings = [], bool(window.config['suggestions'])
         if settings:
             liked = self._liked(known, now_next, groups, last, recents)
@@ -262,7 +262,7 @@ class StartOffers(QObject):
                      for match in [match for match in self.teams.shown(now) if not unwanted(match)][:MOST_MATCHES]]
             sections = [part for part in (("Your teams", games), ("On now", found.on_now), ("Starting soon", found.soon)) if part[1]]
         continued = [show for show in self._continued[1] if show.item.key not in self._continued_dropped] \
-            if self._continued[0] == window._channels_server else []
+            if window.config['show_continue_watching'] and self._continued[0] == window._channels_server else []
         if continued:
             sections.insert(0, ("Continue watching", list(continued)))
 
@@ -334,6 +334,10 @@ class StartOffers(QObject):
                                     picture=picture, middle=True))
 
     # Channels to suggest from
+
+    def _last_watched(self, recents):
+        """The channel with a button of its own. Without one it is a recent channel like the others."""
+        return recents[0] if recents and self.window.config['show_last_watched'] else None
 
     def _channels(self):
         """``(channels by key, now and next by key, keys by group name)`` of the shown source."""

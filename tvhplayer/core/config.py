@@ -112,6 +112,9 @@ def default_config():
         'guide_details_height': 0,
         # The channel list and the views' buttons, left of the player.
         'sidebar_visible': True,
+        # What the player offers while nothing plays: the last channel, and movies and episodes to go on with.
+        'show_last_watched': True,
+        'show_continue_watching': True,
         # Shows to watch while nothing plays, and which channels they are from.
         'suggestions': True,
         'suggest_from': [FAVORITES, RECENTS],
@@ -324,7 +327,8 @@ def _normalize(data):
     cfg['title_bar'] = None if choice is None else bool(choice)
     # Tasks was a panel beside the player until December 2026.
     cfg.pop('tasks_visible', None)
-    cfg['suggestions'] = cfg.get('suggestions') is not False
+    for key in ('show_last_watched', 'show_continue_watching', 'suggestions'):
+        cfg[key] = cfg.get(key) is not False
     cfg['suggest_from'] = clean_sources(cfg.get('suggest_from'))
     cfg['hidden_shows'] = clean_hidden(cfg.get('hidden_shows'))
     cfg['dismissed_shows'] = clean_dismissed(cfg.get('dismissed_shows'))

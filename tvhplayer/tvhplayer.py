@@ -9448,6 +9448,22 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self.config['play_on_start'] = bool(on)
         self.save_config()
 
+    def shows_last_watched(self):
+        return self.config['show_last_watched']
+
+    def set_shows_last_watched(self, on):
+        self.config['show_last_watched'] = bool(on)
+        self.save_config()
+        self.start.refresh()
+
+    def shows_continue_watching(self):
+        return self.config['show_continue_watching']
+
+    def set_shows_continue_watching(self, on):
+        self.config['show_continue_watching'] = bool(on)
+        self.save_config()
+        self.start.refresh()
+
     def shows_suggestions(self):
         return self.config['suggestions']
 

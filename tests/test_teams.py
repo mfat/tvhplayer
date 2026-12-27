@@ -167,7 +167,7 @@ def test_teams_are_chosen_in_settings(server):  # noqa: F811
     from PyQt6.QtCore import Qt
     from PyQt6.QtTest import QTest
     dialog = server.window.show_settings()
-    dialog.show_page('Playback')
+    dialog.show_page('Content')
     field = dialog.team_chips.field
     QTest.keyClicks(field, 'real mad')
     QTest.keyClick(field, Qt.Key.Key_Return)

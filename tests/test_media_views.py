@@ -497,6 +497,15 @@ def test_the_start_screen_offers_what_can_be_gone_on_with(tv):
                                                        ('Harbour Lights (2019)', 'Movie · 2019')]
     assert [state.when(row, False) for row in rows] == [('23 min left', False), ('1 h 24 min left', False)]
     assert not state.is_ahead(rows[0])
+    # Turned off in Settings, it is only in the list of movies; what was found is kept for when it is on again.
+    dialog = window.show_settings()
+    dialog.continue_check.click()
+    assert window.config['show_continue_watching'] is False
+    assert 'Continue watching' not in [name for name, _rows in window.start.start_state().sections]
+    assert pane.categories.item(0).text() == 'Continue watching'
+    dialog.continue_check.click()
+    assert window.start.start_state().sections[0][0] == 'Continue watching'
+    dialog.close()
     # Chosen there, it goes on where it was.
     window.start.watch_suggested(rows[1])
     tv.until(lambda: tv.played, 'the movie')

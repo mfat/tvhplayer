@@ -154,7 +154,7 @@ def test_what_suggestions_come_from_is_chosen_in_settings(server):
     _watched(server, 'news', 'kids')
     dialog = server.window.show_settings()
     server.window.start.show_suggestion_settings()
-    assert dialog.nav.currentItem().text() == 'Playback'
+    assert dialog.nav.currentItem().text() == 'Content'
     chips = {chip.text(): chip for chip in dialog.suggest_chips.chips}
     assert list(chips) == ['Favorites', 'Recents', 'Children'] and not dialog.suggest_chips.field.isVisibleTo(dialog)
     chips['Favorites'].click()
@@ -170,10 +170,61 @@ def test_what_suggestions_come_from_is_chosen_in_settings(server):
     assert server.screen.card_widgets['name'].text() == 'News'
 
 
+@pytest.mark.servers
+def test_the_last_watched_channel_is_turned_off_in_settings(server):
+    _watched(server, 'news', 'kids')
+    window, screen = server.window, server.screen
+    dialog = window.show_settings()
+    dialog.show_page('Content')
+    assert dialog.last_watched_check.isChecked()
+    dialog.last_watched_check.click()
+    assert screen._state.card is None and 'main' not in screen.card_widgets
+    assert screen._state.words.title == 'Choose a channel to start watching'
+    # Without a button of its own it is suggested like any recent channel, and nothing says "Last watched".
+    assert ('Evening Report', 'News · Recent') in _rows(screen)
+    assert not any('Last watched' in line for _title, line in _rows(screen))
+    assert not dialog._suggest_row.description.isVisibleTo(dialog._suggest_row)
+    window.set_suggests_from([])
+    dialog._say_suggest_from()
+    assert dialog._suggest_row.description.text() == 'With nothing chosen, no channel is used.' and _rows(screen) == []
+    # It stays off when the app is started again, and what was watched is kept.
+    assert _normalize(dict(window.config))['show_last_watched'] is False
+    assert window.config['recent_channels'] == {'tv': ['news', 'kids']}
+    # A channel that stopped is still said, with its reason.
+    window._playback_server = 'tv'
+    window._show_playback_problem('News does not play right now.', window._channels[0])
+    assert screen.card_widgets['main'].text() == 'Try Again'
+    window.start.broken = None
+    dialog.last_watched_check.click()
+    assert screen.card_widgets['caption'].text() == 'Last watched'
+    assert dialog._suggest_row.description.text() == 'With nothing chosen, only your last channel is used.'
+
+
+def test_what_is_offered_has_a_settings_page_of_its_own(server):
+    dialog = server.window.show_settings()
+    dialog.show_page('Content')
+    page = dialog.pages.currentWidget()
+    for control in (dialog.last_watched_check, dialog.continue_check, dialog.suggest_check, dialog.suggest_chips,
+                    dialog.team_chips, dialog.look_up_check, dialog.hidden_btn, dialog.recents_btn):
+        assert page.isAncestorOf(control)
+    # What turns each of the three on or off is together.
+    assert dialog.last_watched_check.parentWidget().parentWidget() is dialog.suggest_check.parentWidget().parentWidget()
+    assert dialog.suggest_chips.parentWidget().parentWidget() is not dialog.suggest_check.parentWidget().parentWidget()
+    dialog.show_page('Playback')
+    assert dialog.pages.currentWidget().isAncestorOf(dialog.play_check)
+    assert not dialog.pages.currentWidget().isAncestorOf(dialog.suggest_check)
+
+
+def test_what_is_offered_is_on_until_it_is_turned_off():
+    for key in ('show_last_watched', 'show_continue_watching'):
+        assert _normalize({})[key] is True and _normalize({key: None})[key] is True
+        assert _normalize({key: False})[key] is False
+
+
 def test_one_of_many_groups_is_found_by_typing(server):
     server.window._channel_tags += [ChannelTag(str(n), f'Group {n}') for n in range(400)]
     dialog = server.window.show_settings()
-    dialog.show_page('Playback')
+    dialog.show_page('Content')
     field = dialog.suggest_chips.field
     assert len(dialog.suggest_chips.chips) == 10 and field.isVisibleTo(dialog)
     QTest.keyClicks(field, 'group 39')
@@ -335,7 +386,7 @@ def test_a_suggestion_is_put_away_once_or_for_good(server):
     # It stays so, and Settings brings it back.
     assert _normalize(dict(window.config))['hidden_shows'] == ['match']
     dialog = window.show_settings()
-    dialog.show_page('Playback')
+    dialog.show_page('Content')
     assert dialog._hidden_row.description.text() == '1 show is not suggested.'
     dialog.hidden_btn.click()
     assert dialog._hidden_row.description.text() == 'No show is hidden.' and not dialog.hidden_btn.isEnabled()
@@ -365,7 +416,7 @@ def test_recents_are_cleared_for_a_source_and_for_all(server):
     window.tag_combo.setCurrentIndex(1)
     window._apply_channel_filter()
     dialog = window.show_settings()
-    dialog.show_page('Playback')
+    dialog.show_page('Content')
     assert window.channel_model.rowCount() == 1 and dialog.recents_btn.isEnabled()
     from PyQt6.QtGui import QContextMenuEvent
     from PyQt6.QtWidgets import QMenu

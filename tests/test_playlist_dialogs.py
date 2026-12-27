@@ -787,6 +787,15 @@ def test_settings_toggle_hiding_and_check_now(app, monkeypatch):
         def set_plays_on_start(self, on):
             self.play = on
 
+        def shows_last_watched(self):
+            return True
+
+        def shows_continue_watching(self):
+            return True
+
+        def set_shows_continue_watching(self, on):
+            pass
+
         def shows_suggestions(self):
             return True
 
