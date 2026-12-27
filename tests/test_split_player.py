@@ -148,6 +148,68 @@ def test_volume_and_mute_are_for_the_one_that_is_heard(world):
     assert not second.is_muted() and world.first.is_muted()
 
 
+def _quality_choices(menu):
+    return next((a.menu().actions() for a in menu.actions() if a.text() == 'Video &Quality'), [])
+
+
+def test_video_quality_follows_the_selected_pane_and_channel(world):
+    window, split = world.window, world.split
+    _play(world, 1)
+    _choose(world, 1, 2)
+    _play(world, 2)
+    first, second = world.first, world.made[0]
+    for player in (first, second):
+        player.qualities = [(7, '720p · 3 Mb/s'), (9, '480p · 1 Mb/s')]
+        player.quality_id = 7
+
+    choices = _quality_choices(window._video_context_menu())
+    assert [(a.text(), a.isChecked()) for a in choices] == [('720p · 3 Mb/s', True), ('480p · 1 Mb/s', False)]
+    QTest.mouseClick(split.panes[0].surface, Qt.MouseButton.LeftButton)
+    assert window.player is first and split.heard is first
+    choices[1].trigger()  # A choice left over from the second pane.
+    assert (first.quality_id, second.quality_id) == (7, 7)
+
+    window._fill_playback_menu(window.playback_menu)
+    _quality_choices(window.playback_menu)[1].trigger()
+    assert (first.quality_id, second.quality_id) == (9, 7)
+    assert first.urls == ['http://tv/c1'] and second.urls == ['http://tv/c2']
+    assert not first.is_muted() and second.is_muted() and second.is_playing()
+    choices = _quality_choices(window._video_context_menu())
+    assert [a.isChecked() for a in choices] == [False, True]
+    _play(world, 3)
+    choices[0].trigger()  # Same player, but its old channel is gone.
+    assert (first.quality_id, second.quality_id) == (9, 7)
+
+
+def test_video_quality_needs_a_playing_stream_with_a_choice(world, monkeypatch):
+    window, player = world.window, world.first
+    player.qualities, player.quality_id = [(1, '720p'), (2, '360p')], 1
+    _play(world, 1, starts=False)
+    assert not _quality_choices(window._video_context_menu())
+    player._events.handlers['playing'](None)
+    assert len(_quality_choices(window._video_context_menu())) == 2
+    player.qualities = [(1, '720p')]
+    assert not _quality_choices(window._video_context_menu())
+    player.qualities.append((2, '360p'))
+    monkeypatch.setattr(type(window.cast_manager), 'is_connected', property(lambda self: True))
+    assert not _quality_choices(window._video_context_menu())
+
+
+def test_player_bar_quality_choice_that_disappears(world, monkeypatch):
+    window, player = world.window, world.first
+    _play(world, 1)
+    player.qualities, player.quality_id = [(1, '720p'), (2, '360p')], 1
+    shown = []
+    bar = window.controls_bar
+    monkeypatch.setattr(bar, 'popup_above', lambda menu, anchor: shown.append(menu))
+    QTest.mouseClick(bar.tracks_btn, Qt.MouseButton.LeftButton)
+    menu, = shown
+    assert 'Quality' in menu.accessibleName()
+    player.qualities.pop()
+    _quality_choices(menu)[1].trigger()
+    assert player.quality_id == 1 and 'no longer available' in window.status_label.text()
+
+
 def test_closing_panes(world):
     window, split = world.window, world.split
     _play(world, 1)

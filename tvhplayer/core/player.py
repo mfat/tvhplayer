@@ -177,6 +177,14 @@ class Player(ABC):
     def set_muted(self, muted: bool):
         """Silence or restore sound."""
 
+    def video_qualities(self) -> Tuple[List[Tuple[int, str]], Optional[int]]:
+        """Available (id, label) pairs and the current id, local to this stream."""
+        return [], None
+
+    def set_video_quality(self, quality_id: int) -> bool:
+        """Request a quality change in place. False if the choice is unavailable."""
+        return False
+
     def audio_tracks(self) -> List[Tuple[int, str]]:
         """``(id, name)`` of each sound track in the stream. The default has none."""
         return []

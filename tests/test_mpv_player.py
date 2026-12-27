@@ -91,6 +91,10 @@ class _Mpv:
 
     def command_async(self, *args):
         self.messages.append(args)
+        if args[0] == 'set' and args[1].startswith('file-local-options/'):
+            answer = Future()
+            answer.set_result(None)
+            return answer
         if args[0] == 'set':
             self.props[args[1]] = {'yes': True, 'no': False}[args[2]]
         if args[0] == 'expand-text' and 'seekable' in args[1]:
@@ -1069,6 +1073,159 @@ def test_begin_shutdown_stops_asynchronously_and_rejects_late_playback(engine, m
     assert mpv.terminated
 
 
+def _hls_tracks():
+    return [
+        {'id': 1, 'type': 'video', 'program-id': 0, 'hls-bitrate': 850000, 'demux-h': 360},
+        {'id': 2, 'type': 'video', 'program-id': 1, 'hls-bitrate': 3500000, 'demux-h': 720, 'selected': True},
+        {'id': 3, 'type': 'audio', 'program-id': 0, 'lang': 'eng'},
+        {'id': 4, 'type': 'audio', 'program-id': 0, 'lang': 'fra'},
+        {'id': 5, 'type': 'audio', 'program-id': 1, 'lang': 'fra', 'selected': True},
+    ]
+
+
+def test_video_quality_switches_the_matching_sound_without_reopening(engine):
+    player, mpv, _ = engine
+    player.play('https://test.invalid/live', headers={'Cookie': 'session'})
+    mpv.observed['track-list']('track-list', _hls_tracks())
+    assert player.video_qualities() == ([(2, '720p · 3.5 Mb/s'), (1, '360p · 850 kb/s')], 2)
+    assert not player.set_video_quality(7)
+    assert player.set_video_quality(2) and not mpv.messages
+    assert player.set_video_quality(1)
+    assert mpv.messages == [('set', 'file-local-options/vid', '1'), ('set', 'file-local-options/aid', '4')]
+    assert len(mpv.loaded) == 1 and mpv.props['http-header-fields'] == ['Cookie: session']
+    player.play('https://test.invalid/next')
+    assert player.video_qualities() == ([], None)
+    assert not player.set_video_quality(1)
+
+
+@pytest.mark.parametrize('change', [{'program-ids': [0, 1]}, {'selected': False}, {'external': True}])
+def test_video_quality_leaves_shared_disabled_or_external_audio_alone(engine, change):
+    player, mpv, _ = engine
+    player.play('live')
+    tracks = _hls_tracks()
+    tracks[-1].update(change)
+    mpv.observed['track-list']('track-list', tracks)
+    assert player.set_video_quality(1)
+    assert mpv.messages == [('set', 'file-local-options/vid', '1')]
+
+
+def test_video_quality_uses_grouped_hls_editions_including_zero(engine):
+    player, mpv, _ = engine
+    player.play('live')
+    mpv.observed['track-list']('track-list', [_hls_tracks()[1]])
+    mpv.observed['edition-list']('edition-list', [
+        {'id': 0, 'metadata': {'variant_bitrate': '800000'}, 'title': 'Bitrate: 800 kbps (h264 640x360 25 fps)'},
+        {'id': 1, 'metadata': {'variant_bitrate': '3500000'}, 'title': 'Bitrate: 3.500 Mbps (h264 1280x720 25 fps)'},
+        {'id': 2, 'metadata': {'variant_bitrate': 'unknown'}},
+        {'id': 3, 'metadata': {'variant_bitrate': '100000'}, 'title': 'Bitrate: 100 kbps (aac [LC] 1ch 44100 Hz)'},
+    ])
+    mpv.observed['current-edition']('current-edition', 1)
+    assert player.video_qualities() == ([(1, '720p · 3.5 Mb/s'), (0, '360p · 800 kb/s')], 1)
+    assert not player.set_video_quality(3)
+    assert player.set_video_quality(0)
+    assert mpv.messages == [('set', 'file-local-options/edition', '0')]
+    mpv.observed['current-edition']('current-edition', 0)
+    assert player.video_qualities()[1] == 0
+    player.stop()
+    assert not player.set_video_quality(1)
+
+
+def test_video_quality_keeps_the_recorded_tracks_during_a_cache_dump(engine):
+    player, mpv, _ = engine
+    player.play('live')
+    mpv.observed['track-list']('track-list', _hls_tracks())
+    player._buffer_recorder = types.SimpleNamespace(is_running=True)
+    assert player.video_qualities() == ([], None)
+    assert not player.set_video_quality(1) and not mpv.messages
+    player._buffer_recorder.is_running = False
+    assert player.set_video_quality(1)
+
+
+def test_video_quality_ignores_artwork_unrelated_tracks_and_missing_metadata(engine):
+    player, mpv, _ = engine
+    player.play('live')
+    tracks = _hls_tracks()
+    for other in ({'albumart': True}, {'image': True}, {'external': True}, {'hls-bitrate': None},
+                  {'hls-bitrate': 0}, {'hls-bitrate': 'unknown'}):
+        mpv.observed['track-list']('track-list', [{**tracks[0], **other}, tracks[1]])
+        assert player.video_qualities() == ([], None)
+    mpv.observed['track-list']('track-list', tracks)
+    mpv.observed['edition-list']('edition-list', [{'id': 0, 'title': 'News'}, {'id': 1, 'title': 'Sport'}])
+    assert player.video_qualities() == ([], None)
+
+
+@pytest.mark.parametrize('after', ['same', 'switch', 'stop', 'close', 'retry', 'cancel'])
+def test_video_quality_failure_is_reported_only_on_its_own_stream(engine, after):
+    player, mpv, _ = engine
+    queued, replies, said = [], [], []
+    player.set_handlers(schedule=queued.append)
+    player.show_message = said.append
+    player.play('live')
+    mpv.observed['track-list']('track-list', _hls_tracks())
+    mpv.command_async = lambda *args: replies.append(Future()) or replies[-1]
+    assert player.set_video_quality(1)
+    for reply in replies:
+        if after == 'cancel':
+            reply.cancel()
+        else:
+            reply.set_exception(SystemError('failed'))
+    if after == 'switch':
+        player.play('other')
+    elif after == 'stop':
+        player.stop()
+    elif after == 'close':
+        player.begin_shutdown()
+        player.close()
+    elif after == 'retry':
+        assert player.set_video_quality(1)
+    for deliver in queued:
+        deliver()
+    assert said == (['Could not change video quality.'] if after == 'same' else [])
+
+
+@pytest.mark.skipif(not shutil.which('ffmpeg'), reason='needs ffmpeg')
+def test_real_libmpv_changes_hls_picture_and_audio_in_place(tmp_path):
+    try:
+        import mpv  # noqa: F401
+    except (ImportError, OSError):
+        pytest.skip('libmpv is not installed')
+    from tvhplayer.core.mpv_player import MpvPlayer
+
+    # Different sample rates tell us which variant supplies the sound, even
+    # when the player only exposes the tracks in the current edition.
+    master = tmp_path / 'master.m3u8'
+    lines = ['#EXTM3U']
+    for name, size, rate, hz in [('low', '160x90', 350000, 44100), ('high', '320x180', 900000, 48000)]:
+        subprocess.run([
+            'ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc2=s={size}:r=12',
+            '-f', 'lavfi', '-i', f'sine=sample_rate={hz}',
+            '-t', '20', '-c:v', 'mpeg2video', '-g', '12', '-c:a', 'aac', '-f', 'hls', '-hls_time', '1',
+            '-hls_list_size', '0', f'{name}.m3u8',
+        ], cwd=tmp_path, check=True, timeout=60)
+        lines.extend([f'#EXT-X-STREAM-INF:BANDWIDTH={rate},RESOLUTION={size}', f'{name}.m3u8'])
+    master.write_text('\n'.join(lines) + '\n')
+    player = MpvPlayer()
+    player._mpv['vo'] = player._mpv['ao'] = 'null'
+
+    def playing(height, hz):
+        return player._mpv.height == height and (player._mpv.audio_params or {}).get('samplerate') == hz
+
+    try:
+        player.play(str(master))
+        assert _wait(lambda: len(player.video_qualities()[0]) == 2 and playing(180, 48000)
+                     and (player._mpv.time_pos or 0) > 0.05)
+        choices, high = player.video_qualities()
+        low = choices[-1][0]
+        entry = player._entry
+        assert high != low and player.set_video_quality(low)
+        assert _wait(lambda: player.video_qualities()[1] == low and playing(90, 44100))
+        assert player._entry == entry
+        player.play(str(master))
+        assert _wait(lambda: player.video_qualities()[1] == high and playing(180, 48000))
+    finally:
+        player.close()
+
+
 def test_tracks_that_look_alike_are_told_apart(engine):
     player, mpv, _seen = engine
     mpv.track_list = [
@@ -1600,6 +1757,121 @@ def test_real_libmpv_on_a_connection_too_slow_for_the_best_quality(real, tmp_pat
         real.play(f'http://127.0.0.1:{server.server_port}/all.m3u8')
         assert _wait(lambda: real.stops or (real._mpv.time_pos or 0) > 12, 40)
         assert bool(real.stops) is (bitrate == 'max')
+    finally:
+        real.stop()
+        server.shutdown()
+        server.server_close()
+
+
+def _gathered(engine):
+    """A channel with two qualities that gathered what it starts with, and plays."""
+    player, mpv, _seen = engine
+    player.set_handlers(on_waiting=lambda _on: None)
+    player.set_buffering(30, 15)
+    player.play('live')
+    mpv.observed['track-list']('track-list', _hls_tracks())
+    _fills(mpv, True)
+    _fills(mpv, False, 100)
+    assert mpv.props['cache-pause-wait'] == 15 and mpv.props['cache-pause-initial'] is False
+    mpv.messages.clear()
+    return player, mpv
+
+
+def test_another_quality_is_gathered_before_it_runs(engine):
+    player, mpv = _gathered(engine)
+    assert player.set_video_quality(1)
+    assert mpv.messages[-1] == ('seek', '0', 'relative', 'exact')
+    assert mpv.props['cache-pause-wait'] == 30 and mpv.props['cache-pause-initial'] is True
+    _fills(mpv, True, 50)
+    assert player.buffering() == (15, 30, True)
+    # Changed once more meanwhile: it waits already.
+    mpv.messages.clear()
+    assert player.set_video_quality(1)
+    assert not [message for message in mpv.messages if message[0] == 'seek'] and mpv.props['cache-pause-wait'] == 30
+    _fills(mpv, False, 100)
+    assert mpv.props['cache-pause-wait'] == 15 and mpv.props['cache-pause-initial'] is False
+
+
+def test_the_same_quality_or_no_buffering_leaves_the_channel_running(engine):
+    player, mpv = _gathered(engine)
+    assert player.set_video_quality(2) and not mpv.messages and mpv.props['cache-pause-wait'] == 15
+    player.play('other')
+    mpv.observed['track-list']('track-list', _hls_tracks())
+    mpv.messages.clear()
+    assert player.set_video_quality(1)
+    assert [message[0] for message in mpv.messages] == ['set', 'set'] and mpv.props['cache-pause-initial'] is False
+
+
+@pytest.mark.parametrize('at_once', [False, True])
+def test_a_quality_that_could_not_be_chosen_gathers_nothing(engine, monkeypatch, at_once):
+    player, mpv = _gathered(engine)
+    player.show_message = lambda _text: None
+    replies = []
+
+    def refuse(*_args):
+        if at_once:
+            raise RuntimeError('closing')
+        replies.append(Future())
+        return replies[-1]
+
+    monkeypatch.setattr(mpv, 'command_async', refuse)
+    assert player.set_video_quality(1) is not at_once
+    for reply in replies[:2]:
+        reply.set_exception(SystemError('failed'))
+    assert mpv.props['cache-pause-wait'] == 15 and mpv.props['cache-pause-initial'] is False
+
+
+@pytest.mark.parametrize('live', [False, True])
+def test_real_libmpv_gathers_again_after_a_change_of_quality(real, tmp_path, live):
+    import http.server
+
+    master = '#EXTM3U\n'
+    for name, size, rate in (('low', '160x90', 350_000), ('high', '320x180', 900_000)):
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc2=s={size}:r=25', '-f', 'lavfi', '-i', 'sine', '-t', '50',
+                        '-c:v', 'mpeg2video', '-g', '25', '-c:a', 'aac', '-f', 'hls', '-hls_time', '1', '-hls_list_size', '0',
+                        f'{name}.m3u8'], cwd=tmp_path, timeout=30, check=True)
+        master += f'#EXT-X-STREAM-INF:BANDWIDTH={rate},RESOLUTION={size}\n{name}.m3u8\n'
+    (tmp_path / 'all.m3u8').write_text(master)
+    began = time.monotonic()
+
+    class Lists(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = tmp_path / self.path.strip('/')
+            body = path.read_bytes()
+            if live and path.stem in ('low', 'high'):
+                # The last six seconds, as a broadcaster offers them.
+                last = int(time.monotonic() - began) + 8
+                body = (f'#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:{last - 6}\n' + ''.join(
+                    f'#EXTINF:1.0,\n{path.stem}{number}.ts\n' for number in range(last - 6, min(last, 50)))).encode()
+            elif path.suffix == '.ts':
+                time.sleep(0.4)
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except OSError:
+                pass
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Lists)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        real.set_buffering(4, 1)
+        real.play(f'http://127.0.0.1:{server.server_port}/all.m3u8')
+        assert _wait(lambda: (real._mpv.time_pos or 0) > 1 and real.buffering() is None)
+        choices, high = real.video_qualities()
+        low = choices[-1][0]
+        assert low != high and real.set_video_quality(low)
+        assert _wait(lambda: (state := real.buffering()) and state.starting and state.target == 4)
+        assert _wait(lambda: real.buffering() is None)
+        assert real.video_qualities()[1] == low and real._mpv.demuxer_cache_duration > 3
+        at = real._mpv.time_pos
+        assert _wait(lambda: real._mpv.time_pos > at + 1)
+        assert not real._mpv['cache-pause-initial'] and real._mpv['cache-pause-wait'] == 1
     finally:
         real.stop()
         server.shutdown()

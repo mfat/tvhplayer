@@ -441,8 +441,9 @@ class PlayerBar(SqueezeRow):
         self.recording_group.hide()
         right.addWidget(self.recording_group)
         self.tracks_btn = self._icon_button('tracks.svg')
-        describe(self.tracks_btn, "Subtitles and audio", "Chooses the sound track and the subtitles.")
-        self.tracks_btn.setToolTip("Subtitles and audio")
+        describe(self.tracks_btn, "Quality, audio and subtitles",
+                 "Choose video quality when available, the sound track and subtitles.")
+        self.tracks_btn.setToolTip(self.tracks_btn.accessibleName())
         right.addWidget(self.tracks_btn)
 
         # The save icon is as wide as the menu's dot and square.

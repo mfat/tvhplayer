@@ -19,6 +19,7 @@ from .player import (
     Position,
 )
 from .proxy import hide_http_proxy, stream_proxy
+from .video_quality import matching_audio, variants
 
 MPV_OPTIONS = {
     'vo': 'libmpv',
@@ -81,6 +82,8 @@ class MpvPlayer(Player):
         self._newest_entry = 0
         # The entry mpv opened last, known on its event thread only.
         self._started_entry = 0
+        self._quality_properties = {}
+        self._quality_request = None
         self._languages = (LANGUAGE_AUTO, LANGUAGE_AUTO)
         self._buffer_recorder = None
         # Set by play(); the first picture of that stream reports playback started.
@@ -113,6 +116,8 @@ class MpvPlayer(Player):
         self._mpv.observe_property('paused-for-cache', self._on_cache_wait)
         self._mpv.observe_property('cache-buffering-state', self._on_fill)
         self._mpv.observe_property('core-idle', self._on_idle)
+        for name in ('track-list', 'edition-list', 'current-edition'):
+            self._mpv.observe_property(name, self._on_quality_property)
 
     def attach(self, surface):
         """``surface`` is the video widget. It creates the render context when its GL context exists."""
@@ -148,6 +153,7 @@ class MpvPlayer(Player):
         mpv = self._mpv_module
         kind = event.event_id.value
         if kind == mpv.MpvEventID.START_FILE:
+            self._quality_properties = {}
             self._started_entry = event.data.playlist_entry_id
         elif kind == mpv.MpvEventID.PLAYBACK_RESTART:
             # Also comes after each seek; only the first picture is news.
@@ -252,6 +258,66 @@ class MpvPlayer(Player):
 
     def set_muted(self, muted: bool):
         self._mpv.mute = bool(muted)
+
+    def _on_quality_property(self, name, value):
+        # Publish a snapshot from mpv's event thread for the quality menu.
+        self._quality_properties = {**self._quality_properties, name: value}
+
+    def _quality_snapshot(self):
+        if self._shutting_down or self._entry is None or self._started_entry < self._entry:
+            return {}
+        # A running dump-cache is writing the current tracks to one file.
+        if self._buffer_recorder is not None and self._buffer_recorder.is_running:
+            return {}
+        return self._quality_properties
+
+    def video_qualities(self):
+        choices, current, _ = variants(self._quality_snapshot())
+        return choices, current
+
+    def set_video_quality(self, quality_id):
+        properties = self._quality_snapshot()
+        choices, current, option = variants(properties)
+        if quality_id not in dict(choices):
+            return False
+        if quality_id == current:
+            return True
+        changes = [(option, quality_id)]
+        if option == 'vid':
+            audio = matching_audio(properties['track-list'], quality_id)
+            if audio is not None:
+                changes.append(('aid', audio))
+
+        # File-local options are restored by mpv even when a playlist advances
+        # without a new call to play().
+        entry, request = self._started_entry, object()
+        self._quality_request = request
+
+        def failed():
+            if (not self._shutting_down and self._entry is not None and self._entry <= entry == self._started_entry
+                    and self._quality_request is request):
+                self._quality_request = None
+                self._keep_gathered()
+                self.show_message("Could not change video quality.")
+
+        def finished(reply):
+            if not self._shutting_down and not reply.cancelled() and reply.exception() is not None:
+                self._emit(failed)
+
+        again = self._gather_again()
+        try:
+            for name, value in changes:
+                reply = self._mpv.command_async('set', 'file-local-options/' + name, str(value))
+                reply.add_done_callback(finished)
+            if again and option == 'vid':
+                # mpv waits after a seek, and not after a change of track. A live stream
+                # that cannot seek runs out at once, and waits then.
+                self._mpv.command_async('seek', '0', 'relative', 'exact')
+        except (AttributeError, OSError, RuntimeError, SystemError, ValueError):
+            self._quality_request = None
+            self._keep_gathered()
+            return False
+        return True
 
     def audio_tracks(self):
         return self._tracks('audio')
@@ -390,6 +456,22 @@ class MpvPlayer(Player):
                 self._filled()
 
         self._emit(report)
+
+    def _gather_again(self):
+        """Another quality begins with nothing: gather as much as before the start. False when that is not asked for, or still goes on."""
+        start = self._buffering[0]
+        if not start or self._first_fill:
+            return False
+        self._first_fill = True
+        self._live_margin = max(LIVE_MARGIN_SECONDS, start)
+        self._mpv['cache-pause-initial'] = True
+        self._wait_for(start)
+        return True
+
+    def _keep_gathered(self):
+        """The quality did not change, so nothing was lost."""
+        if self._first_fill and not self._filling:
+            self._filled()
 
     def _filled(self):
         """The wait is over. mpv would also gather that much after each seek, so what is for the start ends here."""
