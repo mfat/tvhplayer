@@ -51,7 +51,7 @@ class _Mpv:
         self.deinterlace = 'no'
         self.track_list = []
         self.terminated = False
-        self.kind = 'no no none mpegts'
+        self.kind = 'no no none none mpegts'
         self.observed = {}
 
     def observe_property(self, name, handler):
@@ -530,8 +530,11 @@ def test_the_disk_limit_holds_while_nobody_asks_for_the_timeshift(engine, tmp_pa
 
 
 @pytest.mark.parametrize('kind, film', [
-    ('no no none mpegts', False), ('yes yes none mpegts', False), ('no no 169 hls', False), ('yes yes 169 hls', False),
-    ('yes no 353 hls', True), ('yes no 1848604 mpegts', True), ('no no 1848604 mpegts', True), ('', False),
+    ('no no none none mpegts', False), ('yes yes none none mpegts', False), ('no no 169 none hls', False), ('yes yes 169 9.0 hls', False),
+    ('yes no 353 90.0 hls', True), ('yes no 1848604 90.0 mpegts', True), ('no no 1848604 90.0 mpegts', True), ('', False),
+    # mpv 0.42 where the server cannot seek: a film says its length, a live channel has what came in so far.
+    ('no no none 5400.000000 mkv', True), ('no no none 5400.000000 mov,mp4,m4a,3gp,3g2,mj2', True), ('no no none 0.440000 mkv', False),
+    ('no no none none mkv', False), ('no no none 90.0 mpegts', False), ('no no none 90.0 hls', False), ('  none none (unavailable)', False),
 ])
 def test_a_film_is_told_from_a_live_stream(engine, kind, film):
     player, mpv, _seen = engine
@@ -541,7 +544,7 @@ def test_a_film_is_told_from_a_live_stream(engine, kind, film):
     mpv.fire(_event(_EventID.PLAYBACK_RESTART))
     mpv.fire(_event(_EventID.END_FILE, _EndFile.EOF))
     assert player.has_an_end() is film
-    mpv.kind = 'no no none mpegts'
+    mpv.kind = 'no no none none mpegts'
     player.play('http://localhost/2')
     assert player.has_an_end() is False
 
@@ -612,9 +615,15 @@ def test_real_libmpv_when_the_server_ends_the_stream(film):
             except OSError:
                 return
             with client:
-                client.recv(4096)
-                length = f'Content-Length: {len(data)}\r\n' if film else ''
-                client.sendall(f'HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\n{length}\r\n'.encode() + data)
+                asked = client.recv(4096).decode().lower()
+                if film:
+                    # mpv 0.42 knows the size only where it can seek.
+                    at = int(asked.partition('range: bytes=')[2].partition('-')[0] or 0)
+                    answer = (f'206 Partial Content\r\nAccept-Ranges: bytes\r\nContent-Length: {len(data) - at}\r\n'
+                              f'Content-Range: bytes {at}-{len(data) - 1}/{len(data)}')
+                else:
+                    at, answer = 0, '200 OK'
+                client.sendall(f'HTTP/1.1 {answer}\r\nContent-Type: audio/wav\r\n\r\n'.encode() + data[at:])
 
     threading.Thread(target=serve, daemon=True).start()
     player, seen, done = MpvPlayer(), [], threading.Event()
@@ -2088,3 +2097,17 @@ def test_real_libmpv_downloads_one_quality(real, two_qualities):
     for track in [track['id'] for track in real._mpv.track_list if track['type'] == 'audio']:
         real.set_audio_track(track)
     assert len(real.audio_tracks()) == 1 and two_qualities.asked() == {'low'}
+
+
+@pytest.mark.parametrize('film', [True, False])
+def test_real_libmpv_tells_a_film_where_the_server_cannot_seek(real, sends, tmp_path, film):
+    """Such a server says no size to mpv 0.42, and the film would begin again as a channel that was cut off."""
+    path = tmp_path / 'film.mkv'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=s=160x90:r=5', '-t', '90', '-c:v', 'mpeg4', '-g', '5', '-f', 'matroska',
+                    *([] if film else ['-live', '1']), str(path)], timeout=30, check=True)
+    playing, ended = threading.Event(), threading.Event()
+    real.set_handlers(on_playing=playing.set, on_stopped=ended.set)
+    # A film comes as fast as it can, a channel as it is sent.
+    real.play(sends(path.read_bytes(), lambda _number: 0 if film else 0.1))
+    assert playing.wait(15)
+    assert _wait(real.has_an_end, 3) is film

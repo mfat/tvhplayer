@@ -47,6 +47,8 @@ DEINTERLACE_VALUES = {DEINTERLACE_AUTO: 'auto', DEINTERLACE_ON: 'yes', DEINTERLA
 # Seconds of stream ffmpeg reads to learn the tracks; 0 leaves it to ffmpeg. Much
 # shorter can leave a sound track without the details it needs to play.
 FAST_START_ANALYZE_SECONDS = 0.5
+# A file that says it is this long when its first picture comes is a film, and no live channel.
+FILM_SECONDS = 60
 # mpv's own buffer sizes, used again when timeshift leaves the disk.
 MEMORY_AHEAD_BYTES = '150MiB'
 MEMORY_BEHIND_BYTES = '50MiB'
@@ -191,7 +193,7 @@ class MpvPlayer(Player):
                     return
                 self._waiting_for_picture = False
                 self._kind = self._mpv.command_async(
-                    'expand-text', '${=seekable} ${=partially-seekable} ${=file-size:none} ${file-format}')
+                    'expand-text', '${=seekable} ${=partially-seekable} ${=file-size:none} ${=duration:none} ${file-format}')
             elif handler == '_on_error':
                 self._waiting_for_picture = False
             elif handler == '_on_stopped':
@@ -790,11 +792,16 @@ class MpvPlayer(Player):
         if self._kind is None or not self._kind.done():
             return False
         try:
-            seekable, partially, size, kind = str(self._kind.result()).split(maxsplit=3)
+            seekable, partially, size, length, kind = str(self._kind.result()).split(maxsplit=4)
+            length = 0.0 if length == 'none' else float(length)
         except Exception:
             return False
         # A live stream is seekable in mpv's own buffer only. An HLS playlist's size is not its stream's.
-        return (seekable == 'yes' and partially != 'yes') or (size != 'none' and kind != 'hls')
+        if (seekable == 'yes' and partially != 'yes') or (size != 'none' and kind != 'hls'):
+            return True
+        # mpv 0.42 tells no size where the server cannot seek. A film's file says how long it is from the start, while
+        # a live one is as long as what came in by its first picture. MPEG-TS and HLS do not say, so mpv guesses.
+        return length >= FILM_SECONDS and kind not in ('hls', 'mpegts')
 
     def stream_stats(self):
         # Answered on mpv's event thread, as media_info: a read here could wait for the stream.
