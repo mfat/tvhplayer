@@ -125,7 +125,7 @@ def test_a_loader_fetches_keeps_and_tells_everyone_who_asked(host, tmp_path):
 
 
 def test_at_most_four_are_fetched_at_once_and_the_newest_first(tmp_path):
-    release, started, order, most = threading.Event(), threading.Semaphore(0), [], [0, 0]
+    may_end, started, order, most = threading.Semaphore(0), threading.Semaphore(0), [], [0, 0]
     guard = threading.Lock()
 
     def slow(url, cancelled):
@@ -134,7 +134,7 @@ def test_at_most_four_are_fetched_at_once_and_the_newest_first(tmp_path):
             most[1] = max(most)
             order.append(url)
         started.release()
-        release.wait(20)
+        may_end.acquire(timeout=20)
         with guard:
             most[0] -= 1
         return PICTURE
@@ -148,15 +148,20 @@ def test_at_most_four_are_fetched_at_once_and_the_newest_first(tmp_path):
             assert started.acquire(timeout=10)
         time.sleep(0.1)
         assert most[1] == 4 and len(order) == 4
-        release.set()
+        # The next four are held as well: free to end, one could overtake another before it is noted.
+        may_end.release(4)
+        for _ in range(4):
+            assert started.acquire(timeout=10)
+        second = set(order[4:8])
+        may_end.release(12)
         assert _wait(lambda: len(done) == 12)
         assert most[1] == 4
         # Of those that waited, the one asked for last was fetched first.
         waited = [f'http://p/{number}' for number in range(12) if f'http://p/{number}' not in order[:4]]
         # Four are picked at once when the first four end, so their order among themselves is not fixed.
-        assert set(order[4:8]) == set(waited[-4:])
+        assert second == set(waited[-4:])
     finally:
-        release.set()
+        may_end.release(12)
         loader.close()
 
 
