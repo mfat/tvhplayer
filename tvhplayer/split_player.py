@@ -42,6 +42,10 @@ RETRY_SECONDS = (1, 3, 8, 15, 30)
 STEADY_SECONDS = 60
 CLOSE_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 12 12" fill="none" '
              'stroke="{c}" stroke-width="1.5" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg>')
+_ARROWS = ('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 12 12" fill="none" stroke="{c}" '
+           'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="%s"/></svg>')
+EXPAND_SVG = _ARROWS % 'M7 2h3v3M10 2L7 5M5 10H2V7M2 10l3-3'
+SHRINK_SVG = _ARROWS % 'M7 2v3h3M7 5l3-3M5 10V7H2M5 7l-3 3'
 IDLE = {
     'player': None, 'video_frame': None, '_playback_channel': None, '_playback_server': None, '_playback_active': False,
     '_awaiting_playback': False, '_stream': None, '_recording_on': None, '_held_position': None, '_recording_place': None,
@@ -57,6 +61,7 @@ class Pane(QWidget):
 
     closed = pyqtSignal(object)
     again = pyqtSignal(object)
+    expand = pyqtSignal(object)
 
     def __init__(self, serial, player, surface):
         super().__init__()
@@ -82,15 +87,18 @@ class Pane(QWidget):
         self.words.setMargin(24)
         self.words.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.words.hide()
-        self.close_btn = QToolButton(self)
+        self.expand_btn, self.close_btn = QToolButton(self), QToolButton(self)
         self.close_btn.setIcon(svg_icon(CLOSE_SVG, '#ededed', 12))
-        self.close_btn.setFixedSize(24, 24)
-        self.close_btn.setStyleSheet(
-            'QToolButton { background: #2b2d2e; border: 1px solid #2b2d2e; border-radius: 4px; }'
-            ' QToolButton:hover { background: #45484b; } QToolButton:focus { border-color: #8db8ea; }')
+        for button in (self.expand_btn, self.close_btn):
+            button.setFixedSize(24, 24)
+            button.setStyleSheet(
+                'QToolButton { background: #2b2d2e; border: 1px solid #2b2d2e; border-radius: 4px; }'
+                ' QToolButton:hover { background: #45484b; } QToolButton:focus { border-color: #8db8ea; }')
+            button.hide()
         self.close_btn.setToolTip("Close pane")
         self.close_btn.clicked.connect(lambda: self.closed.emit(self))
-        self.close_btn.hide()
+        self.expand_btn.clicked.connect(lambda: self.expand.emit(self))
+        self.expanded = None
         self.again_btn = QPushButton("Try Again", self)
         self.again_btn.setAutoDefault(False)
         self.again_btn.setToolTip("Plays it here once more")
@@ -106,8 +114,15 @@ class Pane(QWidget):
     def show_edge(self, split, lit):
         self.edge = 2 if split else 0
         self.setStyleSheet('Pane { background: %s; }' % (EDGE if split and lit else '#000000'))
-        self.close_btn.setVisible(split)
         self._place()
+
+    def show_buttons(self, close, expand, expanded):
+        self.close_btn.setVisible(close)
+        self.expand_btn.setVisible(expand)
+        if expanded != self.expanded:
+            self.expanded = expanded
+            self.expand_btn.setIcon(svg_icon(SHRINK_SVG if expanded else EXPAND_SVG, '#ededed', 12))
+            self.expand_btn.setToolTip("Show all panes" if expanded else "Expand pane")
 
     def say(self, text, over=False, again=''):
         """``again`` names what the button under the words starts once more."""
@@ -115,6 +130,7 @@ class Pane(QWidget):
         self.words.setStyleSheet('color: #ededed; background: %s;' % ('rgba(0,0,0,150)' if over else '#000000'))
         self.words.setVisible(bool(text))
         self.words.raise_()
+        self.expand_btn.raise_()
         self.close_btn.raise_()
         self.again_btn.setVisible(bool(again))
         self.again_btn.raise_()
@@ -127,6 +143,7 @@ class Pane(QWidget):
         self.surface.setGeometry(inside)
         self.words.setGeometry(inside)
         self.close_btn.move(self.width() - 30, 6)
+        self.expand_btn.move(self.width() - 58, 6)
         # Under the words, which are in the middle, or at the foot of a small pane.
         size = self.again_btn.sizeHint()
         text = max(0, self.words.heightForWidth(max(1, inside.width())) - 2 * self.words.margin())
@@ -159,7 +176,7 @@ class PaneGrid(QWidget):
         return max(range(1, count + 1), key=lambda columns: (round(picture(columns), 3), -columns))
 
     def arrange(self):
-        """With ``alone``, only that pane is seen, as in the corner of the guide."""
+        """With ``alone``, only that pane is seen: it was expanded, or the player is in the corner of the guide."""
         shown = [self.alone] if self.alone in self.panes else self.panes
         for pane in self.panes:
             pane.setVisible(pane in shown)
@@ -195,6 +212,8 @@ class SplitPlayer(QObject):
         self.panes = self.view.panes
         self.selected = self.sounding = self._new_pane(host.player, surface)
         self._over = None
+        # Only the selected pane is seen: the user expanded it, or the player is in the corner of the guide.
+        self.expanded = self._in_corner = False
         self._closing = set()
         # How many panes a chosen grid still needs; one is added at a time, as each starts a player.
         self._wanted = 0
@@ -258,6 +277,7 @@ class SplitPlayer(QObject):
         self._serial += 1
         pane.closed.connect(self.close)
         pane.again.connect(self.try_again)
+        pane.expand.connect(self._expand_clicked)
         pane.watch = QTimer(pane)
         pane.watch.setSingleShot(True)
         pane.watch.setInterval(GIVE_UP_MS)
@@ -346,6 +366,7 @@ class SplitPlayer(QObject):
         for pane in spare[:max(0, len(self.panes) - count)]:
             self.close(pane)
         self._forget_grid()
+        self.expanded = False
         if count > 1:
             self._wanted, self.view.grid = count, (rows, columns)
             self._growing.start()
@@ -354,6 +375,7 @@ class SplitPlayer(QObject):
     def fit(self):
         """The same panes, laid out by themselves again."""
         self._forget_grid()
+        self.expanded = False
         self.show()
 
     def _grow(self):
@@ -365,7 +387,7 @@ class SplitPlayer(QObject):
             self.show()
             self.host.sync_split_button()
             return
-        if self.is_busy(self.selected):
+        if self.is_busy(self.selected) and not self.expanded:
             # The next channel goes to the first empty one.
             self.select(next(pane for pane in self.panes if not self.is_busy(pane)))
         else:
@@ -394,7 +416,6 @@ class SplitPlayer(QObject):
             setattr(host, name, value)
         if self.is_busy(pane):
             self.sound_here()
-        self.view.alone = pane if self.view.alone is not None else None
         self.show()
         host.pane_selected()
 
@@ -402,6 +423,7 @@ class SplitPlayer(QObject):
         if not self.split or pane not in self.panes:
             return
         self._forget_grid()
+        self.expanded = False
         host = self.host
         place = self.panes.index(pane)
         if pane is self.selected:
@@ -702,17 +724,42 @@ class SplitPlayer(QObject):
 
     # What is seen
 
+    @property
+    def can_expand(self):
+        return self.split and not self._in_corner
+
+    def expand(self, on):
+        """The selected pane takes the whole player, or gives the others their places back. They play on meanwhile."""
+        on = bool(on) and self.split
+        if on == self.expanded:
+            return
+        self.expanded = on
+        self.show()
+        # It lies over the selected picture.
+        self.host.playback_spinner.setGeometry(self.picture_rect())
+
+    def _expand_clicked(self, pane):
+        if pane in self.panes:
+            on = not self.expanded
+            self.select(pane)
+            self.expand(on)
+
     def show(self):
         split = self.split
+        # Nothing lies over a single picture that fills the screen.
+        bare = self.expanded and self.host.is_fullscreen
         for number, pane in enumerate(self.panes, start=1):
             chosen = pane is self.selected
-            pane.show_edge(split, pane is self._over if self._over is not None else chosen)
+            pane.show_edge(split and not self.expanded, pane is self._over if self._over is not None else chosen)
             channel, media = self.state(pane, '_playback_channel'), self.state(pane, '_media_on')
             name = channel.name if channel is not None else media.name if media is not None else ''
+            pane.show_buttons(split and not bare, self.can_expand and not bare, self.expanded)
             pane.close_btn.setAccessibleName(f'Close pane {number}')
+            pane.expand_btn.setAccessibleName("Show all panes" if self.expanded else f'Expand pane {number}')
             if split:
                 describe(pane.surface, f"Pane {number}: {name or 'nothing playing'}")
             pane.say(*self._words(pane, chosen, name), again=self._again(pane))
+        self.view.alone = self.selected if self.expanded or self._in_corner else None
         self.view.arrange()
 
     def _again(self, pane):
@@ -743,8 +790,9 @@ class SplitPlayer(QObject):
         return self.split
 
     def show_alone(self, on):
-        self.view.alone = self.selected if on else None
-        self.view.arrange()
+        """In the corner of the guide there is room for one."""
+        self._in_corner = bool(on)
+        self.show()
 
     # A channel dragged here
 

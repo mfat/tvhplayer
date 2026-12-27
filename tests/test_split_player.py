@@ -386,6 +386,92 @@ def test_all_panes_go_along_and_one_shows_in_the_corner_of_the_guide(world):
     assert len(split.panes) == 2 and window._playback_channel.name == 'Channel 2'
 
 
+# One pane on its own
+
+def _seen(world):
+    return [pane.isVisible() for pane in world.split.panes]
+
+
+def _two(world):
+    _play(world, 1)
+    _add(world.split)
+    _play(world, 2)
+    return world.split.panes
+
+
+def _double_click(world, pane):
+    QTest.mouseClick(pane.surface, Qt.MouseButton.LeftButton)
+    QTest.mouseDClick(pane.surface, Qt.MouseButton.LeftButton)
+    _settle(world.app)
+
+
+def test_a_pane_is_expanded_and_put_back(world):
+    window, split = world.window, world.split
+    assert not split.panes[0].expand_btn.isVisible()
+    first, second = _two(world)
+    place = first.geometry()
+    assert first.expand_btn.accessibleName() == 'Expand pane 1'
+    assert not first.expand_btn.geometry().intersects(first.close_btn.geometry())
+    QTest.mouseClick(first.expand_btn, Qt.MouseButton.LeftButton)
+    # It has the sound and the controls, and the other one plays on.
+    assert _seen(world) == [True, False] and first.geometry() == split.view.rect() and split.selected is first
+    assert not world.first.is_muted() and second.player.is_playing() and not window.is_fullscreen
+    assert window.playback_spinner.geometry() == split.picture_rect()
+    assert first.expand_btn.toolTip() == 'Show all panes'
+    # What the other one says does not bring it back.
+    second.player._events.handlers['error'](None)
+    assert _seen(world) == [True, False]
+    QTest.mouseClick(first.expand_btn, Qt.MouseButton.LeftButton)
+    assert _seen(world) == [True, True] and first.geometry() == place and split.selected is first
+    assert _words(world)[1] == 'Channel 2 does not play right now.'
+
+
+def test_a_double_click_fills_the_screen_with_the_pane(world):
+    window, split = world.window, world.split
+    first, second = _two(world)
+    _double_click(world, first)
+    assert window.is_fullscreen and _seen(world) == [True, False] and first.geometry() == split.view.rect()
+    assert not first.expand_btn.isVisible() and not first.close_btn.isVisible() and first.edge == 0
+    assert second.player.is_playing() and window._playback_channel.name == 'Channel 1'
+    _double_click(world, first)
+    assert not window.is_fullscreen and _seen(world) == [True, True] and first.expand_btn.isVisible()
+    # Escape does the same.
+    _double_click(world, second)
+    assert window.is_fullscreen and _seen(world) == [False, True]
+    QTest.keyClick(window, Qt.Key.Key_Escape)
+    assert not window.is_fullscreen and _seen(world) == [True, True]
+
+
+def test_an_expanded_pane_stays_so_after_fullscreen(world):
+    window = world.window
+    first, _second = _two(world)
+    first.expand_btn.click()
+    window.toggle_fullscreen()
+    assert window.is_fullscreen and _seen(world) == [True, False] and not first.expand_btn.isVisible()
+    window.toggle_fullscreen()
+    assert _seen(world) == [True, False] and first.expand_btn.isVisible()
+
+
+def test_a_pane_is_expanded_while_all_fill_the_screen(world):
+    window = world.window
+    first, _second = _two(world)
+    window.toggle_fullscreen()
+    assert _seen(world) == [True, True]
+    _double_click(world, first)
+    assert window.is_fullscreen and _seen(world) == [True, False]
+    _double_click(world, first)
+    assert window.is_fullscreen and _seen(world) == [True, True]
+
+
+def test_one_pane_still_fills_the_screen_with_a_double_click(world):
+    pane, = world.split.panes
+    _play(world, 1)
+    _double_click(world, pane)
+    assert world.window.is_fullscreen and not world.split.expanded
+    _double_click(world, pane)
+    assert not world.window.is_fullscreen
+
+
 def test_the_bar_does_not_come_up_in_a_window_that_was_closed(world, monkeypatch):
     window, shown = world.window, []
     monkeypatch.setattr(window.floating_bar, 'poke', lambda: shown.append(True))
@@ -394,6 +480,59 @@ def test_the_bar_does_not_come_up_in_a_window_that_was_closed(world, monkeypatch
     shown.clear()
     QTest.qWait(400)
     assert shown == []
+
+
+def test_the_menu_expands_the_selected_pane(world):
+    def entry(name):
+        return next((action for action in world.window._video_context_menu().actions() if action.text() == name), None)
+
+    assert entry('Expand Pane') is None
+    _two(world)
+    entry('Expand Pane').trigger()
+    assert _seen(world) == [False, True] and entry('Expand Pane') is None
+    entry('Show All Panes').trigger()
+    assert _seen(world) == [True, True]
+
+
+@pytest.mark.parametrize('what', ['close', 'grid', 'fit', 'cast'])
+def test_changing_the_panes_shows_them_all_again(world, what):
+    split = world.split
+    _two(world)
+    _add(split)
+    split.panes[0].expand_btn.click()
+    if what == 'close':
+        split.panes[0].close_btn.click()
+    elif what == 'grid':
+        _choose(world, 2, 2)
+    elif what == 'fit':
+        split.fit()
+    else:
+        split.close_others()
+    assert not split.expanded and all(_seen(world))
+    assert len(split.panes) == {'close': 2, 'grid': 4, 'fit': 3, 'cast': 1}[what]
+
+
+def test_a_pane_expanded_while_a_grid_fills_stays_in_view(world):
+    split = world.split
+    _play(world, 1)
+    split.set_grid(2, 2)
+    split._growing.stop()
+    split._grow()
+    split.panes[0].expand_btn.click()
+    _grown(world)
+    assert len(split.panes) == 4 and _seen(world) == [True, False, False, False] and split.selected is split.panes[0]
+
+
+@pytest.mark.servers
+def test_an_expanded_pane_goes_to_the_guide_and_back(world):
+    window = world.window
+    first, _second = _two(world)
+    first.expand_btn.click()
+    window._guide_pane()
+    window.show_view(world.ui.VIEW_GUIDE)
+    assert _seen(world) == [True, False] and not first.expand_btn.isVisible() and not world.split.can_expand
+    window.show_view(world.ui.VIEW_CHANNELS)
+    assert _seen(world) == [True, False] and first.expand_btn.isVisible()
 
 
 def test_quitting_closes_every_player(world):

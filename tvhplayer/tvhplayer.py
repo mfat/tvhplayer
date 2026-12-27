@@ -2867,6 +2867,8 @@ class MainWindow(BuiltinWindow, QMainWindow):
         
         self.is_fullscreen = False
         self._pre_fullscreen_state = None
+        # Fullscreen is for one pane, which goes back to its place after.
+        self._screen_for_pane = False
         self._playback_active = False
         self._awaiting_playback = False
         self._playback_channel = None
@@ -7322,11 +7324,25 @@ class MainWindow(BuiltinWindow, QMainWindow):
                 self._exit_fullscreen()
             else:
                 self._enter_fullscreen()
+            if not self.is_fullscreen and self._screen_for_pane:
+                self._screen_for_pane = False
+                self.split.expand(False)
+            self.split.show()
             self._sync_fullscreen_ui()
             print(f"Debug: New fullscreen state: {self.is_fullscreen}")
         except Exception as e:
             print(f"Debug: Error in toggle_fullscreen: {str(e)}")
             print(f"Debug: Traceback: {traceback.format_exc()}")
+
+    def _pane_double_clicked(self):
+        """The selected pane fills the screen, or goes back. In a fullscreen of all panes it is expanded there."""
+        if self.split.split and self.is_fullscreen and not (self._screen_for_pane and self.split.expanded):
+            self.split.expand(not self.split.expanded)
+            return
+        if self.split.split and not self.is_fullscreen and not self.split.expanded:
+            self._screen_for_pane = True
+            self.split.expand(True)
+        self.toggle_fullscreen()
 
     def _name_splitter_handles(self):
         names = [
@@ -7614,6 +7630,10 @@ class MainWindow(BuiltinWindow, QMainWindow):
             with_keys("Exit Fullscreen" if self.is_fullscreen else "Fullscreen", FULLSCREEN_KEY),
         )
         fullscreen_action.triggered.connect(self.toggle_fullscreen)
+
+        if self.split.can_expand:
+            expand_action = menu.addAction("Show All Panes" if self.split.expanded else "Expand Pane")
+            expand_action.triggered.connect(lambda: self.split.expand(not self.split.expanded))
 
         menu.addSeparator()
 
@@ -8141,7 +8161,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
             if event.type() == QEvent.Type.MouseMove and self.is_fullscreen:
                 self.floating_bar.poke()
             if event.type() == QEvent.Type.MouseButtonDblClick:
-                self.toggle_fullscreen()
+                self._pane_double_clicked()
                 return True
         return super().eventFilter(obj, event)
 
