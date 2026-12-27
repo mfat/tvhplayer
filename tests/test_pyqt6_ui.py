@@ -703,7 +703,7 @@ def test_video_context_menu_and_double_click(monkeypatch, tmp_path):
             'Jump to Now Playing',
             'Media &Information…',
             'Stream Pro&file',
-            'Bu&ffering',
+            'B&uffering',
             '&Audio Track',
             '&Subtitles',
             'Lan&guages for Remote…',
@@ -3746,6 +3746,46 @@ def test_choosing_a_stream_profile_restarts_the_local_channel(monkeypatch, tmp_p
         window._set_stream_profile('stream_profiles', '')
         assert requested == ['low', None]
         assert window._playing_channel().uuid == 'news'
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def _menus(menu):
+    return [action.text() for action in menu.actions() if action.menu()]
+
+
+@pytest.mark.servers
+def test_the_stream_profile_is_with_the_quality_and_the_one_for_the_tv_says_so(monkeypatch, tmp_path):
+    app, ui, window, _player = _make_player(monkeypatch, tmp_path)
+    server = {'url': 'http://server-a:9981'}
+    monkeypatch.setattr(window, 'current_server', lambda: server)
+    monkeypatch.setattr(window.cast_manager, 'request_profiles', lambda *_args: None)
+    shown = []
+    monkeypatch.setattr(window.controls_bar, 'popup_above', lambda menu, anchor: shown.append(menu))
+
+    def opened():
+        """The menus of the player bar's button, of the Playback menu and of a right click."""
+        window.controls_bar.tracks_btn.click()
+        window._fill_playback_menu(window.playback_menu)
+        return [_menus(shown[-1]), _menus(window.playback_menu), _menus(window._video_context_menu())]
+
+    try:
+        for menus in opened():
+            assert menus.count('Stream Pro&file') == 1 and 'Cast Stream Pro&file' not in menus
+        window._fill_cast_menu()
+        assert 'Cast Stream Pro&file' in _menus(window._cast_more) and 'Stream Pro&file' not in _menus(window._cast_more)
+        # The profile is for the server that is shown, and this plays from another source.
+        window._playback_server, window._channels_server = 'direct:x', 'http://server-a:9981'
+        assert not any('Stream Pro&file' in menus for menus in opened())
+        window._playback_server = None
+        with monkeypatch.context() as casting:
+            casting.setattr(type(window.cast_manager), 'is_connected', property(lambda _self: True))
+            for menus in opened()[1:]:
+                assert 'Cast Stream Pro&file' in menus and 'Stream Pro&file' not in menus
+        # A playlist has no profiles.
+        window.current_server = lambda: None
+        assert not any('Pro&file' in text for menus in opened() for text in menus)
     finally:
         window.close()
         app.processEvents()

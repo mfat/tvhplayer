@@ -6304,8 +6304,13 @@ class MainWindow(BuiltinWindow, QMainWindow):
 
                 self._add_track_choices(menu.addMenu("Video &Quality"), qualities, current, choose)
 
+        # How a Tvheadend server's quality is chosen. It is for the server that is shown, so not while another source plays.
+        if (self.current_server() is not None and not self.cast_manager.is_connected
+                and self._recording_on is None and self._media_on is None and self._playing_listed_here()):
+            self._add_stream_profile_menu(menu, cast=False)
+
         if self._recording_on is None and self._media_on is None:
-            self._add_track_choices(menu.addMenu("Bu&ffering"), buffering_choices(), self.buffering(), self._choose_buffering)
+            self._add_track_choices(menu.addMenu("B&uffering"), buffering_choices(), self.buffering(), self._choose_buffering)
 
         audio = menu.addMenu("&Audio Track")
         tracks = player.audio_tracks() if player is not None else []
@@ -6339,7 +6344,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
             self.sync_buffering()
 
     def _show_tracks_menu(self):
-        """Video quality, buffering, sound tracks and subtitles for the selected pane."""
+        """Video quality, stream profile, buffering, sound tracks and subtitles for the selected pane."""
         menu = QMenu(self)
         menu.setAccessibleName(self.controls_bar.tracks_btn.accessibleName())
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -7080,7 +7085,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
 
     def _add_stream_profile_menu(self, menu, cast):
         """Add a Stream profile submenu: the Cast choice when ``cast``, else local playback's."""
-        submenu = menu.addMenu("Stream Pro&file")
+        submenu = menu.addMenu("Cast Stream Pro&file" if cast else "Stream Pro&file")
         submenu.setEnabled(self.current_server() is not None)
         submenu.aboutToShow.connect(lambda: self._on_stream_profile_menu_about_to_show(submenu, cast))
         self._fill_stream_profile_menu(submenu, cast)
@@ -7804,8 +7809,9 @@ class MainWindow(BuiltinWindow, QMainWindow):
         info = menu.addAction('Media &Information…')
         info.setEnabled(self._media_info_available())
         info.triggered.connect(self.show_media_info)
-        self._add_stream_profile_menu(menu, cast=casting)
         if casting:
+            if self.current_server() is not None:
+                self._add_stream_profile_menu(menu, cast=True)
             return
         self._add_track_menus(menu)
         deinterlace = menu.addMenu("&Deinterlace")

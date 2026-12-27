@@ -1344,7 +1344,7 @@ def test_the_words_about_gathering_go_with_it(world, what):
 
 
 def _buffering_menu(menu):
-    return next((a.menu().actions() for a in menu.actions() if a.text() == 'Bu&ffering'), [])
+    return next((a.menu().actions() for a in menu.actions() if a.text() == 'B&uffering'), [])
 
 
 def test_buffering_is_chosen_in_the_player(world, monkeypatch):
