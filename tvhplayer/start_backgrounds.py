@@ -29,6 +29,8 @@ except ImportError:
 DESIGN = QSize(1040, 800)
 # A soft background is drawn at this fraction of its size.
 SOFT_SCALE = 8
+# More pixels than this, and a background is drawn at half its size.
+LARGE_PIXELS = 2560 * 1200
 WAVE_STEPS = 64
 THUMB_SIZE = QSize(104, 65)
 SHUFFLE_SVG = ('<svg viewBox="0 0 24 24" fill="none" stroke="{c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
@@ -317,6 +319,25 @@ def paint_backdrop(painter, key, rect, seconds=0.0, colors=None):
     painter.setClipRect(rect, Qt.ClipOperation.IntersectClip)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     draw(painter, rect, seconds, colors)
+    painter.restore()
+
+
+def paint_large(painter, key, rect, density=1.0, seconds=0.0, colors=None):
+    """As ``paint_backdrop``. In a very large window it is drawn at half the size and enlarged, which takes far less time."""
+    rect = QRectF(rect)
+    size = QSize(round(rect.width() * density / 2), round(rect.height() * density / 2))
+    if 4 * size.width() * size.height() <= LARGE_PIXELS:
+        paint_backdrop(painter, key, rect, seconds, colors)
+        return
+    image = QImage(size, QImage.Format.Format_RGB32)
+    half = QPainter(image)
+    half.scale(size.width() / rect.width(), size.height() / rect.height())
+    half.translate(-rect.left(), -rect.top())
+    paint_backdrop(half, key, rect, seconds, colors)
+    half.end()
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    painter.drawImage(rect, image)
     painter.restore()
 
 

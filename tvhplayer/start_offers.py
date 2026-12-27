@@ -2,7 +2,7 @@
 
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import requests
 from PyQt6.QtCore import QObject, QSize, Qt
@@ -20,7 +20,7 @@ try:
     from .core.source_session import Capability
     from .core.proxy import configure_session
     from .core.sportscore import CREDIT, SITE
-    from .core.teams import channel_words
+    from .core.teams import channel_words, is_program_of
     from .core.suggestions import (
         FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, Show, clean_dismissed, clean_hidden, is_on, left_words, show_name,
         starts_words, suggest,
@@ -42,7 +42,7 @@ except ImportError:
     from core.source_session import Capability
     from core.proxy import configure_session
     from core.sportscore import CREDIT, SITE
-    from core.teams import channel_words
+    from core.teams import channel_words, is_program_of
     from core.suggestions import (
         FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, Show, clean_dismissed, clean_hidden, is_on, left_words, show_name,
         starts_words, suggest,
@@ -97,6 +97,20 @@ def read_picture(url, auth=None):
     return image.copy(left, top, PICTURE_SIZE.width(), PICTURE_SIZE.height())
 
 
+def without_matches(liked, matches):
+    """``liked`` without the programs that are one of ``matches``, which has the channel among its own."""
+    on_channel = {}
+    for match in matches:
+        for channel in match.channels:
+            on_channel.setdefault(channel_key(channel), []).append(match)
+
+    def other(event, there):
+        return None if event is not None and any(is_program_of(event, match) for match in there) else event
+
+    return [replace(item, now=other(item.now, there), next=other(item.next, there)) if there else item
+            for item, there in ((item, on_channel.get(channel_key(item.channel))) for item in liked)]
+
+
 class StartOffers(QObject):
     """``window`` is the main window.
 
@@ -148,7 +162,10 @@ class StartOffers(QObject):
         self.refresh()
 
     def logo(self, channel):
-        """The channel's logo once it is here, else None. It is asked for once, off this thread, as the channel list does."""
+        """The channel's logo once it is here, else None.
+
+        It is asked for off this thread, as the channel list does, and once there is a server to ask only once.
+        """
         window = self.window
         if channel is None or not window.channel_options['logos']:
             return None
@@ -160,11 +177,14 @@ class StartOffers(QObject):
         if pixmap is not None:
             self._logo_wanted.discard(wanted)
         elif wanted not in self._logo_wanted:
-            if len(self._logo_wanted) >= MOST_LOGOS_WANTED:
-                self._logo_wanted.clear()
-            self._logo_wanted.add(wanted)
+            backend = None if reference.startswith('picon:') else window._logo_backend()
+            if backend is not None:
+                # Without one only the logos kept on disk are looked at, and the loader knows which it looked for.
+                if len(self._logo_wanted) >= MOST_LOGOS_WANTED:
+                    self._logo_wanted.clear()
+                self._logo_wanted.add(wanted)
             try:
-                window._logo_for(reference, None if reference.startswith('picon:') else window._logo_backend())
+                window._logo_for(reference, backend)
             except Exception as error:
                 print(f'Debug: Could not ask for the logo of a channel: {type(error).__name__}')
         return pixmap
@@ -283,6 +303,8 @@ class StartOffers(QObject):
         """The list of channels is another one."""
         self._server = self._members = None, {}
         self._read_at = 0.0
+        # What was asked for may have been dropped with the list before.
+        self._logo_wanted.clear()
 
     # A channel that stopped
 
@@ -305,8 +327,11 @@ class StartOffers(QObject):
         if settings:
             liked = self._liked(known, now_next, groups, last, recents)
             unwanted = self._unwanted()
+            matches = self.teams.shown(now)
+            playing = [match for match in matches if not unwanted(match)][:MOST_MATCHES]
+            # A match has a place of its own, and one that was put away does not come back as a show.
+            liked = without_matches(liked, [match for match in matches if match in playing or unwanted(match)])
             found = suggest(liked, last, channel_key, now, unwanted)
-            playing = [match for match in self.teams.shown(now) if not unwanted(match)][:MOST_MATCHES]
             games = [(match, Show(match.title, match_line(match), match.channels[0], match.start, match.stop, match.event,
                                   channel_words(match.channels), match.favorite)) for match in playing]
             # A match that is on stands before the shows that are on; those to come are in the order they begin.

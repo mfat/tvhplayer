@@ -129,6 +129,29 @@ def _answer(server, events):  # noqa: F811
     return asked
 
 
+def test_a_match_on_a_favorite_channel_is_there_once(server):  # noqa: F811
+    window, now = server.window, int(time.time())
+    playing, ahead = window._now_next['sport'].now, window._now_next['film'].next
+    playing.title, ahead.title = 'Arsenal v Chelsea', 'Real Madrid - Porto'
+    window.set_favorite_teams(['Arsenal', 'Real Madrid'])
+    _watched(server, 'news')
+    # Another channel begins a little earlier, and its time is the one of the match.
+    _answer(server, [_event('Arsenal v Chelsea', 'kids', playing.start - 300), _event('Arsenal v Chelsea', 'sport', playing.start),
+                     _event('Real Madrid - Porto', 'film', ahead.start)])
+    titles = [title for title, _line in _rows(server.screen)]
+    assert titles.count('Arsenal – Chelsea') == titles.count('Real Madrid – Porto') == 1
+    assert 'Arsenal v Chelsea' not in titles and 'Real Madrid - Porto' not in titles
+    # What else is on the channel stays, however near it begins.
+    playing.title = 'The Studio'
+    window.start.refresh()
+    assert 'The Studio' in [title for title, _line in _rows(server.screen)]
+    # Put away, the match does not come back as a show.
+    playing.title = 'Arsenal v Chelsea'
+    window.start.refresh()
+    window.start.dismiss(next(show for _row, show, _remind in server.screen._rows if show.title == 'Arsenal – Chelsea'))
+    assert not [title for title, _line in _rows(server.screen) if 'Arsenal' in title]
+
+
 def test_your_teams_are_among_what_is_on_and_what_is_to_come(server):  # noqa: F811
     window, now = server.window, int(time.time())
     window.set_favorite_teams(['Real Madrid', 'Arsenal'])

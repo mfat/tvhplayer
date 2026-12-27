@@ -15,13 +15,13 @@ try:
     from .core.backdrops import BLACK, LOOKS, ON_BLACK, ON_COLOR, ON_DARK, ON_LIGHT, STILL
     from .core.suggestions import starts_parts
     from .player_bar import svg_icon
-    from .start_backgrounds import paint_backdrop, picture_colors
+    from .start_backgrounds import paint_large, picture_colors
 except ImportError:
     from a11y import describe, explain
     from core.backdrops import BLACK, LOOKS, ON_BLACK, ON_COLOR, ON_DARK, ON_LIGHT, STILL
     from core.suggestions import starts_parts
     from player_bar import svg_icon
-    from start_backgrounds import paint_backdrop, picture_colors
+    from start_backgrounds import paint_large, picture_colors
 
 # Smaller than this only the logo fits, as in the corner of the guide.
 LEAST = QSize(330, 210)
@@ -30,6 +30,7 @@ WIDTH = 640
 COMPACT_WIDTH = 500
 # The background moves this often, and only while it is seen.
 MOTION_MS = 50
+SLOWEST_MOTION_MS = 200
 CROSS_SVG = ('<svg viewBox="0 0 12 12" fill="none" stroke="{c}" stroke-width="1.5" stroke-linecap="round">'
              '<path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>')
 PLAY_SVG = '<svg viewBox="0 0 24 24"><path d="M8 19V5l11 7z" fill="{c}"/></svg>'
@@ -115,6 +116,10 @@ def initials(name):
     first = named[0]
     if len(first) <= 3 and (first.isupper() or any(letter.isdigit() for letter in first)):
         return first.upper()
+    number = re.match(r'\d+', first)
+    if number:
+        # 3sat, 5STAR, 13th Street.
+        return number.group()[:3] if len(number.group()) > 1 else first[:2].upper()
     # A number says more than a second word: Channel 4, Film4.
     digits = next((re.search(r'\d+', word).group() for word in named if re.search(r'\d', word)), '')
     if digits:
@@ -252,7 +257,6 @@ class ShowRow(QPushButton):
         self.bar.hide()
 
     def _lay_tile(self):
-        self.setMinimumHeight(104)
         column = QVBoxLayout(self)
         column.setContentsMargins(16, 10, 12, 12)
         column.setSpacing(6)
@@ -282,7 +286,6 @@ class ShowRow(QPushButton):
         self.clock.hide()
 
     def _lay_row(self):
-        self.setMinimumHeight(54)
         row = QHBoxLayout(self)
         row.setContentsMargins(16, 6, 12, 6)
         row.setSpacing(14)
@@ -308,7 +311,16 @@ class ShowRow(QPushButton):
         self.bar.setParent(self)
 
     def sizeHint(self):
-        return QSize(200, 104 if self.tile else 54)
+        return QSize(200, self._height())
+
+    def minimumSizeHint(self):
+        # A button asks for the room of its own words, of which this has none.
+        return QSize(super().minimumSizeHint().width(), self._height())
+
+    def _height(self):
+        """More than usual where the letters are large."""
+        needs = self.layout().totalMinimumSize().height() if self.layout() is not None else 0
+        return max(104 if self.tile else 54, needs)
 
     def set_compact(self, compact):
         """With little room across, a line keeps when, what and its buttons."""
@@ -409,6 +421,8 @@ class StartScreen(QWidget):
         self._motion.setInterval(MOTION_MS)
         self._motion.timeout.connect(self._move)
         self._seconds, self._moved_at = 0.0, None
+        # What painting it takes, evened out over some frames.
+        self._paint_seconds = 0.0
         self._colors, self._colors_of = None, None
         self.clear_caption()
 
@@ -455,11 +469,12 @@ class StartScreen(QWidget):
         self._restyle_for(LOOKS[key])
 
     def _may_move(self):
-        """Not where the system or the theme has animations turned off."""
+        """Not where the style has animations turned off. Most of Qt's own do not look at what the system says."""
         return self.style().styleHint(QStyle.StyleHint.SH_Widget_Animation_Duration, None, self) > 0
 
     def _run_motion(self):
-        wanted = (self.isVisible() and not self.offer.isHidden() and self._moves and self._backdrop not in STILL
+        # The clock runs only while this is seen. A minimized window still counts as visible.
+        wanted = (self._clock.isActive() and self.isVisible() and not self.offer.isHidden() and self._moves and self._backdrop not in STILL
                   and self._may_move())
         if wanted and not self._motion.isActive():
             self._moved_at = time.monotonic()
@@ -472,6 +487,10 @@ class StartScreen(QWidget):
         # A window that was held up goes on from where it was, and does not leap.
         self._seconds += min(0.25, max(0.0, now - (self._moved_at or now)))
         self._moved_at = now
+        # Where painting takes long, it moves less often, so that the window has most of the time for itself.
+        pace = min(SLOWEST_MOTION_MS, max(MOTION_MS, round(4000 * self._paint_seconds)))
+        if abs(pace - self._motion.interval()) > 0.2 * self._motion.interval() or pace == MOTION_MS != self._motion.interval():
+            self._motion.setInterval(pace)
         self.update()
 
     def paintEvent(self, _event):
@@ -480,7 +499,9 @@ class StartScreen(QWidget):
         if key == BLACK:
             painter.fillRect(self.rect(), Qt.GlobalColor.black)
         else:
-            paint_backdrop(painter, key, QRectF(self.rect()), self._seconds, self._colors)
+            started = time.perf_counter()
+            paint_large(painter, key, QRectF(self.rect()), self.devicePixelRatioF(), self._seconds, self._colors)
+            self._paint_seconds += 0.3 * (time.perf_counter() - started - self._paint_seconds)
 
     # Room
 

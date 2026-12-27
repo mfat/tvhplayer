@@ -181,6 +181,17 @@ def matches(events, favorites, channel_of, now) -> List[Match]:
     return found
 
 
+def is_program_of(event, match):
+    """Whether ``event``, on one of the channels of ``match``, is that match and not what comes before or after it."""
+    if abs(event.start - match.start) > SAME_SECONDS:
+        return False
+    found = next((named for named in map(sides, (event.title, event.subtitle)) if named), None)
+    if found is None:
+        # The guide has only the league.
+        return bool(match.online) and event.start == match.start
+    return {plain_words(side) for side in found} == {plain_words(side) for side in match.title.split(' – ')}
+
+
 def until_when(now):
     """The end of today, or of this evening's late matches."""
     day = time.localtime(now)

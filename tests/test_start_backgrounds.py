@@ -15,7 +15,7 @@ from tvhplayer.core.backdrops import BLACK, KEYS, LOOKS, ON_LIGHT, RANDOM, STILL
 from tvhplayer.core.config import _normalize
 from tvhplayer.core.suggestions import starts_parts
 from tvhplayer.start_backgrounds import PAINTERS, paint_backdrop, picture_colors, thumbnail
-from tvhplayer.start_screen import COMPACT_WIDTH, PALETTES, initials
+from tvhplayer.start_screen import COMPACT_WIDTH, MOTION_MS, PALETTES, SLOWEST_MOTION_MS, initials
 
 NOW = 1_800_000_000
 
@@ -188,12 +188,20 @@ def test_it_moves_only_while_it_is_seen_and_wanted(server, monkeypatch):
     for still in sorted(STILL):
         _choose(server, still)
         assert not screen.is_moving()
-    # Not where the system has animations turned off.
+    # Not where the style has animations turned off.
     monkeypatch.setattr(screen, '_may_move', lambda: False)
     _choose(server, 'drift')
     assert screen.shown_backdrop() == 'drift' and not screen.is_moving()
     monkeypatch.setattr(screen, '_may_move', lambda: True)
     window.start.refresh()
+    assert screen.is_moving()
+    # Not while the window is minimized, also when an answer comes in meanwhile.
+    window.showMinimized()
+    _settle(server.app)
+    window.start.refresh()
+    assert not screen.is_moving()
+    window.showNormal()
+    _settle(server.app)
     assert screen.is_moving()
     # Not once the window is closed.
     window.close()
@@ -219,6 +227,49 @@ def test_time_passes_only_while_it_moves_and_never_leaps(server, monkeypatch):
     clock[0] = 10.0
     screen._move()
     assert screen._seconds == pytest.approx(0.3)
+
+
+def test_it_moves_less_often_where_painting_takes_long(server, monkeypatch):
+    _watched(server, 'news')
+    screen = server.screen
+    _choose(server, 'flow')
+    takes = [0.03]
+    monkeypatch.setattr('tvhplayer.start_screen.paint_large', lambda *_args: time.sleep(takes[0]))
+    for _ in range(12):
+        screen.grab()
+        screen._move()
+    assert 100 <= screen._motion.interval() <= SLOWEST_MOTION_MS and screen.is_moving()
+    # As often as before once there is time again.
+    takes[0] = 0
+    for _ in range(12):
+        screen.grab()
+        screen._move()
+    assert screen._motion.interval() == MOTION_MS
+
+
+def test_a_very_large_window_is_painted_at_half_the_size(qapp, monkeypatch):
+    drawn, paint = [], start_backgrounds.paint_backdrop
+
+    def painted(painter, *rest):
+        drawn.append((painter.device().width(), painter.device().height()))
+        paint(painter, *rest)
+
+    monkeypatch.setattr(start_backgrounds, 'paint_backdrop', painted)
+    # The same picture as one drawn in full, but for what enlarging softens.
+    for size, density, expected in ((QSize(1920, 1080), 1.0, (1920, 1080)), (QSize(3840, 2160), 1.0, (1920, 1080)), (QSize(3840, 2160), 2.0, (1920, 1080))):
+        image, whole = QImage(size, QImage.Format.Format_RGB32), QImage(size, QImage.Format.Format_RGB32)
+        image.setDevicePixelRatio(density)
+        whole.setDevicePixelRatio(density)
+        rect = QRectF(0, 0, size.width() / density, size.height() / density)
+        for target, draw in ((image, lambda painter: start_backgrounds.paint_large(painter, 'sunset', rect, density, 4.0)),
+                             (whole, lambda painter: paint(painter, 'sunset', rect, 4.0))):
+            painter = QPainter(target)
+            draw(painter)
+            painter.end()
+        assert drawn.pop() == expected and not drawn
+        for x, y in ((40, 40), (size.width() // 2, size.height() - 40), (size.width() - 20, size.height() // 3)):
+            one, other = image.pixelColor(x, y), whole.pixelColor(x, y)
+            assert max(abs(one.red() - other.red()), abs(one.green() - other.green()), abs(one.blue() - other.blue())) <= 6
 
 
 def test_a_random_background_stays_for_the_run_and_another_is_picked_when_asked(server, monkeypatch):
@@ -292,6 +343,9 @@ def test_a_background_is_chosen_with_the_keyboard(server):
 def test_initials_stand_for_a_channel_without_a_logo():
     assert [initials(name) for name in ('BBC One HD', 'Channel 4 HD', 'Film4', 'Sky Sports Main Event', 'News', 'ITV', 'E4')] == [
         'BBC', 'C4', 'F4', 'SS', 'N', 'ITV', 'E4']
+    # A name that begins with a number keeps it once.
+    assert [initials(name) for name in ('3sat', '3sat HD', '4Music', '5STAR', '13th Street', '360TuneBox', '24 Kitchen')] == [
+        '3S', '3S', '4M', '5S', '13', '360', '24']
     assert initials('HD') == 'HD' and initials('5 USA') == '5' and initials('das erste') == 'DE'
     assert initials('') == initials(None) == initials(' -- ') == ''
     assert initials('Ελλάδα Ένα') == 'ΕΈ' and initials('شبکه سه') == 'شس' and len(initials('Channel 12345')) == 3
@@ -300,7 +354,7 @@ def test_initials_stand_for_a_channel_without_a_logo():
 def _with_logos(server, monkeypatch, here=('sport',)):
     window, asked = server.window, []
     monkeypatch.setattr(window, 'channel_logo_reference', lambda channel: '' if channel.uuid == 'kids' else f'ref:{channel.uuid}')
-    monkeypatch.setattr(window, '_logo_backend', lambda: None)
+    monkeypatch.setattr(window, '_logo_backend', object)
     monkeypatch.setattr(window, '_logo_for', lambda reference, backend: asked.append(reference))
     window.channel_options['logos'] = True
     for name in here:
@@ -335,6 +389,47 @@ def test_a_logo_is_shown_once_it_is_here_and_asked_for_once(server, monkeypatch)
     # The logo is drawn in its box, and the box is the same size with letters.
     assert rows['Match'].logo.size() == rows['Cartoon'].logo.size()
     assert rows['Match'].logo.grab().toImage().pixelColor(18, 12) == QColor('#22aa44')
+
+
+@pytest.mark.parametrize('switched', [False, True], ids=['server not ready', 'source switched while it was queued'])
+def test_a_logo_that_could_not_be_fetched_yet_is_asked_for_again(server, monkeypatch, switched):
+    from types import SimpleNamespace
+
+    window, fetched, queued = server.window, [], []
+    loader = window.logo_loader
+    backend = SimpleNamespace(image_url=lambda reference: f'http://tv.invalid/{reference}')
+    ready = [backend if switched else None]
+    monkeypatch.setattr(window, 'channel_logo_reference', lambda channel: f'imagecache/{channel.uuid}')
+    monkeypatch.setattr(window, '_logo_backend', lambda: ready[0])
+    monkeypatch.setattr(loader, 'cached', lambda *_args: None)
+    monkeypatch.setattr(loader, '_fetch', lambda _server, url: fetched.append(url))
+    # The loader's work is done here, when the test says so.
+    monkeypatch.setattr(loader, '_pool', SimpleNamespace(submit=lambda *work: queued.append(work), shutdown=lambda **_how: None))
+
+    def work():
+        while queued:
+            job, *args = queued.pop(0)
+            job(*args)
+
+    window.channel_options['logos'] = True
+    _watched(server, 'news')
+    if switched:
+        # What waits is dropped with the source, which is then chosen again.
+        queued.clear()
+        loader.forget()
+        window.start.forget_channels()
+    work()
+    assert fetched == []
+    ready[0] = backend
+    window.start.refresh()
+    work()
+    assert 'http://tv.invalid/imagecache/news' in fetched
+    # One that the server does not have is not asked for every second.
+    asked = len(fetched)
+    for _ in range(3):
+        window.start.refresh()
+        work()
+    assert len(fetched) == asked
 
 
 def test_logos_that_are_turned_off_or_cannot_be_asked_for(server, monkeypatch):
@@ -384,6 +479,8 @@ def test_a_narrow_player_keeps_what_matters(server):
     on, soon = screen._rows[0][0], screen._rows[2][0]
     other = screen._rows[1][0]
     assert on.y() == other.y() and other.x() > on.geometry().right()
+    # Each has the height that what is in it needs.
+    assert all(row.height() >= row.layout().totalMinimumSize().height() for row, _show, _remind in screen._rows)
     assert soon.logo.isVisible() and soon.why.isVisible() and screen.card_widgets['about'].isVisible()
     assert all(part.isVisible() for part in screen._parts)
     screen.resize(COMPACT_WIDTH - 60, 760)
