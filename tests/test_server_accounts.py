@@ -162,6 +162,8 @@ class Window:
             # The tasks open a connection of their own. Never to the made-up address, which a network may accept and never answer.
             monkeypatch.setattr(sys.modules[ui.RecordingTasks.__module__], 'create_backend', self.server.open)
             monkeypatch.setattr(ui.ServerLogWatch, 'start', lambda self: None)
+            # Nor may the look at its tuners, which the clean-up after each test would wait for.
+            monkeypatch.setattr('tvhplayer.server_jobs.TunerUseFetch.start', lambda self: None)
             # The connection a channel is started again over takes the default.
             start = ui.ServerSession.__init__
             monkeypatch.setattr(start, '__defaults__', tuple(

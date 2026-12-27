@@ -442,7 +442,9 @@ def _until(condition, timeout=10):
 def tvh(monkeypatch):
     server = Tvh()
     patch_all(monkeypatch, 'TvhAdmin', server)
+    # Playlists and scans are each looked at again by a page of their own.
     monkeypatch.setattr(direct_source_page, 'POLL_MS', 5)
+    monkeypatch.setattr(server_tuners, 'POLL_MS', 5)
     patch_all(monkeypatch, 'ADD_POLL_SECONDS', 0.01)
     patch_all(monkeypatch, 'home_country', lambda: 'uk')
     monkeypatch.setattr(server_guide_dialogs.ChannelGuides, 'start', lambda *_args: None)

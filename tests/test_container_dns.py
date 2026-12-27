@@ -380,13 +380,15 @@ def test_a_relay_that_is_not_reading_does_not_stop_the_app_reading(names, tmp_pa
     one.start()
     wait_for(lambda: started)
     sent = []
-    reader = threading.Thread(target=lambda: sent.append(started[0].stderr.read()), daemon=True)
+    # Just the word: Python leaves its stderr open until the relay ends, and it ends only once it is stopped.
+    reader = threading.Thread(target=lambda: sent.append(started[0].stderr.read(4)), daemon=True)
     reader.start()
     reader.join(20)
+    before_the_stop = list(sent)
     one.stop()
     reader.join(5)
     started[0].stderr.close()
-    assert sent == [b'sent'], 'the app stopped reading the relay'
+    assert before_the_stop == [b'sent'], 'the app stopped reading the relay'
 
 
 @pytest.mark.parametrize('kind, lines', [(A, 1), (AAAA, 0)])
