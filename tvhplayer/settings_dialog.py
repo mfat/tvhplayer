@@ -86,7 +86,10 @@ LOOK_UP_HELP = ('Finds a picture and a description when the program guide has no
 ONLINE_GUIDES_HELP = 'Free TV guides from the internet, for channels whose provider has none.'
 # More groups than these are found by typing: a playlist can have hundreds.
 GROUP_CHIPS = 8
-FAST_START_HELP = 'Shows the picture sooner. It may be less smooth at first.'
+FAST_START_HELP = (
+    'Shows the picture sooner. Turn it off if a channel has no sound. '
+    'Sets mpv --demuxer-lavf-analyzeduration=0.5. Applies the next time a channel starts.'
+)
 PLAYLIST_UPDATES_HELP = 'Adds new channels and removes old ones. A playlist can have its own choice in TV Sources.'
 LANGUAGE_HELP = 'Used when a channel has it, from the next channel you start.'
 HARDWARE_DECODING_HELP = (
