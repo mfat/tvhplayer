@@ -388,6 +388,8 @@ class PlayerBar(SqueezeRow):
         right.addWidget(self.record_btn)
         # The built-in server saves on this computer: one kind of recording, no menu.
         self._single = None
+        # Whether the one kind of recording is this app's own.
+        self._single_local = False
 
         # Shown while recording: a red pill. Stop on the left, the Record menu on the right.
         self.recording_group = QFrame()
@@ -846,27 +848,28 @@ class PlayerBar(SqueezeRow):
 
     def _record_clicked(self):
         if self._single:
-            self.record_server_action.trigger()
+            (self.record_local_action if self._single_local else self.record_server_action).trigger()
         else:
             self.popup_above(self.record_menu, self.record_btn)
 
-    def set_single_record(self, single):
-        """One Record button for the built-in server, which saves on this computer too.
+    def set_single_record(self, single, local=False):
+        """One Record button where there is one kind of recording: with a playlist, and with the built-in server.
 
-        Its Record window offers recording from the timeshift position, so the
+        That server saves on this computer too, and its Record window offers recording from the timeshift position, so the
         menu of two kinds of recording and Start another recording go away.
         """
-        single = bool(single)
-        if single == self._single:
+        single, local = bool(single), bool(single and local)
+        if (single, local) == (self._single, self._single_local):
             return
-        self._single = single
+        self._single, self._single_local = single, local
         self._record_chevron.setVisible(not single)
         self.record_more_btn.setVisible(not single)
         self._record_compact(self._record_short)
         self.refit()
         if single:
-            describe(self.record_btn, "Record", "Record the channel. Keyboard: Ctrl+R.")
-            self.record_btn.setToolTip(keys_text("Record (Ctrl+R)"))
+            keys = "Ctrl+Shift+R" if local else "Ctrl+R"
+            describe(self.record_btn, "Record", f"Record the channel. Keyboard: {keys}.")
+            self.record_btn.setToolTip(keys_text(f"Record ({keys})"))
         else:
             describe(
                 self.record_btn,

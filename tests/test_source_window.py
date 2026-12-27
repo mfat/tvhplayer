@@ -178,6 +178,7 @@ def test_commands_follow_what_the_source_can_do(fake):
     t.loaded()
     window._sync_record_controls()
     assert not any(item.isEnabled() for item in limited)
+    assert not bar.record_server_action.isVisible()
     # A recording started on a server can still be stopped from here.
     assert stop_local.isEnabled()
     menu = {action.text().split('\t')[0]: action for action in window._video_context_menu().actions()}
@@ -193,7 +194,7 @@ def test_commands_follow_what_the_source_can_do(fake):
     window.show_dvr_status()
     assert not t.server_calls
     window.server_combo.setCurrentIndex(0)
-    assert all(item.isEnabled() for item in limited)
+    assert all(item.isEnabled() for item in limited) and bar.record_server_action.isVisible()
 
 
 def test_switching_there_and_back_while_loading(fake):

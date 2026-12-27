@@ -744,6 +744,8 @@ def test_the_number_of_panes_is_chosen_from_the_button(world):
     assert toolbar.split_btn.isChecked() and picker.isVisible() and picker.words.text() == 'One picture' and picker.fit_btn.isHidden()
     step = picker.cells.CELL + picker.cells.SPACE
     spot = QPointF(step + 5, step + 5).toPoint()
+    # From elsewhere: an earlier test may have left the pointer there, and then it does not move.
+    QTest.mouseMove(picker.cells, QPointF(5, 5).toPoint())
     QTest.mouseMove(picker.cells, spot)
     assert picker.words.text() == '2 across, 2 down'
     QTest.mouseClick(picker.cells, Qt.MouseButton.LeftButton, pos=spot)

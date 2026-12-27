@@ -6409,7 +6409,8 @@ class MainWindow(BuiltinWindow, QMainWindow):
         here = self._supports(Capability.LOCAL_RECORDING)
         # What plays in the selected pane is what the button would record, and a movie is not recorded.
         bar.record_btn.setEnabled((server_side or here) and self._media_on is None)
-        bar.set_single_record(server_side and not here)
+        bar.record_server_action.setVisible(server_side)
+        bar.set_single_record(server_side != here, local=here)
         channel = self.active_channel()
         local = bool(self._local_jobs_for(channel))
         bar.set_recording(
@@ -7701,7 +7702,8 @@ class MainWindow(BuiltinWindow, QMainWindow):
         menu.addSeparator()
 
         record_action = menu.addAction(svg_icon(MENU_DOT_SVG, RECORD_RED, 16), with_keys("Record", "Ctrl+R"))
-        record_action.setEnabled(channel is not None and self._supports(Capability.SERVER_RECORDING))
+        record_action.setEnabled(channel is not None)
+        record_action.setVisible(self._supports(Capability.SERVER_RECORDING))
         record_action.triggered.connect(self.start_recording)
 
         if self._supports(Capability.LOCAL_RECORDING) or not self._supports(Capability.SERVER_RECORDING):
@@ -7800,6 +7802,8 @@ class MainWindow(BuiltinWindow, QMainWindow):
             hidden = {record_local} if builtin else set()
             if builtin and not self.local_recording_running():
                 hidden.add(stop_local)
+            if not self._supports(Capability.SERVER_RECORDING):
+                hidden |= {record, stop}
             for item in self.playback_actions:
                 if item is None:
                     menu.addSeparator()

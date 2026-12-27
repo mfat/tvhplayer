@@ -220,6 +220,24 @@ class Recorder:
         return type('Status', (), {'size': 1, 'running': self.is_running, 'stderr': ''})()
 
 
+def test_a_playlist_offers_no_recording_on_a_server(tv, monkeypatch):
+    tv.add(guide=False)
+    window, bar = tv.window, tv.window.controls_bar
+    window._sync_record_controls()
+    window._fill_playback_menu(window.playback_menu)
+    for menu in (window.playback_menu, window._video_context_menu(), bar.record_menu):
+        shown = [action.text().split('\t')[0].replace('&', '') for action in menu.actions() if action.isVisible()]
+        assert len([text for text in shown if text.startswith('Record')]) == 1, shown
+        assert not any('erver' in text for text in shown) and 'Record' not in shown, shown
+    # With one kind there is nothing to choose, so the button starts it.
+    recorded = []
+    monkeypatch.setattr(window, 'start_local_recording', lambda channel=None: recorded.append(channel))
+    monkeypatch.setattr(window, 'start_recording', lambda *_args: recorded.append('server'))
+    bar.record_btn.click()
+    assert len(recorded) == 1 and recorded != ['server'] and not bar.record_menu.isVisible()
+    assert 'Shift' in bar.record_btn.toolTip() or '\u21e7' in bar.record_btn.toolTip()
+
+
 def test_recording_now_stops_from_tasks_and_survives_a_change_of_playlist(tv):
     recorders = []
     tv.window.new_local_recorder = lambda: recorders.append(Recorder()) or recorders[-1]
