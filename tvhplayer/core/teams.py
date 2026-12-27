@@ -137,6 +137,8 @@ class Match:
     stop: int
     channels: List[object]
     event: object = None
+    # Whether a service on the internet was needed for it, which then has to be named.
+    online: bool = False
 
 
 def match_of(event, favorites):

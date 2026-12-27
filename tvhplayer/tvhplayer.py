@@ -53,6 +53,7 @@ try:
     from .media_playing import BUSY as MEDIA_BUSY, CLOSED, FAILED, NOT_SEEKABLE, REPLACED, STOPPED, MediaPlaying
     from .core.recording_rows import look_at_files
     from .core.suggestions import clean_sources, keep_position
+    from .core.online_services import clean_services
     from .core.teams import clean_favorites
     from .recording_tasks import RecordingTasks
     from .start_offers import StartOffers
@@ -184,6 +185,7 @@ except ImportError:
     from media_playing import BUSY as MEDIA_BUSY, CLOSED, FAILED, NOT_SEEKABLE, REPLACED, STOPPED, MediaPlaying
     from core.recording_rows import look_at_files
     from core.suggestions import clean_sources, keep_position
+    from core.online_services import clean_services
     from core.teams import clean_favorites
     from recording_tasks import RecordingTasks
     from start_offers import StartOffers
@@ -9620,13 +9622,26 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self.save_config()
         self.start.refresh()
 
-    def looks_up_shows(self):
-        return self.config['look_up_shows']
+    def online_recommendations(self):
+        return self.config['online_recommendations']
 
-    def set_looks_up_shows(self, on):
-        self.config['look_up_shows'] = bool(on)
+    def set_online_recommendations(self, on):
+        self.config['online_recommendations'] = bool(on)
         self.save_config()
         self.start.refresh()
+
+    def online_service_chosen(self, key):
+        return key in self.config['online_services']
+
+    def set_online_service_chosen(self, key, on):
+        chosen = [other for other in self.config['online_services'] if other != key]
+        self.config['online_services'] = clean_services([*chosen, key] if on else chosen)
+        self.save_config()
+        self.start.refresh()
+
+    def may_ask_online(self, key):
+        """Whether the service may be asked, and what it said be shown. Workers ask this too."""
+        return not self._closing and self.config['online_recommendations'] and key in self.config['online_services']
 
     def suggestion_groups(self):
         return self.start.group_names()

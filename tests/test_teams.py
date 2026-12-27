@@ -12,6 +12,7 @@ from real_server import TVHEADEND, _until, tvheadend  # noqa: F401
 from tests.test_start_screen import _rows, _watched, server  # noqa: F401
 from builds import optional
 from tvhplayer.core.config import _normalize
+from tvhplayer.core.fixtures import SPORT, names_of
 from tvhplayer.core.guide_feeds import GuideCache, format_time
 from tvhplayer.core.guide_update import GuideSource
 from tvhplayer.core.models import Channel, EpgEvent
@@ -224,4 +225,8 @@ def test_a_real_server_finds_what_is_asked(tvheadend, tmp_path):  # noqa: F811
     found = _until(lambda: backend.query_epg(query('Atletico Madrid')))
     assert sorted(event.title for event in found) == ['Atlético Madrid - Sevilla', 'Evening', 'Football']
     assert [event.title for event in backend.query_epg(query('Besiktas'))] == ['Beşiktaş - Ajax']
+    # Several leagues in one question, only in titles.
+    leagues = EpgQuery(title='|'.join(server_pattern(name) for name in (*names_of(SPORT), 'Football')), limit=200,
+                       ends_after=now, starts_before=now + 86400)
+    assert [event.title for event in backend.query_epg(leagues)] == ['Football']
     assert [match.title for match in _found(found, 'Atletico Madrid', now=now)] == ['Atlético Madrid – Sevilla', 'ATLETICO MADRID – Roma']

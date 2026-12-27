@@ -41,6 +41,7 @@ try:
     from .core.player import BITRATE_MAX, BITRATE_MIN, STREAM_BITRATES, buffering_choices, hardware_decoding_choices
     from .core.playlist_source import UPDATE_LABELS
     from .core.suggestions import FAVORITES, GROUP, RECENTS
+    from .core.online_services import SPORTSCORE, TVMAZE
     from .core.teams import MOST_FAVORITES, find_known
     from .two_line_list import dot_icon
     from .ui_theme import accent_choices, accent_swatch, style_names, window_color_choices, window_swatch
@@ -58,6 +59,7 @@ except ImportError:
     from core.player import BITRATE_MAX, BITRATE_MIN, STREAM_BITRATES, buffering_choices, hardware_decoding_choices
     from core.playlist_source import UPDATE_LABELS
     from core.suggestions import FAVORITES, GROUP, RECENTS
+    from core.online_services import SPORTSCORE, TVMAZE
     from core.teams import MOST_FAVORITES, find_known
     from two_line_list import dot_icon
     from ui_theme import accent_choices, accent_swatch, style_names, window_color_choices, window_swatch
@@ -81,8 +83,11 @@ MARK_HELP = (
 CONTINUE_HELP = 'Movies and episodes you have not finished.'
 SUGGEST_HELP = 'Shows that are on now or start within 30 minutes.'
 TEAMS_HELP = 'Today’s matches are suggested from all your channels.'
-LOOK_UP_HELP = ('Finds a picture and a description when the program guide has none. '
-                'Only the name of the show is sent, to TVmaze.')
+ONLINE_HELP = 'Finds more about shows and matches with the services below.'
+SERVICE_ROWS = (
+    (TVMAZE, 'TV&maze', 'Finds a picture and a description when the program guide has none, by the name of the show.'),
+    (SPORTSCORE, 'S&portScore', 'Finds who plays when the program guide names only the league. Your teams are not sent.'),
+)
 ONLINE_GUIDES_HELP = 'Free TV guides from the internet, for channels whose provider has none.'
 # More groups than these are found by typing: a playlist can have hundreds.
 GROUP_CHIPS = 8
@@ -467,6 +472,7 @@ class SettingsDialog(QDialog):
         page = SettingsPage('Content')
         self._add_idle_offers(page, host)
         self._add_suggestions(page, host)
+        self._add_online(page, host)
         page.finish()
         return page
 
@@ -505,11 +511,6 @@ class SettingsDialog(QDialog):
         self.team_chips = ChipRow('Favorite teams and leagues', field)
         self._team_row = group.add_row(SettingRow('Favorite teams and leagues', TEAMS_HELP, self.team_chips, stacked=True))
         self._show_teams()
-        self.look_up_check = ToggleSwitch('Look up shows online')
-        self.look_up_check.setChecked(host.looks_up_shows())
-        describe(self.look_up_check, description=LOOK_UP_HELP)
-        self.look_up_check.toggled.connect(host.set_looks_up_shows)
-        group.add_row(SettingRow('Look up shows &online', LOOK_UP_HELP, self.look_up_check))
         self.hidden_btn = QPushButton('Show &Again')
         self.hidden_btn.clicked.connect(lambda: (host.show_hidden_shows(), self.sync_suggestions()))
         self._hidden_row = group.add_row(SettingRow('Hidden shows', ' ', self.hidden_btn))
@@ -527,6 +528,28 @@ class SettingsDialog(QDialog):
             self._team_row.setEnabled(on)
 
         self.suggest_check.toggled.connect(switched)
+
+    def _add_online(self, page, host):
+        group = page.add(SettingsGroup('Online recommendations'))
+        self.online_check = ToggleSwitch('Use online recommendations')
+        self.online_check.setChecked(host.online_recommendations())
+        describe(self.online_check, description=ONLINE_HELP)
+        group.add_row(SettingRow('Use &online recommendations', ONLINE_HELP, self.online_check))
+        self.service_checks, rows = {}, []
+        for key, title, words in SERVICE_ROWS:
+            switch = self.service_checks[key] = ToggleSwitch(f"Use {title.replace('&', '')}")
+            switch.setChecked(host.online_service_chosen(key))
+            describe(switch, description=words)
+            switch.toggled.connect(lambda on, key=key: host.set_online_service_chosen(key, on))
+            rows.append(group.add_row(SettingRow(title, words, switch)))
+            rows[-1].setEnabled(self.online_check.isChecked())
+
+        def switched(on):
+            host.set_online_recommendations(on)
+            for row in rows:
+                row.setEnabled(on)
+
+        self.online_check.toggled.connect(switched)
 
     def sync_suggestions(self):
         """What can be brought back or cleared, also after that was changed in the main window."""

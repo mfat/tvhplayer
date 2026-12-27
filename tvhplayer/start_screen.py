@@ -3,8 +3,8 @@
 import time
 from pathlib import Path
 
-from PyQt6.QtCore import QEvent, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QCursor, QPixmap
+from PyQt6.QtCore import QEvent, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QCursor, QDesktopServices, QPixmap
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 try:
@@ -299,7 +299,17 @@ class StartScreen(QWidget):
             column.setSpacing(2)
             heading = _label(title, 'heading')
             heading.setContentsMargins(12, 0, 12, 0)
-            column.addWidget(heading)
+            if title in state.credits:
+                words, address = state.credits[title]
+                top = QHBoxLayout()
+                top.setSpacing(8)
+                top.addWidget(heading, 1)
+                link = _button(words, 'link', lambda address=address: QDesktopServices.openUrl(QUrl(address)))
+                describe(link, words, 'Opens the website')
+                top.addWidget(link)
+                column.addLayout(top)
+            else:
+                column.addWidget(heading)
             for show in shows:
                 # One that is on can be watched, and one to come can only be waited for.
                 remind = state.is_ahead(show)
@@ -485,8 +495,10 @@ class Words:
 class StartState:
     """What the window offers now. ``when`` gives the words at the end of a show's row."""
 
-    def __init__(self, card=None, words=None, sections=(), settings=False, reminds=False, when=None):
+    def __init__(self, card=None, words=None, sections=(), settings=False, reminds=False, when=None, credits=None):
         self.card, self.words, self.sections, self.settings, self.reminds = card, words, list(sections), settings, reminds
+        # Who is to be named beside a section: ``{its title: (words, address)}``.
+        self.credits = credits or {}
         self.when = when or (lambda show, remind: ('', False))
         self.now = time.time()
 
@@ -494,7 +506,7 @@ class StartState:
         """The same as long as only times and texts of the same shows change."""
         return (self.card is not None and (self.card.bad, self.card.middle), self.card is None and (self.words.title, self.words.button),
                 tuple((title, tuple((show.title, show.line, show.start, self.is_ahead(show)) for show in shows))
-                      for title, shows in self.sections), self.settings, self.reminds)
+                      for title, shows in self.sections), self.settings, self.reminds, tuple(self.credits.items()))
 
     def is_ahead(self, show):
         return show.start > self.now

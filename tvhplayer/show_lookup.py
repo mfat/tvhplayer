@@ -16,9 +16,9 @@ MOST = 40
 class ShowLookup:
     """``find`` answers with what is known now, and asks for the rest on a worker. ``changed`` tells when it came."""
 
-    def __init__(self, workers, folder, changed):
+    def __init__(self, workers, folder, changed, stopped=lambda: False):
         self._workers, self._changed = workers, changed
-        self._cache = ShowCache(folder)
+        self._cache = ShowCache(folder, stopped=stopped)
         self._known, self._asking, self._failed = {}, None, {}
 
     def find(self, title):

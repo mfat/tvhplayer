@@ -29,6 +29,7 @@ from .playlist_source import UPDATE_NEVER, PlaylistSource, clean_updates, valid_
 from .recents import clean_recents
 from .guide_policy import clean_policy
 from .reminders import clean_reminders
+from .online_services import TVMAZE, clean_services
 from .teams import clean_favorites
 from .suggestions import FAVORITES, RECENTS, clean_dismissed, clean_hidden, clean_positions, clean_sources
 from .recorder import DEFAULT_FORMAT, RECORDING_FORMATS
@@ -128,8 +129,9 @@ def default_config():
         # Shows never to suggest again, and those put away this once.
         'hidden_shows': [],
         'dismissed_shows': [],
-        # Names of shows are sent to TVmaze only once the user turns this on.
-        'look_up_shows': False,
+        # Nothing is asked of a service on the internet until the user turns this on, and then only of these.
+        'online_recommendations': False,
+        'online_services': clean_services(None),
         # The program a movie or an episode is opened in when asked, or '' for the first one found.
         'external_player': '',
         # Which of Channels, Movies and Series was looked at last, by source.
@@ -357,7 +359,12 @@ def _normalize(data):
     cfg['dismissed_shows'] = clean_dismissed(cfg.get('dismissed_shows'))
     cfg['recording_positions'] = clean_positions(cfg.get('recording_positions'))
     cfg['online_guides'] = clean_policy(cfg.get('online_guides'))
-    cfg['look_up_shows'] = cfg.get('look_up_shows') is True
+    # Up to December 2026 only TVmaze was asked, with a switch of its own. Whoever had it on
+    # did not agree to more than that.
+    if cfg.pop('look_up_shows', None) is True and 'online_recommendations' not in data:
+        cfg['online_recommendations'], cfg['online_services'] = True, [TVMAZE]
+    cfg['online_recommendations'] = cfg.get('online_recommendations') is True
+    cfg['online_services'] = clean_services(cfg.get('online_services'))
     cfg['external_player'] = cfg['external_player'] if isinstance(cfg.get('external_player'), str) else ''
     views = cfg.get('media_views')
     cfg['media_views'] = {key: view for key, view in views.items() if isinstance(key, str)

@@ -97,6 +97,11 @@ class AboutDialog(QDialog):
         shows.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
         rows.addWidget(self._fact('Shows looked up online', shows))
         rows.addWidget(self._separator())
+        matches = QLabel('<a href="https://sportscore.com/">SportScore</a>')
+        matches.setOpenExternalLinks(True)
+        matches.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        rows.addWidget(self._fact('Matches looked up online', matches))
+        rows.addWidget(self._separator())
         self.license_btn = QPushButton('Show')
         self.license_btn.setFlat(True)
         # A link-like button that still shows keyboard focus; high contrast keeps the system look.

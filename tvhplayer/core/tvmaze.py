@@ -18,6 +18,7 @@ from pathlib import Path
 
 import requests
 
+from .online_services import Busy, PoliteService
 from .proxy import configure_session
 from .teams import plain_words
 
@@ -28,16 +29,9 @@ NOTHING_SECONDS = 7 * 24 * 3600
 PICTURE_AGAIN_SECONDS = 3600
 MOST = 500
 MOST_PICTURE_BYTES = 3 * 1024 * 1024
-# Far below what is allowed, and longer when TVmaze asks for it.
-BETWEEN_SECONDS = 1.0
-PAUSE_SECONDS = 60
 # Names that say what kind of program it is. A show called the same would be another one.
 _ANY = frozenset({('news',), ('sport',), ('sports',), ('weather',), ('movie',), ('film',), ('football',), ('music',), ('cartoon',),
                   ('cartoons',), ('documentary',), ('teleshopping',), ('evening', 'news'), ('to', 'be', 'announced'), ('off', 'air')})
-
-
-class Busy(Exception):
-    """TVmaze asked to wait."""
 
 
 @dataclass(frozen=True)
@@ -80,12 +74,12 @@ def plain_text(markup):
 class ShowCache:
     """``folder`` keeps what was found. ``find`` blocks, for a worker; one runs at a time."""
 
-    def __init__(self, folder, session=None, clock=time.time, wait=time.sleep):
+    def __init__(self, folder, session=None, clock=time.time, wait=time.sleep, stopped=lambda: False):
         self.folder = Path(folder)
-        self._session, self._clock, self._wait = session, clock, wait
+        self._session, self._clock = session, clock
+        self._service = PoliteService('TVmaze', MOST_PICTURE_BYTES, clock, wait, stopped)
         self._lock = threading.Lock()
         self._known = None
-        self._next, self._paused = 0.0, 0.0
 
     @property
     def _file(self):
@@ -130,7 +124,7 @@ class ShowCache:
                 session = requests.Session()
                 configure_session(session, SEARCH)
             try:
-                show = pick(name, self._get(session, SEARCH, {'q': name}).json())
+                show = pick(name, json.loads(self._service.get(session, SEARCH, {'q': name})))
                 about, picture, when = '', '', int(now)
                 if show is not None:
                     about = plain_text(show.get('summary') if isinstance(show.get('summary'), str) else '')
@@ -147,47 +141,14 @@ class ShowCache:
             self._save()
             return Found(about, str(self.folder / picture) if picture else '')
 
-    def _get(self, session, address, params=None):
-        now = self._clock()
-        if now < self._paused:
-            raise Busy('TVmaze asked to wait')
-        if now < self._next:
-            self._wait(self._next - now)
-        self._next = self._clock() + BETWEEN_SECONDS
-        # No name of the app's user, only of the app.
-        answer = session.get(address, params=params, timeout=(5, 10), headers={'User-Agent': 'TVHplayer'}, stream=True)
-        try:
-            if answer.status_code == 429:
-                try:
-                    pause = min(3600, max(PAUSE_SECONDS, int(answer.headers.get('Retry-After', 0))))
-                except ValueError:
-                    pause = PAUSE_SECONDS
-                self._paused = self._clock() + pause
-                raise Busy('TVmaze asked to wait')
-            answer.raise_for_status()
-            data = answer.raw.read(MOST_PICTURE_BYTES + 1, decode_content=True)
-        finally:
-            answer.close()
-        if len(data) > MOST_PICTURE_BYTES:
-            raise ValueError('Too large an answer')
-        return _Answer(data)
-
     def _picture(self, session, address):
         """The name of the file the picture is kept in, or '' when the show has none."""
         if not isinstance(address, str) or not address.startswith(PICTURES):
             return ''
-        data = self._get(session, address).data
+        data = self._service.get(session, address)
         if not data.startswith((b'\xff\xd8', b'\x89PNG', b'GIF8', b'RIFF')):
             return ''
         self.folder.mkdir(parents=True, exist_ok=True)
         name = hashlib.sha256(address.encode()).hexdigest()[:32]
         (self.folder / name).write_bytes(data)
         return name
-
-
-class _Answer:
-    def __init__(self, data):
-        self.data = data
-
-    def json(self):
-        return json.loads(self.data)

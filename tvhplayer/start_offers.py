@@ -14,9 +14,11 @@ try:
     from .core.channel_info import channel_key, channels_in_tag
     from .core.config import default_cache_dir
     from .core.media_continue import continue_watching
+    from .core.online_services import TVMAZE
     from .core.playlist import MOVIE
     from .core.source_session import Capability
     from .core.proxy import configure_session
+    from .core.sportscore import CREDIT, SITE
     from .core.suggestions import (
         FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, Show, clean_dismissed, clean_hidden, is_on, left_words, show_name,
         starts_words, suggest,
@@ -32,9 +34,11 @@ except ImportError:
     from core.channel_info import channel_key, channels_in_tag
     from core.config import default_cache_dir
     from core.media_continue import continue_watching
+    from core.online_services import TVMAZE
     from core.playlist import MOVIE
     from core.source_session import Capability
     from core.proxy import configure_session
+    from core.sportscore import CREDIT, SITE
     from core.suggestions import (
         FAVORITES, GROUP, MOST_OF_GROUP, RECENTS, Liked, Show, clean_dismissed, clean_hidden, is_on, left_words, show_name,
         starts_words, suggest,
@@ -103,7 +107,8 @@ class StartOffers(QObject):
         self._continued_dropped = set()
         self.broken = None
         self.teams = TeamMatches(window, self.refresh)
-        self.shows = ShowLookup(window.direct.workers, default_cache_dir() / 'shows', self.refresh)
+        self.shows = ShowLookup(window.direct.workers, default_cache_dir() / 'shows', self.refresh,
+                                stopped=lambda: not window.may_ask_online(TVMAZE))
         self._server = self._members = None, {}
         self._playlist = None, {}, {}, {}
         self._reading, self._read_at, self._wanted = False, 0.0, None
@@ -253,13 +258,16 @@ class StartOffers(QObject):
         known, now_next, groups = self._channels()
         recents = [key for key in window._recent_keys() if key in known]
         last = self._last_watched(recents)
-        sections, settings = [], bool(window.config['suggestions'])
+        sections, credits, settings = [], {}, bool(window.config['suggestions'])
         if settings:
             liked = self._liked(known, now_next, groups, last, recents)
             unwanted = self._unwanted()
             found = suggest(liked, last, channel_key, now, unwanted)
-            games = [Show(match.title, match_line(match), match.channels[0], match.start, match.stop, match.event)
-                     for match in [match for match in self.teams.shown(now) if not unwanted(match)][:MOST_MATCHES]]
+            playing = [match for match in self.teams.shown(now) if not unwanted(match)][:MOST_MATCHES]
+            games = [Show(match.title, match_line(match), match.channels[0], match.start, match.stop, match.event) for match in playing]
+            if any(match.online for match in playing):
+                # Its terms ask for a link wherever its data is seen.
+                credits["Your teams"] = CREDIT, SITE
             sections = [part for part in (("Your teams", games), ("On now", found.on_now), ("Starting soon", found.soon)) if part[1]]
         continued = [show for show in self._continued[1] if show.item.key not in self._continued_dropped] \
             if window.config['show_continue_watching'] and self._continued[0] == window._channels_server else []
@@ -274,7 +282,7 @@ class StartOffers(QObject):
                 return starts_words(show.start, time.time())
             return left_words(show, int(time.time())), False
 
-        state = StartState(sections=sections, when=when, settings=settings, reminds=True)
+        state = StartState(sections=sections, when=when, settings=settings, reminds=True, credits=credits)
         if self.broken is not None and self.broken[1] == window._channels_server:
             channel, _server, words = self.broken
             state.card = Card('Stopped', channel.name, words, 'Try Again',
@@ -304,7 +312,7 @@ class StartOffers(QObject):
         about = event.description or event.summary or event.subtitle or ''
         reference = event.image or event.image_still or event.image_backdrop or event.image_poster
         about, picture = ' '.join(about.split()), self._picture(reference) if reference else None
-        if self.window.config['look_up_shows'] and not (about and reference):
+        if self.window.may_ask_online(TVMAZE) and not (about and reference):
             # The guide's own comes first, and only the name of the show is sent.
             found = self.shows.find(event.title)
             about, picture = about or found[0], picture if reference else found[1]

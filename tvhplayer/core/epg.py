@@ -461,13 +461,13 @@ class SourceGuide:
                 and any(event is not None and words in fold(event.title) for event in (entry.now, entry.next))]
 
     def speaking_of(self, open_catalog, revision, patterns, start, stop, assigned=None, shifts=None, cancelled=lambda: False,
-                    limit=2000):
+                    limit=2000, columns=('title', 'subtitle', 'description')):
         """The programmes of all channels between ``start`` and ``stop`` that have one of ``patterns``, as for LIKE.
 
         SQL does the looking, without a call into Python for each of the day's programmes.
         """
-        said = ' OR '.join(f'p.{column} LIKE ?' for _pattern in patterns for column in ('title', 'subtitle', 'description'))
-        values = tuple(pattern for pattern in patterns for _ in range(3))
+        said = ' OR '.join(f'p.{column} LIKE ?' for _pattern in patterns for column in columns)
+        values = tuple(pattern for pattern in patterns for _ in columns)
         if not patterns:
             return []
         with self.epg.reading() as db:

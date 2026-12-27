@@ -205,7 +205,7 @@ def test_what_is_offered_has_a_settings_page_of_its_own(server):
     dialog.show_page('Content')
     page = dialog.pages.currentWidget()
     for control in (dialog.last_watched_check, dialog.continue_check, dialog.suggest_check, dialog.suggest_chips,
-                    dialog.team_chips, dialog.look_up_check, dialog.hidden_btn, dialog.recents_btn):
+                    dialog.team_chips, dialog.online_check, *dialog.service_checks.values(), dialog.hidden_btn, dialog.recents_btn):
         assert page.isAncestorOf(control)
     # What turns each of the three on or off is together.
     assert dialog.last_watched_check.parentWidget().parentWidget() is dialog.suggest_check.parentWidget().parentWidget()

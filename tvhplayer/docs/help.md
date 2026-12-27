@@ -80,7 +80,10 @@ The player offers the channel you watched last, and shows that are on now or sta
 
 Add your teams and leagues in **Settings → Content → Favorite teams and leagues**, and their matches of today are suggested from all your channels. They come from the TV guide, so a match shows only when the guide names both sides, in the title or the line under it.
 
-With **Look up shows online**, in the same place, the last channel's show gets a picture and a description from [TVmaze](https://www.tvmaze.com) when the TV guide has none. Only the name of the show is sent. It is off until you turn it on.
+With **Settings → Content → Use online recommendations**, TVHplayer asks two free services for what the TV guide lacks. It is off until you turn it on, and each service has a switch of its own.
+
+- [TVmaze](https://www.tvmaze.com) gives the last channel's show a picture and a description. Only the name of the show is sent.
+- [SportScore](https://sportscore.com/) says who plays when the guide only has the name of the league, such as "Premier League Football". It is asked for the league's matches of the day. Your teams are not sent. When several matches fit the time of the program, none is shown.
 
 In the recordings view the player shows the selected recording. **Back to Live TV**, under the picture of a recording, plays the channel you watched last. One you did not watch to its end can be resumed where you left it, or started over.
 

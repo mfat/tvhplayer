@@ -162,6 +162,13 @@ def test_a_picture_from_elsewhere_and_a_damaged_file(tmp_path):
     assert cache.find('Planet Earth').picture == '' and len(web.asked) == 1
 
 
+def test_a_service_turned_off_meanwhile_is_not_asked(tmp_path):
+    web = Web([SHOW], picture=_picture())
+    cache = ShowCache(tmp_path / 'shows', web, wait=lambda _seconds: None, stopped=lambda: bool(web.asked))
+    found = cache.find('Planet Earth')
+    assert found.about and not found.picture and len(web.asked) == 1
+
+
 def test_the_oldest_are_forgotten(tmp_path, monkeypatch):
     from tvhplayer.core import tvmaze
     monkeypatch.setattr(tvmaze, 'MOST', 3)
@@ -224,14 +231,14 @@ def looked(server, tmp_path):  # noqa: F811
 
 def test_nothing_is_sent_until_it_is_turned_on(looked):
     window = looked.window
-    assert _normalize({})['look_up_shows'] is False and _normalize({'look_up_shows': 'yes'})['look_up_shows'] is False
+    assert _normalize({})['online_recommendations'] is False
     _watched(looked, 'news')
     time.sleep(0.05)
     assert looked.web.asked == []
     dialog = window.show_settings()
     dialog.show_page('Content')
-    dialog.look_up_check.click()
-    assert window.config['look_up_shows'] is True
+    dialog.online_check.click()
+    assert window.config['online_recommendations'] is True
     widgets = lambda: looked.screen.card_widgets
     # The screen does not wait for it.
     assert widgets()['name'].text() == 'News' and not widgets()['picture'].isVisible()
@@ -241,11 +248,25 @@ def test_nothing_is_sent_until_it_is_turned_on(looked):
     assert [params for _address, params, _headers in looked.web.asked if params] == [{'q': 'Evening Report'}]
 
 
+def test_it_is_turned_off_by_itself(looked):
+    window = looked.window
+    window.set_online_recommendations(True)
+    _watched(looked, 'news')
+    _wait_until(looked.app, lambda: looked.screen.card_widgets['about'].text(), 'the description')
+    window.set_online_service_chosen('tvmaze', False)
+    assert not looked.screen.card_widgets['about'].isVisible() and window.may_ask_online('sportscore')
+    count = len(looked.web.asked)
+    window.start.shows._known.clear()
+    window.start.refresh()
+    time.sleep(0.05)
+    assert len(looked.web.asked) == count
+
+
 def test_the_guides_own_comes_first(looked):
     window = looked.window
     event = window._now_next['news'].now
     event.description, event.image = 'From the guide.', 'imagecache/1'
-    window.set_looks_up_shows(True)
+    window.set_online_recommendations(True)
     _watched(looked, 'news')
     time.sleep(0.05)
     assert looked.web.asked == [] and looked.screen.card_widgets['about'].text() == 'From the guide.'
@@ -258,7 +279,7 @@ def test_the_guides_own_comes_first(looked):
 
 def test_no_match_and_no_answer_leave_no_empty_place(looked):
     looked.web.shows = []
-    looked.window.set_looks_up_shows(True)
+    looked.window.set_online_recommendations(True)
     _watched(looked, 'news')
     shows = looked.window.start.shows
     _wait_until(looked.app, lambda: 'Evening Report' in shows._known, 'the answer')

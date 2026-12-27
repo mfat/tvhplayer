@@ -822,10 +822,16 @@ def test_settings_toggle_hiding_and_check_now(app, monkeypatch):
         def favorite_teams(self):
             return []
 
-        def looks_up_shows(self):
+        def online_recommendations(self):
             return False
 
-        def set_looks_up_shows(self, on):
+        def set_online_recommendations(self, on):
+            pass
+
+        def online_service_chosen(self, key):
+            return True
+
+        def set_online_service_chosen(self, key, on):
             pass
 
         from tvhplayer.core.player import HARDWARE_DECODING_DEFAULT
