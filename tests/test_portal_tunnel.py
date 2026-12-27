@@ -20,6 +20,8 @@ from tvhplayer.core.portal_tunnel import CHANNEL_PORT, WAITING, PortalTunnel, re
 from tvhplayer.core.stalker import portal_location
 from tvhplayer.core.stalker_helper import PortalHelper
 
+pytestmark = pytest.mark.alone
+
 STATE = 'a' * 32
 needs_perl = pytest.mark.skipif(sys.platform == 'win32' or not shutil.which('perl'), reason='the relay runs on Linux')
 

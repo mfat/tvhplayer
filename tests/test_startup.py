@@ -377,6 +377,7 @@ def test_the_choices_in_settings(home):
     dialog.close()
 
 
+@pytest.mark.alone
 def test_the_favorites_of_a_server(home, monkeypatch):
     from tvhplayer.core import channel_edit
 

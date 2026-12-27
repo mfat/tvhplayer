@@ -390,6 +390,7 @@ def test_searching_by_time_type_and_group(monkeypatch):
         window.close()
 
 
+@pytest.mark.alone
 @pytest.mark.servers
 def test_a_late_answer_and_a_failure(monkeypatch):
     app = _app()

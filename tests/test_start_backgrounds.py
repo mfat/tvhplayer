@@ -89,6 +89,7 @@ def test_an_unknown_background_and_no_room_are_painted_without_harm(qapp):
     painter.end()
 
 
+@pytest.mark.alone
 def test_painting_a_frame_leaves_the_window_time(qapp):
     """Twenty times a second, so a frame may not take most of its 50 ms. Measured: under 5 ms each at this size."""
     size, worst = QSize(1280, 720), {}

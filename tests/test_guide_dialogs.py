@@ -292,6 +292,7 @@ def test_my_guides_lists_changes_and_removes(app, tmp_path, monkeypatch):
     dialog.done(0)
 
 
+@pytest.mark.alone
 @pytest.mark.servers
 def test_a_very_long_channel_list_stays_quick(app, tmp_path):
     host, _location = _host(tmp_path, [{'uuid': str(at), 'name': f'Channel {at}'} for at in range(30_000)])
@@ -314,6 +315,7 @@ def test_add_guide_checks_files(app, tmp_path):
     assert dialog.location == 'https://example.com/g.xml.gz'
 
 
+@pytest.mark.alone
 @pytest.mark.servers
 @pytest.mark.parametrize('which', ['window', 'chooser'])
 def test_closing_while_the_server_answers_does_not_wait_for_it(app, tmp_path, monkeypatch, which):

@@ -391,6 +391,7 @@ def test_a_changed_password_starts_a_new_session(helper):
     assert helper.portal(old) is not session
 
 
+@pytest.mark.alone
 def test_stopping_ends_streams_at_once(fake, helper):
     address = serve(helper, fake(signed=True, endless=True))
     started, ended = threading.Event(), threading.Event()

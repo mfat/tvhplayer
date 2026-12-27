@@ -829,6 +829,7 @@ def test_a_report_that_comes_after_its_pane_was_closed(world, deleted, report, r
     assert pane.state == before and pane.problem == '' and len(split.panes) == 1
 
 
+@pytest.mark.alone
 def test_players_that_do_not_end_are_waited_for_once(world, capsys):
     split = world.split
     let_go = threading.Event()

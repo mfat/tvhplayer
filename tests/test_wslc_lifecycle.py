@@ -471,6 +471,7 @@ def test_shutdown_does_not_call_join(tmp_path, monkeypatch):
     s._completed.emit('')
 
 
+@pytest.mark.alone
 @pytest.mark.parametrize('failure', [False, True])
 def test_slow_shutdown_keeps_qt_responsive_and_retains_ownership_until_cleanup(
         tmp_path, monkeypatch, qapp, failure):

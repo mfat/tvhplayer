@@ -4,7 +4,7 @@ Start with the action that failed, the object that owns the result and the state
 
 ## Run the tests
 
-Use the repository root and the same Python environment for building and testing. The [Tests workflow](../../.github/workflows/tests.yml) lists system libraries and Python dependencies by platform. It uses PyQt6, pytest and pytest-timeout. Build the native HTSMSG decoder before the full run. A missing decoder can leave the application using the Python fallback.
+Use the repository root and the same Python environment for building and testing. The [Tests workflow](../../.github/workflows/tests.yml) lists system libraries and Python dependencies by platform. It uses PyQt6, pytest, pytest-timeout and pytest-xdist. Build the native HTSMSG decoder before the full run. A missing decoder can leave the application using the Python fallback.
 
 These are POSIX shell examples. In PowerShell, set `$env:QT_QPA_PLATFORM = 'offscreen'` and `$env:PYTHONFAULTHANDLER = '1'` before running the same Python commands.
 
@@ -19,8 +19,11 @@ python -m pytest -q -s -ra tests/test_responsiveness.py
 Select the relevant examples first. Then run the standard suite, as CI does.
 
 ```sh
-python -m pytest tests -q -p no:cacheprovider --timeout=300 -ra
+python -m pytest tests -q -p no:cacheprovider --timeout=300 -ra -m 'not alone' -n logical --dist worksteal
+python -m pytest tests -q -p no:cacheprovider --timeout=300 -ra -m alone
 ```
+
+The first command needs pytest-xdist and shares the tests among several processes. Give `-n` a smaller number on a computer that is short of memory: each process takes about 400 MB. Mark a test that measures time `@pytest.mark.alone`, so that it has the machine for itself. A test must not depend on another one having run before it.
 
 The Tvheadend parts stay apart from the rest of the app, though every released build has them. [The import boundary](../../tests/test_import_boundary.py) and [the app without those files](../../tests/test_smaller_builds.py) show it within the standard suite: run both when moving modules or changing shared source or backend code. The whole suite is no longer run on a copy without those files.
 

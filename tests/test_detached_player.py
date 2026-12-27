@@ -225,6 +225,7 @@ def test_quitting_leaves_no_window_and_the_next_start_has_it_attached(world):
     assert not any(isinstance(widget, detached_player.DetachedPlayer) and widget.isVisible() for widget in world.app.topLevelWidgets())
 
 
+@pytest.mark.alone
 def test_a_long_list_side_by_side(world):
     window = world.window
     window.channel_model.set_channels([Channel(uuid=f'c{n}', name=f'Channel {n}', number=n) for n in range(60000)])

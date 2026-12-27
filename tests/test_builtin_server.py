@@ -31,6 +31,8 @@ from tvhplayer.core.quitting import quit_confirmation, recording_titles, upcomin
 from tvhplayer.core.saved_servers import without_builtin_secrets
 from tvhplayer.core.models import DvrEntry, ServerConfig
 
+pytestmark = pytest.mark.alone
+
 
 def test_source_checkout_looks_beside_the_repo():
     repo = Path(builtin_server.__file__).resolve().parents[2]

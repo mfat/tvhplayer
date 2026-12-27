@@ -134,6 +134,9 @@ def pytest_configure(config):
     config.addinivalue_line(
         'markers', 'builtin: needs the built-in server, which a build can leave out',
     )
+    config.addinivalue_line(
+        'markers', 'alone: measures time, so CI runs it after the others and not beside them',
+    )
 
 
 def pytest_collection_modifyitems(config, items):

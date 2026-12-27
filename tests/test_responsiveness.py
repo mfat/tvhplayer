@@ -28,6 +28,8 @@ from builds import set_backend
 from tvhplayer import recording_tasks
 from builds import patch_all
 
+pytestmark = pytest.mark.alone
+
 # How long the fake server takes to answer.
 SERVER_DELAY = 1.0
 # GitHub's machines are shared and have few cores: work that takes 0.1-0.2 s on

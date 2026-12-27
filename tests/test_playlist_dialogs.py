@@ -1390,6 +1390,7 @@ def test_choose_window_selects_groups_and_searches(app):
     assert model.index(0, 0).data(dialogs.Qt.ItemDataRole.CheckStateRole) == dialogs.Qt.CheckState.PartiallyChecked
 
 
+@pytest.mark.alone
 def test_choose_window_stays_quick_with_a_huge_playlist(app):
     # Opening it took 2 seconds for 50000 channels, and each click or key in
     # Search a third of a second, because every row was a widget item.

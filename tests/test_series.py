@@ -45,6 +45,7 @@ def test_the_year_at_the_end_of_a_title(name, year):
     assert year_of(name) == year
 
 
+@pytest.mark.alone
 def test_a_very_long_or_odd_name_is_read_quickly():
     started = time.perf_counter()
     for name in ('a ' * 100000, 'S' * 100000, '1x' * 50000, 'S01E' * 50000, ' - ' * 50000 + 'S01E01'):

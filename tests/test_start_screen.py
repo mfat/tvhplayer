@@ -322,6 +322,7 @@ def test_the_clock_rests_while_a_channel_plays(server):
     assert not server.screen._clock.isActive()
 
 
+@pytest.mark.alone
 def test_thousands_of_channels_do_not_hold_up_the_window(server):
     now, window = int(time.time()), server.window
     window._channels = [Channel(uuid=f'c{n}', name=f'C {n}', tag_ids=['fav']) for n in range(20000)]

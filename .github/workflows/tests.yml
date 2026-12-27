@@ -104,7 +104,7 @@ jobs:
           esac
           python -m pip install --upgrade pip
           # Linux packages take PyQt6 from the distribution; here it comes from pip.
-          python -m pip install -r "$reqs" PyQt6 pytest pytest-timeout pyyaml python-dateutil setuptools
+          python -m pip install -r "$reqs" PyQt6 pytest pytest-timeout pytest-xdist pyyaml python-dateutil setuptools
 
       - name: Build the C decoder
         run: python packaging/build-native.py
@@ -116,4 +116,10 @@ jobs:
           FILES: ${{ matrix.files }}
         run: |
           read -r -a targets <<< "${FILES:-tests}"
-          python -m pytest "${targets[@]}" -q -p no:cacheprovider --timeout=300 -ra
+          # No tests found is fine: files that were chosen may have only one of the two kinds.
+          run() { python -m pytest "${targets[@]}" -q -p no:cacheprovider --timeout=300 -ra "$@" || [ $? -eq 5 ]; }
+          failed=0
+          run -m 'not alone' -n logical --dist worksteal --durations=15 || failed=1
+          # Those that measure time have the machine for themselves.
+          run -m alone || failed=1
+          exit $failed
