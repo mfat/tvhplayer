@@ -571,7 +571,8 @@ class FlowLayout(QLayout):
         return True
 
     def heightForWidth(self, width):
-        return self._place(QRect(0, 0, width - self.contentsMargins().left(), 0), False)
+        margins = self.contentsMargins()
+        return self._place(QRect(0, 0, width - margins.left() - margins.right(), 0), False) + margins.top() + margins.bottom()
 
     def sizeHint(self):
         return self.minimumSize()

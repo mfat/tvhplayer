@@ -85,7 +85,6 @@ MARK_HELP = (
 CONTINUE_HELP = 'Movies and episodes you have not finished.'
 SUGGEST_HELP = 'Shows that are on now or start within 30 minutes.'
 BACKDROP_HELP = 'Random shows a different one each time TVHplayer starts.'
-BACKDROP_MOVES_HELP = 'It stays still where your system has animations turned off.'
 TEAMS_HELP = 'Today’s matches are suggested from all your channels.'
 ONLINE_HELP = 'Finds more about shows and matches with the services below.'
 SERVICE_ROWS = (
@@ -507,9 +506,8 @@ class SettingsDialog(QDialog):
         group.add_row(SettingRow('Background', BACKDROP_HELP, self.backdrop_chooser, stacked=True))
         self.backdrop_moves_check = ToggleSwitch('Animate the background')
         self.backdrop_moves_check.setChecked(host.start_background_moves())
-        describe(self.backdrop_moves_check, description=BACKDROP_MOVES_HELP)
         self.backdrop_moves_check.toggled.connect(host.set_start_background_moves)
-        group.add_row(SettingRow('Animate the background', BACKDROP_MOVES_HELP, self.backdrop_moves_check))
+        group.add_row(SettingRow('Animate the background', '', self.backdrop_moves_check))
 
     def _add_suggestions(self, page, host):
         group = page.add(SettingsGroup('Suggestions'))

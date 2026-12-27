@@ -78,7 +78,7 @@ The player offers the channel you watched last, and shows that are on now or sta
 
 Shows that are on stand side by side with how far they are, and those to come are listed under **Coming up** in the order they begin, your teams' matches among them. Beside each is why it is offered: Favorite, Recent, the group or the team. A channel without a logo shows its initials.
 
-**Settings → Content → Background** chooses what is behind them: black, one of twelve pictures, or **Random** for a different one each time TVHplayer starts. Three of them are light, and the words over them are dark. Most move slowly while the screen is seen; turn off **Animate the background** to keep them still. They are still as well where your system has animations turned off.
+**Settings → Content → Background** chooses what is behind them: black, one of twelve pictures, or **Random** for a different one each time TVHplayer starts. Three of them are light, and the words over them are dark. Most move slowly while the screen is seen; turn off **Animate the background** to keep them still.
 
 **Remind Me**, beside a show that has not started, tells you a minute before it does: with a button over the player that plays it, and with a notification while you use another app. TVHplayer has to be running for that.
 
