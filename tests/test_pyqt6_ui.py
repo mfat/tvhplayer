@@ -396,6 +396,9 @@ class _FakePlayer:
     def set_buffering(self, start, again):
         self.gathers = (start, again)
 
+    def change_buffering(self, start, again):
+        self.changed = getattr(self, 'changed', []) + [(start, again)]
+
     waits_for = None
 
     def buffering(self):
@@ -700,6 +703,7 @@ def test_video_context_menu_and_double_click(monkeypatch, tmp_path):
             'Jump to Now Playing',
             'Media &Information…',
             'Stream Pro&file',
+            'Bu&ffering',
             '&Audio Track',
             '&Subtitles',
             'Lan&guages for Remote…',
@@ -3822,7 +3826,7 @@ def test_playback_menu_lists_tracks_and_deinterlace(monkeypatch, tmp_path):
         assert fake_player.deinterlace() == 'off'
         # Filled again when it opens, so the list follows the stream.
         window._fill_playback_menu(menu)
-        assert len(menu.actions()) == len(window.playback_actions) + 6
+        assert len(menu.actions()) == len(window.playback_actions) + 7
         assert menu.actions()[0] is window.playback_actions[0]
     finally:
         window.close()

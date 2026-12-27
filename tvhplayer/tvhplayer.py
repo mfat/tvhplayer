@@ -96,7 +96,7 @@ try:
     from .core import frozen_libs
     from .core.engine import mpv_missing
     from .core.mpv_player import MpvPlayer
-    from .core.player import BUFFERING, DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
+    from .core.player import BUFFERING, DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift, buffering_choices
     from .core.playlist import read_account
     from .core.saved_servers import account_key, find_server, is_builtin_server, server_key, set_aside, with_set_aside
     from .core.playlist_source import (
@@ -227,7 +227,7 @@ except ImportError:
     from core import frozen_libs
     from core.engine import mpv_missing
     from core.mpv_player import MpvPlayer
-    from core.player import BUFFERING, DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
+    from core.player import BUFFERING, DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift, buffering_choices
     from core.playlist import read_account
     from core.saved_servers import account_key, find_server, is_builtin_server, server_key, set_aside, with_set_aside
     from core.playlist_source import (
@@ -6304,6 +6304,9 @@ class MainWindow(BuiltinWindow, QMainWindow):
 
                 self._add_track_choices(menu.addMenu("Video &Quality"), qualities, current, choose)
 
+        if self._recording_on is None and self._media_on is None:
+            self._add_track_choices(menu.addMenu("Bu&ffering"), buffering_choices(), self.buffering(), self._choose_buffering)
+
         audio = menu.addMenu("&Audio Track")
         tracks = player.audio_tracks() if player is not None else []
         self._add_track_choices(audio, tracks, player.audio_track() if tracks else NO_TRACK,
@@ -6328,8 +6331,15 @@ class MainWindow(BuiltinWindow, QMainWindow):
             languages = menu.addAction(f"Lan&guages for {name}…")
             languages.triggered.connect(lambda: self.show_server_languages(server))
 
+    def _choose_buffering(self, choice):
+        """As in Settings, and at once for the channel that plays in the selected pane."""
+        self.set_buffering(choice)
+        if self._playback_channel is not None and not self.cast_manager.is_connected and not self._closing:
+            self.player.change_buffering(*self.buffering_seconds())
+            self.sync_buffering()
+
     def _show_tracks_menu(self):
-        """Video quality, sound tracks and subtitles for the selected pane."""
+        """Video quality, buffering, sound tracks and subtitles for the selected pane."""
         menu = QMenu(self)
         menu.setAccessibleName(self.controls_bar.tracks_btn.accessibleName())
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)

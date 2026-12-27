@@ -59,6 +59,15 @@ BUFFERING = {
     'maximum': (60, 30),
 }
 
+_BUFFERING_NAMES = {BUFFERING_OFF: 'Off', 'balanced': 'Balanced', 'stable': 'Stable', 'very_stable': 'Very stable', 'maximum': 'Maximum'}
+
+
+def buffering_choices() -> List[Tuple[str, str]]:
+    """``(choice, label)`` for Settings and the player's menus."""
+    return [(choice, f'{_BUFFERING_NAMES[choice]} — {start} seconds' if start else _BUFFERING_NAMES[choice])
+            for choice, (start, _again) in BUFFERING.items()]
+
+
 # Which quality of an HLS stream is played: the best, the lowest, or the best up to so many bits per second.
 BITRATE_MAX, BITRATE_MIN = 'max', 'min'
 STREAM_BITRATES = (BITRATE_MAX, 8_000_000, 4_000_000, 2_000_000, BITRATE_MIN)
@@ -242,6 +251,12 @@ class Player(ABC):
         """Seconds to gather before the next stream runs, and each time it ran out of data.
 
         For that stream only; without this a stream runs as soon as it can. The default does nothing.
+        """
+
+    def change_buffering(self, start: float, again: float):
+        """As ``set_buffering``, for the stream that plays now: it stands still until enough is there.
+
+        ``(0, 1)`` ends such a wait at once. The default does nothing.
         """
 
     def buffering(self) -> Optional[Buffering]:

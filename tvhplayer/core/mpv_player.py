@@ -457,8 +457,27 @@ class MpvPlayer(Player):
 
         self._emit(report)
 
+    def change_buffering(self, start, again):
+        if self._entry is None or (start, again) == self._buffering:
+            return
+        self._buffering = (start, again)
+        if not start:
+            self._live_margin = LIVE_MARGIN_SECONDS
+            self._filled()
+        elif self._first_fill or self._filling or self._waiting_for_picture:
+            # It waits, or is about to: only for how long changes.
+            self._first_fill = False
+            self._gather_again()
+        else:
+            self._gather_again()
+            # mpv waits after a seek, also one to where it is. What is there already is kept.
+            self._mpv.command_async('seek', '0', 'relative', 'exact')
+
     def _gather_again(self):
-        """Another quality begins with nothing: gather as much as before the start. False when that is not asked for, or still goes on."""
+        """Gather as much as before the start, as when another quality begins with nothing.
+
+        False when that is not asked for, or still goes on.
+        """
         start = self._buffering[0]
         if not start or self._first_fill:
             return False

@@ -1669,7 +1669,7 @@ def real():
         if on and not state.starting and (player._mpv.time_pos or 0) > 0.5:
             player.stops.append(player._mpv.time_pos)
 
-    player.set_handlers(on_waiting=waits)
+    player.set_handlers(on_playing=lambda: None, on_waiting=waits)
     yield player
     player.close()
 
@@ -1876,3 +1876,57 @@ def test_real_libmpv_gathers_again_after_a_change_of_quality(real, tmp_path, liv
         real.stop()
         server.shutdown()
         server.server_close()
+
+
+def test_buffering_turned_on_and_off_while_a_channel_plays(engine):
+    player, mpv, _seen = engine
+    player.set_handlers(on_playing=lambda: None, on_waiting=lambda _on: None)
+    player.change_buffering(5, 5)
+    assert 'cache-pause-wait' not in mpv.props
+    player.play('live')
+    mpv.fire(_event(_EventID.PLAYBACK_RESTART))
+    mpv.messages.clear()
+    player.change_buffering(0, 1)
+    assert not mpv.messages
+    player.change_buffering(30, 15)
+    player.change_buffering(30, 15)
+    assert mpv.messages == [('seek', '0', 'relative', 'exact')]
+    assert mpv.props['cache-pause-initial'] is True and mpv.props['cache-pause-wait'] == 30
+    _fills(mpv, True, 10)
+    # Another choice while it waits, and then none.
+    player.change_buffering(5, 5)
+    assert player.buffering().target == 5 and player.buffering().starting and len(mpv.messages) == 1
+    player.change_buffering(0, 1)
+    assert mpv.props['cache-pause-initial'] is False and mpv.props['cache-pause-wait'] == 1 and len(mpv.messages) == 1
+    _fills(mpv, False, 100)
+    assert player.buffering() is None and mpv.props['cache-pause-wait'] == 1
+
+
+def test_buffering_turned_on_before_the_first_picture(engine):
+    player, mpv, _seen = engine
+    player.set_handlers(on_playing=lambda: None, on_waiting=lambda _on: None)
+    player.play('live')
+    player.change_buffering(15, 10)
+    assert mpv.props['cache-pause-initial'] is True and mpv.props['cache-pause-wait'] == 15 and not mpv.messages
+    # It was for this channel only; the next one is told by the window.
+    player.play('other')
+    assert mpv.props['cache-pause-initial'] is False and mpv.props['cache-pause-wait'] == 1
+
+
+def test_real_libmpv_gathers_when_buffering_is_turned_on(real, sends):
+    data = _made('-c:v', 'mpeg2video', '-g', '12', '-f', 'mpegts')
+    real.play(sends(data, lambda _number: 0.1))
+    assert _wait(lambda: (real._mpv.time_pos or 0) > 1)
+    at = real._mpv.time_pos
+    real.change_buffering(4, 2)
+    assert _wait(lambda: (state := real.buffering()) and state.target == 4 and state.seconds > 1)
+    # It stands still where it was.
+    assert real._mpv.time_pos < at + 1
+    assert _wait(lambda: real.buffering() is None) and real._mpv.demuxer_cache_duration > 3
+    assert _wait(lambda: real._mpv.time_pos > at + 1) and real._mpv['cache-pause-wait'] == 2
+    # Turned off in the middle of a wait, it plays with what is there.
+    real.change_buffering(30, 15)
+    assert _wait(lambda: real.buffering() is not None)
+    real.change_buffering(0, 1)
+    assert _wait(lambda: real.buffering() is None, 5)
+    assert not real._mpv['cache-pause-initial'] and real._mpv['cache-pause-wait'] == 1

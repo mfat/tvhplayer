@@ -1343,6 +1343,56 @@ def test_the_words_about_gathering_go_with_it(world, what):
     assert not card.isVisible() and not window._buffering_timer.isActive()
 
 
+def _buffering_menu(menu):
+    return next((a.menu().actions() for a in menu.actions() if a.text() == 'Bu&ffering'), [])
+
+
+def test_buffering_is_chosen_in_the_player(world, monkeypatch):
+    window, split, player = world.window, world.split, world.first
+    _play(world, 1)
+    _add(split)
+    _play(world, 2)
+    other = window.player
+    shown = []
+    monkeypatch.setattr(window.controls_bar, 'popup_above', lambda menu, anchor: shown.append(menu))
+    QTest.mouseClick(window.controls_bar.tracks_btn, Qt.MouseButton.LeftButton)
+    window._fill_playback_menu(window.playback_menu)
+    for menu in (shown[0], window.playback_menu, window._video_context_menu()):
+        choices = _buffering_menu(menu)
+        assert [a.text() for a in choices][:2] == ['Off', 'Balanced — 5 seconds'] and [a.isChecked() for a in choices][:2] == [True, False]
+    choices[1].trigger()
+    # Kept as in Settings, and at once in this pane. The others are not stopped for it.
+    assert window.config['buffering'] == 'balanced' and other.changed == [(5, 5)] and not hasattr(player, 'changed')
+    other.waits_for = Buffering(2, 5, True)
+    other.on_waiting(True)
+    assert window.buffering_card.isVisible()
+    choices = _buffering_menu(window._video_context_menu())
+    assert choices[1].isChecked()
+    other.waits_for = None
+    choices[0].trigger()
+    assert window.config['buffering'] == 'off' and other.changed[-1] == (0, 1) and not window.buffering_card.isVisible()
+
+
+@pytest.mark.parametrize('what', ['nothing', 'cast', 'recording', 'movie'])
+def test_buffering_without_a_channel_in_the_player(world, monkeypatch, what):
+    window = world.window
+    if what != 'nothing':
+        _play(world, 1)
+    if what in ('recording', 'movie'):
+        # They have an end, and wait for nothing.
+        window._playback_channel = None
+        setattr(window, '_recording_on' if what == 'recording' else '_media_on', SimpleNamespace(title='Film', name='Film'))
+        assert not _buffering_menu(window._video_context_menu())
+        window._recording_on = window._media_on = None
+        return
+    choices = _buffering_menu(window._video_context_menu())
+    if what == 'cast':
+        monkeypatch.setattr(type(window.cast_manager), 'is_connected', property(lambda _self: True))
+    choices[2].trigger()
+    # For the next channel.
+    assert window.config['buffering'] == 'stable' and not hasattr(world.first, 'changed')
+
+
 def test_a_paused_channel_is_not_started_again(world, again, monkeypatch):
     pane = _behind(world, False)
     monkeypatch.setattr(pane.player, 'is_paused', lambda: True)

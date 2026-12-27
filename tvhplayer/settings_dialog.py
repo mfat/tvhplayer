@@ -38,7 +38,7 @@ try:
         THEME_ORGANIC, THEME_TVHPLAYER, TIMESHIFT_MAX_GB,
     )
     from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
-    from .core.player import BITRATE_MAX, BITRATE_MIN, BUFFERING, BUFFERING_OFF, STREAM_BITRATES, hardware_decoding_choices
+    from .core.player import BITRATE_MAX, BITRATE_MIN, STREAM_BITRATES, buffering_choices, hardware_decoding_choices
     from .core.playlist_source import UPDATE_LABELS
     from .core.suggestions import FAVORITES, GROUP, RECENTS
     from .core.teams import MOST_FAVORITES, find_known
@@ -55,7 +55,7 @@ except ImportError:
         THEME_ORGANIC, THEME_TVHPLAYER, TIMESHIFT_MAX_GB,
     )
     from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
-    from core.player import BITRATE_MAX, BITRATE_MIN, BUFFERING, BUFFERING_OFF, STREAM_BITRATES, hardware_decoding_choices
+    from core.player import BITRATE_MAX, BITRATE_MIN, STREAM_BITRATES, buffering_choices, hardware_decoding_choices
     from core.playlist_source import UPDATE_LABELS
     from core.suggestions import FAVORITES, GROUP, RECENTS
     from core.teams import MOST_FAVORITES, find_known
@@ -91,7 +91,6 @@ FAST_START_HELP = (
     'Sets mpv --demuxer-lavf-analyzeduration=0.5. Applies the next time a channel starts.'
 )
 BUFFERING_HELP = 'A longer wait before a channel starts means fewer interruptions on a slow connection. Used from the next channel you start.'
-BUFFERING_NAMES = {BUFFERING_OFF: 'Off', 'balanced': 'Balanced', 'stable': 'Stable', 'very_stable': 'Very stable', 'maximum': 'Maximum'}
 BITRATE_HELP = 'Lower quality needs less data. Works for channels that come in several qualities, from the next channel you start.'
 BITRATE_NAMES = {BITRATE_MAX: 'Highest', BITRATE_MIN: 'Lowest'}
 PLAYLIST_UPDATES_HELP = 'Adds new channels and removes old ones. A playlist can have its own choice in TV Sources.'
@@ -285,9 +284,8 @@ class SettingsDialog(QDialog):
         describe(self.fast_start_check, description=FAST_START_HELP)
         channels.add_row(SettingRow('Start channels &faster', FAST_START_HELP, self.fast_start_check))
         self.buffering_combo = QComboBox()
-        for choice, (seconds, _again) in BUFFERING.items():
-            name = BUFFERING_NAMES[choice]
-            self.buffering_combo.addItem(f'{name} — {seconds} seconds' if seconds else name, choice)
+        for choice, label in buffering_choices():
+            self.buffering_combo.addItem(label, choice)
         self.buffering_combo.setCurrentIndex(self.buffering_combo.findData(host.buffering()))
         describe(self.buffering_combo, 'Buffering', BUFFERING_HELP)
         self.buffering_combo.currentIndexChanged.connect(lambda: host.set_buffering(self.buffering_combo.currentData()))
