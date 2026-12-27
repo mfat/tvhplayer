@@ -355,8 +355,11 @@ def test_the_choices_in_settings(home):
     play.setCurrentIndex(play.findData('favorite'))
     assert favorites.isVisibleTo(dialog) and not favorites.isEnabled() and not dialog.start_source_combo.isEnabled()
     assert dialog._start_favorite_row.description.text() == 'Add a channel to your favorites first.'
-    # Added in the main window meanwhile. The one the menu shows is the one that plays.
-    favorite(home, 3, 0)
+    # Added in the main window meanwhile. The one the menu shows is the one that plays. The menu may be filled between
+    # the two, when the window is activated, and keeps what it chose then.
+    favorite(home, 0)
+    dialog._sync_start_menus()
+    favorite(home, 3)
     dialog._fill_start_favorites()
     assert [favorites.itemText(row) for row in range(favorites.count())] == ['TV A', 'TV D']
     assert window.config['start_channel']['name'] == 'TV A'
