@@ -77,6 +77,9 @@ else:
         def _offer_channel_setup(self):
             pass
 
+        def _keep_builtin_bitrate(self, _bitrate):
+            pass
+
 
 def __getattr__(name):
     return absent(name, PRESENT)

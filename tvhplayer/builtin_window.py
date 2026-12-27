@@ -6,9 +6,11 @@ A part of ``MainWindow``, in a file of its own so that a build can leave it out.
 from PyQt6.QtWidgets import QDialog, QApplication
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
+import sys
 import time
 
 try:
+    from .core.ffmpeg_starter import save_limit
     from .core.tvheadend import create_backend
     from .server_ui import BuiltinLogDialog
     from .local_server import (
@@ -18,6 +20,7 @@ try:
     from .core.saved_servers import apply_builtin_endpoint, find_builtin_server
     from .core.models import PROTOCOL_HTTP
 except ImportError:
+    from core.ffmpeg_starter import save_limit
     from core.tvheadend import create_backend
     from server_ui import BuiltinLogDialog
     from local_server import (
@@ -297,6 +300,11 @@ class BuiltinWindow:
             return
         # Access control is off (--noacl); the loopback URL needs no login.
         QDesktopServices.openUrl(QUrl(f"http://127.0.0.1:{supervisor.http_port}/"))
+
+    def _keep_builtin_bitrate(self, bitrate):
+        # On Windows the server runs in its container, without the script that reads this.
+        if sys.platform.startswith('linux'):
+            save_limit(bitrate)
 
     def _offer_channel_setup(self):
         if self._closing:

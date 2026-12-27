@@ -47,10 +47,36 @@ def hardware_decoding_choices(platform: Optional[str] = None) -> Sequence[Tuple[
     return _HARDWARE_DECODING_COMMON
 
 
+# How much of a live channel is gathered: seconds before it starts, and seconds
+# before it goes on once it ran out of data. (0, 1) is what mpv does by itself.
+NO_BUFFERING = (0, 1)
+BUFFERING_OFF = 'off'
+BUFFERING = {
+    BUFFERING_OFF: NO_BUFFERING,
+    'balanced': (5, 5),
+    'stable': (15, 10),
+    'very_stable': (30, 15),
+    'maximum': (60, 30),
+}
+
+# Which quality of an HLS stream is played: the best, the lowest, or the best up to so many bits per second.
+BITRATE_MAX, BITRATE_MIN = 'max', 'min'
+STREAM_BITRATES = (BITRATE_MAX, 8_000_000, 4_000_000, 2_000_000, BITRATE_MIN)
+
 SUBTITLE_SCALES = (0.75, 1.0, 1.5, 2.0)
 SUBTITLE_POSITIONS = (100, 90, 80)
 # The track id that turns subtitles off.
 NO_TRACK = -1
+
+
+class Buffering(NamedTuple):
+    """How far a stream that waits for data has come."""
+
+    seconds: float
+    # It goes on once this many are there.
+    target: float
+    # Whether this is the wait before the stream first runs.
+    starting: bool
 
 
 class Timeshift(NamedTuple):
@@ -200,6 +226,25 @@ class Player(ABC):
 
     def set_fast_start(self, on: bool):
         """Probe new streams briefly, for a quicker first picture. Applies from the next stream.
+
+        The default does nothing.
+        """
+
+    def set_buffering(self, start: float, again: float):
+        """Seconds to gather before the next stream runs, and each time it ran out of data.
+
+        For that stream only; without this a stream runs as soon as it can. The default does nothing.
+        """
+
+    def buffering(self) -> Optional[Buffering]:
+        """How far the stream has come while it waits for data, else None. Never waits for the engine."""
+        return None
+
+    def play_now(self):
+        """End the wait for more data, with what is there. The default does nothing."""
+
+    def set_stream_bitrate(self, bitrate):
+        """One of ``STREAM_BITRATES``, for streams that offer several qualities. Applies from the next stream.
 
         The default does nothing.
         """

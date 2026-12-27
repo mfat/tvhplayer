@@ -850,6 +850,20 @@ def test_settings_toggle_hiding_and_check_now(app, monkeypatch):
         def set_starts_channels_fast(self, on):
             self.fast_start = on
 
+        chosen_buffering, bitrate = 'off', 'max'
+
+        def buffering(self):
+            return self.chosen_buffering
+
+        def set_buffering(self, choice):
+            self.chosen_buffering = choice
+
+        def stream_bitrate(self):
+            return self.bitrate
+
+        def set_stream_bitrate(self, bitrate):
+            self.bitrate = bitrate
+
         timeshift_disk = False
         timeshift_size = 4
 
@@ -1105,6 +1119,10 @@ def test_settings_toggle_hiding_and_check_now(app, monkeypatch):
     assert not dialog.fast_start_check.isChecked()
     dialog.fast_start_check.click()
     assert host.fast_start is True
+    assert dialog.buffering_combo.currentText() == 'Off' and dialog.bitrate_combo.currentText() == 'Highest'
+    dialog.buffering_combo.setCurrentIndex(dialog.buffering_combo.findText('Very stable — 30 seconds'))
+    dialog.bitrate_combo.setCurrentIndex(dialog.bitrate_combo.findText('Up to 4 Mb/s'))
+    assert host.chosen_buffering == 'very_stable' and host.bitrate == 4_000_000
     assert not dialog.timeshift_check.isChecked()
     assert not dialog._timeshift_size_row.isEnabled()
     dialog.timeshift_check.click()

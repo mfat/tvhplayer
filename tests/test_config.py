@@ -411,6 +411,23 @@ def test_invalid_hardware_decoding_uses_default(tmp_path, value):
     assert ConfigStore(path).data['hardware_decoding'] == HARDWARE_DECODING_DEFAULT
 
 
+@pytest.mark.parametrize('kept, buffering, bitrate', [
+    ({}, 'off', 'max'),
+    ({'buffering': 'stable', 'stream_bitrate': 4_000_000}, 'stable', 4_000_000),
+    ({'buffering': 'maximum', 'stream_bitrate': 'min'}, 'maximum', 'min'),
+    ({'buffering': 30, 'stream_bitrate': 5}, 'off', 'max'),
+    ({'buffering': ['stable'], 'stream_bitrate': None}, 'off', 'max'),
+])
+def test_buffering_and_quality_are_kept_or_as_they_were(tmp_path, kept, buffering, bitrate):
+    path = tmp_path / 'tvhplayer.conf'
+    path.write_text(json.dumps(kept), encoding='utf-8')
+    store = ConfigStore(path)
+    assert (store.data['buffering'], store.data['stream_bitrate']) == (buffering, bitrate)
+    store.save()
+    again = ConfigStore(path).data
+    assert (again['buffering'], again['stream_bitrate']) == (buffering, bitrate)
+
+
 def test_hardware_decoding_choices_are_simplified():
     from tvhplayer.core.player import hardware_decoding_choices
 

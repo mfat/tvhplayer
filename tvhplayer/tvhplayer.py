@@ -60,6 +60,7 @@ try:
     from .startup import START_NOTHING, Startup
     from .recordings_popup import RecordingsButton, RecordingsPopup
     from .recordings_view import RecordingsPane
+    from .buffering_card import BufferingCard
     from .player_toolbar import NoticeButton, NowPlaying, PlayerToolbar, menu_button
     from .sidebar import (
         MEDIA_VIEWS, GroupEdge, GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_MOVIES, VIEW_RECORDINGS, VIEW_SERIES, ViewRail,
@@ -95,7 +96,7 @@ try:
     from .core import frozen_libs
     from .core.engine import mpv_missing
     from .core.mpv_player import MpvPlayer
-    from .core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
+    from .core.player import BUFFERING, DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from .core.playlist import read_account
     from .core.saved_servers import account_key, find_server, is_builtin_server, server_key, set_aside, with_set_aside
     from .core.playlist_source import (
@@ -190,6 +191,7 @@ except ImportError:
     from startup import START_NOTHING, Startup
     from recordings_popup import RecordingsButton, RecordingsPopup
     from recordings_view import RecordingsPane
+    from buffering_card import BufferingCard
     from player_toolbar import NoticeButton, NowPlaying, PlayerToolbar, menu_button
     from sidebar import (
         MEDIA_VIEWS, GroupEdge, GroupList, VIEW_CHANNELS, VIEW_GUIDE, VIEW_MOVIES, VIEW_RECORDINGS, VIEW_SERIES, ViewRail,
@@ -225,7 +227,7 @@ except ImportError:
     from core import frozen_libs
     from core.engine import mpv_missing
     from core.mpv_player import MpvPlayer
-    from core.player import DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
+    from core.player import BUFFERING, DEINTERLACE_AUTO, DEINTERLACE_OFF, DEINTERLACE_ON, NO_TRACK, Timeshift
     from core.playlist import read_account
     from core.saved_servers import account_key, find_server, is_builtin_server, server_key, set_aside, with_set_aside
     from core.playlist_source import (
@@ -344,6 +346,8 @@ GUIDE_SEARCH_SECONDS = 30 * 86400
 TUNER_USE_REFRESH_SECONDS = 600
 # How often the meter over the player looks at the stream, and how often a server is asked for its tuner.
 QUALITY_MS = 2000
+# How often the seconds gathered of a channel are shown anew.
+BUFFERING_MS = 500
 TUNER_SECONDS = 6
 # The channel list with its groups, and the player. The third was a panel that is gone.
 DEFAULT_PANE_WIDTHS = [430, 640, 260]
@@ -2934,6 +2938,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
     def _set_up_player(self, player):
         player.set_deinterlace(self.config['deinterlace'])
         player.set_fast_start(self.config['fast_channel_start'])
+        player.set_stream_bitrate(self.config['stream_bitrate'])
         player.set_subtitle_look(self.config['subtitle_scale'], self.config['subtitle_position'])
         player.set_hardware_decoding(self.config['hardware_decoding'])
 
@@ -3376,6 +3381,12 @@ class MainWindow(BuiltinWindow, QMainWindow):
             "Starting playback",
             "Shown from the moment a channel is opened until the picture starts",
         )
+
+        self.buffering_card = BufferingCard(self.player_container)
+        self.buffering_card.play_now.connect(self._play_now)
+        self._buffering_timer = QTimer(self)
+        self._buffering_timer.setInterval(BUFFERING_MS)
+        self._buffering_timer.timeout.connect(self.sync_buffering)
 
         player_layout.addWidget(self.split.view)
         self.player_container.setAcceptDrops(True)
@@ -6506,6 +6517,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
         if spinner is not None:
             spinner.set_caption(STARTING)
         self._set_playback_spinner(True)
+        self.sync_buffering()
         self._sync_play_button()
         if watch:
             self._watch_start()
@@ -6590,6 +6602,31 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self._set_idle_splash(casting or (not playing) or waiting)
         if waiting:
             self._set_playback_spinner(True)
+        self.sync_buffering()
+
+    def sync_buffering(self):
+        """Say how far the channel is while it gathers the data that Settings asks for."""
+        card = getattr(self, 'buffering_card', None)
+        if card is None:
+            return
+        state = None
+        if self._playback_active and not self._awaiting_playback and not self._closing and not self.cast_manager.is_connected:
+            state = self.player.buffering()
+        # The moment that every stream takes is not worth a word.
+        if state is None or state.target <= 1:
+            self._buffering_timer.stop()
+            card.hide()
+            return
+        if not self._buffering_timer.isActive():
+            self._buffering_timer.start()
+        if self.player.is_paused():
+            card.hide()
+        else:
+            card.show_state(state, self.split.picture_rect())
+
+    def _play_now(self):
+        self.player.play_now()
+        self.sync_buffering()
 
     def _show_on_picture(self, text):
         """Repeat a status message over the video, where it shows in fullscreen too.
@@ -9583,6 +9620,29 @@ class MainWindow(BuiltinWindow, QMainWindow):
         for player in self.split.players():
             player.set_fast_start(bool(on))
 
+    def buffering(self):
+        return self.config['buffering']
+
+    def set_buffering(self, choice):
+        """Applies the next time a channel starts."""
+        self.config['buffering'] = choice
+        self.save_config()
+
+    def buffering_seconds(self):
+        """What a channel gathers before it starts, and each time it ran out."""
+        return BUFFERING[self.config['buffering']]
+
+    def stream_bitrate(self):
+        return self.config['stream_bitrate']
+
+    def set_stream_bitrate(self, bitrate):
+        """Applies the next time a channel starts."""
+        self.config['stream_bitrate'] = bitrate
+        self.save_config()
+        for player in self.split.players():
+            player.set_stream_bitrate(bitrate)
+        self._keep_builtin_bitrate(bitrate)
+
     def timeshift_on_disk(self):
         return self.config['timeshift_on_disk']
 
@@ -10773,6 +10833,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self._show_playback_wait()
         self._mark_playing_channel(scroll=scroll)
         self.player.set_languages(*self.languages_from(self._playback_server))
+        self.player.set_buffering(*self.buffering_seconds())
         if headers:
             self.player.play(stream_url, headers=headers)
         else:

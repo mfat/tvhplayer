@@ -19,7 +19,9 @@ from tvhplayer.core.ffmpeg_starter import (
     SHORT_PROBE,
     best_variant,
     install_starter,
+    read_limit,
     request_headers,
+    save_limit,
     with_best_variant,
     with_short_probe,
 )
@@ -40,6 +42,35 @@ MASTER = """#EXTM3U
 
 def test_the_highest_bandwidth_quality_is_picked():
     assert best_variant(MASTER, 'https://cdn.tv/AJM/index.m3u8') == 'https://cdn.tv/AJM/01.m3u8'
+
+
+@pytest.mark.parametrize('limit, chosen', [
+    (None, '01'), (8_000_000, '01'), (4_000_000, '02'), (3_625_413, '02'), (2_000_000, '05'), ('min', '05'),
+    # Every quality needs more: the lowest is still played.
+    (100_000, '05'),
+])
+def test_the_quality_chosen_in_settings_is_picked(limit, chosen):
+    assert best_variant(MASTER, 'https://cdn.tv/index.m3u8', limit) == f'https://cdn.tv/{chosen}.m3u8'
+
+
+def test_the_lowest_quality_has_a_picture():
+    sound = MASTER + '#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS="mp4a.40.2"\nsound.m3u8\n'
+    assert best_variant(sound, 'https://cdn.tv/i.m3u8', 'min') == 'https://cdn.tv/05.m3u8'
+    radio = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS="mp4a.40.2"\nsound.m3u8\n'
+    assert best_variant(radio, 'https://cdn.tv/i.m3u8', 'min') == 'https://cdn.tv/sound.m3u8'
+
+
+def test_the_chosen_quality_is_kept_beside_the_script(tmp_path, capsys):
+    path = tmp_path / 'bin' / 'bitrate'
+    assert read_limit(path) is None
+    for bitrate, limit in ((4_000_000, 4_000_000), ('min', 'min'), ('max', None), ('max', None)):
+        save_limit(bitrate, path)
+        assert read_limit(path) == limit
+    path.write_text('nonsense')
+    assert read_limit(path) is None
+    # A place that cannot be written does not end the app.
+    save_limit('min', path / 'below')
+    assert 'Could not save the quality' in capsys.readouterr().out
 
 
 def test_a_quality_with_separate_sound_keeps_the_whole_list():
@@ -156,6 +187,14 @@ def test_the_installed_stand_in_runs_ffmpeg_on_the_best_quality(tmp_path, web, f
     assert output.stdout.split('\n')[:-1] == [
         '-nostdin', *HLS_PROBE, '-i', f'{web}/01.m3u8', '-c', 'copy', '-f', 'mpegts', 'pipe:1',
     ]
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='The stand-in serves the Linux built-in server')
+def test_the_installed_stand_in_keeps_to_the_chosen_quality(tmp_path, web, fake_ffmpeg):
+    starter = install_starter(str(fake_ffmpeg), tmp_path / 'bin' / 'ffmpeg')
+    save_limit(2_000_000, tmp_path / 'bin' / 'bitrate')
+    output = subprocess.run([starter, '-i', f'{web}/index.m3u8'], capture_output=True, text=True, timeout=20, env={})
+    assert output.stdout.split('\n')[:-1] == [*HLS_PROBE, '-i', f'{web}/05.m3u8']
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='The stand-in serves the Linux built-in server')

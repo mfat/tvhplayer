@@ -37,11 +37,19 @@ SHORT_PROBE = ['-analyzeduration', '1000000', '-probesize', '1000000']
 # the longer look costs less than it would on a continuous stream.
 HLS_PROBE = ['-analyzeduration', '3000000', '-probesize', '5000000']
 
+# The file beside the installed script with the quality chosen in Settings: "min",
+# or the most bits per second. Without it the best one is played.
+LIMIT_NAME = 'bitrate'
+_SOUND_CODECS = ('mp4a', 'ac-3', 'ec-3', 'mp3', 'opus', 'flac')
+
 _ATTRIBUTE = re.compile(r'([A-Z0-9-]+)=("[^"]*"|[^,]*)')
 
 
-def best_variant(text, base_url):
+def best_variant(text, base_url, limit=None):
     """Address of the highest-bandwidth quality in a master playlist, or None.
+
+    ``limit`` is the most bits per second, or 'min' for the lowest quality.
+    Where every quality needs more than that, it is the lowest one, as in mpv.
 
     None as well when that quality takes its sound or picture from a separate
     rendition, which ffmpeg would also have to open.
@@ -64,7 +72,17 @@ def best_variant(text, base_url):
             pending = None
     if not variants:
         return None
-    attrs, uri = max(variants, key=lambda variant: _number(variant[0].get('BANDWIDTH')))
+
+    def bandwidth(variant):
+        return _number(variant[0].get('BANDWIDTH'))
+
+    if limit is None:
+        attrs, uri = max(variants, key=bandwidth)
+    else:
+        # The lowest quality may have sound only.
+        seen = [variant for variant in variants if not _only_sound(variant[0])] or variants
+        fits = [] if limit == 'min' else [variant for variant in seen if bandwidth(variant) <= limit]
+        attrs, uri = max(fits, key=bandwidth) if fits else min(seen, key=bandwidth)
     if any((kind, attrs[kind]) in renditions for kind in ('AUDIO', 'VIDEO') if kind in attrs):
         return None
     url = urljoin(base_url, uri)
@@ -104,7 +122,7 @@ def fetch_list(url, headers, timeout=FETCH_TIMEOUT):
         return body.decode('utf-8', errors='replace'), response.geturl()
 
 
-def with_best_variant(args, fetch=fetch_list):
+def with_best_variant(args, fetch=fetch_list, limit=None):
     """ffmpeg arguments with an HLS list of qualities replaced by the best one."""
     inputs = [index for index, arg in enumerate(args) if arg == '-i']
     if len(inputs) != 1 or inputs[0] + 1 >= len(args):
@@ -116,7 +134,7 @@ def with_best_variant(args, fetch=fetch_list):
     fetched = fetch(url, request_headers(args[:inputs[0]]))
     if not fetched:
         return args
-    variant = best_variant(*fetched)
+    variant = best_variant(*fetched, limit)
     if not variant:
         return args
     return args[:position] + [variant] + args[position + 1:]
@@ -158,11 +176,37 @@ def with_short_probe(args):
 
 def main(ffmpeg, args):
     try:
-        args = with_best_variant(args)
+        args = with_best_variant(args, limit=read_limit(Path(__file__).with_name(LIMIT_NAME)))
     except Exception:
         pass
     args = with_short_probe(args)
     os.execv(ffmpeg, [ffmpeg] + args)
+
+
+def read_limit(path):
+    """What ``best_variant`` takes as ``limit``. None when nothing usable was chosen."""
+    try:
+        text = Path(path).read_text(encoding='utf-8').strip()
+    except (OSError, ValueError):
+        return None
+    if text == 'min':
+        return text
+    return _number(text) or None
+
+
+def save_limit(bitrate, path=None):
+    """Keep the quality chosen in Settings for the installed script. It is read each time a channel starts."""
+    path = Path(path) if path else starter_path().with_name(LIMIT_NAME)
+    try:
+        if bitrate == 'max':
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f'.{path.name}.new')
+        temporary.write_text(str(bitrate), encoding='utf-8')
+        os.replace(temporary, path)
+    except OSError as error:
+        print(f'Debug: Could not save the quality for the built-in server: {error}')
 
 
 def starter_path():
@@ -203,6 +247,11 @@ def _attributes(line):
     for match in _ATTRIBUTE.finditer(line.partition(':')[2]):
         attrs[match.group(1)] = match.group(2).strip('"')
     return attrs
+
+
+def _only_sound(attrs):
+    codecs = [codec.strip().lower() for codec in attrs.get('CODECS', '').split(',') if codec.strip()]
+    return bool(codecs) and 'RESOLUTION' not in attrs and all(codec.startswith(_SOUND_CODECS) for codec in codecs)
 
 
 def _number(value):

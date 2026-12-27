@@ -38,7 +38,7 @@ try:
         THEME_ORGANIC, THEME_TVHPLAYER, TIMESHIFT_MAX_GB,
     )
     from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
-    from .core.player import hardware_decoding_choices
+    from .core.player import BITRATE_MAX, BITRATE_MIN, BUFFERING, BUFFERING_OFF, STREAM_BITRATES, hardware_decoding_choices
     from .core.playlist_source import UPDATE_LABELS
     from .core.suggestions import FAVORITES, GROUP, RECENTS
     from .core.teams import MOST_FAVORITES, find_known
@@ -55,7 +55,7 @@ except ImportError:
         THEME_ORGANIC, THEME_TVHPLAYER, TIMESHIFT_MAX_GB,
     )
     from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
-    from core.player import hardware_decoding_choices
+    from core.player import BITRATE_MAX, BITRATE_MIN, BUFFERING, BUFFERING_OFF, STREAM_BITRATES, hardware_decoding_choices
     from core.playlist_source import UPDATE_LABELS
     from core.suggestions import FAVORITES, GROUP, RECENTS
     from core.teams import MOST_FAVORITES, find_known
@@ -90,6 +90,10 @@ FAST_START_HELP = (
     'Shows the picture sooner. Turn it off if a channel has no sound. '
     'Sets mpv --demuxer-lavf-analyzeduration=0.5. Applies the next time a channel starts.'
 )
+BUFFERING_HELP = 'A longer wait before a channel starts means fewer interruptions on a slow connection. Used from the next channel you start.'
+BUFFERING_NAMES = {BUFFERING_OFF: 'Off', 'balanced': 'Balanced', 'stable': 'Stable', 'very_stable': 'Very stable', 'maximum': 'Maximum'}
+BITRATE_HELP = 'Lower quality needs less data. Works for channels that come in several qualities, from the next channel you start.'
+BITRATE_NAMES = {BITRATE_MAX: 'Highest', BITRATE_MIN: 'Lowest'}
 PLAYLIST_UPDATES_HELP = 'Adds new channels and removes old ones. A playlist can have its own choice in TV Sources.'
 LANGUAGE_HELP = 'Used when a channel has it, from the next channel you start.'
 HARDWARE_DECODING_HELP = (
@@ -280,6 +284,21 @@ class SettingsDialog(QDialog):
         self.fast_start_check.setChecked(host.starts_channels_fast())
         describe(self.fast_start_check, description=FAST_START_HELP)
         channels.add_row(SettingRow('Start channels &faster', FAST_START_HELP, self.fast_start_check))
+        self.buffering_combo = QComboBox()
+        for choice, (seconds, _again) in BUFFERING.items():
+            name = BUFFERING_NAMES[choice]
+            self.buffering_combo.addItem(f'{name} — {seconds} seconds' if seconds else name, choice)
+        self.buffering_combo.setCurrentIndex(self.buffering_combo.findData(host.buffering()))
+        describe(self.buffering_combo, 'Buffering', BUFFERING_HELP)
+        self.buffering_combo.currentIndexChanged.connect(lambda: host.set_buffering(self.buffering_combo.currentData()))
+        channels.add_row(SettingRow('&Buffering', BUFFERING_HELP, self.buffering_combo))
+        self.bitrate_combo = QComboBox()
+        for bitrate in STREAM_BITRATES:
+            self.bitrate_combo.addItem(BITRATE_NAMES.get(bitrate) or f'Up to {bitrate // 1_000_000} Mb/s', bitrate)
+        self.bitrate_combo.setCurrentIndex(self.bitrate_combo.findData(host.stream_bitrate()))
+        describe(self.bitrate_combo, 'Streaming quality', BITRATE_HELP)
+        self.bitrate_combo.currentIndexChanged.connect(lambda: host.set_stream_bitrate(self.bitrate_combo.currentData()))
+        channels.add_row(SettingRow('Streaming &quality', BITRATE_HELP, self.bitrate_combo))
         languages = page.add(SettingsGroup('Languages'))
         self.language_combos = {}
         for key, label, name, extra in (

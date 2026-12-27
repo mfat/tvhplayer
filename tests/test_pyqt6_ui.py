@@ -377,6 +377,22 @@ class _FakePlayer:
     def set_fast_start(self, on):
         self.fast_start = on
 
+    def set_stream_bitrate(self, bitrate):
+        self.stream_bitrate = bitrate
+
+    gathers = None
+
+    def set_buffering(self, start, again):
+        self.gathers = (start, again)
+
+    waits_for = None
+
+    def buffering(self):
+        return self.waits_for
+
+    def play_now(self):
+        self.waits_for = self.waits_for._replace(target=1)
+
     timeshift_state = None
 
     def timeshift(self):
@@ -2667,6 +2683,15 @@ def test_last_channel_plays_at_start_when_asked(monkeypatch, tmp_path):
         window.set_starts_channels_fast(True)
         assert window.config['fast_channel_start'] is True
         assert window.player.fast_start is True
+
+        assert window.buffering() == 'off' and window.buffering_seconds() == (0, 1)
+        window.set_buffering('stable')
+        assert window.config['buffering'] == 'stable' and window.buffering_seconds() == (15, 10)
+        assert window.stream_bitrate() == 'max' and window.player.stream_bitrate == 'max'
+        kept = []
+        monkeypatch.setattr(window, '_keep_builtin_bitrate', kept.append)
+        window.set_stream_bitrate(4_000_000)
+        assert window.config['stream_bitrate'] == window.player.stream_bitrate == 4_000_000 and kept == [4_000_000]
 
         window.set_uses_live_resize(True)
         assert window.uses_live_resize()

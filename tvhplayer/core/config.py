@@ -20,6 +20,7 @@ from .guide_match import Choice
 from .languages import LANGUAGE_AUTO, clean_language
 from .models import ServerConfig, with_server_ids
 from .player import (
+    BITRATE_MAX, BUFFERING, BUFFERING_OFF, STREAM_BITRATES,
     DEINTERLACE_AUTO, DEINTERLACE_MODES, HARDWARE_DECODING_DEFAULT, HARDWARE_DECODING_MODES,
     SUBTITLE_POSITIONS, SUBTITLE_SCALES,
 )
@@ -202,6 +203,9 @@ def default_config():
         'subtitle_position': 100,
         # Probe a new stream for less time, so a channel's picture comes sooner.
         'fast_channel_start': False,
+        # How much of a channel is gathered before it starts, and which quality is played; see core/player.py.
+        'buffering': BUFFERING_OFF,
+        'stream_bitrate': BITRATE_MAX,
         'hardware_decoding': HARDWARE_DECODING_DEFAULT,
         # Timeshift buffer on disk, up to this many GB, instead of mpv's buffer in memory.
         'timeshift_on_disk': False,
@@ -389,6 +393,10 @@ def _normalize(data):
         cfg['subtitle_scale'] = 1.0
     if cfg.get('subtitle_position') not in SUBTITLE_POSITIONS:
         cfg['subtitle_position'] = 100
+    if cfg.get('buffering') not in tuple(BUFFERING):
+        cfg['buffering'] = BUFFERING_OFF
+    if cfg.get('stream_bitrate') not in STREAM_BITRATES:
+        cfg['stream_bitrate'] = BITRATE_MAX
     if cfg.get('hardware_decoding') not in HARDWARE_DECODING_MODES:
         cfg['hardware_decoding'] = HARDWARE_DECODING_DEFAULT
     # Legacy Settings choice (auto/mpv/vlc); playback is always libmpv now.

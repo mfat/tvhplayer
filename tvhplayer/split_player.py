@@ -36,6 +36,8 @@ GIVE_UP_MS = 45000
 # A picture that stands still this long for want of data does not come back by itself. mpv
 # gives up a silent connection after a minute, and never one that goes on without a picture.
 FROZEN_MS = 20000
+# One that gathers more than a moment's data may take this many times as long as it plays.
+FILL_TIMES = 3
 # A live channel that ended is started again after these many seconds, one after the other.
 RETRY_SECONDS = (1, 3, 8, 15, 30)
 # One that played this long may use all of them again.
@@ -76,6 +78,10 @@ class Pane(QWidget):
         self.tries, self.retry_of, self.playing_since = 0, None, None
         # The start whose picture stands still.
         self.frozen_of = None
+        # Since when it waits for data, and how many seconds of it were there when last looked at.
+        self.waited_since, self.filled = 0.0, 0.0
+        # Whether it gathers what it starts with, before it runs for the first time.
+        self.filling = False
         # When the picture of what plays had to wait for data.
         self.stalls = Stalls()
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -311,7 +317,7 @@ class SplitPlayer(QObject):
 
         def plays():
             if pane in self.panes:
-                pane.playing_since = time.monotonic()
+                pane.playing_since, pane.filling = time.monotonic(), False
                 # Filling the buffer before the first picture is no stall, nor is one of the channel before.
                 pane.stalls = Stalls()
                 pane.watch.stop()
@@ -319,8 +325,15 @@ class SplitPlayer(QObject):
 
         def waits(on):
             if pane in self.panes:
-                pane.stalls.waits(on, time.monotonic())
-                self._waits_for_data(pane, on)
+                state = pane.player.buffering() if on else None
+                # What was asked for before the start is no stall.
+                if state is None or not state.starting:
+                    pane.stalls.waits(on, time.monotonic())
+                self._waits_for_data(pane, on, state)
+                if pane is self.selected:
+                    host.sync_buffering()
+                else:
+                    self.show()
 
         pane.player.set_handlers(
             plays,
@@ -515,6 +528,8 @@ class SplitPlayer(QObject):
         more = {name: value for name, value in (('headers', headers), ('start', start)) if value}
         try:
             pane.player.set_languages(*host.languages_from(pane.state['_playback_server']))
+            if pane.state['_playback_channel'] is not None:
+                pane.player.set_buffering(*host.buffering_seconds())
             pane.player.play(address, **more)
         except Exception as problem:
             print(f'Debug: Could not start a pane: {problem}')
@@ -591,14 +606,33 @@ class SplitPlayer(QObject):
             self.show()
         return True
 
-    def _waits_for_data(self, pane, on):
-        """The pane's picture stands still, or goes on."""
+    def _waits_for_data(self, pane, on, state=None):
+        """The pane's picture stands still, or goes on. ``state`` is how far its player has come."""
         generation = self.state(pane, '_play_generation')
         if not on:
             pane.frozen.stop()
-        elif not pane.frozen.isActive() or pane.frozen_of != generation:
+            if pane.filling:
+                # Only now it plays: the wait must not count as time that went well.
+                pane.filling, pane.playing_since = False, time.monotonic()
+            return
+        if state is not None and state.starting:
+            pane.filling, pane.playing_since = True, None
+        if not pane.frozen.isActive() or pane.frozen_of != generation:
             pane.frozen_of = generation
-            pane.frozen.start()
+            pane.waited_since, pane.filled = time.monotonic(), 0.0
+            pane.frozen.start(FROZEN_MS)
+
+    def _still_fills(self, pane):
+        """Whether data still comes in for a picture that stands still, within reason. It is then left alone for longer."""
+        state = pane.player.buffering()
+        if state is None:
+            return False
+        left = max(FROZEN_MS / 1000, FILL_TIMES * state.target) - (time.monotonic() - pane.waited_since)
+        if state.seconds - pane.filled < 1 or left <= 0:
+            return False
+        pane.filled = state.seconds
+        pane.frozen.start(max(1, min(FROZEN_MS, round(left * 1000))))
+        return True
 
     def _froze(self, pane):
         """The picture stood still for too long: a live channel is started again, as one that ended."""
@@ -608,10 +642,13 @@ class SplitPlayer(QObject):
             return
         if pane.player.is_paused() or not self.state(pane, '_playback_active'):
             # Paused by the user, or without a first picture yet, which has a wait of its own.
-            pane.frozen.start()
+            pane.waited_since = time.monotonic()
+            pane.frozen.start(FROZEN_MS)
             return
         if pane.player.has_an_end():
             # A film would begin again at its start.
+            return
+        if self._still_fills(pane):
             return
         print('Debug: A channel got no picture for too long, starting it again')
         if not self.reconnect(pane):
@@ -649,6 +686,7 @@ class SplitPlayer(QObject):
             if error is None:
                 try:
                     pane.player.set_languages(*host.languages_from(source))
+                    pane.player.set_buffering(*host.buffering_seconds())
                     pane.player.play(stream.url, **({'headers': stream.headers} if stream.headers else {}))
                     self._put(pane, _stream=host.new_stream(channel, stream.url))
                     pane.watch.start()
@@ -737,6 +775,7 @@ class SplitPlayer(QObject):
         self.show()
         # It lies over the selected picture.
         self.host.playback_spinner.setGeometry(self.picture_rect())
+        self.host.sync_buffering()
 
     def _expand_clicked(self, pane):
         if pane in self.panes:
@@ -779,6 +818,10 @@ class SplitPlayer(QObject):
         if self.is_busy(pane):
             waiting = self.state(pane, '_awaiting_playback')
             starting = 'Reconnecting' if pane.tries else 'Starting'
+            if not waiting and not chosen:
+                state = pane.player.buffering()
+                if state is not None and state.target > 1:
+                    return f'Buffering: {name}', True
             return (f'{starting}: {name}' if waiting and not chosen else ''), False
         return pane.problem or ("Double-click a channel or drag it here" if chosen else "Drag a channel here"), False
 

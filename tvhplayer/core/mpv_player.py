@@ -13,7 +13,7 @@ from time import monotonic
 from .buffer_recorder import BufferRecorder
 from .languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_codes, language_name
 from .player import (
-    BufferRecordingPoint, DEINTERLACE_AUTO, DEINTERLACE_MODES, DEINTERLACE_OFF, DEINTERLACE_ON,
+    NO_BUFFERING, Buffering, BufferRecordingPoint, DEINTERLACE_AUTO, DEINTERLACE_MODES, DEINTERLACE_OFF, DEINTERLACE_ON,
     HARDWARE_DECODING_DEFAULT, HARDWARE_DECODING_MODES, NO_TRACK, Player, Timeshift,
     Elapsed,
     Position,
@@ -85,6 +85,14 @@ class MpvPlayer(Player):
         self._buffer_recorder = None
         # Set by play(); the first picture of that stream reports playback started.
         self._waiting_for_picture = False
+        # What to gather of the next stream, and of the one that plays: before it runs, and once it ran out.
+        self._next_buffering = self._buffering = NO_BUFFERING
+        # Seconds mpv waits for now, how far it is in percent, and whether it waits.
+        self._fill_target, self._fill_percent, self._filling = 1, 0, False
+        # Whether the stream has yet to gather what it starts with.
+        self._first_fill = False
+        # How far going to live stays from the newest data, so that what was gathered is not lost.
+        self._live_margin = LIVE_MARGIN_SECONDS
         self._shutting_down = False
         # What mpv says of the stream that plays, for has_an_end().
         self._kind = None
@@ -103,6 +111,7 @@ class MpvPlayer(Player):
         self._paused = False
         self._mpv.observe_property('pause', self._on_pause)
         self._mpv.observe_property('paused-for-cache', self._on_cache_wait)
+        self._mpv.observe_property('cache-buffering-state', self._on_fill)
 
     def attach(self, surface):
         """``surface`` is the video widget. It creates the render context when its GL context exists."""
@@ -188,6 +197,7 @@ class MpvPlayer(Player):
         self._entry = self._kind = None
         self.ran_out = False
         self._configure_timeshift_store()
+        self._configure_buffering()
         self._waiting_for_picture = True
         self._mpv['http-proxy'] = stream_proxy(url)
         # A native list preserves commas in values. Clear on every switch so a
@@ -223,6 +233,7 @@ class MpvPlayer(Player):
         self._last_buffered = None
         self._live_clock = None
         self._timeshift_active = False
+        self._filling = False
         self._mpv.command('stop')
         self._mpv.pause = False
 
@@ -330,19 +341,68 @@ class MpvPlayer(Player):
     def set_fast_start(self, on):
         self._mpv['demuxer-lavf-analyzeduration'] = FAST_START_ANALYZE_SECONDS if on else 0
 
+    def set_stream_bitrate(self, bitrate):
+        self._mpv['hls-bitrate'] = bitrate
+
+    def set_buffering(self, start, again):
+        self._next_buffering = (start, again)
+
+    def _configure_buffering(self):
+        self._buffering, self._next_buffering = self._next_buffering, NO_BUFFERING
+        start, again = self._buffering
+        self._first_fill = start > 0
+        self._filling = False
+        self._live_margin = max(LIVE_MARGIN_SECONDS, start)
+        self._mpv['cache-pause-initial'] = self._first_fill
+        self._wait_for(start or again)
+
+    def _wait_for(self, seconds):
+        self._fill_target = seconds
+        self._mpv['cache-pause-wait'] = seconds
+
+    def buffering(self):
+        if not self._filling:
+            return None
+        return Buffering(self._fill_target * self._fill_percent / 100, self._fill_target, self._first_fill)
+
+    def play_now(self):
+        if self._filling:
+            # mpv looks at this again each time data comes in.
+            self._wait_for(NO_BUFFERING[1])
+            self._live_margin = LIVE_MARGIN_SECONDS
+
+    def _on_fill(self, _name, percent):
+        """On mpv's event thread."""
+        self._fill_percent = max(0, min(100, int(percent or 0)))
+
+    def _filled(self):
+        """The wait is over. mpv would also gather that much after each seek, so what is for the start ends here."""
+        if self._first_fill:
+            self._first_fill = False
+            self._mpv['cache-pause-initial'] = False
+        if self._fill_target != self._buffering[1]:
+            self._wait_for(self._buffering[1])
+
     def _on_pause(self, _name, paused):
         self._paused = bool(paused)
 
     def _on_cache_wait(self, _name, waiting):
         """On mpv's event thread, when the picture stops for want of data and when it goes on."""
         entry = self._started_entry
+        if waiting:
+            # Still that of before the wait; mpv says the new one next.
+            self._fill_percent = 0
         if self._on_waiting is None:
             return
 
         def report():
             # As in _report: about what plays now, or nothing.
-            if self._on_waiting is not None and self._entry is not None and entry >= self._entry:
-                self._on_waiting(bool(waiting))
+            if self._on_waiting is None or self._entry is None or entry < self._entry:
+                return
+            was, self._filling = self._filling, bool(waiting)
+            if was and not waiting:
+                self._filled()
+            self._on_waiting(bool(waiting))
 
         self._emit(report)
 
@@ -477,7 +537,8 @@ class MpvPlayer(Player):
         if buffered is None:
             return False
         position, start, end = buffered
-        target = max(start, min(position + seconds, end - LIVE_MARGIN_SECONDS))
+        # Forward stops where live is, and never takes the picture back.
+        target = max(start, min(position + seconds, max(end - self._live_margin, min(position, end - LIVE_MARGIN_SECONDS))))
         if abs(target - position) < 0.5:
             return False
         live = self._live_position(buffered)
@@ -489,7 +550,9 @@ class MpvPlayer(Player):
         self._mpv.pause = False
         buffered = self._buffered()
         if buffered is not None and buffered[2] - buffered[0] >= LIVE_SLACK_SECONDS:
-            self._seek_to(buffered[2] - LIVE_MARGIN_SECONDS)
+            position, _start, end = buffered
+            if self._live_margin <= LIVE_MARGIN_SECONDS or end - self._live_margin > position:
+                self._seek_to(end - self._live_margin)
         self._timeshift_active = False
         self._live_clock = None
 

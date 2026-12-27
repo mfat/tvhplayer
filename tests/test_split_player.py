@@ -12,7 +12,7 @@ from PyQt6.QtTest import QTest
 
 from tests.test_pyqt6_ui import _FakePlayer, _make_player, _settle
 from tvhplayer.core.models import Channel
-from tvhplayer.core.player import Position
+from tvhplayer.core.player import Buffering, Position
 from tvhplayer.split_player import FROZEN_MS, MOST, RETRY_SECONDS, STEADY_SECONDS, PaneGrid
 
 
@@ -1126,6 +1126,159 @@ def test_each_pane_keeps_its_own_stalls(world, again):
     # Selecting it does not forget what it did behind.
     world.split.select(pane)
     assert world.window.split.selected.stalls.bars(now) == 2
+
+
+# A channel that gathers data before it runs, as chosen in Settings
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The time as the panes see it."""
+    from tvhplayer import split_player
+
+    now = SimpleNamespace(at=1000.0)
+    monkeypatch.setattr(split_player, 'time', SimpleNamespace(monotonic=lambda: now.at))
+    return now
+
+
+def _look(pane, clock, seconds, state):
+    """``seconds`` later its player has come as far as ``state``."""
+    clock.at += seconds
+    pane.player.waits_for = state
+    pane.frozen.stop()
+    pane.frozen.timeout.emit()
+
+
+@pytest.mark.parametrize('behind', [False, True])
+def test_one_that_still_gathers_is_left_alone(world, again, clock, behind):
+    pane = _behind(world, behind)
+    pane.player.waits_for = Buffering(0, 60, True)
+    pane.player.on_waiting(True)
+    for gathered in (19, 38, 57):
+        _look(pane, clock, 20, Buffering(gathered, 60, True))
+        assert pane.player.is_playing() and not pane.tries and pane.frozen.isActive()
+    pane.player.waits_for = None
+    pane.player.on_waiting(False)
+    assert not pane.frozen.isActive() and pane.player.urls == ['http://tv/c1']
+
+
+@pytest.mark.parametrize('gathered', [0, 9.5])
+def test_one_that_gathers_no_more_is_started_again(world, again, clock, gathered):
+    pane = _behind(world, False)
+    pane.player.waits_for = Buffering(0, 30, True)
+    pane.player.on_waiting(True)
+    if gathered:
+        _look(pane, clock, 20, Buffering(gathered, 30, True))
+        assert not pane.retry.isActive()
+    _look(pane, clock, 20, Buffering(gathered, 30, True))
+    assert pane.retry.isActive() and not pane.player.is_playing()
+
+
+def test_one_that_gathers_too_slowly_is_not_waited_for_without_end(world, again, clock):
+    pane = _behind(world, False)
+    pane.player.waits_for = Buffering(0, 30, True)
+    pane.player.on_waiting(True)
+    waited = 0
+    while not pane.retry.isActive():
+        step = pane.frozen.interval() / 1000
+        waited += step
+        assert waited <= 90
+        _look(pane, clock, step, Buffering(waited / 10, 30, True))
+    assert waited == 90
+
+
+def test_gathering_is_not_time_that_went_well(world, again, clock):
+    """Or a channel that ends each time after a long wait would be started again for ever."""
+    pane = _behind(world, False)
+    for _number in RETRY_SECONDS:
+        pane.player.waits_for = Buffering(0, 60, True)
+        pane.player.on_waiting(True)
+        clock.at += STEADY_SECONDS + 5
+        pane.player.waits_for = None
+        pane.player.on_waiting(False)
+        clock.at += 2
+        again.ends(pane)
+        again.wait_over(pane)
+        again.answer()
+        pane.player._events.handlers['playing'](None)
+    assert pane.tries == len(RETRY_SECONDS)
+
+
+def test_gathering_before_the_start_is_no_stall(world, again):
+    pane = _behind(world, False)
+    pane.player.waits_for = Buffering(0, 30, True)
+    pane.player.on_waiting(True)
+    assert pane.stalls.bars(time.monotonic()) == 4
+    pane.player.waits_for = None
+    pane.player.on_waiting(False)
+    assert pane.stalls.bars(time.monotonic()) == 4
+    pane.player.waits_for = Buffering(0, 15, False)
+    pane.player.on_waiting(True)
+    assert pane.stalls.bars(time.monotonic()) == 1
+
+
+def test_every_start_of_a_channel_gathers_what_settings_say(world, again):
+    world.window.config['buffering'] = 'stable'
+    pane = _behind(world, True)
+    assert pane.player.gathers == (15, 10)
+    # Changed since: the next start has it, also one the app makes by itself.
+    world.window.config['buffering'] = 'maximum'
+    again.ends(pane)
+    again.wait_over(pane)
+    again.answer()
+    assert pane.player.gathers == (60, 30)
+    # A movie or a recording in a pane behind does not.
+    pane.state['_playback_channel'], pane.player.gathers = None, None
+    world.split.play_behind(pane, 'http://tv/film')
+    assert pane.player.urls[-1] == 'http://tv/film' and pane.player.gathers is None
+
+
+def test_how_far_a_channel_is_shows_over_its_picture(world):
+    window, card = world.window, world.window.buffering_card
+    _play(world, 1)
+    player = window.player
+    # The moment that every stream takes is not worth a word.
+    player.waits_for = Buffering(0, 1, False)
+    player.on_waiting(True)
+    assert not card.isVisible() and not window._buffering_timer.isActive()
+    player.waits_for = Buffering(18.7, 30, True)
+    player.on_waiting(True)
+    assert card.isVisible() and card.words.text() == 'Buffering… 18 of 30 seconds' and card.bar.value() == 62
+    assert window.player_container.rect().contains(card.geometry())
+    player.waits_for = Buffering(21, 30, True)
+    window._buffering_timer.timeout.emit()
+    assert card.words.text() == 'Buffering… 21 of 30 seconds'
+    QTest.mouseClick(card.button, Qt.MouseButton.LeftButton)
+    assert player.waits_for.target == 1 and not card.isVisible() and not window._buffering_timer.isActive()
+
+
+@pytest.mark.parametrize('what', ['runs', 'stop', 'another', 'select'])
+def test_the_words_about_gathering_go_with_it(world, what):
+    window, split, card = world.window, world.split, world.window.buffering_card
+    _add(split)
+    _play(world, 1)
+    pane = split.selected
+    pane.player.waits_for = Buffering(3, 30, True)
+    pane.player.on_waiting(True)
+    assert card.isVisible() and split.picture_rect().contains(card.geometry())
+    if what == 'select':
+        split.select(split.panes[0])
+        assert not card.isVisible() and 'Buffering: Channel 1' in _words(world)
+        split.select(pane)
+        assert card.isVisible() and 'Buffering: Channel 1' not in _words(world)
+        split.select(split.panes[0])
+        pane.player.waits_for = None
+        pane.player.on_waiting(False)
+        assert 'Buffering: Channel 1' not in _words(world)
+        return
+    if what == 'runs':
+        pane.player.waits_for = None
+        pane.player.on_waiting(False)
+    elif what == 'stop':
+        window.stop_playback()
+    else:
+        _play(world, 2, starts=False)
+    assert not card.isVisible() and not window._buffering_timer.isActive()
 
 
 def test_a_paused_channel_is_not_started_again(world, again, monkeypatch):
