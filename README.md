@@ -52,6 +52,7 @@ Their channels can be cast to a Chromecast as well. Existing server imports stay
 
 **Watch**
 - Live TV and radio from one or more Tvheadend servers
+- Choose **Playback → Video Quality** when an HLS stream offers several qualities. In split view, the choice applies to the selected pane until the stream is reopened.
 - Cast live channels to Chromecast and Cast-enabled televisions from the player bar
 - Client-side timeshif - rewind, watch and even record past moments
 **Built-in server (Linux and Windows)**

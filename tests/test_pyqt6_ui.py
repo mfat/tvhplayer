@@ -279,6 +279,8 @@ class _FakePlayer:
         self._on_error = None
         self._schedule = lambda fn: fn()
         self._events = _FakeEvents()
+        self.qualities = []
+        self.quality_id = None
         self.audio = []
         self.audio_id = -1
         self.spu = []
@@ -331,6 +333,15 @@ class _FakePlayer:
 
     def set_muted(self, muted):
         self._muted = bool(muted)
+
+    def video_qualities(self):
+        return self.qualities, self.quality_id
+
+    def set_video_quality(self, quality_id):
+        if quality_id not in dict(self.qualities):
+            return False
+        self.quality_id = quality_id
+        return True
 
     def audio_tracks(self):
         return [(int(i), n.decode() if isinstance(n, bytes) else str(n))

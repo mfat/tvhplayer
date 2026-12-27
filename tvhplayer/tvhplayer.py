@@ -6276,9 +6276,20 @@ class MainWindow(BuiltinWindow, QMainWindow):
 
     def _add_track_menus(self, menu):
         player = getattr(self, 'player', None)
+        generation = self._play_generation
+        if player is not None and self._media_info_available():
+            qualities, current = player.video_qualities()
+            if len(qualities) > 1:
+                def choose(quality_id):
+                    if self.player is not player or self._play_generation != generation or not self._media_info_available():
+                        return
+                    if not player.set_video_quality(quality_id):
+                        self.statusbar.showMessage("That video quality is no longer available.")
+
+                self._add_track_choices(menu.addMenu("Video &Quality"), qualities, current, choose)
+
         audio = menu.addMenu("&Audio Track")
         tracks = player.audio_tracks() if player is not None else []
-        generation = self._play_generation
         self._add_track_choices(audio, tracks, player.audio_track() if tracks else NO_TRACK,
                                 lambda track_id: self._choose_audio(track_id, generation))
         if not tracks:
@@ -6302,9 +6313,9 @@ class MainWindow(BuiltinWindow, QMainWindow):
             languages.triggered.connect(lambda: self.show_server_languages(server))
 
     def _show_tracks_menu(self):
-        """Sound tracks and subtitles of what plays now, over their button."""
+        """Video quality, sound tracks and subtitles for the selected pane."""
         menu = QMenu(self)
-        menu.setAccessibleName("Subtitles and audio")
+        menu.setAccessibleName(self.controls_bar.tracks_btn.accessibleName())
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self._add_track_menus(menu)
         self.controls_bar.popup_above(menu, self.controls_bar.tracks_btn)
@@ -7690,7 +7701,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
             self.start_recording()
 
     def _fill_playback_menu(self, menu):
-        """Playback commands, then Stream Profile, Audio Track, Subtitles, and Deinterlace for the stream playing now."""
+        """Playback commands and the selected stream's profile, quality, tracks and deinterlacing."""
         if menu is getattr(self, 'playback_menu', None):
             state = self._timeshift_state()
             for item in self.timeshift_actions:
