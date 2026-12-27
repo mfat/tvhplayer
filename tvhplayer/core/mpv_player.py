@@ -13,13 +13,13 @@ from time import monotonic
 from .buffer_recorder import BufferRecorder
 from .languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_codes, language_name
 from .player import (
-    NO_BUFFERING, Buffering, BufferRecordingPoint, DEINTERLACE_AUTO, DEINTERLACE_MODES, DEINTERLACE_OFF, DEINTERLACE_ON,
+    BITRATE_MAX, NO_BUFFERING, Buffering, BufferRecordingPoint, DEINTERLACE_AUTO, DEINTERLACE_MODES, DEINTERLACE_OFF, DEINTERLACE_ON,
     HARDWARE_DECODING_DEFAULT, HARDWARE_DECODING_MODES, NO_TRACK, Player, Timeshift,
     Elapsed,
     Position,
 )
 from .proxy import hide_http_proxy, stream_proxy
-from .video_quality import matching_audio, variants
+from .video_quality import edition_with_picture, foreign_audio, matching_audio, variants
 
 MPV_OPTIONS = {
     'vo': 'libmpv',
@@ -84,6 +84,10 @@ class MpvPlayer(Player):
         self._started_entry = 0
         self._quality_properties = {}
         self._quality_request = None
+        # The quality asked for last of the stream that plays, which mpv may not have changed to yet.
+        self._quality_asked = None
+        # The quality streams start with, as in Settings.
+        self._bitrate = BITRATE_MAX
         self._languages = (LANGUAGE_AUTO, LANGUAGE_AUTO)
         self._buffer_recorder = None
         # Set by play(); the first picture of that stream reports playback started.
@@ -201,7 +205,7 @@ class MpvPlayer(Player):
             return
         self._stop_buffer_recording()
         self._stream_serial += 1
-        self._entry = self._kind = None
+        self._entry = self._kind = self._quality_asked = None
         self.ran_out = False
         self._configure_timeshift_store()
         self._configure_buffering()
@@ -262,6 +266,19 @@ class MpvPlayer(Player):
     def _on_quality_property(self, name, value):
         # Publish a snapshot from mpv's event thread for the quality menu.
         self._quality_properties = {**self._quality_properties, name: value}
+        if name == 'track-list' or edition_with_picture(self._quality_properties, self._bitrate) is None:
+            return
+        entry = self._started_entry
+
+        def report():
+            edition = edition_with_picture(self._quality_properties, self._bitrate)
+            # Once for each stream: a choice of the user's comes after it.
+            if (edition is not None and self._quality_asked is None and not self._shutting_down
+                    and self._entry is not None and self._entry <= entry == self._started_entry):
+                self._quality_asked = edition
+                self._mpv.command_async('set', 'file-local-options/edition', str(edition))
+
+        self._emit(report)
 
     def _quality_snapshot(self):
         if self._shutting_down or self._entry is None or self._started_entry < self._entry:
@@ -280,13 +297,15 @@ class MpvPlayer(Player):
         choices, current, option = variants(properties)
         if quality_id not in dict(choices):
             return False
-        if quality_id == current:
+        # What was asked for just before may not show yet. It must not win over this.
+        unsettled = self._quality_asked not in (None, current)
+        audio = matching_audio(properties['track-list'], quality_id, unsettled) if option == 'vid' else None
+        if quality_id == current and not unsettled and audio is None:
             return True
         changes = [(option, quality_id)]
-        if option == 'vid':
-            audio = matching_audio(properties['track-list'], quality_id)
-            if audio is not None:
-                changes.append(('aid', audio))
+        if audio is not None:
+            changes.append(('aid', audio))
+        self._quality_asked = quality_id
 
         # File-local options are restored by mpv even when a playlist advances
         # without a new call to play().
@@ -296,7 +315,7 @@ class MpvPlayer(Player):
         def failed():
             if (not self._shutting_down and self._entry is not None and self._entry <= entry == self._started_entry
                     and self._quality_request is request):
-                self._quality_request = None
+                self._quality_request = self._quality_asked = None
                 self._keep_gathered()
                 self.show_message("Could not change video quality.")
 
@@ -314,7 +333,7 @@ class MpvPlayer(Player):
                 # that cannot seek runs out at once, and waits then.
                 self._mpv.command_async('seek', '0', 'relative', 'exact')
         except (AttributeError, OSError, RuntimeError, SystemError, ValueError):
-            self._quality_request = None
+            self._quality_request = self._quality_asked = None
             self._keep_gathered()
             return False
         return True
@@ -326,7 +345,8 @@ class MpvPlayer(Player):
         return _track_id(self._mpv.aid)
 
     def set_audio_track(self, track_id):
-        self._mpv.aid = int(track_id)
+        if int(track_id) not in foreign_audio(self._mpv.track_list or []):
+            self._mpv.aid = int(track_id)
 
     def subtitle_tracks(self):
         return self._tracks('sub')
@@ -338,9 +358,10 @@ class MpvPlayer(Player):
         self._mpv.sid = 'no' if int(track_id) == NO_TRACK else int(track_id)
 
     def _tracks(self, kind):
-        tracks = []
-        for track in self._mpv.track_list or []:
-            if track.get('type') != kind:
+        tracks, listed = [], self._mpv.track_list or []
+        foreign = foreign_audio(listed) if kind == 'audio' else ()
+        for track in listed:
+            if track.get('type') != kind or track.get('id') in foreign:
                 continue
             track_id = int(track['id'])
             language = language_name(track.get('lang'))
@@ -409,6 +430,7 @@ class MpvPlayer(Player):
         self._mpv['demuxer-lavf-analyzeduration'] = FAST_START_ANALYZE_SECONDS if on else 0
 
     def set_stream_bitrate(self, bitrate):
+        self._bitrate = bitrate
         self._mpv['hls-bitrate'] = bitrate
 
     def set_buffering(self, start, again):
@@ -456,6 +478,9 @@ class MpvPlayer(Player):
                 self._filled()
 
         self._emit(report)
+
+    def buffering_set(self):
+        return self._buffering
 
     def change_buffering(self, start, again):
         if self._entry is None or (start, again) == self._buffering:

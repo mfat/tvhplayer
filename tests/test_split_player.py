@@ -1365,6 +1365,10 @@ def test_buffering_is_chosen_in_the_player(world, monkeypatch):
     choices[1].trigger()
     # Kept as in Settings, and at once in this pane. The others are not stopped for it.
     assert window.config['buffering'] == 'balanced' and other.changed == [(5, 5)] and not hasattr(player, 'changed')
+    # The other pane's channel goes on as it was, and its menu says so.
+    split.select(split.panes[0])
+    assert [a.isChecked() for a in _buffering_menu(window._video_context_menu())][:2] == [True, False]
+    split.select(split.panes[1])
     other.waits_for = Buffering(2, 5, True)
     other.on_waiting(True)
     assert window.buffering_card.isVisible()

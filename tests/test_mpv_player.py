@@ -1727,7 +1727,7 @@ def test_real_libmpv_on_a_connection_too_slow_for_the_best_quality(real, tmp_pat
         rates[name] = sum(part.stat().st_size for part in tmp_path.glob(f'{name}*.ts')) / 40
         master += f'#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},RESOLUTION=320x180\n{name}.m3u8\n'
     (tmp_path / 'all.m3u8').write_text(master)
-    link = rates['high'] * 0.6
+    link, line = rates['high'] * 0.6, threading.Lock()
     assert link > rates['low'] * 1.3
 
     class Slow(http.server.BaseHTTPRequestHandler):
@@ -1740,7 +1740,9 @@ def test_real_libmpv_on_a_connection_too_slow_for_the_best_quality(real, tmp_pat
             try:
                 for at in range(0, len(data), piece):
                     if self.path.endswith('.ts'):
-                        time.sleep(0.05)
+                        # One connection for all of them, however many are asked for at once.
+                        with line:
+                            time.sleep(0.05)
                     self.wfile.write(data[at:at + piece])
             except OSError:
                 pass
@@ -1930,3 +1932,159 @@ def test_real_libmpv_gathers_when_buffering_is_turned_on(real, sends):
     real.change_buffering(0, 1)
     assert _wait(lambda: real.buffering() is None, 5)
     assert not real._mpv['cache-pause-initial'] and real._mpv['cache-pause-wait'] == 1
+
+
+def test_only_the_sound_of_the_quality_that_plays_is_offered(engine):
+    """With another's, both pictures would be downloaded."""
+    player, mpv, _seen = engine
+    player.play('live')
+    mpv.track_list = _hls_tracks()
+    assert [track for track, _name in player.audio_tracks()] == [5]
+    mpv.aid = 5
+    player.set_audio_track(3)
+    assert mpv.aid == 5
+    # Sound of its own is for every quality.
+    mpv.track_list[2]['program-ids'] = [0, 1]
+    mpv.track_list[3]['external'] = True
+    assert [track for track, _name in player.audio_tracks()] == [3, 4, 5]
+    player.set_audio_track(3)
+    assert mpv.aid == 3
+    # Without program numbers the rate tells them apart.
+    mpv.track_list = [{'id': 1, 'type': 'video', 'hls-bitrate': 8, 'selected': True}, {'id': 2, 'type': 'video', 'hls-bitrate': 4},
+                      {'id': 1, 'type': 'audio', 'hls-bitrate': 8}, {'id': 2, 'type': 'audio', 'hls-bitrate': 4}, {'id': 3, 'type': 'audio'}]
+    assert [track for track, _name in player.audio_tracks()] == [1, 3]
+
+
+def test_choosing_the_same_quality_brings_its_own_sound_back(engine):
+    player, mpv, _seen = engine
+    player.play('live')
+    tracks = _hls_tracks()
+    tracks[4]['selected'], tracks[2]['selected'] = False, True
+    mpv.observed['track-list']('track-list', tracks)
+    assert player.set_video_quality(2)
+    assert mpv.messages == [('set', 'file-local-options/vid', '2'), ('set', 'file-local-options/aid', '5')]
+
+
+def test_the_last_of_two_quick_choices_wins(engine):
+    player, mpv, _seen = engine
+    player.play('live')
+    mpv.observed['track-list']('track-list', _hls_tracks())
+    # mpv has not said yet that it changed.
+    assert player.set_video_quality(1) and player.set_video_quality(2)
+    assert mpv.messages[-2:] == [('set', 'file-local-options/vid', '2'), ('set', 'file-local-options/aid', '5')]
+    mpv.messages.clear()
+    assert player.set_video_quality(2) and not mpv.messages
+
+
+def _mpv_042(mpv, current, rates=((0, 550_000, '320x180'), (1, 950_000, '640x360'), (2, 100_000, ''))):
+    mpv.observed['edition-list']('edition-list', [
+        {'id': key, 'metadata': {'variant_bitrate': str(rate)}, 'title': f'Bitrate: {rate} ({size} aac)'} for key, rate, size in rates])
+    mpv.observed['current-edition']('current-edition', current)
+
+
+@pytest.mark.parametrize('bitrate, chosen', [('min', '0'), (300_000, '0'), (600_000, '0'), (2_000_000, '1'), ('max', '1')])
+def test_the_lowest_quality_still_has_a_picture(engine, bitrate, chosen):
+    player, mpv, _seen = engine
+    player.set_stream_bitrate(bitrate)
+    player.play('live')
+    _mpv_042(mpv, 2)
+    assert mpv.messages == [('set', 'file-local-options/edition', chosen)]
+    # Only once. The menu stays, also while sound alone plays.
+    mpv.observed['current-edition']('current-edition', 2)
+    assert len(mpv.messages) == 1
+    assert [key for key, _label in player.video_qualities()[0]] == [1, 0] and player.video_qualities()[1] is None
+    assert player.set_video_quality(1) and mpv.messages[-1] == ('set', 'file-local-options/edition', '1')
+
+
+def test_radio_and_pictures_are_left_as_they_are(engine):
+    player, mpv, _seen = engine
+    player.set_stream_bitrate('min')
+    player.play('radio')
+    _mpv_042(mpv, 0, ((0, 64_000, ''), (1, 128_000, '')))
+    player.play('live')
+    _mpv_042(mpv, 0)
+    queued = []
+    player.set_handlers(schedule=queued.append)
+    player.play('sound')
+    _mpv_042(mpv, 2)
+    player.play('next')
+    for deliver in queued:
+        deliver()
+    assert not mpv.messages
+
+
+@pytest.fixture
+def two_qualities(tmp_path):
+    """A live channel with two pictures, and one quality of sound alone. ``asked()`` is what was fetched since the last time."""
+    _needs_mpv_and_ffmpeg()
+    import http.server
+
+    master = '#EXTM3U\n'
+    for name, size, rate in (('low', '160x90', 550_000), ('high', '320x180', 950_000), ('sound', '', 100_000)):
+        picture = ['-f', 'lavfi', '-i', f'testsrc2=s={size}:r=25'] if size else []
+        subprocess.run(['ffmpeg', '-v', 'error', *picture, '-f', 'lavfi', '-i', 'sine', '-t', '50', '-c:v', 'mpeg2video', '-g', '25', '-c:a', 'aac',
+                        '-f', 'hls', '-hls_time', '1', '-hls_list_size', '0', f'{name}.m3u8'], cwd=tmp_path, timeout=30, check=True)
+        master += f'#EXT-X-STREAM-INF:BANDWIDTH={rate}{",RESOLUTION=" + size if size else ""}\n{name}.m3u8\n'
+    (tmp_path / 'all.m3u8').write_text(master)
+    began, fetched = time.monotonic(), []
+
+    class Lists(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = tmp_path / self.path.strip('/')
+            body = path.read_bytes()
+            if path.suffix == '.ts':
+                fetched.append(path.stem.rstrip('0123456789'))
+            elif path.stem != 'all':
+                last = int(time.monotonic() - began) + 6
+                body = (f'#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:{last - 6}\n' + ''.join(
+                    f'#EXTINF:1.0,\n{path.stem}{number}.ts\n' for number in range(last - 6, min(last, 50)))).encode()
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except OSError:
+                pass
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Lists)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def asked(seconds=3):
+        time.sleep(1.5)
+        fetched.clear()
+        time.sleep(seconds)
+        return set(fetched)
+
+    yield types.SimpleNamespace(url=f'http://127.0.0.1:{server.server_port}/all.m3u8', asked=asked)
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize('bitrate', ['min', 300_000])
+def test_real_libmpv_shows_a_picture_at_the_lowest_quality(real, two_qualities, bitrate):
+    ended = []
+    real.set_handlers(on_playing=lambda: None, on_stopped=lambda: ended.append('stopped'), on_error=lambda: ended.append('error'))
+    real.set_stream_bitrate(bitrate)
+    real.play(two_qualities.url)
+    assert _wait(lambda: real._mpv.height == 90)
+    assert two_qualities.asked() == {'low'} and not ended
+    assert len(real.video_qualities()[0]) == 2
+
+
+def test_real_libmpv_downloads_one_quality(real, two_qualities):
+    real.play(two_qualities.url)
+    assert _wait(lambda: real._mpv.height == 180 and (real._mpv.time_pos or 0) > 0.5)
+    choices, high = real.video_qualities()
+    low = choices[-1][0]
+    # The last of two quick choices.
+    assert real.set_video_quality(low) and real.set_video_quality(high)
+    assert two_qualities.asked() == {'high'} and real._mpv.height == 180
+    assert real.set_video_quality(low)
+    assert _wait(lambda: real._mpv.height == 90)
+    for track in [track['id'] for track in real._mpv.track_list if track['type'] == 'audio']:
+        real.set_audio_track(track)
+    assert len(real.audio_tracks()) == 1 and two_qualities.asked() == {'low'}

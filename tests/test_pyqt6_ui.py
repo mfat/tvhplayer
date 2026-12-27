@@ -396,6 +396,9 @@ class _FakePlayer:
     def set_buffering(self, start, again):
         self.gathers = (start, again)
 
+    def buffering_set(self):
+        return getattr(self, 'changed', [self.gathers or (0, 1)])[-1]
+
     def change_buffering(self, start, again):
         self.changed = getattr(self, 'changed', []) + [(start, again)]
 

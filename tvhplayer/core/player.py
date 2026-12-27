@@ -253,6 +253,10 @@ class Player(ABC):
         For that stream only; without this a stream runs as soon as it can. The default does nothing.
         """
 
+    def buffering_set(self) -> Tuple[float, float]:
+        """What the stream that plays was told to gather, as for ``set_buffering``."""
+        return NO_BUFFERING
+
     def change_buffering(self, start: float, again: float):
         """As ``set_buffering``, for the stream that plays now: it stands still until enough is there.
 

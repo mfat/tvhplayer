@@ -6310,7 +6310,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
             self._add_stream_profile_menu(menu, cast=False)
 
         if self._recording_on is None and self._media_on is None:
-            self._add_track_choices(menu.addMenu("B&uffering"), buffering_choices(), self.buffering(), self._choose_buffering)
+            self._add_track_choices(menu.addMenu("B&uffering"), buffering_choices(), self._buffering_here(), self._choose_buffering)
 
         audio = menu.addMenu("&Audio Track")
         tracks = player.audio_tracks() if player is not None else []
@@ -6335,6 +6335,13 @@ class MainWindow(BuiltinWindow, QMainWindow):
             name = (server.get('name') or UNTITLED_SERVER).replace('&', '&&')
             languages = menu.addAction(f"Lan&guages for {name}…")
             languages.triggered.connect(lambda: self.show_server_languages(server))
+
+    def _buffering_here(self):
+        """What the selected pane's channel does. It keeps that when Settings or another pane changed since it started."""
+        if self._playback_channel is not None and self._media_info_available():
+            seconds = tuple(self.player.buffering_set())
+            return next((choice for choice, wait in BUFFERING.items() if wait == seconds), self.buffering())
+        return self.buffering()
 
     def _choose_buffering(self, choice):
         """As in Settings, and at once for the channel that plays in the selected pane."""
