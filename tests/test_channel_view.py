@@ -481,3 +481,79 @@ def test_logos_have_the_pixels_of_the_screen_they_are_for(qapp, tmp_path):
             assert got == [used]
     finally:
         loader.shutdown()
+
+
+def _drawn_logo(ink, box=None):
+    """PNG of thick strokes in ``ink``, see-through between them or on a filled ``box``."""
+    from PyQt6.QtCore import QBuffer, QIODevice, Qt
+    from PyQt6.QtGui import QColor, QImage, QPainter
+
+    image = QImage(280, 100, QImage.Format.Format_ARGB32)
+    image.fill(QColor(box) if box else Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    for left in range(10, 270, 60):
+        painter.fillRect(left, 10, 25, 80, QColor(ink))
+    # A colored part, as the red dot of a white logo.
+    painter.fillRect(225, 40, 20, 20, QColor('#d01030'))
+    painter.end()
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    image.save(buffer, 'PNG')
+    return bytes(buffer.data())
+
+
+def _most_contrast(logo, background):
+    """How far the logo's clearest gray stands from ``background``, leaving out its colored part."""
+    from PyQt6.QtGui import QColor, QImage, QPainter
+
+    shown = QImage(logo.size(), QImage.Format.Format_RGB32)
+    shown.fill(QColor(background))
+    painter = QPainter(shown)
+    logo = logo.copy()
+    logo.setDevicePixelRatio(1)
+    painter.drawImage(0, 0, logo)
+    painter.end()
+    base = QColor(background).lightness()
+    colors = [shown.pixelColor(x, y) for y in range(shown.height()) for x in range(shown.width())]
+    return max(abs(color.lightness() - base) for color in colors if color.saturation() < 40)
+
+
+def test_white_and_black_logos_are_seen_on_a_background_of_their_own_color(qapp):
+    """Of a white logo on a white row only the colored parts were seen."""
+    from PyQt6.QtCore import QSize
+    from tvhplayer.channel_view import LOGO_SIZE, logo_image
+
+    for density in (1.0, 1.25, 2.0, 3.0):
+        for ink, background in (('#ffffff', '#ffffff'), ('#f0f0f0', '#fafafa'),
+                                ('#000000', '#1e1e1e'), ('#101010', '#000000')):
+            logo = logo_image(_drawn_logo(ink), density=density)
+            assert _most_contrast(logo, background) > 120, (ink, background, density)
+            assert logo.size() == QSize(round(LOGO_SIZE.width() * density), round(LOGO_SIZE.height() * density))
+            assert logo.devicePixelRatio() == density
+
+
+def test_logos_seen_anywhere_are_left_as_they_are(qapp):
+    from tvhplayer.channel_view import logo_image
+
+    # A colored logo, and white or black on a box of its own.
+    for ink, box in (('#2060c0', None), ('#ffffff', '#2060c0'), ('#000000', '#ffffff'), ('#ffffff', '#000000')):
+        logo = logo_image(_drawn_logo(ink, box))
+        gap = logo.pixelColor(11, 16)
+        assert gap.alpha() == (255 if box else 0), (ink, box)
+        assert logo.pixelColor(0, 0).alpha() == 0
+        # Still as wide as there is room for.
+        assert any(logo.pixelColor(x, 16).alpha() for x in ((0, 1, 2, 3) if box else (2, 3, 4)))
+
+
+def test_an_empty_logo_gets_no_backing(qapp):
+    from PyQt6.QtCore import QBuffer, QIODevice, Qt
+    from PyQt6.QtGui import QImage
+    from tvhplayer.channel_view import logo_image
+
+    image = QImage(40, 40, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    image.save(buffer, 'PNG')
+    logo = logo_image(bytes(buffer.data()))
+    assert all(logo.pixelColor(x, y).alpha() == 0 for y in range(logo.height()) for x in range(logo.width()))

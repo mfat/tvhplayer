@@ -17,7 +17,9 @@ from pathlib import Path
 
 import requests
 from PyQt6.QtCore import QAbstractTableModel, QEvent, QItemSelectionModel, QMimeData, QModelIndex, QObject, QRect, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QImage, QPainter, QPalette, QPen, QPixmap, QRegion
+from PyQt6.QtGui import (
+    QColor, QFont, QFontMetrics, QIcon, QImage, QPainter, QPalette, QPen, QPixmap, QRegion, qGray,
+)
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -119,6 +121,8 @@ PROGRESS_ROLE = Qt.ItemDataRole.UserRole + 1
 # Logos are fitted to the largest size a row shows and scaled down to the
 # row's own. The row sizes keep this shape so names still line up.
 LOGO_SIZE = QSize(56, 32)
+# Room around a logo on a backing of its own.
+LOGO_PAD = 3
 # Logo size and the space above and below a row's contents, by row size.
 DENSITY_STYLE = {
     # Room under the text for the progress bar under the programme on now.
@@ -1431,6 +1435,46 @@ def _starts_row(view, column):
     return False
 
 
+def _logo_backing(image):
+    """Color to put behind a logo that a row of its own color would hide, or None.
+
+    Many logos are white or black lettering on a clear background. What counts
+    is the edge, where the logo meets the row: white on a blue box is seen
+    anywhere. The logo is looked at in list size, so its cost does not grow
+    with the picture or the screen.
+    """
+    if not image.hasAlphaChannel():
+        return None
+    small = image.scaled(LOGO_SIZE, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    small = small.convertToFormat(QImage.Format.Format_ARGB32)
+    width, height = small.width(), small.height()
+    if small.isNull():
+        return None
+    pixels = memoryview(small.constBits().asstring(small.sizeInBytes())).cast('I')
+    solid = [pixel >> 24 >= 96 for pixel in pixels]
+    filled = [at for at, is_solid in enumerate(solid) if is_solid]
+    if not filled:
+        return None
+    columns = [at % width for at in filled]
+    box = (max(columns) - min(columns) + 1) * (filled[-1] // width - filled[0] // width + 1)
+    if len(filled) >= box * 0.75:
+        # A picture or a badge, with a background of its own.
+        return None
+    edge = light = dark = 0
+    for at in filled:
+        x, y = at % width, at // width
+        if ((x and not solid[at - 1]) or (x < width - 1 and not solid[at + 1])
+                or (y and not solid[at - width]) or (y < height - 1 and not solid[at + width])):
+            gray = qGray(pixels[at])
+            edge += 1
+            light += gray > 190
+            dark += gray < 60
+    if light * 2 > edge:
+        return '#2b2b2b'
+    # White is not seen on a light row, where black needs no help.
+    return '#ffffff' if dark * 2 > edge else None
+
+
 def logo_image(data, size=LOGO_SIZE, density=1.0):
     """Fit image bytes inside ``size`` on a clear canvas, so names line up.
 
@@ -1441,15 +1485,24 @@ def logo_image(data, size=LOGO_SIZE, density=1.0):
     if not data or not image.loadFromData(data):
         return None
     size = QSize(round(size.width() * density), round(size.height() * density))
+    backing = _logo_backing(image)
+    pad = round(LOGO_PAD * density) if backing is not None else 0
     scaled = image.scaled(
-        size,
+        size - QSize(2 * pad, 2 * pad),
         Qt.AspectRatioMode.KeepAspectRatio,
         Qt.TransformationMode.SmoothTransformation,
     )
     canvas = QImage(size, QImage.Format.Format_ARGB32_Premultiplied)
     canvas.fill(Qt.GlobalColor.transparent)
+    place = QRect((size.width() - scaled.width()) // 2, (size.height() - scaled.height()) // 2,
+                  scaled.width(), scaled.height())
     painter = QPainter(canvas)
-    painter.drawImage((size.width() - scaled.width()) // 2, (size.height() - scaled.height()) // 2, scaled)
+    if backing is not None:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(backing))
+        painter.drawRoundedRect(QRectF(place.adjusted(-pad, -pad, pad, pad)), 4 * density, 4 * density)
+    painter.drawImage(place.topLeft(), scaled)
     painter.end()
     canvas.setDevicePixelRatio(density)
     return canvas
