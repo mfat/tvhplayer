@@ -112,6 +112,7 @@ class MpvPlayer(Player):
         self._mpv.observe_property('pause', self._on_pause)
         self._mpv.observe_property('paused-for-cache', self._on_cache_wait)
         self._mpv.observe_property('cache-buffering-state', self._on_fill)
+        self._mpv.observe_property('core-idle', self._on_idle)
 
     def attach(self, surface):
         """``surface`` is the video widget. It creates the render context when its GL context exists."""
@@ -374,6 +375,21 @@ class MpvPlayer(Player):
     def _on_fill(self, _name, percent):
         """On mpv's event thread."""
         self._fill_percent = max(0, min(100, int(percent or 0)))
+
+    def _on_idle(self, _name, idle):
+        """On mpv's event thread, when the picture begins to move and when it stands still.
+
+        mpv says nothing of a wait that is over at once, nor of one it left out for a stream that has no times.
+        """
+        entry = self._started_entry
+        if idle is not False or not self._first_fill:
+            return
+
+        def report():
+            if self._first_fill and not self._filling and self._entry is not None and entry >= self._entry:
+                self._filled()
+
+        self._emit(report)
 
     def _filled(self):
         """The wait is over. mpv would also gather that much after each seek, so what is for the start ends here."""

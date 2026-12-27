@@ -1373,14 +1373,14 @@ def test_real_libmpv_gathers_before_a_live_channel_runs(hurry):
     try:
         player.set_buffering(target, 2)
         player.play(f'http://127.0.0.1:{server.getsockname()[1]}/live')
-        _wait(lambda: (state := player.buffering()) and state.seconds >= 2)
+        assert _wait(lambda: (state := player.buffering()) and state.seconds >= 2)
         # The first picture is said to be there before anything was gathered, and stands still.
         assert seen[-2:] == ['playing', (True, (0, target, True))]
         assert player._mpv.time_pos < 0.5
         if hurry:
             player.play_now()
-        _wait(lambda: player.buffering() is None)
-        _wait(lambda: player._mpv.time_pos > 0.5)
+        assert _wait(lambda: player.buffering() is None)
+        assert _wait(lambda: player._mpv.time_pos > 0.5)
         assert player._mpv.demuxer_cache_duration > (1 if hurry else 3)
         assert not player._mpv['cache-pause-initial'] and player._mpv['cache-pause-wait'] == 2
     finally:
@@ -1420,8 +1420,187 @@ def test_real_libmpv_plays_the_chosen_quality(tmp_path):
             player.set_stream_bitrate(bitrate)
             player.play(f'http://127.0.0.1:{server.server_port}/all.m3u8')
             assert started.wait(15)
-            _wait(lambda: (player._mpv.video_params or {}).get('w') == width)
+            assert _wait(lambda: (player._mpv.video_params or {}).get('w') == width)
     finally:
         player.close()
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_channel_that_ran_without_a_wait_does_not_gather_later(engine):
+    player, mpv, _seen = engine
+    queued = []
+    player.set_handlers(on_waiting=lambda _on: None, schedule=queued.append)
+    idle = mpv.observed['core-idle']
+    player.set_buffering(30, 15)
+    player.play('http://localhost/1')
+    idle('core-idle', True)
+    idle('core-idle', None)
+    assert not queued and mpv.props['cache-pause-initial'] is True
+    idle('core-idle', False)
+    # Another channel meanwhile has a start of its own.
+    player.set_buffering(5, 5)
+    player.play('http://localhost/2')
+    queued.pop()()
+    assert mpv.props['cache-pause-initial'] is True and mpv.props['cache-pause-wait'] == 5
+    idle('core-idle', False)
+    queued.pop()()
+    assert mpv.props['cache-pause-initial'] is False and mpv.props['cache-pause-wait'] == 5
+    # From here on it is of no interest: it changes with every pause.
+    idle('core-idle', False)
+    assert not queued
+
+
+def _made(*options):
+    return subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=s=160x90:r=25', '-t', '40', *options, '-'],
+                          capture_output=True, timeout=30, check=True).stdout
+
+
+@pytest.fixture
+def sends():
+    """``sends(data, wait)`` serves it once, in tenths of a second of its 40; ``wait(n)`` is how long before piece ``n``."""
+    import socket
+
+    over, servers, threads = threading.Event(), [], []
+
+    def start(data, wait):
+        server = socket.create_server(('127.0.0.1', 0))
+        servers.append(server)
+
+        def serve():
+            try:
+                client, _address = server.accept()
+            except OSError:
+                return
+            with client:
+                client.recv(4096)
+                try:
+                    client.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\r\n')
+                    step = len(data) // 400
+                    for number, at in enumerate(range(0, len(data), step)):
+                        if over.wait(wait(number)):
+                            return
+                        client.sendall(data[at:at + step])
+                    over.wait(30)
+                except OSError:
+                    pass
+
+        threads.append(threading.Thread(target=serve, daemon=True))
+        threads[-1].start()
+        return f'http://127.0.0.1:{server.getsockname()[1]}/live'
+
+    yield start
+    over.set()
+    for server in servers:
+        server.close()
+    for thread in threads:
+        thread.join(5)
+
+
+@pytest.fixture
+def real():
+    """A player with a real libmpv, and when its picture stopped for want of data after it ran."""
+    _needs_mpv_and_ffmpeg()
+    from tvhplayer.core.mpv_player import MpvPlayer
+
+    player = MpvPlayer()
+    player._mpv['vo'] = player._mpv['ao'] = 'null'
+    player.stops = []
+
+    def waits(on):
+        state = player.buffering()
+        if on and not state.starting and (player._mpv.time_pos or 0) > 0.5:
+            player.stops.append(player._mpv.time_pos)
+
+    player.set_handlers(on_waiting=waits)
+    yield player
+    player.close()
+
+
+@pytest.mark.parametrize('options', [('-c:v', 'mpeg2video', '-g', '12', '-f', 'mpegts'), ('-c:v', 'libx264', '-g', '25', '-f', 'h264')])
+def test_real_libmpv_gathers_only_once_also_when_it_did_not_wait(real, sends, tmp_path, options):
+    """All of it is there at once, or it has no times to count. Going back must not begin the long wait again."""
+    try:
+        data = _made(*options)
+    except subprocess.CalledProcessError:
+        pytest.skip(f'ffmpeg has no {options[1]}')
+    timed = 'mpegts' in options
+    real.set_buffering(10, 2)
+    real.play(sends(data, lambda _n: 0 if timed else 0.05))
+    assert _wait(lambda: (real._mpv.time_pos or 0) > 1)
+    assert _wait(lambda: not real._mpv['cache-pause-initial'])
+    assert real._mpv['cache-pause-wait'] == 2 and real.buffering() is None
+    if not timed:
+        return
+    real.seek_to(0)
+    assert _wait(lambda: 0.2 < real._mpv.time_pos < 1, 5)
+    recorder = real.record_buffer(tmp_path / 'kept.ts', real.buffer_recording_point())
+    assert _wait(lambda: (tmp_path / 'kept.ts').is_file() and (tmp_path / 'kept.ts').stat().st_size > 100_000)
+    recorder.stop()
+    assert not real.stops
+
+
+@pytest.mark.parametrize('gathered', [False, True])
+def test_real_libmpv_plays_on_while_nothing_comes_in(real, sends, gathered):
+    """The connection is gone for three seconds, and then sends what it missed."""
+    data = _made('-c:v', 'mpeg2video', '-g', '12', '-f', 'mpegts')
+
+    def wait(number):
+        return 3 if number == 80 else 0 if 80 < number <= 110 else 0.1
+
+    if gathered:
+        real.set_buffering(5, 2)
+    real.play(sends(data, wait))
+    end = 7 if gathered else 10
+    assert _wait(lambda: (real._mpv.time_pos or 0) > end, 25)
+    assert bool(real.stops) is not gathered
+
+
+@pytest.mark.parametrize('bitrate', ['max', 4_000_000])
+def test_real_libmpv_on_a_connection_too_slow_for_the_best_quality(real, tmp_path, bitrate):
+    """What was gathered runs out all the same. Only a quality that fits plays on."""
+    import http.server
+
+    rates, master = {}, '#EXTM3U\n'
+    for name, kilobits, bandwidth in (('high', 1600, 8_000_000), ('low', 500, 3_000_000)):
+        rate = f'{kilobits}k'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25', '-t', '40', '-c:v', 'mpeg2video', '-g', '25',
+                        '-b:v', rate, '-minrate', rate, '-maxrate', rate, '-bufsize', rate, '-f', 'hls', '-hls_time', '1',
+                        '-hls_list_size', '0', f'{name}.m3u8'], cwd=tmp_path, timeout=30, check=True)
+        rates[name] = sum(part.stat().st_size for part in tmp_path.glob(f'{name}*.ts')) / 40
+        master += f'#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},RESOLUTION=320x180\n{name}.m3u8\n'
+    (tmp_path / 'all.m3u8').write_text(master)
+    link = rates['high'] * 0.6
+    assert link > rates['low'] * 1.3
+
+    class Slow(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            data = (tmp_path / self.path.strip('/')).read_bytes()
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            piece = int(link / 20)
+            try:
+                for at in range(0, len(data), piece):
+                    if self.path.endswith('.ts'):
+                        time.sleep(0.05)
+                    self.wfile.write(data[at:at + piece])
+            except OSError:
+                pass
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Slow)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        real.set_stream_bitrate(bitrate)
+        real.set_buffering(2, 1)
+        real.play(f'http://127.0.0.1:{server.server_port}/all.m3u8')
+        assert _wait(lambda: real.stops or (real._mpv.time_pos or 0) > 12, 40)
+        assert bool(real.stops) is (bitrate == 'max')
+    finally:
+        real.stop()
         server.shutdown()
         server.server_close()
