@@ -34,7 +34,8 @@ try:
     from .core.channel_info import DENSITIES
     from .core.recorder import RECORDING_FORMATS, parse_ffmpeg_options
     from .core.config import (
-        SCHEME_CHOICES, SCHEME_DARK, SCHEME_LIGHT, SCHEME_SYSTEM, THEME_ORGANIC, THEME_TVHPLAYER, TIMESHIFT_MAX_GB,
+        SCHEME_CHOICES, SCHEME_DARK, SCHEME_LIGHT, SCHEME_SYSTEM, START_CHANNEL, START_FAVORITE, START_LAST, START_NOTHING,
+        THEME_ORGANIC, THEME_TVHPLAYER, TIMESHIFT_MAX_GB,
     )
     from .core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from .core.player import hardware_decoding_choices
@@ -50,7 +51,8 @@ except ImportError:
     from core.channel_info import DENSITIES
     from core.recorder import RECORDING_FORMATS, parse_ffmpeg_options
     from core.config import (
-        SCHEME_CHOICES, SCHEME_DARK, SCHEME_LIGHT, SCHEME_SYSTEM, THEME_ORGANIC, THEME_TVHPLAYER, TIMESHIFT_MAX_GB,
+        SCHEME_CHOICES, SCHEME_DARK, SCHEME_LIGHT, SCHEME_SYSTEM, START_CHANNEL, START_FAVORITE, START_LAST, START_NOTHING,
+        THEME_ORGANIC, THEME_TVHPLAYER, TIMESHIFT_MAX_GB,
     )
     from core.languages import LANGUAGE_AUTO, SUBTITLES_OFF, language_choices
     from core.player import hardware_decoding_choices
@@ -230,7 +232,6 @@ class SettingsDialog(QDialog):
         layout.addLayout(body, 1)
         layout.addWidget(footer)
 
-        self.play_check.toggled.connect(host.set_plays_on_start)
         self.fast_start_check.toggled.connect(host.set_starts_channels_fast)
         self.hardware_decoding_combo.currentIndexChanged.connect(
             lambda: host.set_hardware_decoding(self.hardware_decoding_combo.currentData()))
@@ -270,10 +271,7 @@ class SettingsDialog(QDialog):
 
     def _playback_page(self, host):
         page = SettingsPage('Playback')
-        startup = page.add(SettingsGroup('Startup'))
-        self.play_check = ToggleSwitch('Play the last channel when TVHplayer starts')
-        self.play_check.setChecked(host.plays_on_start())
-        startup.add_row(SettingRow('&Play the last channel when TVHplayer starts', '', self.play_check))
+        self._add_startup(page, host.startup)
         channels = page.add(SettingsGroup('Channels'))
         self.fast_start_check = ToggleSwitch('Start channels faster')
         self.fast_start_check.setChecked(host.starts_channels_fast())
@@ -345,6 +343,104 @@ class SettingsDialog(QDialog):
             self.other_player_btn.clicked.connect(choose)
         page.finish()
         return page
+
+    def _add_startup(self, page, startup):
+        group = self._startup_group = page.add(SettingsGroup('Startup'))
+
+        def menu(title, choices, key, help_text=''):
+            combo = QComboBox()
+            for text, value in choices:
+                combo.addItem(text, value)
+            combo.setCurrentIndex(max(combo.findData(startup.choice(key)), 0))
+            describe(combo, title.replace('&', ''), help_text)
+            return combo, group.add_row(SettingRow(title, help_text, combo))
+
+        watched = [('What I watched last', START_LAST)] if movies_and_series() else []
+        self.start_play_combo, _row = menu('&Play when TVHplayer starts', [
+            ('Nothing', START_NOTHING), ('The last channel', START_CHANNEL), *watched, ('A favorite channel', START_FAVORITE),
+        ], 'start_play')
+        self.start_favorite_combo = QComboBox()
+        # The name of a channel can be long.
+        self.start_favorite_combo.setMaximumWidth(280)
+        describe(self.start_favorite_combo, 'Favorite channel')
+        self._start_favorite_row = group.add_row(SettingRow('Fa&vorite channel', '', self.start_favorite_combo))
+        media = [('Movies', 'movies'), ('Series', 'series')] if movies_and_series() else []
+        self.start_view_combo, _row = menu('&Open on', [
+            ('Automatic', ''), ('The view used last', 'last'), ('Channels', 'channels'), ('Program Guide', 'guide'),
+            ('Recordings', 'recordings'), *media], 'start_view')
+        self.start_source_combo, self._start_source_row = menu(
+            'TV sou&rce', [('The one used last', ''), *startup.sources()], 'start_source')
+        self.start_source_combo.setMaximumWidth(280)
+        self.start_full_check = ToggleSwitch('Start in full screen')
+        self.start_mute_check = ToggleSwitch('Start with the sound off')
+        self._start_toggle_rows = []
+        for control, title, key in ((self.start_full_check, 'Start in f&ull screen', 'start_fullscreen'),
+                                    (self.start_mute_check, 'Start with the sou&nd off', 'start_muted')):
+            control.setChecked(startup.choice(key))
+            control.toggled.connect(lambda on, key=key: startup.choose(key, on))
+            self._start_toggle_rows.append(group.add_row(SettingRow(title, '', control)))
+        self._fill_start_favorites()
+        self._show_start_rows()
+
+        def play_chosen():
+            startup.choose('start_play', self.start_play_combo.currentData())
+            self._fill_start_favorites()
+            self._start_favorite_chosen()
+            self._show_start_rows()
+
+        self.start_play_combo.currentIndexChanged.connect(play_chosen)
+        self.start_favorite_combo.currentIndexChanged.connect(self._start_favorite_chosen)
+        for combo, key in ((self.start_view_combo, 'start_view'), (self.start_source_combo, 'start_source')):
+            combo.currentIndexChanged.connect(lambda _index, combo=combo, key=key: startup.choose(key, combo.currentData()))
+
+    def _sync_start_menus(self):
+        """Sources and favorites can be changed in the main window while this one is open."""
+        combo, startup = self.start_source_combo, self._host.startup
+        sources = [(combo.itemText(0), ''), *startup.sources()]
+        if sources != [(combo.itemText(row), combo.itemData(row)) for row in range(combo.count())]:
+            combo.blockSignals(True)
+            combo.clear()
+            for name, key in sources:
+                combo.addItem(name, key)
+            combo.setCurrentIndex(max(combo.findData(startup.choice('start_source')), 0))
+            combo.blockSignals(False)
+        self._fill_start_favorites()
+
+    def _fill_start_favorites(self):
+        combo, startup = self.start_favorite_combo, self._host.startup
+        found = startup.favorites()
+        if found == [(combo.itemText(row), combo.itemData(row)) for row in range(combo.count())] and found:
+            return
+        chosen = startup.choice('start_channel')
+        combo.blockSignals(True)
+        combo.clear()
+        for words, channel in found:
+            combo.addItem(words, channel)
+        combo.setCurrentIndex(next((row for row, (_words, channel) in enumerate(found) if chosen
+                                    and (channel['server'], channel['key']) == (chosen['server'], chosen['key'])),
+                                   0 if found else -1))
+        combo.blockSignals(False)
+        combo.setEnabled(bool(found))
+        words = '' if found else 'Add a channel to your favorites first.'
+        self._start_favorite_row.description.setText(words)
+        self._start_favorite_row.description.setVisible(bool(words))
+        # What the menu shows is what plays.
+        self._start_favorite_chosen()
+
+    def _start_favorite_chosen(self, _index=None):
+        channel, startup = self.start_favorite_combo.currentData(), self._host.startup
+        if channel and startup.choice('start_play') == START_FAVORITE and startup.choice('start_channel') != channel:
+            startup.choose('start_channel', channel)
+
+    def _show_start_rows(self):
+        play = self._host.startup.choice('start_play')
+        favorite = play == START_FAVORITE
+        self._startup_group.set_row_visible(self._start_favorite_row, favorite)
+        self._start_source_row.setEnabled(not favorite)
+        self._start_source_row.description.setText('Your favorite channel decides this.' if favorite else '')
+        self._start_source_row.description.setVisible(favorite)
+        for row in self._start_toggle_rows:
+            row.setEnabled(play != START_NOTHING)
 
     def _content_page(self, host):
         """What the player offers while nothing plays."""
@@ -922,6 +1018,8 @@ class SettingsDialog(QDialog):
         super().changeEvent(event)
         if event.type() == QEvent.Type.PaletteChange and hasattr(self, 'window_color_combo'):
             self._paint_swatches()
+        elif event.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and hasattr(self, '_start_source_row'):
+            self._sync_start_menus()
 
     def _scheme_chosen(self, _index):
         # Once the list has closed, as for the theme: the new colors repaint every widget.

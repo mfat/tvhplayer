@@ -70,6 +70,10 @@ class MediaPlaying(QObject):
         host._playback_server = key
         host._media_on, host._media_at = item, None
         host._media_watch = Watching(item, host.direct.save_progress)
+        watched = {'section': item.section, 'key': item.key, 'name': item.name}
+        if host.config['last_watched'].get(key) != watched:
+            host.config['last_watched'][key] = watched
+            host.save_config()
         host.controls_bar.knows_live = bool(host.config['last_channel'].get('key'))
         host._show_playback_wait(watch=False)
         host._mark_playing_channel()

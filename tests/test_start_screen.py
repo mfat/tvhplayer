@@ -211,7 +211,7 @@ def test_what_is_offered_has_a_settings_page_of_its_own(server):
     assert dialog.last_watched_check.parentWidget().parentWidget() is dialog.suggest_check.parentWidget().parentWidget()
     assert dialog.suggest_chips.parentWidget().parentWidget() is not dialog.suggest_check.parentWidget().parentWidget()
     dialog.show_page('Playback')
-    assert dialog.pages.currentWidget().isAncestorOf(dialog.play_check)
+    assert dialog.pages.currentWidget().isAncestorOf(dialog.start_play_combo)
     assert not dialog.pages.currentWidget().isAncestorOf(dialog.suggest_check)
 
 

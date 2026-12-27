@@ -57,6 +57,7 @@ try:
     from .recording_tasks import RecordingTasks
     from .start_offers import StartOffers
     from .start_screen import StartScreen
+    from .startup import START_NOTHING, Startup
     from .recordings_popup import RecordingsButton, RecordingsPopup
     from .recordings_view import RecordingsPane
     from .player_toolbar import NoticeButton, NowPlaying, PlayerToolbar, menu_button
@@ -186,6 +187,7 @@ except ImportError:
     from recording_tasks import RecordingTasks
     from start_offers import StartOffers
     from start_screen import StartScreen
+    from startup import START_NOTHING, Startup
     from recordings_popup import RecordingsButton, RecordingsPopup
     from recordings_view import RecordingsPane
     from player_toolbar import NoticeButton, NowPlaying, PlayerToolbar, menu_button
@@ -2784,8 +2786,9 @@ class MainWindow(BuiltinWindow, QMainWindow):
         # Extras shown beside each channel, keyed by channel_key().
         self._channels = []
         self._setup_offer_this_session = False
-        # Play the last channel once the first channel list arrives.
-        self._play_on_start = self.plays_on_start() and not start_hidden
+        # Play what Settings says once the first channel list arrives.
+        self._play_on_start = self.config['start_play'] != START_NOTHING and not start_hidden
+        self.startup = Startup(self)
         # account_key() of the server _channels came from, and the fetch still running.
         self._channels_server = None
         self._channel_fetch = None
@@ -3142,7 +3145,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self.server_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.server_combo.setMinimumContentsLength(7)
         # A packaged server is an option, not consent to start it on first use.
-        self._fill_source_picker(self.config['selected_source'])
+        self._fill_source_picker(self.startup.source())
         self.server_combo.currentIndexChanged.connect(self.on_server_changed)
         describe(self.server_combo, "Source", "Playlist or TVHeadend server used for the channel list" if HAS_SERVERS else "Playlist used for the channel list")
         
@@ -3764,6 +3767,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
             self.search_box.clear()
 
     def _choose_view(self, view):
+        self.startup.view_chosen()
         # The guide opens once its channels are known, or says why it cannot.
         self.view_rail.show_view(self._view)
         if view == VIEW_CHANNELS or view in MEDIA_VIEWS:
@@ -5693,9 +5697,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
             self._show_playing_on_load = False
             if fetch.key == self._playback_server:
                 self.show_playing_channel()
-        if self._play_on_start:
-            self._play_on_start = False
-            self._play_last_channel(fetch.key)
+        self.startup.loaded(fetch.key)
 
         self._watch_loaded()
 
@@ -5778,6 +5780,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
         self._channel_fetch = None
         self._show_playing_on_load = False
         self.channel_busy.hide()
+        self.startup.failed()
         name = fetch.name or 'the server'
         if self._lists(fetch.key):
             # Keep the list from the last load; it is still useful.
@@ -6413,6 +6416,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
     def stop_playback(self):
         """Stop current playback"""
         print("Debug: Stopping playback")
+        self.startup.dropped()
         self._play_generation += 1
         self._pending_play_row = None
         self._jump = self._adjacent = None
@@ -6627,6 +6631,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
             self.statusbar.showMessage(f"Playing: {self._media_on.name}")
         if channel is not None:
             self._show_on_picture(f"{number_text(channel)}  {channel.name}" if channel.number else channel.name)
+        self.startup.playing()
 
     def _on_playback_failed(self, casting=False):
         if self.cast_manager.is_connected and not casting:
@@ -6663,6 +6668,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
 
     def _show_playback_problem(self, text, channel=None):
         """Say why playback ended in the status bar and over the player, where it shows in fullscreen too."""
+        self.startup.dropped()
         self.statusbar.showMessage(text)
         if channel is not None:
             self.start.channel_broke(channel, text)
@@ -8017,6 +8023,9 @@ class MainWindow(BuiltinWindow, QMainWindow):
                 window_frame.save_window_placement(self, self.config)
             if self.detached is not None:
                 self.detached.keep_place()
+            if not self.startup.view:
+                # Full screen leaves the guide for as long as it lasts.
+                self.config['last_view'] = (self._pre_fullscreen_state or {}).get('view', self._view)
             saved = self.config_store.servers = with_set_aside(self.servers, self._servers_aside)
             direct, key = self._direct_source(), self._shown_key()
             aside = [account_key(server) for _place, server in self._servers_aside]
@@ -8043,6 +8052,7 @@ class MainWindow(BuiltinWindow, QMainWindow):
             self._fill_source_picker(self.config['selected_source'])
             QTimer.singleShot(0, self.manage_sources)
         elif index >= 0:
+            self.startup.source_chosen()
             self._source_changed()
 
     def _source_changed(self):
@@ -9441,13 +9451,6 @@ class MainWindow(BuiltinWindow, QMainWindow):
         # The action saves the option and redraws the list.
         self._channel_option_actions['logos'].setChecked(bool(on))
 
-    def plays_on_start(self):
-        return self.config['play_on_start']
-
-    def set_plays_on_start(self, on):
-        self.config['play_on_start'] = bool(on)
-        self.save_config()
-
     def shows_last_watched(self):
         return self.config['show_last_watched']
 
@@ -9866,7 +9869,9 @@ class MainWindow(BuiltinWindow, QMainWindow):
         recent = remember_recent(self.config['recent_channels'], source, last['key'])
         if recent and source == self._channels_server and self.tag_combo.currentData() == RECENTS:
             self._apply_channel_filter()
-        if recent or self.config['last_channel'] != last:
+        # A channel is what was watched last there, and no longer a movie.
+        media = self.config['last_watched'].pop(source, None)
+        if recent or media or self.config['last_channel'] != last:
             self.config['last_channel'] = last
             self.save_config()
 

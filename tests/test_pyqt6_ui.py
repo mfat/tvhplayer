@@ -2653,9 +2653,6 @@ def test_last_channel_plays_at_start_when_asked(monkeypatch, tmp_path):
         window._play_last_channel('builtin')
         assert played == [sport]
 
-        window.set_plays_on_start(True)
-        assert window.plays_on_start()
-
         from tvhplayer.core.player import HARDWARE_DECODING_DEFAULT
 
         assert window.hardware_decoding() == HARDWARE_DECODING_DEFAULT

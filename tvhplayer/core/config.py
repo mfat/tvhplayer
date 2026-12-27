@@ -61,6 +61,12 @@ PLAYLIST_STATE_DIR = 'playlists'
 PLAYLIST_STATE_FIELDS = ('muxes', 'health')
 
 
+# What plays when the app opens.
+START_NOTHING, START_CHANNEL, START_LAST, START_FAVORITE = 'nothing', 'channel', 'last', 'favorite'
+START_PLAYS = (START_NOTHING, START_CHANNEL, START_LAST, START_FAVORITE)
+VIEWS = ('channels', 'guide', 'recordings', 'movies', 'series')
+
+
 def default_config_dir():
     profile = os.environ.get('TVHPLAYER_PROFILE_DIR')
     if profile:
@@ -151,8 +157,21 @@ def default_config():
         # Playlists and accounts this app reads itself.
         'direct_playlists': [],
         'channel_list': channel_list_options(None),
+        # What plays when the app opens. play_on_start is what earlier versions knew of it, still written for them.
+        'start_play': START_NOTHING,
         'play_on_start': False,
+        # The favorite to play, as last_channel; {} when none was chosen.
+        'start_channel': {},
+        'start_fullscreen': False,
+        'start_muted': False,
+        # The source to open with, or '' for the one shown last.
+        'start_source': '',
+        # The view to open with; 'last' is last_view. '' is Channels, or a source's own place among movies and series.
+        'start_view': '',
+        'last_view': '',
         'last_channel': {},
+        # The movie or episode of each source that was watched after any of its channels.
+        'last_watched': {},
         # Channels watched last, newest first, by source.
         'recent_channels': {},
         'stream_profiles': {},
@@ -384,6 +403,7 @@ def _normalize(data):
     if cfg.get('local_recording_format') not in RECORDING_FORMATS:
         cfg['local_recording_format'] = DEFAULT_FORMAT
     cfg['recent_channels'] = clean_recents(cfg.get('recent_channels'))
+    _clean_startup(cfg, data)
     if not isinstance(cfg.get('last_channel'), dict):
         cfg['last_channel'] = {}
     for field in ('stream_profiles', 'cast_profiles', 'cast_auto_profiles'):
@@ -457,6 +477,33 @@ def _selected_source(cfg):
     return key if isinstance(key, str) and not key.startswith(known) else ''
 
 
+def _named(item, *fields):
+    """``fields`` and the name of a channel or title, or {} without all of them."""
+    fields = (*fields, 'name')
+    if not isinstance(item, dict) or not all(isinstance(item.get(field), str) and item[field] for field in fields):
+        return {}
+    return {field: item[field] for field in fields}
+
+
+def _clean_startup(cfg, data):
+    play = data.get('start_play')
+    if play not in START_PLAYS:
+        play = START_CHANNEL if cfg['play_on_start'] else START_NOTHING
+    cfg['start_play'], cfg['play_on_start'] = play, play != START_NOTHING
+    cfg['start_channel'] = _named(cfg.get('start_channel'), 'server', 'key')
+    for key in ('start_fullscreen', 'start_muted'):
+        cfg[key] = cfg.get(key) is True
+    if not isinstance(cfg.get('start_source'), str):
+        cfg['start_source'] = ''
+    if cfg.get('start_view') not in (*VIEWS, 'last'):
+        cfg['start_view'] = ''
+    if cfg.get('last_view') not in VIEWS:
+        cfg['last_view'] = ''
+    watched = cfg.get('last_watched')
+    watched = {key: _named(item, 'section', 'key') for key, item in watched.items()} if isinstance(watched, dict) else {}
+    cfg['last_watched'] = {key: item for key, item in watched.items() if item and isinstance(key, str)}
+
+
 def _name_accounts(cfg, servers):
     """Move what was saved under the address of ``servers``, which just got their IDs, to those IDs.
 
@@ -481,6 +528,9 @@ def _name_accounts(cfg, servers):
     cfg['recording_positions'] = positions
     if cfg['last_channel'].get('server') in names:
         cfg['last_channel'] = {**cfg['last_channel'], 'server': names[cfg['last_channel']['server']]}
+    if cfg['start_channel'].get('server') in names:
+        cfg['start_channel'] = {**cfg['start_channel'], 'server': names[cfg['start_channel']['server']]}
+    cfg['start_source'] = names.get(cfg['start_source'], cfg['start_source'])
     cfg['reminders'] = [{**item, 'source': names.get(item['source'], item['source'])} for item in cfg['reminders']]
 
 

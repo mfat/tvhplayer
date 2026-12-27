@@ -781,11 +781,19 @@ def test_settings_toggle_hiding_and_check_now(app, monkeypatch):
         def hides_dead_channels(self):
             return self.hide
 
-        def plays_on_start(self):
-            return False
+        class startup:
+            chosen = {'start_play': 'nothing', 'start_channel': {}, 'start_view': '', 'start_source': '',
+                      'start_fullscreen': False, 'start_muted': False}
+            choice = chosen.get
+            choose = chosen.__setitem__
 
-        def set_plays_on_start(self, on):
-            self.play = on
+            @staticmethod
+            def sources():
+                return [('Home', 'home')]
+
+            @staticmethod
+            def favorites():
+                return []
 
         def shows_last_watched(self):
             return True
@@ -1085,9 +1093,9 @@ def test_settings_toggle_hiding_and_check_now(app, monkeypatch):
     assert host.mark is False
     dialog.mark_check.click()
     assert host.mark is True
-    assert not dialog.play_check.isChecked()
-    dialog.play_check.click()
-    assert host.play is True
+    assert dialog.start_play_combo.currentData() == 'nothing' and not dialog.start_full_check.isEnabled()
+    dialog.start_play_combo.setCurrentIndex(dialog.start_play_combo.findData('channel'))
+    assert host.startup.chosen['start_play'] == 'channel' and dialog.start_full_check.isEnabled()
     from tvhplayer.core.player import HARDWARE_DECODING_DEFAULT
 
     assert dialog.hardware_decoding_combo.currentData() == HARDWARE_DECODING_DEFAULT

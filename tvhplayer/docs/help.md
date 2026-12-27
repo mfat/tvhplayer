@@ -84,7 +84,16 @@ With **Look up shows online**, in the same place, the last channel's show gets a
 
 In the recordings view the player shows the selected recording. **Back to Live TV**, under the picture of a recording, plays the channel you watched last. One you did not watch to its end can be resumed where you left it, or started over.
 
-To start the channel you watched last whenever TVHplayer starts, turn on **Settings → Playback → Play the last channel when TVHplayer starts**.
+### When TVHplayer starts
+
+**Settings → Playback → Startup** has what happens when you open the app:
+
+- **Play when TVHplayer starts**: nothing, the last channel, what you watched last, or one of your favorite channels. What you watched last can be a movie or an episode, which goes on where you left it. After an episode you finished, the next one plays.
+- **Open on**: the view to show first. **Automatic** is Channels, or for a source with movies and series the one of them you used last.
+- **TV source**: always the same source, or the one used last. A favorite channel opens the source it is from.
+- **Start in full screen** and **Start with the sound off** are for what plays by itself at the start.
+
+Nothing plays by itself when TVHplayer starts in the background at login, or when you choose something else before the channels are there.
 
 ### The TV guide
 
